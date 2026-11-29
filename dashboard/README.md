@@ -16,7 +16,7 @@
 
 ## 갱신하는 법
 Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드 갱신해줘" 라고 하면:
-1. 각 저장소 승인 대기 문서(ai-securities `docs/승인_대기.md` 등)를 읽고 `dashboard/todos.md` 정리
+1. 각 저장소 승인 대기 문서(ai-securities `docs/승인_대기.md` 등)를 읽고 `dashboard/todos.md` 정리, 열린 PR 마다 `dashboard/pr_notes.md` 에 '승인하면 …' 한 줄 정리
 2. `python dashboard/build.py` → `dashboard/data/*.json` 다시 만듦
 3. 그 파일들을 대시보드 페이지 자료로 다시 올림
 4. 바뀐 숫자(이전 → 이후)를 보고
@@ -28,6 +28,7 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 | `data/*.json` | 마지막으로 만든 자료 |
 | `page.html` | 대시보드 화면 원본 (페이지에 올린 것과 같은 내용) |
 | `todos.md` | "내가 할 일" 원본 (날짜별). 갱신 때 각 저장소 승인 대기 문서를 보고 고침 |
+| `pr_notes.md` | PR 마다 '승인하면 무엇이 달라지는지' 한 줄 (화면의 PR·할 일 아래에 표시) |
 | `decisions.csv` | 사이트 버튼 결정과 처리 결과 기록 (한 줄씩 덧붙임, PR 마다 마지막 줄이 현재 상태) |
 | `승인처리.md` | 대시보드 승인·보류 버튼을 Claude 가 처리하는 순서 |
 

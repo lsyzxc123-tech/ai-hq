@@ -102,5 +102,13 @@
   "repo": "ai-hq",
   "link": "",
   "ref": "projects.md"
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#2 승인 여부: [승인 대기] 대시보드 화면 정리 (할 일 먼저, 나머지는 접기)",
+  "repo": "ai-hq",
+  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/2",
+  "ref": ""
  }
 ]

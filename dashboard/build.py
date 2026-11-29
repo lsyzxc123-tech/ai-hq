@@ -124,9 +124,22 @@ def open_prs():
         items = json.loads(out.stdout)["items"]
     except Exception:
         return None
+    notes = pr_notes()
     return [{"repo": i["repository_url"].rsplit("/", 1)[-1], "number": i["number"],
              "title": i["title"], "url": i["html_url"], "opened": i["created_at"][:10],
-             "waiting_approval": "승인" in i["title"]} for i in items]
+             "waiting_approval": "승인" in i["title"], "draft": bool(i.get("draft")),
+             **dict(zip(("note", "no_button"), notes.get((i["repository_url"].rsplit("/", 1)[-1], str(i["number"])), ("", False))))}
+            for i in items]
+
+
+def pr_notes():
+    """dashboard/pr_notes.md 표 → {(저장소, PR 번호): ('승인하면 …' 한 줄, 버튼 숨김 여부)}."""
+    out = {}
+    for line in read(HQ / "dashboard" / "pr_notes.md").splitlines():
+        c = [x.strip() for x in line.strip().strip("|").split("|")]
+        if len(c) == 4 and c[1].isdigit():
+            out[(c[0], c[1])] = (c[2], c[3] == "숨김")
+    return out
 
 
 def repos(prs, listed):

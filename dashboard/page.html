@@ -28,6 +28,7 @@
 .hq-day ul{list-style:none;margin:0;padding:0;display:grid;gap:12px}
 .hq-day li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
 .hq-day .repo{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-note{font-size:var(--cds-font-size-caption);margin-top:2px}
 .hq-more{border-top:1px solid var(--color-border-line);padding-top:12px}
 .hq-more .hq-day:first-of-type{border-top:0}
 .hq summary{cursor:pointer;font-weight:var(--cds-font-weight-medium);min-height:32px;display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;list-style:none}
@@ -302,10 +303,13 @@ const saveDec = async (repo, num, title, decision) => {
   } catch (e) { ok = false; }
   document.querySelectorAll('#unsaved').forEach((p) => { p.hidden = ok; });
 };
+const prInfo = (repo, num) => { const d = dash.data('prs'); return d.status === 'ok' ? d.data.find((p) => p.repo === repo && Number(p.number) === Number(num)) : null; };
 const decUI = (repo, num, title) => {
   const box = mk('div', 'hq-dec');
   const ds = dash.data('decisions');
   if (ds.status !== 'ok') return box;
+  const info = prInfo(repo, num);
+  if (info && info.no_button === true) { box.append(mk('span', 'hq-tag', '아직 승인 단계 아님')); return box; }
   const r = ds.data.find((x) => x.id === decId(repo, num));
   if (r) {
     const st = String(r.status || '처리 대기');
@@ -364,6 +368,8 @@ dash.draw('todo', (el) => {
       txt.append(t, mk('div', 'repo', String(r.repo) + (r.ref ? ' · ' + r.ref : '')));
       li.append(txt);
       const pr = prOf(r.link);
+      const info = pr ? prInfo(pr.repo, pr.num) : null;
+      if (info && info.note) txt.append(mk('div', 'hq-note', String(info.note)));
       if (pr) li.append(decUI(pr.repo, pr.num, r.task));
       return li;
     }));
@@ -400,6 +406,7 @@ dash.draw('prlist', (el) => {
     if (p.waiting_approval === true) { meta.append(mk('span', 'hq-tag warn', '승인 대기'), ' '); }
     meta.append(String(p.repo) + ' #' + p.number + ' · ' + p.opened + ' 열림');
     const txt = mk('div'); txt.append(head, meta);
+    if (p.note) txt.append(mk('div', 'hq-note', String(p.note)));
     li.append(txt, decUI(String(p.repo), Number(p.number), String(p.title)));
     return li;
   }));
