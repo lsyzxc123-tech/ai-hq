@@ -1,0 +1,48 @@
+# 본사 대시보드
+
+- 보는 곳: https://claude.ai/artifact/DFw8yjwhbkgVBeTmih2FT2 (claude.ai 비공개 페이지, 폰·웹 모두 열림. 처음엔 본인만 볼 수 있음)
+- 서버 없음, 비밀값 없음, 돈 드는 API 호출 없음. 다른 저장소는 **읽기만** 함.
+
+## 보여 주는 것
+| 칸 | 어디서 |
+|---|---|
+| 이번 달 AI 비용 (프로젝트별, 월 $5 기본 기준선) | chart-ai `results/api_usage.csv`, earnings-ai `data/*.csv` 의 `cost_usd`, ai-securities `ledger/api_usage.csv`(토큰×단가)·`ledger/autoloop_cost.csv` |
+| 열린 PR · 승인 대기 PR | GitHub 검색 (제목에 '승인'이 있으면 승인 대기로 셈) |
+| 저장소 현황 (마지막 커밋, 지금 상황, 다음 할 일) | 각 저장소의 최신 보고서·결과 파일 한 줄 |
+| 프로젝트 명단 | 이 저장소 `projects.md` |
+| 본사 규칙 요약 | 이 저장소 `rules/` (페이지에 글로 적어 둠) |
+
+비용은 **저장소가 기록한 것만** 더한다. Claude Code 세션처럼 기록 파일에 안 남는 사용은 빠진다.
+
+## 갱신하는 법
+Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드 갱신해줘" 라고 하면:
+1. 각 저장소 승인 대기 문서(ai-securities `docs/승인_대기.md` 등)를 읽고 `dashboard/todos.md` 정리
+2. `python dashboard/build.py` → `dashboard/data/*.json` 다시 만듦
+3. 그 파일들을 대시보드 페이지 자료로 다시 올림
+4. 바뀐 숫자(이전 → 이후)를 보고
+
+## 파일
+| 경로 | 내용 |
+|---|---|
+| `build.py` | 자료 만드는 스크립트 (형제 폴더의 저장소를 읽음) |
+| `data/*.json` | 마지막으로 만든 자료 |
+| `page.html` | 대시보드 화면 원본 (페이지에 올린 것과 같은 내용) |
+| `todos.md` | "내가 할 일" 원본 (날짜별). 갱신 때 각 저장소 승인 대기 문서를 보고 고침 |
+| `decisions.csv` | 사이트 버튼 결정과 처리 결과 기록 (한 줄씩 덧붙임, PR 마다 마지막 줄이 현재 상태) |
+| `승인처리.md` | 대시보드 승인·보류 버튼을 Claude 가 처리하는 순서 |
+
+## 웹사이트 (AI 증권사 사이트와 같은 방식, 설정 전에는 꺼져 있음)
+- 주소(설정 뒤): https://lsyzxc123-tech.github.io/ai-hq-dashboard/ · 비밀번호로 잠김, 보기 전용
+- `.github/workflows/hq-dashboard.yml` 이 하루 2번(09:07·18:07 KST) 다른 저장소를 **읽기만** 해서 `build.py` → `publish.py` → 암호화된 `index.html` 을 `ai-hq-dashboard` main 에 덮어씀
+- 공개 저장소에는 암호문만 올라감 (PBKDF2-SHA256 31만 회 + AES-GCM)
+- 사이트의 승인·보류·취소 버튼 → `hq-decision.yml` 실행 → `dashboard/decisions.csv` 에 한 줄 덧붙이고 사이트를 다시 만듦. 실제 머지는 예약 작업이 처리 (`승인처리.md`)
+- 버튼용 토큰(`HQ_DECISION_TOKEN`)은 암호문 안에만 들어감. 비밀번호를 아는 사람은 이 워크플로를 실행할 수 있으므로 토큰 권한은 ai-hq 의 Actions 만으로 좁힘
+
+### 사용자가 한 번만 할 설정 (GitHub 웹)
+1. 새 저장소 `ai-hq-dashboard` (Public, 빈 저장소) → Settings → Pages → Source: Deploy from a branch, Branch: `main` / `/ (root)`
+2. 토큰 2개 (Settings → Developer settings → Fine-grained tokens, 만료 90일 권장)
+   - `HQ_READ_TOKEN`: 저장소 ai-securities, ai-securities-dashboard, chart-ai, earnings-ai, swing-lab, momentum-bot, oci-auto-retry → Contents: Read, Pull requests: Read
+   - `HQ_DASHBOARD_TOKEN`: 저장소 ai-hq-dashboard 하나 → Contents: Read and write
+   - `HQ_DECISION_TOKEN`: 저장소 ai-hq 하나 → Actions: Read and write (그 외 권한 없음)
+3. ai-hq → Settings → Secrets and variables → Actions 에 `HQ_READ_TOKEN`, `HQ_DASHBOARD_TOKEN`, `HQ_DECISION_TOKEN`, `HQ_DASHBOARD_PASSWORD`(8자 이상) 추가
+4. ai-hq → Actions → "본사 대시보드 사이트" → Run workflow 로 첫 게시

@@ -1,0 +1,65 @@
+[
+ {
+  "name": "AI 본사",
+  "repo": "lsyzxc123-tech/ai-hq",
+  "status": "진행 중",
+  "monthly_limit": "",
+  "next": "",
+  "why": "",
+  "last_check": ""
+ },
+ {
+  "name": "AI 증권사",
+  "repo": "lsyzxc123-tech/ai-securities, lsyzxc123-tech/chart-ai",
+  "status": "진행 중",
+  "monthly_limit": "",
+  "next": "",
+  "why": "",
+  "last_check": ""
+ },
+ {
+  "name": "AI 블로그",
+  "repo": "",
+  "status": "진행 중",
+  "monthly_limit": "",
+  "next": "",
+  "why": "",
+  "last_check": ""
+ },
+ {
+  "name": "Bybit 선물 봇",
+  "repo": "없음",
+  "status": "아이디어",
+  "monthly_limit": "",
+  "next": "",
+  "why": "",
+  "last_check": ""
+ },
+ {
+  "name": "초단타 봇",
+  "repo": "없음",
+  "status": "아이디어",
+  "monthly_limit": "",
+  "next": "",
+  "why": "",
+  "last_check": ""
+ },
+ {
+  "name": "주식 분석 AI",
+  "repo": "없음",
+  "status": "아이디어",
+  "monthly_limit": "",
+  "next": "",
+  "why": "",
+  "last_check": ""
+ },
+ {
+  "name": "12 자아 재판",
+  "repo": "없음",
+  "status": "아이디어",
+  "monthly_limit": "",
+  "next": "",
+  "why": "",
+  "last_check": ""
+ }
+]

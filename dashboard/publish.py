@@ -1,0 +1,51 @@
+"""본사 대시보드 사이트 만들기 (AI 증권사 사이트와 같은 방식).
+
+dashboard/data/*.json 을 비밀번호(HQ_DASHBOARD_PASSWORD)로 암호화(PBKDF2-SHA256 31만 회 + AES-GCM)해서
+site_template.html 에 넣고, 화면은 page.html 을 그대로 끼워 site/index.html 을 만든다.
+공개 저장소에는 암호문만 올라간다. 비밀번호가 없으면 아무것도 만들지 않고 멈춘다.
+
+실행: python dashboard/publish.py   (먼저 python dashboard/build.py)
+"""
+import base64
+import json
+import os
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+NAMES = ["projects", "repos", "costs", "prs", "todos", "built", "decisions"]
+ITERATIONS = 310_000
+
+
+def encrypt(text, password):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    salt, iv = os.urandom(16), os.urandom(12)
+    key = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=ITERATIONS).derive(password.encode())
+    ct = AESGCM(key).encrypt(iv, text.encode(), None)
+    b = lambda x: base64.b64encode(x).decode()
+    return {"salt": b(salt), "iv": b(iv), "ct": b(ct), "it": ITERATIONS}
+
+
+def main():
+    pw = os.environ.get("HQ_DASHBOARD_PASSWORD", "")
+    if len(pw) < 8:
+        sys.exit("HQ_DASHBOARD_PASSWORD 가 없거나 8자 미만이라 멈춤")
+    data = {n: json.loads((HERE / "data" / f"{n}.json").read_text(encoding="utf-8")) for n in NAMES}
+    # 사이트 승인 버튼용 토큰 (ai-hq 의 Actions 실행만 가능). 암호문 안에만 들어간다. 없으면 버튼이 꺼진 채로 게시
+    data["decision_token"] = os.environ.get("HQ_DECISION_TOKEN", "")
+    payload = json.dumps(encrypt(json.dumps(data, ensure_ascii=False), pw))
+    page = (HERE / "page.html").read_text(encoding="utf-8")
+    html = (HERE / "site_template.html").read_text(encoding="utf-8")
+    # 화면을 먼저 넣고 암호문은 마지막에 넣는다 (화면 글자가 암호문 자리를 건드리지 않게)
+    html = html.replace("<!--__PAGE__-->", page).replace("/*__PAYLOAD__*/null", payload)
+    out = HERE.parent / "site"
+    out.mkdir(exist_ok=True)
+    (out / "index.html").write_text(html, encoding="utf-8")
+    (out / ".nojekyll").write_text("")
+    print(f"site/index.html {len(html):,} bytes")
+
+
+if __name__ == "__main__":
+    main()

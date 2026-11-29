@@ -1,0 +1,408 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+/* VOICE work: 본사 상황판, 신문 그래픽 데스크처럼 조용하고 촘촘하게
+   IDEA 본사 벽에 붙은 부서 상황판: 돈(비용 한도) 먼저, 그다음 결재(승인 대기), 그다음 각 부서 현황
+   PICTURE 프로젝트별 이번 달 AI 비용 막대와 월 $5 기준선
+   COLOUR 대시보드 토큰 그대로, 한도 넘김만 bad 색
+   TYPE serif 큰 숫자 + sans 본문
+   LAYOUT 제목·한 줄 결론 → 숫자 5칸 → 비용 막대 | 승인 대기 PR → 저장소 표 → 명단 → 규칙 */
+.hq{container-type:inline-size;word-break:keep-all;overflow-wrap:anywhere;color:var(--color-fg);font-family:var(--font-anthropic-sans)}
+.hq *{box-sizing:border-box;min-width:0}
+.hq-title{font-family:var(--font-anthropic-serif);font-weight:400;font-size:clamp(30px,5cqi,44px);line-height:1.08;margin:0 0 var(--cds-gap-sm);text-wrap:balance}
+.hq-lede{font-size:17px;max-width:75ch;margin:0 0 var(--cds-gap-lg)}
+.hq-lede b{font-variant-numeric:tabular-nums}
+.hq-muted{color:var(--color-fg-muted)}
+.hq-small{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:var(--cds-gap-md);margin-bottom:var(--cds-gap-lg)}
+.hq-card{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-pad-lg)}
+.hq-kpi .v{font-family:var(--font-anthropic-serif);font-size:clamp(28px,4cqi,36px);line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap;min-height:1.1em}
+.hq-kpi .l{font-size:var(--cds-font-size-body);margin-top:4px}
+.hq-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:var(--cds-gap-md);margin-bottom:var(--cds-gap-lg)}
+.hq h2{font-size:var(--cds-font-size-heading);font-weight:var(--cds-font-weight-medium);margin:0 0 var(--cds-gap-xs)}
+.hq h2+p{margin:0 0 var(--cds-gap-md)}
+.hq-bars{min-height:120px;display:grid;gap:var(--cds-gap-md);position:relative;align-content:start}
+.hq-bar .top{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.hq-bar .name{font-weight:var(--cds-font-weight-medium)}
+.hq-bar .amt{font-variant-numeric:tabular-nums;white-space:nowrap}
+.hq-bar .track{position:relative;height:14px;margin:6px 0 4px;background:var(--cds-chart-grid);border-radius:3px}
+.hq-bar .fill{position:absolute;inset:0 auto 0 0;background:var(--hq-c);border-radius:3px}
+.hq-bar .fill.over{background:var(--cds-chart-status-critical)}
+.hq-bar .lim{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--cds-chart-reference)}
+.hq-bar .parts{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-col{display:grid;gap:var(--cds-gap-md);align-content:start}
+.hq-todo{display:grid;gap:var(--cds-gap-md);min-height:120px;align-content:start}
+.hq-day h3{font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium);margin:0 0 4px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.hq-day ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.hq-day li{padding-left:12px;border-left:2px solid var(--color-border-line)}
+.hq-day.now li,.hq-day.today li{border-left-color:var(--color-warn)}
+.hq-day .repo{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-dec{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.hq-btn{font:inherit;font-size:var(--cds-font-size-caption);min-height:36px;padding:4px 16px;border-radius:999px;border:1px solid var(--color-fg);background:var(--color-fg);color:var(--color-bg);cursor:pointer}
+.hq-btn.ghost{background:transparent;color:var(--color-fg);border-color:var(--color-border-line)}
+.hq-btn:focus-visible{outline:2px solid var(--color-fg);outline-offset:2px}
+.hq-prs{list-style:none;margin:0;padding:0;display:grid;gap:var(--cds-gap-sm);min-height:200px;align-content:start}
+.hq-prs li{border-top:1px solid var(--color-border-line);padding-top:var(--cds-gap-sm)}
+.hq-prs li:first-child{border-top:0;padding-top:0}
+.hq-prs .meta{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-tag{display:inline-block;font-size:var(--cds-font-size-caption);padding:0 6px;border-radius:999px;border:1px solid var(--color-border-line);white-space:nowrap}
+.hq-tag.ok{color:var(--color-ok);border-color:currentColor}
+.hq-tag.warn{color:var(--color-warn);border-color:currentColor}
+.hq-tag.bad{color:var(--color-bad);border-color:currentColor}
+.hq-sec{margin-bottom:var(--cds-gap-lg)}
+.hq-scroll{overflow-x:auto}
+.hq table{width:100%;border-collapse:collapse;font-size:var(--cds-font-size-body)}
+.hq th{text-align:left;font-weight:var(--cds-font-weight-medium);color:var(--color-fg-muted);font-size:var(--cds-font-size-caption);padding:6px 8px;border-bottom:1px solid var(--color-border-line);white-space:nowrap}
+.hq td{padding:8px;border-bottom:1px solid var(--color-border-line);vertical-align:top}
+.hq td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hq td.d{white-space:nowrap;font-variant-numeric:tabular-nums}
+.hq-empty{color:var(--color-fg-muted);font-style:italic}
+.hq-rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:var(--cds-gap-md)}
+.hq-rules h3{font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium);margin:0 0 6px}
+.hq-rules ul{margin:0;padding-left:1.1em}
+.hq-rules li{margin-bottom:4px}
+.hq a{color:inherit;text-decoration:none}
+.hq a:hover{text-decoration:underline}
+.hq-trend{margin-top:var(--cds-gap-lg);padding-top:var(--cds-gap-md);border-top:1px solid var(--color-border-line)}
+.hq-trend .hq-bars{min-height:0}
+@container (max-width:640px){
+.hq-row{grid-template-columns:minmax(0,1fr)}
+.hq .stack thead{display:none}
+.hq .stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--color-border-line)}
+.hq .stack td{border:0;padding:3px 0;display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:8px;text-align:left}
+.hq .stack td::before{content:attr(data-l);color:var(--color-fg-muted);font-size:var(--cds-font-size-caption)}
+.hq .stack td.n{text-align:left}
+}
+</style>
+
+<div class='hq'>
+<h1 class='hq-title' id='title'>AI 본사 상황판</h1>
+<p class='hq-lede' id='lede'>이번 달(<span data-draw='month' data-source='cost_month'>—</span>) 기록된 AI 비용은 모두 <b data-draw='total' data-source='cost_total'>—</b>입니다. 월 $5 기본 기준을 넘은 프로젝트 <b data-draw='overN' data-source='over_count'>—</b>, 사용자 승인을 기다리는 PR <b data-draw='waitN' data-source='pr_waiting'>—</b>, 본사 명단에 아직 없는 저장소 <b data-draw='unlistedN' data-source='unlisted_count'>—</b>가 있습니다.</p>
+
+<div class='hq-kpis' id='kpis'>
+  <div class='hq-card hq-kpi' id='kpi-cost'><div class='v dash-skeleton' data-draw='kTotal' data-source='cost_total'>—</div><div class='l'>이번 달 AI 비용 (기록된 것만)</div></div>
+  <div class='hq-card hq-kpi' id='kpi-over'><div class='v dash-skeleton' data-draw='kOver' data-source='over_count'>—</div><div class='l'>월 $5 기준 넘은 프로젝트</div></div>
+  <div class='hq-card hq-kpi' id='kpi-wait'><div class='v dash-skeleton' data-draw='kWait' data-source='pr_waiting'>—</div><div class='l'>승인 기다리는 PR</div></div>
+  <div class='hq-card hq-kpi' id='kpi-open'><div class='v dash-skeleton' data-draw='kOpen' data-source='pr_open'>—</div><div class='l'>열린 PR 전체</div></div>
+  <div class='hq-card hq-kpi' id='kpi-link'><div class='v dash-skeleton' data-draw='kLink' data-source='hq_linked'>—</div><div class='l'>본사 규칙 머리말을 넣은 저장소</div></div>
+</div>
+
+<div class='hq-row'>
+  <section class='hq-card' id='costs'>
+    <h2>프로젝트별 이번 달 AI 비용</h2>
+    <p class='hq-small'>세로선이 월 한도입니다. 명단에 한도가 비어 있으면 본사 기본값 $5. 각 저장소의 비용 기록 파일을 더한 값이라, 기록하지 않는 실행은 빠져 있습니다.</p>
+    <div class='hq-bars' data-draw='bars' data-source='cost_by_project'></div>
+    <div class='hq-trend' id='trend'>
+      <h2>달마다 기록된 비용</h2>
+      <p class='hq-small'>모든 저장소 합계와 저장소별 금액.</p>
+      <div class='hq-bars' data-draw='trend' data-source='cost_by_month'></div>
+    </div>
+  </section>
+  <div class='hq-col'>
+  <section class='hq-card' id='todos'>
+    <h2>내가 할 일</h2>
+    <p class='hq-small'>각 저장소의 승인 대기 문서에서 날짜별로 모았습니다. 날짜는 한국 시간. PR 은 여기서 바로 승인·보류할 수 있고, Claude 가 그 저장소 규칙대로 머지와 기록을 한 뒤 결과를 여기에 표시합니다.</p>
+    <p class='hq-small' id='unsaved' hidden>저장되지 않았습니다. 다시 눌러 주세요.</p>
+    <div class='hq-todo' data-draw='todo' data-source='todos'></div>
+  </section>
+  <section class='hq-card' id='prs'>
+    <h2>열린 PR</h2>
+    <p class='hq-small'>제목에 '승인'이 들어간 것을 승인 대기로 셉니다.</p>
+    <ul class='hq-prs' data-draw='prlist' data-source='prs'></ul>
+  </section>
+  </div>
+</div>
+
+<section class='hq-sec' id='repos'>
+  <h2>저장소 현황</h2>
+  <p class='hq-small'>각 저장소가 스스로 적어 둔 최신 보고·결과 파일에서 한 줄씩 옮겼습니다. 7일 넘게 커밋이 없으면 '조용함'.</p>
+  <div class='hq-scroll'>
+  <table class='stack' data-source='repos' data-row-key='repo'>
+    <thead><tr><th data-field='repo'>저장소</th><th data-field='project'>명단 프로젝트</th><th data-field='state'>상태</th><th data-field='last_commit'>마지막 커밋</th><th data-field='headline'>지금 상황</th><th data-field='next'>다음 할 일</th><th data-field='open_prs'>열린 PR</th></tr></thead>
+    <tbody data-draw='repoRows'></tbody>
+  </table>
+  </div>
+</section>
+
+<section class='hq-sec' id='projects'>
+  <h2>프로젝트 명단</h2>
+  <p class='hq-small'>본사 projects.md 그대로입니다. — 는 아직 비어 있어 사용자가 채울 칸입니다.</p>
+  <div class='hq-scroll'>
+  <table class='stack' data-source='projects' data-row-key='name'>
+    <thead><tr><th data-field='name'>이름</th><th data-field='repo'>저장소</th><th data-field='status'>상태</th><th data-field='monthly_limit'>월 비용 한도</th><th data-field='next'>다음 할 일</th><th data-field='last_check'>마지막 점검일</th></tr></thead>
+    <tbody data-draw='projRows'></tbody>
+  </table>
+  </div>
+</section>
+
+<section class='hq-sec' id='rules'>
+  <h2>본사 규칙 요약</h2>
+  <p class='hq-small'>원문은 ai-hq 의 rules/ 폴더. 본사 규칙과 프로젝트 규칙이 다르면 더 엄격한 쪽을 따릅니다.</p>
+  <div class='hq-rules'>
+    <div class='hq-card'><h3>승인 받고 하는 것</h3><ul><li>main 병합, 배포</li><li>API 키·환경변수·외부 계정 변경</li><li>실제 주문·매매 연결</li><li>파일·데이터 삭제</li><li>유료 API 사용량이 크게 느는 변경</li></ul></div>
+    <div class='hq-card'><h3>비용</h3><ul><li>더 싼 모델·방법 먼저</li><li>1회 $1 또는 월 $5 넘을 것 같으면 실행 전에 승인</li><li>프로젝트별 한도는 명단에, 비어 있으면 기본값</li></ul></div>
+    <div class='hq-card'><h3>보고와 요청 형식</h3><ul><li>보고: 한 일 · 남은 일 · 막힌 점 · 대략 쓴 비용</li><li>승인 요청: 무엇을 · 왜 · 영향 범위 · 되돌리는 방법을 한 번에</li><li>답은 「승인」 또는 「보류」</li></ul></div>
+  </div>
+</section>
+
+<p class='hq-small' id='built'>자료를 모은 시각 <span data-draw='builtAt' data-source='built' data-field='built_kst' data-row='0'>—</span> KST · 열린 PR 은 GitHub 검색, 나머지는 각 저장소 파일을 읽어서 만들었습니다.</p>
+</div>
+
+<script>
+{
+const usd = (v) => v == null ? '—' : '$' + (+v).toFixed(2);
+
+dash.calc('cost_month', {
+  title: '이번 달', description: '비용 기록 중 가장 최근 달',
+  inputs: ['costs'],
+  fn: (costs) => costs.reduce((m, r) => (r.month > m ? r.month : m), ''),
+});
+dash.calc('cost_total', {
+  title: '이번 달 AI 비용 합계', description: '가장 최근 달의 저장소별 기록 비용 합 (USD)',
+  inputs: ['costs'],
+  fn: (costs) => {
+    const m = costs.reduce((a, r) => (r.month > a ? r.month : a), '');
+    return Math.round(costs.filter((r) => r.month === m).reduce((s, r) => s + Number(r.cost_usd), 0) * 100) / 100;
+  },
+});
+dash.calc('cost_by_project', {
+  title: '프로젝트별 이번 달 비용', description: '저장소 비용을 본사 명단의 프로젝트로 묶음. 한도는 명단 값, 비어 있으면 $5',
+  inputs: ['costs', 'repos', 'projects'],
+  fn: (costs, repos, projects) => {
+    const m = costs.reduce((a, r) => (r.month > a ? r.month : a), '');
+    const proj = {}; for (const r of repos) proj[r.repo] = r.project || ('명단 밖 · ' + r.repo);
+    const lim = {}; for (const p of projects) { const n = parseFloat(String(p.monthly_limit || '').replace(/[^0-9.]/g, '')); if (n > 0) lim[p.name] = n; }
+    const out = {};
+    for (const r of costs.filter((c) => c.month === m)) {
+      const k = proj[r.repo] || ('명단 밖 · ' + r.repo);
+      out[k] = out[k] || { project: k, cost_usd: 0, parts: [] };
+      out[k].cost_usd += Number(r.cost_usd);
+      out[k].parts.push(r.repo + ' $' + Number(r.cost_usd).toFixed(2));
+    }
+    return Object.values(out).map((o) => ({ project: o.project, cost_usd: Math.round(o.cost_usd * 100) / 100,
+      limit_usd: lim[o.project] || 5, parts: o.parts.join(' · ') })).sort((a, b) => b.cost_usd - a.cost_usd);
+  },
+});
+dash.calc('cost_by_month', {
+  title: '달마다 기록된 비용', description: '달별 전체 합계와 저장소별 금액 (USD)',
+  inputs: ['costs'],
+  fn: (costs) => {
+    const out = {};
+    for (const r of costs) { const o = out[r.month] = out[r.month] || { month: r.month, cost_usd: 0, parts: [] }; o.cost_usd += Number(r.cost_usd); o.parts.push(r.repo + ' $' + Number(r.cost_usd).toFixed(2)); }
+    return Object.values(out).map((o) => ({ month: o.month, cost_usd: Math.round(o.cost_usd * 100) / 100, parts: o.parts.join(' · ') })).sort((a, b) => a.month.localeCompare(b.month));
+  },
+});
+dash.calc('over_count', {
+  title: '한도 넘은 프로젝트 수', description: '이번 달 비용이 월 한도를 넘은 프로젝트 수',
+  inputs: ['cost_by_project'], fn: (rows) => (rows || []).filter((r) => r.cost_usd > r.limit_usd).length,
+});
+dash.calc('pr_open', { title: '열린 PR 수', inputs: ['prs'], fn: (prs) => prs.length });
+dash.calc('pr_waiting', { title: '승인 대기 PR 수', description: '제목에 「승인」이 있는 열린 PR',
+  inputs: ['prs'], fn: (prs) => prs.filter((p) => p.waiting_approval === true).length });
+dash.calc('unlisted_count', { title: '명단 밖 저장소 수', description: 'projects.md 에 저장소가 적혀 있지 않은 것',
+  inputs: ['repos'], fn: (repos) => repos.filter((r) => r.in_list === false).length });
+dash.calc('hq_linked', { title: '본사 머리말 넣은 저장소', description: 'CLAUDE.md 에 ai-hq 링크가 있는 저장소 / 전체',
+  inputs: ['repos'], fn: (repos) => repos.filter((r) => r.hq_header === true).length + ' / ' + repos.length });
+
+const val = (id, el, fmt) => {
+  const d = dash.data(id);
+  el.classList.toggle('dash-skeleton', d.status === 'loading');
+  el.textContent = d.status === 'ok' && d.data != null ? fmt(d.data) : (d.status === 'error' ? '못 읽음' : '—');
+};
+const count = (unit) => (v) => v + unit;
+dash.draw('month', (el) => val('cost_month', el, (v) => v));
+dash.draw('total', (el) => val('cost_total', el, usd));
+dash.draw('kTotal', (el) => val('cost_total', el, usd));
+dash.draw('overN', (el) => val('over_count', el, count('개')));
+dash.draw('kOver', (el) => val('over_count', el, count('개')));
+dash.draw('waitN', (el) => val('pr_waiting', el, count('개')));
+dash.draw('kWait', (el) => val('pr_waiting', el, count('개')));
+dash.draw('kOpen', (el) => val('pr_open', el, count('개')));
+dash.draw('unlistedN', (el) => val('unlisted_count', el, count('개')));
+dash.draw('kLink', (el) => val('hq_linked', el, (v) => v));
+dash.draw('builtAt', (el) => { const d = dash.data('built'); el.textContent = d.status === 'ok' && d.data[0] ? d.data[0].built_kst : '—'; });
+
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const failed = (el, d, what) => { el.replaceChildren(mk('p', 'hq-empty', d.status === 'error' ? what + ' 자료를 읽지 못했습니다.' : '불러오는 중…')); };
+
+dash.draw('bars', (el) => {
+  const d = dash.data('cost_by_project');
+  if (d.status !== 'ok' || !d.data) return failed(el, d, '비용');
+  if (!d.data.length) return el.replaceChildren(mk('p', 'hq-empty', '이번 달 기록된 비용이 없습니다.'));
+  const max = Math.max(...d.data.map((r) => Math.max(r.cost_usd, r.limit_usd))) * 1.08;
+  el.replaceChildren(...d.data.map((r, i) => {
+    const row = mk('div', 'hq-bar');
+    const top = mk('div', 'top');
+    const name = mk('span', 'name', r.project);
+    const amt = mk('span', 'amt');
+    const v = mk('span', null, usd(r.cost_usd));
+    v.dataset.source = 'cost_by_project'; v.dataset.field = 'cost_usd'; v.dataset.row = String(i);
+    amt.append(v, mk('span', 'hq-muted', ' / 한도 ' + usd(r.limit_usd)));
+    top.append(name, amt);
+    const track = mk('div', 'track');
+    const fill = mk('div', 'fill' + (r.cost_usd > r.limit_usd ? ' over' : ''));
+    fill.style.width = (r.cost_usd / max * 100).toFixed(1) + '%';
+    fill.style.setProperty('--hq-c', dash.colors[0]);
+    const lim = mk('div', 'lim'); lim.style.left = (r.limit_usd / max * 100).toFixed(1) + '%';
+    track.append(fill, lim);
+    track.setAttribute('role', 'img');
+    track.setAttribute('aria-label', r.project + ' ' + usd(r.cost_usd) + ', 한도 ' + usd(r.limit_usd));
+    const pct = Math.round(r.cost_usd / r.limit_usd * 100);
+    const note = mk('div', 'parts', '한도의 ' + pct + '% · ' + r.parts);
+    row.append(top, track, note);
+    return row;
+  }));
+});
+
+dash.draw('trend', (el) => {
+  const d = dash.data('cost_by_month');
+  if (d.status !== 'ok' || !d.data) return failed(el, d, '비용');
+  const max = Math.max(...d.data.map((r) => r.cost_usd), 0.01) * 1.05;
+  el.replaceChildren(...d.data.map((r, i) => {
+    const row = mk('div', 'hq-bar');
+    const top = mk('div', 'top');
+    const v = mk('span', 'amt', usd(r.cost_usd));
+    v.dataset.source = 'cost_by_month'; v.dataset.field = 'cost_usd'; v.dataset.row = String(i);
+    top.append(mk('span', 'name', r.month), v);
+    const track = mk('div', 'track');
+    const fill = mk('div', 'fill');
+    fill.style.width = (r.cost_usd / max * 100).toFixed(1) + '%';
+    fill.style.setProperty('--hq-c', dash.colors[0]);
+    track.append(fill);
+    track.setAttribute('role', 'img');
+    track.setAttribute('aria-label', r.month + ' ' + usd(r.cost_usd));
+    row.append(top, track, mk('div', 'parts', r.parts));
+    return row;
+  }));
+});
+
+const decId = (repo, num) => repo + '~' + num;
+const prOf = (url) => { const p = String(url).split('/'); const i = p.indexOf('pull'); return i > 1 && /^[0-9]+$/.test(p[i + 1] || '') ? { repo: p[i - 1], num: Number(p[i + 1]) } : null; };
+const fmtT = (iso) => { const t = new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString(); return t.slice(5, 10).replace('-', '/') + ' ' + t.slice(11, 16); };
+const saveDec = async (repo, num, title, decision) => {
+  let ok = true;
+  if (window.HQ_SAVE) { ok = await window.HQ_SAVE(repo, num, title, decision); document.querySelectorAll('#unsaved').forEach((p) => { p.hidden = ok; }); return; }
+  try {
+    const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
+    const ref = db.doc('data/users/' + (await user.id()) + '/hq/decisions/' + decId(repo, num));
+    if (decision) await ref.set({ repo, number: num, title: String(title), decision, at: new Date().toISOString(), status: '처리 대기', note: '' });
+    else await ref.delete();
+  } catch (e) { ok = false; }
+  document.querySelectorAll('#unsaved').forEach((p) => { p.hidden = ok; });
+};
+const decUI = (repo, num, title) => {
+  const box = mk('div', 'hq-dec');
+  const ds = dash.data('decisions');
+  if (ds.status !== 'ok') return box;
+  const r = ds.data.find((x) => x.id === decId(repo, num));
+  if (r) {
+    const st = String(r.status || '처리 대기');
+    const tag = mk('span', 'hq-tag ' + (st === '처리됨' ? 'ok' : st === '막힘' ? 'bad' : 'warn'), String(r.decision) + ' 누름 · ' + fmtT(r.at) + ' · ' + st);
+    tag.dataset.source = 'decisions'; tag.dataset.field = 'status'; tag.dataset.where = 'id=' + encodeURIComponent(decId(repo, num));
+    box.append(tag);
+    if (r.note) box.append(mk('span', 'hq-small', String(r.note)));
+    if (st === '처리 대기') { const c = mk('button', 'hq-btn ghost', '취소'); c.type = 'button'; c.onclick = () => saveDec(repo, num, title, null); box.append(c); }
+    return box;
+  }
+  const ask = (decision) => {
+    const yes = mk('button', 'hq-btn', '예, ' + decision); yes.type = 'button';
+    const no = mk('button', 'hq-btn ghost', '아니요'); no.type = 'button';
+    yes.onclick = () => { yes.disabled = true; saveDec(repo, num, title, decision); };
+    no.onclick = () => box.replaceChildren(...first());
+    box.replaceChildren(mk('span', 'hq-small', '#' + num + ' 을(를) ' + decision + '할까요?'), yes, no);
+  };
+  const first = () => {
+    const a = mk('button', 'hq-btn', '승인'); a.type = 'button'; a.onclick = () => ask('승인');
+    const b = mk('button', 'hq-btn ghost', '보류'); b.type = 'button'; b.onclick = () => ask('보류');
+    return [a, b];
+  };
+  box.append(...first());
+  return box;
+};
+
+dash.draw('todo', (el) => {
+  const d = dash.data('todos');
+  if (d.status !== 'ok') return failed(el, d, '할 일');
+  if (!d.data.length) return el.replaceChildren(mk('p', 'hq-empty', '지금 할 일이 없습니다.'));
+  const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+  const groups = [];
+  d.data.forEach((r, i) => { let g = groups.find((x) => x.when === r.when); if (!g) groups.push(g = { when: r.when, items: [] }); g.items.push([r, i]); });
+  el.replaceChildren(...groups.map((g) => {
+    const box = mk('div', 'hq-day');
+    const h = mk('h3');
+    const isDate = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(g.when);
+    if (isDate) {
+      const [y, m, dd] = g.when.split('-').map(Number);
+      h.append(m + '월 ' + dd + '일 (' + DOW[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()] + ')');
+      if (g.when === today) { h.append(mk('span', 'hq-tag warn', '오늘')); box.classList.add('today'); }
+      else if (g.when < today) { h.append(mk('span', 'hq-tag bad', '날짜 지남')); box.classList.add('now'); }
+    } else {
+      h.append(String(g.when));
+      if (g.when === '지금') { h.append(mk('span', 'hq-tag bad', '먼저')); box.classList.add('now'); }
+    }
+    const ul = mk('ul');
+    ul.append(...g.items.map(([r, i]) => {
+      const li = mk('li');
+      const t = String(r.link).startsWith('https://') ? mk('a', null, String(r.task)) : mk('span', null, String(r.task));
+      if (t.tagName === 'A') { t.href = r.link; t.target = '_blank'; t.rel = 'noopener'; }
+      t.dataset.source = 'todos'; t.dataset.field = 'task'; t.dataset.row = String(i);
+      li.append(t, mk('div', 'repo', String(r.repo) + (r.ref ? ' · ' + r.ref : '')));
+      const pr = prOf(r.link);
+      if (pr) li.append(decUI(pr.repo, pr.num, r.task));
+      return li;
+    }));
+    box.append(h, ul);
+    return box;
+  }));
+});
+
+dash.draw('prlist', (el) => {
+  const d = dash.data('prs');
+  if (d.status !== 'ok') return failed(el, d, 'PR');
+  if (!d.data.length) return el.replaceChildren(mk('li', 'hq-empty', '열린 PR 이 없습니다.'));
+  const rows = [...d.data].sort((a, b) => (b.waiting_approval === true) - (a.waiting_approval === true) || String(a.opened).localeCompare(String(b.opened)));
+  el.replaceChildren(...rows.map((p) => {
+    const li = mk('li');
+    const head = mk('div');
+    const title = String(p.url).startsWith('https://') ? mk('a', null, String(p.title)) : mk('span', null, String(p.title));
+    if (title.tagName === 'A') { title.href = p.url; title.target = '_blank'; title.rel = 'noopener'; }
+    head.append(title);
+    const meta = mk('div', 'meta');
+    if (p.waiting_approval === true) { meta.append(mk('span', 'hq-tag warn', '승인 대기'), ' '); }
+    meta.append(String(p.repo) + ' #' + p.number + ' · ' + p.opened + ' 열림');
+    li.append(head, meta, decUI(String(p.repo), Number(p.number), String(p.title)));
+    return li;
+  }));
+});
+
+const cell = (label, text, cls) => { const td = mk('td', cls); td.dataset.l = label; if (text === '' || text == null) { td.append(mk('span', 'hq-muted', '—')); } else td.textContent = String(text); return td; };
+const STATE = { '움직임': 'ok', '조용함': 'warn', '중단': '', '못 읽음': 'bad' };
+
+dash.draw('repoRows', (el) => {
+  const d = dash.data('repos');
+  if (d.status !== 'ok') { el.replaceChildren(); const tr = mk('tr'); const td = mk('td', 'hq-empty', d.status === 'error' ? '저장소 자료를 읽지 못했습니다.' : '불러오는 중…'); td.colSpan = 7; tr.append(td); el.append(tr); return; }
+  el.replaceChildren(...d.data.map((r) => {
+    const tr = mk('tr');
+    const name = cell('저장소', r.repo);
+    const p = cell('명단 프로젝트', r.project);
+    if (r.in_list === false) { p.replaceChildren(mk('span', 'hq-tag warn', '명단에 없음')); if (r.project) p.append(' ' + r.project); }
+    const st = mk('td'); st.dataset.l = '상태'; st.append(mk('span', 'hq-tag ' + (STATE[r.state] ?? ''), String(r.state)));
+    const last = cell('마지막 커밋', r.last_commit, 'd');
+    if (r.days_quiet != null) last.append(mk('div', 'hq-small', r.days_quiet === 0 ? '오늘' : r.days_quiet + '일 전'));
+    tr.append(name, p, st, last, cell('지금 상황', r.headline), cell('다음 할 일', r.next), cell('열린 PR', r.open_prs == null ? '모름' : r.open_prs, 'n'));
+    return tr;
+  }));
+});
+
+dash.draw('projRows', (el) => {
+  const d = dash.data('projects');
+  if (d.status !== 'ok') { el.replaceChildren(); const tr = mk('tr'); const td = mk('td', 'hq-empty', d.status === 'error' ? '명단을 읽지 못했습니다.' : '불러오는 중…'); td.colSpan = 6; tr.append(td); el.append(tr); return; }
+  el.replaceChildren(...d.data.map((r) => {
+    const tr = mk('tr');
+    tr.append(cell('이름', r.name), cell('저장소', r.repo), cell('상태', r.status), cell('월 비용 한도', r.monthly_limit ? r.monthly_limit : '', 'n'), cell('다음 할 일', r.next), cell('마지막 점검일', r.last_check, 'd'));
+    return tr;
+  }));
+});
+}
+</script>

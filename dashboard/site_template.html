@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>AI 본사 대시보드</title>
+<style>
+/* claude.ai 대시보드와 같은 화면(page.html)을 쓰고, 그 화면이 기대하는 색·글자 값만 여기서 정한다 */
+:root{color-scheme:light dark;
+--color-fg:light-dark(#1f1e1d,#ecebe6);--color-fg-muted:light-dark(#6b6966,#a3a19b);--color-bg:light-dark(#faf9f5,#1a1918);
+--color-panel:light-dark(#ffffff,#242321);--color-border-line:light-dark(#e5e2da,#3a3835);
+--color-ok:light-dark(#2f7d4f,#6fcf97);--color-warn:light-dark(#a5670a,#e3b35c);--color-bad:light-dark(#c0392b,#ff7b6b);
+--font-anthropic-sans:system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans CJK KR",sans-serif;--font-anthropic-serif:Georgia,"Noto Serif CJK KR",serif;
+--cds-font-size-caption:13px;--cds-font-size-body:15px;--cds-font-size-heading:18px;--cds-font-weight-medium:600;
+--cds-gap-xs:4px;--cds-gap-sm:8px;--cds-gap-md:16px;--cds-gap-lg:28px;--cds-pad-lg:20px;--cds-radius:10px;
+--cds-chart-grid:light-dark(#ecebe6,#33312e);--cds-chart-reference:var(--color-fg);--cds-chart-status-critical:var(--color-bad);--accent:light-dark(#3b6fd8,#7aa2f7)}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 var(--font-anthropic-sans);padding:24px max(16px,4vw) 48px}
+.wrap{max-width:1240px;margin:0 auto}
+.gate{max-width:360px;margin:12vh auto;display:grid;gap:12px}
+.gate h1{font:400 32px/1.1 var(--font-anthropic-serif);margin:0}
+.gate input[type=password]{font:inherit;font-size:16px;padding:10px 12px;border-radius:8px;border:1px solid var(--color-border-line);background:var(--color-panel);color:var(--color-fg)}
+.gate button,.bar button{font:inherit;min-height:44px;border-radius:999px;border:1px solid var(--color-fg);background:var(--color-fg);color:var(--color-bg);cursor:pointer}
+.gate label{display:flex;gap:8px;align-items:center;color:var(--color-fg-muted);font-size:14px}
+.err{color:var(--color-bad);min-height:1.4em;margin:0}
+.bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;font-size:13px;color:var(--color-fg-muted);margin-bottom:16px}
+.bar a{color:inherit}
+.bar button{min-height:32px;padding:0 14px;font-size:13px;background:transparent;color:var(--color-fg);border-color:var(--color-border-line)}
+.dash-skeleton{color:transparent;background:var(--cds-chart-grid);border-radius:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <form class="gate" id="gate">
+    <h1>AI 본사 대시보드</h1>
+    <input type="password" id="pw" autocomplete="current-password" placeholder="비밀번호" aria-label="비밀번호">
+    <label><input type="checkbox" id="remember"> 이 기기에서 기억하기</label>
+    <button type="submit">열기</button>
+    <p class="err" id="err"></p>
+  </form>
+  <div id="app" hidden>
+    <div class="bar">
+      <span>하루 2번(09시·18시쯤)과 버튼을 누른 뒤 몇 분 안에 갱신됩니다. 누른 결정은 매일 09:13·18:13 에 Claude 가 처리합니다. <a href="https://claude.ai/artifact/DFw8yjwhbkgVBeTmih2FT2">claude.ai 대시보드</a></span>
+      <button type="button" id="lock">잠그기</button>
+    </div>
+    <script>
+    {
+      // page.html 이 쓰는 dash 를 이 사이트용으로 흉내 낸다: 데이터는 풀린 암호문(window.DS)에서 읽는다
+      window.DS = null;
+      const calcs = {}, draws = [];
+      const get = (id) => (id in window.DS) ? window.DS[id] : (calcs[id] ? calcs[id].fn(...calcs[id].inputs.map(get)) : undefined);
+      window.dash = {
+        colors: ['var(--accent)'],
+        calc: (id, o) => { calcs[id] = o; },
+        draw: (name, fn) => { draws.push([name, fn]); },
+        onData: () => {},
+        data: (id) => {
+          if (!window.DS) return { status: 'loading', data: [] };
+          const v = get(id);
+          return v === undefined ? { status: 'missing', data: [] } : { status: 'ok', data: v };
+        },
+      };
+      window.HQ_RUN = () => {
+        for (const [name, fn] of draws) document.querySelectorAll('[data-draw="' + name + '"]').forEach((el) => {
+          try { fn(el); } catch (e) { console.error(name, e); }
+          el.classList.remove('dash-skeleton');
+        });
+      };
+    }
+    </script>
+<!--__PAGE__-->
+  </div>
+</div>
+<script>
+{
+  const PAYLOAD = /*__PAYLOAD__*/null;
+  const KEY = 'hq_dash_pw';
+  const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const open = async (pw) => {
+    const enc = new TextEncoder();
+    const base = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(PAYLOAD.salt), iterations: PAYLOAD.it, hash: 'SHA-256' },
+      base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(PAYLOAD.iv) }, key, b64(PAYLOAD.ct));
+    return JSON.parse(new TextDecoder().decode(plain));
+  };
+  const gate = document.getElementById('gate'), app = document.getElementById('app'), err = document.getElementById('err');
+  const show = (data) => {
+    // 승인 토큰이 없으면 버튼을 그리지 않는다 (결정 자료를 '없음'으로)
+    if (!data.decision_token) delete data.decisions;
+    window.DS = data; gate.hidden = true; app.hidden = false; window.HQ_RUN();
+  };
+  // page.html 의 승인·보류·취소 버튼 → ai-hq 의 '본사 대시보드 승인 기록' 워크플로 실행
+  window.HQ_SAVE = async (repo, num, title, decision) => {
+    const tok = window.DS && window.DS.decision_token;
+    if (!tok) return false;
+    try {
+      const r = await fetch('https://api.github.com/repos/lsyzxc123-tech/ai-hq/actions/workflows/hq-decision.yml/dispatches', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json' },
+        body: JSON.stringify({ ref: 'main', inputs: { repo: String(repo), number: String(num), decision: decision || '취소' } }),
+      });
+      if (r.status !== 204) return false;
+    } catch (x) { return false; }
+    const id = repo + '~' + num;
+    const list = (window.DS.decisions || []).filter((d) => d.id !== id);
+    if (decision) list.push({ id, repo, number: num, decision, at: new Date().toISOString(), status: '처리 대기', note: '기록 중, 몇 분 뒤 화면에 확정' });
+    window.DS.decisions = list;
+    window.HQ_RUN();
+    return true;
+  };
+  const store = (() => { try { return window.localStorage; } catch (e) { return null; } })();
+  gate.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    err.textContent = '';
+    if (!PAYLOAD) { err.textContent = '아직 자료가 없습니다.'; return; }
+    const pw = document.getElementById('pw').value;
+    try {
+      show(await open(pw));
+      if (document.getElementById('remember').checked && store) store.setItem(KEY, pw);
+    } catch (x) {
+      err.textContent = (window.crypto && crypto.subtle) ? '비밀번호가 맞지 않습니다.' : '이 브라우저에서는 암호를 풀 수 없습니다. 다른 브라우저로 열어 주세요.';
+    }
+  });
+  document.getElementById('lock').addEventListener('click', () => { if (store) store.removeItem(KEY); location.reload(); });
+  const saved = store && store.getItem(KEY);
+  if (saved && PAYLOAD) open(saved).then(show).catch(() => store.removeItem(KEY));
+}
+</script>
+</body>
+</html>
