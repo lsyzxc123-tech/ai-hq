@@ -37,6 +37,10 @@
 .hq-day li{padding-left:12px;border-left:2px solid var(--color-border-line)}
 .hq-day.now li,.hq-day.today li{border-left-color:var(--color-warn)}
 .hq-day .repo{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-dec{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.hq-btn{font:inherit;font-size:var(--cds-font-size-caption);min-height:36px;padding:4px 16px;border-radius:999px;border:1px solid var(--color-fg);background:var(--color-fg);color:var(--color-bg);cursor:pointer}
+.hq-btn.ghost{background:transparent;color:var(--color-fg);border-color:var(--color-border-line)}
+.hq-btn:focus-visible{outline:2px solid var(--color-fg);outline-offset:2px}
 .hq-prs{list-style:none;margin:0;padding:0;display:grid;gap:var(--cds-gap-sm);min-height:200px;align-content:start}
 .hq-prs li{border-top:1px solid var(--color-border-line);padding-top:var(--cds-gap-sm)}
 .hq-prs li:first-child{border-top:0;padding-top:0}
@@ -97,7 +101,8 @@
   <div class='hq-col'>
   <section class='hq-card' id='todos'>
     <h2>내가 할 일</h2>
-    <p class='hq-small'>각 저장소의 승인 대기 문서에서 날짜별로 모았습니다. 날짜는 한국 시간.</p>
+    <p class='hq-small'>각 저장소의 승인 대기 문서에서 날짜별로 모았습니다. 날짜는 한국 시간. PR 은 여기서 바로 승인·보류할 수 있고, Claude 가 그 저장소 규칙대로 머지와 기록을 한 뒤 결과를 여기에 표시합니다.</p>
+    <p class='hq-small' id='unsaved' hidden>저장되지 않았습니다. 다시 눌러 주세요.</p>
     <div class='hq-todo' data-draw='todo' data-source='todos'></div>
   </section>
   <section class='hq-card' id='prs'>
@@ -271,6 +276,49 @@ dash.draw('trend', (el) => {
   }));
 });
 
+const decId = (repo, num) => repo + '~' + num;
+const prOf = (url) => { const p = String(url).split('/'); const i = p.indexOf('pull'); return i > 1 && /^[0-9]+$/.test(p[i + 1] || '') ? { repo: p[i - 1], num: Number(p[i + 1]) } : null; };
+const fmtT = (iso) => { const t = new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString(); return t.slice(5, 10).replace('-', '/') + ' ' + t.slice(11, 16); };
+const saveDec = async (repo, num, title, decision) => {
+  let ok = true;
+  try {
+    const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
+    const ref = db.doc('data/users/' + (await user.id()) + '/hq/decisions/' + decId(repo, num));
+    if (decision) await ref.set({ repo, number: num, title: String(title), decision, at: new Date().toISOString(), status: '처리 대기', note: '' });
+    else await ref.delete();
+  } catch (e) { ok = false; }
+  document.querySelectorAll('#unsaved').forEach((p) => { p.hidden = ok; });
+};
+const decUI = (repo, num, title) => {
+  const box = mk('div', 'hq-dec');
+  const ds = dash.data('decisions');
+  if (ds.status !== 'ok') return box;
+  const r = ds.data.find((x) => x.id === decId(repo, num));
+  if (r) {
+    const st = String(r.status || '처리 대기');
+    const tag = mk('span', 'hq-tag ' + (st === '처리됨' ? 'ok' : st === '막힘' ? 'bad' : 'warn'), String(r.decision) + ' 누름 · ' + fmtT(r.at) + ' · ' + st);
+    tag.dataset.source = 'decisions'; tag.dataset.field = 'status'; tag.dataset.where = 'id=' + encodeURIComponent(decId(repo, num));
+    box.append(tag);
+    if (r.note) box.append(mk('span', 'hq-small', String(r.note)));
+    if (st === '처리 대기') { const c = mk('button', 'hq-btn ghost', '취소'); c.type = 'button'; c.onclick = () => saveDec(repo, num, title, null); box.append(c); }
+    return box;
+  }
+  const ask = (decision) => {
+    const yes = mk('button', 'hq-btn', '예, ' + decision); yes.type = 'button';
+    const no = mk('button', 'hq-btn ghost', '아니요'); no.type = 'button';
+    yes.onclick = () => { yes.disabled = true; saveDec(repo, num, title, decision); };
+    no.onclick = () => box.replaceChildren(...first());
+    box.replaceChildren(mk('span', 'hq-small', '#' + num + ' 을(를) ' + decision + '할까요?'), yes, no);
+  };
+  const first = () => {
+    const a = mk('button', 'hq-btn', '승인'); a.type = 'button'; a.onclick = () => ask('승인');
+    const b = mk('button', 'hq-btn ghost', '보류'); b.type = 'button'; b.onclick = () => ask('보류');
+    return [a, b];
+  };
+  box.append(...first());
+  return box;
+};
+
 dash.draw('todo', (el) => {
   const d = dash.data('todos');
   if (d.status !== 'ok') return failed(el, d, '할 일');
@@ -299,6 +347,8 @@ dash.draw('todo', (el) => {
       if (t.tagName === 'A') { t.href = r.link; t.target = '_blank'; t.rel = 'noopener'; }
       t.dataset.source = 'todos'; t.dataset.field = 'task'; t.dataset.row = String(i);
       li.append(t, mk('div', 'repo', String(r.repo) + (r.ref ? ' · ' + r.ref : '')));
+      const pr = prOf(r.link);
+      if (pr) li.append(decUI(pr.repo, pr.num, r.task));
       return li;
     }));
     box.append(h, ul);
@@ -320,7 +370,7 @@ dash.draw('prlist', (el) => {
     const meta = mk('div', 'meta');
     if (p.waiting_approval === true) { meta.append(mk('span', 'hq-tag warn', '승인 대기'), ' '); }
     meta.append(String(p.repo) + ' #' + p.number + ' · ' + p.opened + ' 열림');
-    li.append(head, meta);
+    li.append(head, meta, decUI(String(p.repo), Number(p.number), String(p.title)));
     return li;
   }));
 });
