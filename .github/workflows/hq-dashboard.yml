@@ -41,6 +41,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.HQ_READ_TOKEN }}
           HQ_DASHBOARD_PASSWORD: ${{ secrets.HQ_DASHBOARD_PASSWORD }}
+          HQ_DECISION_TOKEN: ${{ secrets.HQ_DECISION_TOKEN }}
         run: |
           pip install -q cryptography==43.0.3
           python dashboard/build.py

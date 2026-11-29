@@ -203,6 +203,16 @@ def todos(prs):
     return sorted(rows, key=lambda r: r["rank"])
 
 
+def decisions():
+    """dashboard/decisions.csv (사이트 버튼·처리 기록, 한 줄씩 덧붙임) → PR 마다 마지막 줄."""
+    p = HQ / "dashboard" / "decisions.csv"
+    last = {}
+    for r in csv.DictReader(open(p, encoding="utf-8")) if p.exists() else []:
+        last[f"{r['repo']}~{r['number']}"] = r
+    return [{"id": k, "repo": r["repo"], "number": int(r["number"]), "decision": r["decision"], "at": r["at"],
+             "status": r["status"], "note": r.get("note", "")} for k, r in last.items() if r["decision"] != "취소"]
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     proj = projects()
@@ -214,6 +224,7 @@ def main():
         "costs": costs(),
         "prs": prs or [],
         "todos": todos(prs),
+        "decisions": decisions(),
         "built": [{"built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
                    "hq_commit": git("ai-hq", "rev-parse", "--short", "HEAD"),
                    "prs_known": prs is not None}],

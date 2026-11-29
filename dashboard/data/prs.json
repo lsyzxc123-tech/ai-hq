@@ -2,10 +2,10 @@
  {
   "repo": "ai-hq",
   "number": 1,
-  "title": "본사 대시보드: 자료 스크립트·화면 원본·갱신법",
+  "title": "본사 대시보드: 자료 스크립트·화면·할 일·승인 버튼 처리·웹사이트 게시",
   "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/1",
   "opened": "2026-11-29",
-  "waiting_approval": false
+  "waiting_approval": true
  },
  {
   "repo": "ai-securities",

@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-NAMES = ["projects", "repos", "costs", "prs", "todos", "built"]
+NAMES = ["projects", "repos", "costs", "prs", "todos", "built", "decisions"]
 ITERATIONS = 310_000
 
 
@@ -33,6 +33,8 @@ def main():
     if len(pw) < 8:
         sys.exit("HQ_DASHBOARD_PASSWORD 가 없거나 8자 미만이라 멈춤")
     data = {n: json.loads((HERE / "data" / f"{n}.json").read_text(encoding="utf-8")) for n in NAMES}
+    # 사이트 승인 버튼용 토큰 (ai-hq 의 Actions 실행만 가능). 암호문 안에만 들어간다. 없으면 버튼이 꺼진 채로 게시
+    data["decision_token"] = os.environ.get("HQ_DECISION_TOKEN", "")
     payload = json.dumps(encrypt(json.dumps(data, ensure_ascii=False), pw))
     page = (HERE / "page.html").read_text(encoding="utf-8")
     html = (HERE / "site_template.html").read_text(encoding="utf-8")

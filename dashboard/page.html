@@ -281,6 +281,7 @@ const prOf = (url) => { const p = String(url).split('/'); const i = p.indexOf('p
 const fmtT = (iso) => { const t = new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString(); return t.slice(5, 10).replace('-', '/') + ' ' + t.slice(11, 16); };
 const saveDec = async (repo, num, title, decision) => {
   let ok = true;
+  if (window.HQ_SAVE) { ok = await window.HQ_SAVE(repo, num, title, decision); document.querySelectorAll('#unsaved').forEach((p) => { p.hidden = ok; }); return; }
   try {
     const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
     const ref = db.doc('data/users/' + (await user.id()) + '/hq/decisions/' + decId(repo, num));

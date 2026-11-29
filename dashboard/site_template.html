@@ -42,7 +42,7 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 va
   </form>
   <div id="app" hidden>
     <div class="bar">
-      <span>보기 전용 화면입니다. 승인·보류 버튼은 <a href="https://claude.ai/artifact/DFw8yjwhbkgVBeTmih2FT2">claude.ai 대시보드</a>에 있어요. 하루 2번(09시·18시쯤) 갱신.</span>
+      <span>하루 2번(09시·18시쯤)과 버튼을 누른 뒤 몇 분 안에 갱신됩니다. 누른 결정은 매일 09:13·18:13 에 Claude 가 처리합니다. <a href="https://claude.ai/artifact/DFw8yjwhbkgVBeTmih2FT2">claude.ai 대시보드</a></span>
       <button type="button" id="lock">잠그기</button>
     </div>
     <script>
@@ -87,7 +87,30 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 va
     return JSON.parse(new TextDecoder().decode(plain));
   };
   const gate = document.getElementById('gate'), app = document.getElementById('app'), err = document.getElementById('err');
-  const show = (data) => { window.DS = data; gate.hidden = true; app.hidden = false; window.HQ_RUN(); };
+  const show = (data) => {
+    // 승인 토큰이 없으면 버튼을 그리지 않는다 (결정 자료를 '없음'으로)
+    if (!data.decision_token) delete data.decisions;
+    window.DS = data; gate.hidden = true; app.hidden = false; window.HQ_RUN();
+  };
+  // page.html 의 승인·보류·취소 버튼 → ai-hq 의 '본사 대시보드 승인 기록' 워크플로 실행
+  window.HQ_SAVE = async (repo, num, title, decision) => {
+    const tok = window.DS && window.DS.decision_token;
+    if (!tok) return false;
+    try {
+      const r = await fetch('https://api.github.com/repos/lsyzxc123-tech/ai-hq/actions/workflows/hq-decision.yml/dispatches', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json' },
+        body: JSON.stringify({ ref: 'main', inputs: { repo: String(repo), number: String(num), decision: decision || '취소' } }),
+      });
+      if (r.status !== 204) return false;
+    } catch (x) { return false; }
+    const id = repo + '~' + num;
+    const list = (window.DS.decisions || []).filter((d) => d.id !== id);
+    if (decision) list.push({ id, repo, number: num, decision, at: new Date().toISOString(), status: '처리 대기', note: '기록 중, 몇 분 뒤 화면에 확정' });
+    window.DS.decisions = list;
+    window.HQ_RUN();
+    return true;
+  };
   const store = (() => { try { return window.localStorage; } catch (e) { return null; } })();
   gate.addEventListener('submit', async (e) => {
     e.preventDefault();
