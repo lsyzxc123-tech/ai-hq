@@ -4,10 +4,12 @@
 
 | 이름 | 저장소 | 상태 | 월 비용 한도 | 다음 할 일 | 만드는 이유 | 마지막 점검일 |
 |---|---|---|---|---|---|---|
-| AI 본사 | lsyzxc123-tech/ai-hq | 진행 중 | | | | |
-| AI 증권사 | lsyzxc123-tech/ai-securities, lsyzxc123-tech/chart-ai | 진행 중 | $10 | | | |
+| AI 본사 | lsyzxc123-tech/ai-hq | 진행 중 | | 다른 저장소 CLAUDE.md 에 본사 머리말 넣기 (지금 8개 중 1개) | 모든 AI 프로젝트의 공통 규칙·명단·대시보드를 한곳에서 관리 | 2026-11-29 |
+| AI 증권사 | lsyzxc123-tech/ai-securities, lsyzxc123-tech/chart-ai, lsyzxc123-tech/earnings-ai, lsyzxc123-tech/swing-lab, lsyzxc123-tech/ai-securities-dashboard | 진행 중 | $10 | 수리 PR #107 → #108 → #109 승인, 3차 재점검 기준 고정 (12-06 까지) | 섀도 매매로 수익률을 검증 (낙폭이 SPY 의 2.5배를 넘으면 중지). 부서: 차트·실적·스윙 | 2026-11-29 |
 | AI 블로그 | | 진행 중 | | | | |
 | Bybit 선물 봇 | 없음 | 아이디어 | | | | |
 | 초단타 봇 | 없음 | 아이디어 | | | | |
 | 주식 분석 AI | 없음 | 아이디어 | | | | |
 | 12 자아 재판 | 없음 | 아이디어 | | | | |
+| 모멘텀 봇 | lsyzxc123-tech/momentum-bot | 중단 (v1 탈락, v2 설계) | | v2 설계·합격 기준 승인 여부 정하기 | AI 가 종목을 고르고 규칙은 리스크 관리만 하는 봇 (v2 방향) | 2026-11-29 |
+| OCI 무료 서버 확보 | lsyzxc123-tech/oci-auto-retry | 진행 중 | | 초안 PR #2·#3 검토 | 오사카 무료 ARM 서버를 자리가 날 때까지 자동으로 다시 시도해 확보 (OCI 비용 0원 목표) | 2026-11-29 |

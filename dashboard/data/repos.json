@@ -8,7 +8,7 @@
   "days_quiet": 0,
   "headline": "규칙 3종·명단·템플릿 준비됨",
   "next": "",
-  "open_prs": 1,
+  "open_prs": 0,
   "in_list": true,
   "hq_header": true
  },
@@ -35,7 +35,7 @@
   "headline": "대시보드 갱신 2026-11-28",
   "next": "",
   "open_prs": 0,
-  "in_list": false,
+  "in_list": true,
   "hq_header": false
  },
  {
@@ -53,33 +53,33 @@
  },
  {
   "repo": "earnings-ai",
-  "project": "",
-  "role": "실적 발표문 채점 AI",
+  "project": "AI 증권사",
+  "role": "실적 발표문 채점 AI 부서",
   "state": "움직임",
   "last_commit": "2026-11-27",
   "days_quiet": 2,
   "headline": "평일 21:30 KST 자동 채점 중 · 마지막 보고서 2026-11-28",
   "next": "",
   "open_prs": 0,
-  "in_list": false,
+  "in_list": true,
   "hq_header": false
  },
  {
   "repo": "swing-lab",
-  "project": "",
-  "role": "RSI(2) 스크리너·백테스트",
+  "project": "AI 증권사",
+  "role": "RSI(2) 스크리너·백테스트 부서",
   "state": "움직임",
   "last_commit": "2026-11-28",
   "days_quiet": 1,
   "headline": "2026-11-27 스크리너: ⛔ SPY가 200일선 아래 → 규칙상 신규 진입 없음. 후보 0개",
   "next": "",
   "open_prs": 0,
-  "in_list": false,
+  "in_list": true,
   "hq_header": false
  },
  {
   "repo": "momentum-bot",
-  "project": "",
+  "project": "모멘텀 봇",
   "role": "모멘텀 봇 (v1 종료, v2 설계)",
   "state": "중단",
   "last_commit": "2026-11-26",
@@ -87,12 +87,12 @@
   "headline": "2026-11-06 백테스트 탈락, 운영 중단",
   "next": "v2 설계 승인 대기 (코드는 승인 뒤)",
   "open_prs": 0,
-  "in_list": false,
+  "in_list": true,
   "hq_header": false
  },
  {
   "repo": "oci-auto-retry",
-  "project": "",
+  "project": "OCI 무료 서버 확보",
   "role": "OCI 무료 서버 자동 확보",
   "state": "움직임",
   "last_commit": "2026-11-26",
@@ -100,7 +100,7 @@
   "headline": "자동 재시도 v1 머지됨 (2026-11-26)",
   "next": "",
   "open_prs": 2,
-  "in_list": false,
+  "in_list": true,
   "hq_header": false
  }
 ]
