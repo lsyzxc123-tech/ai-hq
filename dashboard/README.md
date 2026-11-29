@@ -16,9 +16,10 @@
 
 ## 갱신하는 법
 Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드 갱신해줘" 라고 하면:
-1. `python dashboard/build.py` → `dashboard/data/*.json` 다시 만듦
-2. 그 파일들을 대시보드 페이지 자료로 다시 올림
-3. 바뀐 숫자(이전 → 이후)를 보고
+1. 각 저장소 승인 대기 문서(ai-securities `docs/승인_대기.md` 등)를 읽고 `dashboard/todos.md` 정리
+2. `python dashboard/build.py` → `dashboard/data/*.json` 다시 만듦
+3. 그 파일들을 대시보드 페이지 자료로 다시 올림
+4. 바뀐 숫자(이전 → 이후)를 보고
 
 ## 파일
 | 경로 | 내용 |
@@ -26,3 +27,4 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 | `build.py` | 자료 만드는 스크립트 (형제 폴더의 저장소를 읽음) |
 | `data/*.json` | 마지막으로 만든 자료 |
 | `page.html` | 대시보드 화면 원본 (페이지에 올린 것과 같은 내용) |
+| `todos.md` | "내가 할 일" 원본 (날짜별). 갱신 때 각 저장소 승인 대기 문서를 보고 고침 |

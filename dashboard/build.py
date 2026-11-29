@@ -184,6 +184,25 @@ def costs():
             for (m, repo), v in sorted(s.items())]
 
 
+def todos(prs):
+    """dashboard/todos.md 표 + 표에 없는 승인 대기 PR (날짜 없음)."""
+    rows = []
+    for line in read(HQ / "dashboard" / "todos.md").splitlines():
+        c = [x.strip() for x in line.strip().strip("|").split("|")]
+        if len(c) != 4 or c[0] in ("날짜", "") or set(c[0]) <= set("-"):
+            continue
+        when, task, repo, ref = c
+        rank = "0" if when == "지금" else ("9" if when == "날짜 없음" else "1" + when)
+        rows.append({"when": when, "rank": rank, "task": task, "repo": repo,
+                     "link": ref if ref.startswith("https://") else "", "ref": "" if ref.startswith("https://") else ref})
+    for p in prs or []:
+        tag = f"#{p['number']}"
+        if p["waiting_approval"] and not any(r["repo"] == p["repo"] and tag in r["task"] + r["link"] for r in rows):
+            rows.append({"when": "날짜 없음", "rank": "9", "task": f"{tag} 승인 여부: {p['title']}", "repo": p["repo"],
+                         "link": p["url"], "ref": ""})
+    return sorted(rows, key=lambda r: r["rank"])
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     proj = projects()
@@ -194,6 +213,7 @@ def main():
         "repos": repos(prs, listed),
         "costs": costs(),
         "prs": prs or [],
+        "todos": todos(prs),
         "built": [{"built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
                    "hq_commit": git("ai-hq", "rev-parse", "--short", "HEAD"),
                    "prs_known": prs is not None}],

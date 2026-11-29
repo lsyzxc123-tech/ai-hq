@@ -1,0 +1,114 @@
+[
+ {
+  "when": "지금",
+  "rank": "0",
+  "task": "외부 토큰 3개 범위 확인 (사용자만 가능, 11-25 전 권장이었음)",
+  "repo": "ai-securities",
+  "link": "",
+  "ref": "docs/승인_대기.md 2절"
+ },
+ {
+  "when": "지금",
+  "rank": "0",
+  "task": "2차 재점검 보류 사유 문구 고르기 (결론 '보류'는 같고 문구만 2가지)",
+  "repo": "ai-securities",
+  "link": "",
+  "ref": "reports/게이트_재점검2_2026-11-28.md"
+ },
+ {
+  "when": "2026-11-29",
+  "rank": "12026-11-29",
+  "task": "본사 대시보드 스크립트 PR #1 승인 여부",
+  "repo": "ai-hq",
+  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/1",
+  "ref": ""
+ },
+ {
+  "when": "2026-11-30",
+  "rank": "12026-11-30",
+  "task": "#80 건강검진 + 자동 복구 \"승인 #80\" 여부",
+  "repo": "ai-securities",
+  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/80",
+  "ref": ""
+ },
+ {
+  "when": "2026-12-01",
+  "rank": "12026-12-01",
+  "task": "#107 휴장일·반일장 달력 승인 여부 (수리 ③)",
+  "repo": "ai-securities",
+  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/107",
+  "ref": ""
+ },
+ {
+  "when": "2026-12-02",
+  "rank": "12026-12-02",
+  "task": "#108 시세 신선도 검사 승인 여부 (수리 ④, #107 뒤)",
+  "repo": "ai-securities",
+  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/108",
+  "ref": ""
+ },
+ {
+  "when": "2026-12-03",
+  "rank": "12026-12-03",
+  "task": "#109 일일 업무 가드 승인 여부 (수리 ①, #108 뒤)",
+  "repo": "ai-securities",
+  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/109",
+  "ref": ""
+ },
+ {
+  "when": "2026-12-06",
+  "rank": "12026-12-06",
+  "task": "3차 재점검 기준 초안 승인 (새 점검 기간 12-07 시작 목표, 그 전에)",
+  "repo": "ai-securities",
+  "link": "",
+  "ref": "docs/분석/게이트_3차점검_기준초안_2026-11-28.md"
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#100 예약 누락 대책 승인 여부",
+  "repo": "ai-securities",
+  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/100",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#105 PR 시험 보강 승인 여부",
+  "repo": "ai-securities",
+  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/105",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "oci-auto-retry PR #2·#3 검토",
+  "repo": "oci-auto-retry",
+  "link": "https://github.com/lsyzxc123-tech/oci-auto-retry/pulls",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "momentum-bot v2 설계·합격 기준 \"승인\" 여부",
+  "repo": "momentum-bot",
+  "link": "",
+  "ref": "docs/v2_설계.md"
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "SEC_USER_AGENT 저장소 변수 값 정하기 (별도 연락용 주소)",
+  "repo": "ai-securities",
+  "link": "",
+  "ref": "docs/승인_대기.md 2절"
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "명단 밖 저장소 5개를 어느 프로젝트에 넣을지, 월 한도 채우기",
+  "repo": "ai-hq",
+  "link": "",
+  "ref": "projects.md"
+ }
+]

@@ -30,6 +30,13 @@
 .hq-bar .fill.over{background:var(--cds-chart-status-critical)}
 .hq-bar .lim{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--cds-chart-reference)}
 .hq-bar .parts{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-col{display:grid;gap:var(--cds-gap-md);align-content:start}
+.hq-todo{display:grid;gap:var(--cds-gap-md);min-height:120px;align-content:start}
+.hq-day h3{font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium);margin:0 0 4px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.hq-day ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.hq-day li{padding-left:12px;border-left:2px solid var(--color-border-line)}
+.hq-day.now li,.hq-day.today li{border-left-color:var(--color-warn)}
+.hq-day .repo{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
 .hq-prs{list-style:none;margin:0;padding:0;display:grid;gap:var(--cds-gap-sm);min-height:200px;align-content:start}
 .hq-prs li{border-top:1px solid var(--color-border-line);padding-top:var(--cds-gap-sm)}
 .hq-prs li:first-child{border-top:0;padding-top:0}
@@ -87,11 +94,18 @@
       <div class='hq-bars' data-draw='trend' data-source='cost_by_month'></div>
     </div>
   </section>
+  <div class='hq-col'>
+  <section class='hq-card' id='todos'>
+    <h2>내가 할 일</h2>
+    <p class='hq-small'>각 저장소의 승인 대기 문서에서 날짜별로 모았습니다. 날짜는 한국 시간.</p>
+    <div class='hq-todo' data-draw='todo' data-source='todos'></div>
+  </section>
   <section class='hq-card' id='prs'>
     <h2>열린 PR</h2>
     <p class='hq-small'>제목에 '승인'이 들어간 것을 승인 대기로 셉니다.</p>
     <ul class='hq-prs' data-draw='prlist' data-source='prs'></ul>
   </section>
+  </div>
 </div>
 
 <section class='hq-sec' id='repos'>
@@ -254,6 +268,41 @@ dash.draw('trend', (el) => {
     track.setAttribute('aria-label', r.month + ' ' + usd(r.cost_usd));
     row.append(top, track, mk('div', 'parts', r.parts));
     return row;
+  }));
+});
+
+dash.draw('todo', (el) => {
+  const d = dash.data('todos');
+  if (d.status !== 'ok') return failed(el, d, '할 일');
+  if (!d.data.length) return el.replaceChildren(mk('p', 'hq-empty', '지금 할 일이 없습니다.'));
+  const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+  const groups = [];
+  d.data.forEach((r, i) => { let g = groups.find((x) => x.when === r.when); if (!g) groups.push(g = { when: r.when, items: [] }); g.items.push([r, i]); });
+  el.replaceChildren(...groups.map((g) => {
+    const box = mk('div', 'hq-day');
+    const h = mk('h3');
+    const isDate = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(g.when);
+    if (isDate) {
+      const [y, m, dd] = g.when.split('-').map(Number);
+      h.append(m + '월 ' + dd + '일 (' + DOW[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()] + ')');
+      if (g.when === today) { h.append(mk('span', 'hq-tag warn', '오늘')); box.classList.add('today'); }
+      else if (g.when < today) { h.append(mk('span', 'hq-tag bad', '날짜 지남')); box.classList.add('now'); }
+    } else {
+      h.append(String(g.when));
+      if (g.when === '지금') { h.append(mk('span', 'hq-tag bad', '먼저')); box.classList.add('now'); }
+    }
+    const ul = mk('ul');
+    ul.append(...g.items.map(([r, i]) => {
+      const li = mk('li');
+      const t = String(r.link).startsWith('https://') ? mk('a', null, String(r.task)) : mk('span', null, String(r.task));
+      if (t.tagName === 'A') { t.href = r.link; t.target = '_blank'; t.rel = 'noopener'; }
+      t.dataset.source = 'todos'; t.dataset.field = 'task'; t.dataset.row = String(i);
+      li.append(t, mk('div', 'repo', String(r.repo) + (r.ref ? ' · ' + r.ref : '')));
+      return li;
+    }));
+    box.append(h, ul);
+    return box;
   }));
 });
 

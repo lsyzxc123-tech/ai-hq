@@ -1,5 +1,13 @@
 [
  {
+  "repo": "ai-hq",
+  "number": 1,
+  "title": "본사 대시보드: 자료 스크립트·화면 원본·갱신법",
+  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/1",
+  "opened": "2026-11-29",
+  "waiting_approval": false
+ },
+ {
   "repo": "ai-securities",
   "number": 109,
   "title": "[승인 대기 · 4단계 비용(실행 횟수)] 수리 ①: 일일 업무 가드 — 자산 줄이 비었으면 늦은 예약을 건너뛰지 않음",
