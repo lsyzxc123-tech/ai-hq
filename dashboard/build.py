@@ -208,6 +208,19 @@ def todos(prs):
         rank = "0" if when == "지금" else ("9" if when == "날짜 없음" else "1" + when)
         rows.append({"when": when, "rank": rank, "task": task, "repo": repo,
                      "link": ref if ref.startswith("https://") else "", "ref": "" if ref.startswith("https://") else ref})
+    today = datetime.now(KST).date()
+    for line in read(HQ / "dashboard" / "tokens.md").splitlines():
+        c = [x.strip() for x in line.strip().strip("|").split("|")]
+        if len(c) != 4 or not re.fullmatch(r"\d{4}-\d\d-\d\d", c[2]):
+            continue
+        left = (datetime.strptime(c[2], "%Y-%m-%d").date() - today).days
+        if left > 14:
+            continue
+        when = c[2] if left >= 0 else "지금"
+        state = f"만료 {left}일 전" if left > 0 else ("오늘 만료" if left == 0 else f"만료 {-left}일 지남")
+        rows.append({"when": when, "rank": "0" if when == "지금" else "1" + when,
+                     "task": f"{c[0]} 토큰 새로 만들기 ({state}) → {c[3]}", "repo": "ai-hq", "link": "",
+                     "ref": "dashboard/tokens.md"})
     for p in prs or []:
         tag = f"#{p['number']}"
         if p["waiting_approval"] and not any(r["repo"] == p["repo"] and tag in r["task"] + r["link"] for r in rows):

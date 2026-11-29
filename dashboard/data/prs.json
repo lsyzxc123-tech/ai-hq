@@ -1,5 +1,16 @@
 [
  {
+  "repo": "momentum-bot",
+  "number": 1,
+  "title": "v2 합격 기준 점검 결과 + 설계서·합격기준 수정안",
+  "url": "https://github.com/lsyzxc123-tech/momentum-bot/pull/1",
+  "opened": "2026-11-29",
+  "waiting_approval": false,
+  "draft": false,
+  "note": "",
+  "no_button": false
+ },
+ {
   "repo": "ai-securities",
   "number": 109,
   "title": "[승인 대기 · 4단계 비용(실행 횟수)] 수리 ①: 일일 업무 가드 — 자산 줄이 비었으면 늦은 예약을 건너뛰지 않음",
