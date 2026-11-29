@@ -1,0 +1,60 @@
+name: 본사 대시보드 사이트
+
+# 하루 2번(09:07·18:07 KST) + 수동. 다른 저장소는 읽기만 하고, 암호화된 페이지를 ai-hq-dashboard 에 덮어쓴다.
+on:
+  schedule:
+    - cron: "7 0,9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hq-dashboard
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ai-hq }
+      - uses: actions/checkout@v4
+        with: { repository: lsyzxc123-tech/ai-securities, path: ai-securities, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      - uses: actions/checkout@v4
+        with: { repository: lsyzxc123-tech/ai-securities-dashboard, path: ai-securities-dashboard, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      - uses: actions/checkout@v4
+        with: { repository: lsyzxc123-tech/chart-ai, path: chart-ai, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      - uses: actions/checkout@v4
+        with: { repository: lsyzxc123-tech/earnings-ai, path: earnings-ai, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      - uses: actions/checkout@v4
+        with: { repository: lsyzxc123-tech/swing-lab, path: swing-lab, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      - uses: actions/checkout@v4
+        with: { repository: lsyzxc123-tech/momentum-bot, path: momentum-bot, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      - uses: actions/checkout@v4
+        with: { repository: lsyzxc123-tech/oci-auto-retry, path: oci-auto-retry, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: 자료 모으기·암호화
+        working-directory: ai-hq
+        env:
+          GH_TOKEN: ${{ secrets.HQ_READ_TOKEN }}
+          HQ_DASHBOARD_PASSWORD: ${{ secrets.HQ_DASHBOARD_PASSWORD }}
+        run: |
+          pip install -q cryptography==43.0.3
+          python dashboard/build.py
+          python dashboard/publish.py
+      - name: 사이트 게시 (ai-hq-dashboard main 덮어쓰기)
+        working-directory: ai-hq/site
+        env:
+          HQ_DASHBOARD_TOKEN: ${{ secrets.HQ_DASHBOARD_TOKEN }}
+        run: |
+          git init -q -b main
+          git add -A
+          git -c user.name=hq-bot -c user.email=hq-bot@users.noreply.github.com commit -q -m "본사 대시보드 갱신 $(TZ=Asia/Seoul date '+%F %H:%M') KST"
+          for i in 1 2 3; do
+            git push -q -f "https://x-access-token:${HQ_DASHBOARD_TOKEN}@github.com/lsyzxc123-tech/ai-hq-dashboard.git" main && exit 0
+            sleep $((i*10))
+          done
+          exit 1

@@ -29,3 +29,16 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 | `page.html` | 대시보드 화면 원본 (페이지에 올린 것과 같은 내용) |
 | `todos.md` | "내가 할 일" 원본 (날짜별). 갱신 때 각 저장소 승인 대기 문서를 보고 고침 |
 | `승인처리.md` | 대시보드 승인·보류 버튼을 Claude 가 처리하는 순서 |
+
+## 웹사이트 (AI 증권사 사이트와 같은 방식, 설정 전에는 꺼져 있음)
+- 주소(설정 뒤): https://lsyzxc123-tech.github.io/ai-hq-dashboard/ · 비밀번호로 잠김, 보기 전용
+- `.github/workflows/hq-dashboard.yml` 이 하루 2번(09:07·18:07 KST) 다른 저장소를 **읽기만** 해서 `build.py` → `publish.py` → 암호화된 `index.html` 을 `ai-hq-dashboard` main 에 덮어씀
+- 공개 저장소에는 암호문만 올라감 (PBKDF2-SHA256 31만 회 + AES-GCM). 승인 버튼은 claude.ai 대시보드에만 있음
+
+### 사용자가 한 번만 할 설정 (GitHub 웹)
+1. 새 저장소 `ai-hq-dashboard` (Public, 빈 저장소) → Settings → Pages → Source: Deploy from a branch, Branch: `main` / `/ (root)`
+2. 토큰 2개 (Settings → Developer settings → Fine-grained tokens, 만료 90일 권장)
+   - `HQ_READ_TOKEN`: 저장소 ai-securities, ai-securities-dashboard, chart-ai, earnings-ai, swing-lab, momentum-bot, oci-auto-retry → Contents: Read, Pull requests: Read
+   - `HQ_DASHBOARD_TOKEN`: 저장소 ai-hq-dashboard 하나 → Contents: Read and write
+3. ai-hq → Settings → Secrets and variables → Actions 에 `HQ_READ_TOKEN`, `HQ_DASHBOARD_TOKEN`, `HQ_DASHBOARD_PASSWORD`(8자 이상) 추가
+4. ai-hq → Actions → "본사 대시보드 사이트" → Run workflow 로 첫 게시
