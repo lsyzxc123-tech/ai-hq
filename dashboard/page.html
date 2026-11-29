@@ -7,10 +7,10 @@
    COLOUR 대시보드 토큰 그대로, 한도 넘김만 bad 색
    TYPE serif 큰 숫자 + sans 본문
    LAYOUT 제목·한 줄 결론 → 숫자 5칸 → 비용 막대 | 승인 대기 PR → 저장소 표 → 명단 → 규칙 */
-.hq{container-type:inline-size;color:var(--color-fg);font-family:var(--font-anthropic-sans)}
+.hq{container-type:inline-size;word-break:keep-all;overflow-wrap:anywhere;color:var(--color-fg);font-family:var(--font-anthropic-sans)}
 .hq *{box-sizing:border-box;min-width:0}
 .hq-title{font-family:var(--font-anthropic-serif);font-weight:400;font-size:clamp(30px,5cqi,44px);line-height:1.08;margin:0 0 var(--cds-gap-sm);text-wrap:balance}
-.hq-lede{font-size:17px;max-width:62ch;margin:0 0 var(--cds-gap-lg)}
+.hq-lede{font-size:17px;max-width:75ch;margin:0 0 var(--cds-gap-lg)}
 .hq-lede b{font-variant-numeric:tabular-nums}
 .hq-muted{color:var(--color-fg-muted)}
 .hq-small{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
@@ -21,7 +21,7 @@
 .hq-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:var(--cds-gap-md);margin-bottom:var(--cds-gap-lg)}
 .hq h2{font-size:var(--cds-font-size-heading);font-weight:var(--cds-font-weight-medium);margin:0 0 var(--cds-gap-xs)}
 .hq h2+p{margin:0 0 var(--cds-gap-md)}
-.hq-bars{min-height:200px;display:grid;gap:var(--cds-gap-md);position:relative}
+.hq-bars{min-height:120px;display:grid;gap:var(--cds-gap-md);position:relative;align-content:start}
 .hq-bar .top{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
 .hq-bar .name{font-weight:var(--cds-font-weight-medium)}
 .hq-bar .amt{font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -30,7 +30,7 @@
 .hq-bar .fill.over{background:var(--cds-chart-status-critical)}
 .hq-bar .lim{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--cds-chart-reference)}
 .hq-bar .parts{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
-.hq-prs{list-style:none;margin:0;padding:0;display:grid;gap:var(--cds-gap-sm);min-height:200px}
+.hq-prs{list-style:none;margin:0;padding:0;display:grid;gap:var(--cds-gap-sm);min-height:200px;align-content:start}
 .hq-prs li{border-top:1px solid var(--color-border-line);padding-top:var(--cds-gap-sm)}
 .hq-prs li:first-child{border-top:0;padding-top:0}
 .hq-prs .meta{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
@@ -50,7 +50,10 @@
 .hq-rules h3{font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium);margin:0 0 6px}
 .hq-rules ul{margin:0;padding-left:1.1em}
 .hq-rules li{margin-bottom:4px}
-.hq a{color:inherit}
+.hq a{color:inherit;text-decoration:none}
+.hq a:hover{text-decoration:underline}
+.hq-trend{margin-top:var(--cds-gap-lg);padding-top:var(--cds-gap-md);border-top:1px solid var(--color-border-line)}
+.hq-trend .hq-bars{min-height:0}
 @container (max-width:640px){
 .hq-row{grid-template-columns:minmax(0,1fr)}
 .hq .stack thead{display:none}
@@ -78,6 +81,11 @@
     <h2>프로젝트별 이번 달 AI 비용</h2>
     <p class='hq-small'>세로선이 월 한도입니다. 명단에 한도가 비어 있으면 본사 기본값 $5. 각 저장소의 비용 기록 파일을 더한 값이라, 기록하지 않는 실행은 빠져 있습니다.</p>
     <div class='hq-bars' data-draw='bars' data-source='cost_by_project'></div>
+    <div class='hq-trend' id='trend'>
+      <h2>달마다 기록된 비용</h2>
+      <p class='hq-small'>모든 저장소 합계와 저장소별 금액.</p>
+      <div class='hq-bars' data-draw='trend' data-source='cost_by_month'></div>
+    </div>
   </section>
   <section class='hq-card' id='prs'>
     <h2>열린 PR</h2>
@@ -99,7 +107,7 @@
 
 <section class='hq-sec' id='projects'>
   <h2>프로젝트 명단</h2>
-  <p class='hq-small'>본사 projects.md 그대로입니다. 빈칸은 사용자가 채울 칸입니다.</p>
+  <p class='hq-small'>본사 projects.md 그대로입니다. — 는 아직 비어 있어 사용자가 채울 칸입니다.</p>
   <div class='hq-scroll'>
   <table class='stack' data-source='projects' data-row-key='name'>
     <thead><tr><th data-field='name'>이름</th><th data-field='repo'>저장소</th><th data-field='status'>상태</th><th data-field='monthly_limit'>월 비용 한도</th><th data-field='next'>다음 할 일</th><th data-field='last_check'>마지막 점검일</th></tr></thead>
@@ -154,6 +162,15 @@ dash.calc('cost_by_project', {
     }
     return Object.values(out).map((o) => ({ project: o.project, cost_usd: Math.round(o.cost_usd * 100) / 100,
       limit_usd: lim[o.project] || 5, parts: o.parts.join(' · ') })).sort((a, b) => b.cost_usd - a.cost_usd);
+  },
+});
+dash.calc('cost_by_month', {
+  title: '달마다 기록된 비용', description: '달별 전체 합계와 저장소별 금액 (USD)',
+  inputs: ['costs'],
+  fn: (costs) => {
+    const out = {};
+    for (const r of costs) { const o = out[r.month] = out[r.month] || { month: r.month, cost_usd: 0, parts: [] }; o.cost_usd += Number(r.cost_usd); o.parts.push(r.repo + ' $' + Number(r.cost_usd).toFixed(2)); }
+    return Object.values(out).map((o) => ({ month: o.month, cost_usd: Math.round(o.cost_usd * 100) / 100, parts: o.parts.join(' · ') })).sort((a, b) => a.month.localeCompare(b.month));
   },
 });
 dash.calc('over_count', {
@@ -218,6 +235,28 @@ dash.draw('bars', (el) => {
   }));
 });
 
+dash.draw('trend', (el) => {
+  const d = dash.data('cost_by_month');
+  if (d.status !== 'ok' || !d.data) return failed(el, d, '비용');
+  const max = Math.max(...d.data.map((r) => r.cost_usd), 0.01) * 1.05;
+  el.replaceChildren(...d.data.map((r, i) => {
+    const row = mk('div', 'hq-bar');
+    const top = mk('div', 'top');
+    const v = mk('span', 'amt', usd(r.cost_usd));
+    v.dataset.source = 'cost_by_month'; v.dataset.field = 'cost_usd'; v.dataset.row = String(i);
+    top.append(mk('span', 'name', r.month), v);
+    const track = mk('div', 'track');
+    const fill = mk('div', 'fill');
+    fill.style.width = (r.cost_usd / max * 100).toFixed(1) + '%';
+    fill.style.setProperty('--hq-c', dash.colors[0]);
+    track.append(fill);
+    track.setAttribute('role', 'img');
+    track.setAttribute('aria-label', r.month + ' ' + usd(r.cost_usd));
+    row.append(top, track, mk('div', 'parts', r.parts));
+    return row;
+  }));
+});
+
 dash.draw('prlist', (el) => {
   const d = dash.data('prs');
   if (d.status !== 'ok') return failed(el, d, 'PR');
@@ -237,7 +276,7 @@ dash.draw('prlist', (el) => {
   }));
 });
 
-const cell = (label, text, cls) => { const td = mk('td', cls); td.dataset.l = label; if (text === '' || text == null) { td.append(mk('span', 'hq-empty', '비어 있음')); } else td.textContent = String(text); return td; };
+const cell = (label, text, cls) => { const td = mk('td', cls); td.dataset.l = label; if (text === '' || text == null) { td.append(mk('span', 'hq-muted', '—')); } else td.textContent = String(text); return td; };
 const STATE = { '움직임': 'ok', '조용함': 'warn', '중단': '', '못 읽음': 'bad' };
 
 dash.draw('repoRows', (el) => {
