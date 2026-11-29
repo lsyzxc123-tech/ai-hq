@@ -30,10 +30,10 @@ REPOS = {
     "ai-securities": ("AI 증권사", "섀도 매매 본부 (게이트·장부·부서 점수)"),
     "ai-securities-dashboard": ("AI 증권사", "증권사 대시보드 게시용"),
     "chart-ai": ("AI 증권사", "차트 분석 AI 부서"),
-    "earnings-ai": ("", "실적 발표문 채점 AI"),
-    "swing-lab": ("", "RSI(2) 스크리너·백테스트"),
-    "momentum-bot": ("", "모멘텀 봇 (v1 종료, v2 설계)"),
-    "oci-auto-retry": ("", "OCI 무료 서버 자동 확보"),
+    "earnings-ai": ("AI 증권사", "실적 발표문 채점 AI 부서"),
+    "swing-lab": ("AI 증권사", "RSI(2) 스크리너·백테스트 부서"),
+    "momentum-bot": ("모멘텀 봇", "모멘텀 봇 (v1 종료, v2 설계)"),
+    "oci-auto-retry": ("OCI 무료 서버 확보", "OCI 무료 서버 자동 확보"),
 }
 
 

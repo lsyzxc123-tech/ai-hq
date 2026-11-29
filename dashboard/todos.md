@@ -3,7 +3,7 @@
 - 대시보드를 갱신할 때 Claude 가 각 저장소의 승인 대기 문서(예: ai-securities `docs/승인_대기.md`)를 다시 읽고 이 표를 고친다.
 - 날짜 칸: `YYYY-MM-DD` (그날 할 일, KST) · `지금` (날짜가 지났거나 언제든 바로) · `날짜 없음`.
 - 표에 없는 '승인 대기' PR 은 build.py 가 `날짜 없음` 으로 자동 추가한다.
-- 마지막 정리: 2026-11-29 21:55 KST (ai-hq PR #1 머지 반영)
+- 마지막 정리: 2026-11-29 23:45 KST (명단 채움, ai-hq PR #2 머지 반영)
 
 | 날짜 | 할 일 | 저장소 | 근거 |
 |---|---|---|---|
@@ -19,4 +19,3 @@
 | 날짜 없음 | oci-auto-retry PR #2·#3 검토 | oci-auto-retry | https://github.com/lsyzxc123-tech/oci-auto-retry/pulls |
 | 날짜 없음 | momentum-bot v2 설계·합격 기준 "승인" 여부 | momentum-bot | docs/v2_설계.md |
 | 날짜 없음 | SEC_USER_AGENT 저장소 변수 값 정하기 (별도 연락용 주소) | ai-securities | docs/승인_대기.md 2절 |
-| 날짜 없음 | 명단 밖 저장소 5개를 어느 프로젝트에 넣을지, 월 한도 채우기 | ai-hq | projects.md |

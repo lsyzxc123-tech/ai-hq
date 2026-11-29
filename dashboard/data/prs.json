@@ -1,16 +1,5 @@
 [
  {
-  "repo": "ai-hq",
-  "number": 2,
-  "title": "[승인 대기] 대시보드 화면 정리 (할 일 먼저, 나머지는 접기)",
-  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/2",
-  "opened": "2026-11-29",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 정리한 대시보드 화면이 웹사이트에도 반영됩니다. 자료와 승인 버튼 동작은 그대로입니다. 날짜 상관없음.",
-  "no_button": false
- },
- {
   "repo": "ai-securities",
   "number": 109,
   "title": "[승인 대기 · 4단계 비용(실행 횟수)] 수리 ①: 일일 업무 가드 — 자산 줄이 비었으면 늦은 예약을 건너뛰지 않음",
