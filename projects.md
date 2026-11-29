@@ -5,7 +5,7 @@
 | 이름 | 저장소 | 상태 | 월 비용 한도 | 다음 할 일 | 만드는 이유 | 마지막 점검일 |
 |---|---|---|---|---|---|---|
 | AI 본사 | lsyzxc123-tech/ai-hq | 진행 중 | | | | |
-| AI 증권사 | lsyzxc123-tech/ai-securities, lsyzxc123-tech/chart-ai | 진행 중 | | | | |
+| AI 증권사 | lsyzxc123-tech/ai-securities, lsyzxc123-tech/chart-ai | 진행 중 | $10 | | | |
 | AI 블로그 | | 진행 중 | | | | |
 | Bybit 선물 봇 | 없음 | 아이디어 | | | | |
 | 초단타 봇 | 없음 | 아이디어 | | | | |

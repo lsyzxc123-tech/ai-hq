@@ -1,55 +1,74 @@
 <meta name="dash-one-writer">
 <meta name="dash-form" content="dashboard">
 <style>
-/* VOICE work: 본사 상황판, 신문 그래픽 데스크처럼 조용하고 촘촘하게
-   IDEA 본사 벽에 붙은 부서 상황판: 돈(비용 한도) 먼저, 그다음 결재(승인 대기), 그다음 각 부서 현황
-   PICTURE 프로젝트별 이번 달 AI 비용 막대와 월 $5 기준선
-   COLOUR 대시보드 토큰 그대로, 한도 넘김만 bad 색
-   TYPE serif 큰 숫자 + sans 본문
-   LAYOUT 제목·한 줄 결론 → 숫자 5칸 → 비용 막대 | 승인 대기 PR → 저장소 표 → 명단 → 규칙 */
-.hq{container-type:inline-size;word-break:keep-all;overflow-wrap:anywhere;color:var(--color-fg);font-family:var(--font-anthropic-sans)}
+/* 본사 상황판. 순서: 한 줄 요약 → 내가 할 일(날짜순) → 비용 → 저장소 현황 → 접어 둔 참고 자료(PR 전체·명단·규칙)
+   색은 대시보드 토큰 그대로. 경고색은 '한도 넘김·먼저 할 일'에만 쓴다. 간격은 gap-md / gap-lg 두 가지만 */
+.hq{container-type:inline-size;word-break:keep-all;overflow-wrap:anywhere;color:var(--color-fg);font-family:var(--font-anthropic-sans);display:grid;gap:var(--cds-gap-lg)}
 .hq *{box-sizing:border-box;min-width:0}
-.hq-title{font-family:var(--font-anthropic-serif);font-weight:400;font-size:clamp(30px,5cqi,44px);line-height:1.08;margin:0 0 var(--cds-gap-sm);text-wrap:balance}
-.hq-lede{font-size:17px;max-width:75ch;margin:0 0 var(--cds-gap-lg)}
-.hq-lede b{font-variant-numeric:tabular-nums}
+.hq-head{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;justify-content:space-between}
+.hq-title{font-family:var(--font-anthropic-serif);font-weight:400;font-size:clamp(26px,4cqi,34px);line-height:1.1;margin:0}
 .hq-muted{color:var(--color-fg-muted)}
-.hq-small{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
-.hq-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:var(--cds-gap-md);margin-bottom:var(--cds-gap-lg)}
-.hq-card{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-pad-lg)}
-.hq-kpi .v{font-family:var(--font-anthropic-serif);font-size:clamp(28px,4cqi,36px);line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap;min-height:1.1em}
-.hq-kpi .l{font-size:var(--cds-font-size-body);margin-top:4px}
-.hq-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:var(--cds-gap-md);margin-bottom:var(--cds-gap-lg)}
-.hq h2{font-size:var(--cds-font-size-heading);font-weight:var(--cds-font-weight-medium);margin:0 0 var(--cds-gap-xs)}
-.hq h2+p{margin:0 0 var(--cds-gap-md)}
-.hq-bars{min-height:120px;display:grid;gap:var(--cds-gap-md);position:relative;align-content:start}
+.hq-small{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);margin:0}
+.hq-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--color-border-line);border-radius:var(--cds-radius);background:var(--color-panel)}
+.hq-kpi{padding:12px var(--cds-gap-md);border-left:1px solid var(--color-border-line)}
+.hq-kpi:first-child{border-left:0}
+.hq-kpi .v{font-family:var(--font-anthropic-serif);font-size:26px;line-height:1.15;font-variant-numeric:tabular-nums;white-space:nowrap;min-height:1.15em}
+.hq-kpi .v.bad{color:var(--color-bad)}
+.hq-kpi .v.warn{color:var(--color-warn)}
+.hq-kpi .l{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:var(--cds-gap-md);align-items:start}
+.hq-card{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-pad-lg);display:grid;gap:var(--cds-gap-md);align-content:start}
+.hq-h{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;justify-content:space-between}
+.hq h2{font-size:var(--cds-font-size-heading);font-weight:var(--cds-font-weight-medium);margin:0}
+.hq h3{font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium);margin:0}
+.hq-todo{display:grid;min-height:120px;align-content:start}
+.hq-day{display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:var(--cds-gap-md);padding-block:12px;border-top:1px solid var(--color-border-line)}
+.hq-day:first-child{border-top:0;padding-top:0}
+.hq-day h3{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.hq-day ul{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.hq-day li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
+.hq-day .repo{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-note{font-size:var(--cds-font-size-caption);margin-top:2px}
+.hq-more{border-top:1px solid var(--color-border-line);padding-top:12px}
+.hq-more .hq-day:first-of-type{border-top:0}
+.hq summary{cursor:pointer;font-weight:var(--cds-font-weight-medium);min-height:32px;display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;list-style:none}
+.hq summary::-webkit-details-marker{display:none}
+.hq summary::before{content:'+';display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid var(--color-border-line);border-radius:50%;font-weight:400;color:var(--color-fg-muted);flex:none}
+.hq details[open]>summary::before{content:'−'}
+.hq summary:focus-visible{outline:2px solid var(--color-fg);outline-offset:2px}
+.hq-fold{border-top:1px solid var(--color-border-line);padding-top:12px}
+.hq-fold>summary{font-size:var(--cds-font-size-heading)}
+.hq-fold>summary .hq-small{font-weight:400}
+.hq-fold[open]>summary{margin-bottom:12px}
+.hq-folds{display:grid;gap:12px}
+.hq-dec{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end}
+.hq-btn{font:inherit;font-size:var(--cds-font-size-caption);min-height:36px;padding:4px 16px;border-radius:999px;border:1px solid var(--color-fg);background:var(--color-fg);color:var(--color-bg);cursor:pointer}
+.hq-btn.ghost{background:transparent;color:var(--color-fg);border-color:var(--color-border-line)}
+.hq-btn:focus-visible{outline:2px solid var(--color-fg);outline-offset:2px}
+.hq-bars{min-height:60px;display:grid;gap:var(--cds-gap-md);align-content:start}
 .hq-bar .top{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
 .hq-bar .name{font-weight:var(--cds-font-weight-medium)}
 .hq-bar .amt{font-variant-numeric:tabular-nums;white-space:nowrap}
-.hq-bar .track{position:relative;height:14px;margin:6px 0 4px;background:var(--cds-chart-grid);border-radius:3px}
+.hq-bar .track{position:relative;height:10px;margin:6px 0 4px;background:var(--cds-chart-grid);border-radius:3px}
 .hq-bar .fill{position:absolute;inset:0 auto 0 0;background:var(--hq-c);border-radius:3px}
 .hq-bar .fill.over{background:var(--cds-chart-status-critical)}
 .hq-bar .lim{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--cds-chart-reference)}
 .hq-bar .parts{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
-.hq-col{display:grid;gap:var(--cds-gap-md);align-content:start}
-.hq-todo{display:grid;gap:var(--cds-gap-md);min-height:120px;align-content:start}
-.hq-day h3{font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium);margin:0 0 4px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
-.hq-day ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.hq-day li{padding-left:12px;border-left:2px solid var(--color-border-line)}
-.hq-day.now li,.hq-day.today li{border-left-color:var(--color-warn)}
-.hq-day .repo{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
-.hq-dec{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
-.hq-btn{font:inherit;font-size:var(--cds-font-size-caption);min-height:36px;padding:4px 16px;border-radius:999px;border:1px solid var(--color-fg);background:var(--color-fg);color:var(--color-bg);cursor:pointer}
-.hq-btn.ghost{background:transparent;color:var(--color-fg);border-color:var(--color-border-line)}
-.hq-btn:focus-visible{outline:2px solid var(--color-fg);outline-offset:2px}
-.hq-prs{list-style:none;margin:0;padding:0;display:grid;gap:var(--cds-gap-sm);min-height:200px;align-content:start}
-.hq-prs li{border-top:1px solid var(--color-border-line);padding-top:var(--cds-gap-sm)}
+.hq-trend{display:grid;gap:var(--cds-gap-md);padding-top:var(--cds-gap-md);border-top:1px solid var(--color-border-line)}
+.hq-prs{list-style:none;margin:0;padding:0;display:grid;min-height:40px}
+.hq-prs li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;border-top:1px solid var(--color-border-line);padding-block:10px}
 .hq-prs li:first-child{border-top:0;padding-top:0}
 .hq-prs .meta{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
-.hq-tag{display:inline-block;font-size:var(--cds-font-size-caption);padding:0 6px;border-radius:999px;border:1px solid var(--color-border-line);white-space:nowrap}
+.hq-tag{display:inline-block;font-size:var(--cds-font-size-caption);font-weight:400;padding:0 6px;border-radius:999px;border:1px solid var(--color-border-line);white-space:nowrap}
 .hq-tag.ok{color:var(--color-ok);border-color:currentColor}
 .hq-tag.warn{color:var(--color-warn);border-color:currentColor}
 .hq-tag.bad{color:var(--color-bad);border-color:currentColor}
-.hq-sec{margin-bottom:var(--cds-gap-lg)}
+.hq-sec{display:grid;gap:var(--cds-gap-md)}
+.hq-repos{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:var(--cds-gap-md);min-height:120px}
+.hq-repo{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-gap-md);display:grid;gap:6px;align-content:start}
+.hq-repo .top{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}
+.hq-repo .top .when{margin-left:auto}
+.hq-repo .tags{display:flex;flex-wrap:wrap;gap:6px}
 .hq-scroll{overflow-x:auto}
 .hq table{width:100%;border-collapse:collapse;font-size:var(--cds-font-size-body)}
 .hq th{text-align:left;font-weight:var(--cds-font-weight-medium);color:var(--color-fg-muted);font-size:var(--cds-font-size-caption);padding:6px 8px;border-bottom:1px solid var(--color-border-line);white-space:nowrap}
@@ -58,15 +77,22 @@
 .hq td.d{white-space:nowrap;font-variant-numeric:tabular-nums}
 .hq-empty{color:var(--color-fg-muted);font-style:italic}
 .hq-rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:var(--cds-gap-md)}
-.hq-rules h3{font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium);margin:0 0 6px}
-.hq-rules ul{margin:0;padding-left:1.1em}
+.hq-rules ul{margin:6px 0 0;padding-left:1.1em}
 .hq-rules li{margin-bottom:4px}
 .hq a{color:inherit;text-decoration:none}
 .hq a:hover{text-decoration:underline}
-.hq-trend{margin-top:var(--cds-gap-lg);padding-top:var(--cds-gap-md);border-top:1px solid var(--color-border-line)}
-.hq-trend .hq-bars{min-height:0}
-@container (max-width:640px){
-.hq-row{grid-template-columns:minmax(0,1fr)}
+@container (max-width:760px){
+.hq-main{grid-template-columns:minmax(0,1fr)}
+}
+@container (max-width:560px){
+.hq-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+.hq-kpi:nth-child(odd){border-left:0}
+.hq-kpi:nth-child(n+3){border-top:1px solid var(--color-border-line)}
+.hq-card{padding:var(--cds-gap-md)}
+.hq-day{grid-template-columns:minmax(0,1fr);gap:8px}
+.hq-day h3{flex-direction:row;align-items:baseline;gap:8px}
+.hq-day li,.hq-prs li{grid-template-columns:minmax(0,1fr)}
+.hq-dec{justify-content:flex-start}
 .hq .stack thead{display:none}
 .hq .stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--color-border-line)}
 .hq .stack td{border:0;padding:3px 0;display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:8px;text-align:left}
@@ -76,76 +102,65 @@
 </style>
 
 <div class='hq'>
-<h1 class='hq-title' id='title'>AI 본사 상황판</h1>
-<p class='hq-lede' id='lede'>이번 달(<span data-draw='month' data-source='cost_month'>—</span>) 기록된 AI 비용은 모두 <b data-draw='total' data-source='cost_total'>—</b>입니다. 월 $5 기본 기준을 넘은 프로젝트 <b data-draw='overN' data-source='over_count'>—</b>, 사용자 승인을 기다리는 PR <b data-draw='waitN' data-source='pr_waiting'>—</b>, 본사 명단에 아직 없는 저장소 <b data-draw='unlistedN' data-source='unlisted_count'>—</b>가 있습니다.</p>
+<header class='hq-head'>
+  <h1 class='hq-title' id='title'>AI 본사 상황판</h1>
+  <p class='hq-small' id='built'><span data-draw='builtAt' data-source='built' data-field='built_kst' data-row='0'>—</span> KST 기준</p>
+</header>
 
 <div class='hq-kpis' id='kpis'>
-  <div class='hq-card hq-kpi' id='kpi-cost'><div class='v dash-skeleton' data-draw='kTotal' data-source='cost_total'>—</div><div class='l'>이번 달 AI 비용 (기록된 것만)</div></div>
-  <div class='hq-card hq-kpi' id='kpi-over'><div class='v dash-skeleton' data-draw='kOver' data-source='over_count'>—</div><div class='l'>월 $5 기준 넘은 프로젝트</div></div>
-  <div class='hq-card hq-kpi' id='kpi-wait'><div class='v dash-skeleton' data-draw='kWait' data-source='pr_waiting'>—</div><div class='l'>승인 기다리는 PR</div></div>
-  <div class='hq-card hq-kpi' id='kpi-open'><div class='v dash-skeleton' data-draw='kOpen' data-source='pr_open'>—</div><div class='l'>열린 PR 전체</div></div>
-  <div class='hq-card hq-kpi' id='kpi-link'><div class='v dash-skeleton' data-draw='kLink' data-source='hq_linked'>—</div><div class='l'>본사 규칙 머리말을 넣은 저장소</div></div>
+  <div class='hq-kpi' id='kpi-wait'><div class='v dash-skeleton' data-draw='kWait' data-source='pr_waiting'>—</div><div class='l'>승인 기다리는 PR</div></div>
+  <div class='hq-kpi' id='kpi-cost'><div class='v dash-skeleton' data-draw='kTotal' data-source='cost_total'>—</div><div class='l'><span data-draw='month' data-source='cost_month'>—</span> AI 비용</div></div>
+  <div class='hq-kpi' id='kpi-over'><div class='v dash-skeleton' data-draw='kOver' data-source='over_count'>—</div><div class='l'>월 한도 넘은 프로젝트</div></div>
+  <div class='hq-kpi' id='kpi-unlisted'><div class='v dash-skeleton' data-draw='unlistedN' data-source='unlisted_count'>—</div><div class='l'>명단에 없는 저장소</div></div>
 </div>
 
-<div class='hq-row'>
-  <section class='hq-card' id='costs'>
-    <h2>프로젝트별 이번 달 AI 비용</h2>
-    <p class='hq-small'>세로선이 월 한도입니다. 명단에 한도가 비어 있으면 본사 기본값 $5. 각 저장소의 비용 기록 파일을 더한 값이라, 기록하지 않는 실행은 빠져 있습니다.</p>
-    <div class='hq-bars' data-draw='bars' data-source='cost_by_project'></div>
-    <div class='hq-trend' id='trend'>
-      <h2>달마다 기록된 비용</h2>
-      <p class='hq-small'>모든 저장소 합계와 저장소별 금액.</p>
-      <div class='hq-bars' data-draw='trend' data-source='cost_by_month'></div>
-    </div>
-  </section>
-  <div class='hq-col'>
+<div class='hq-main'>
   <section class='hq-card' id='todos'>
-    <h2>내가 할 일</h2>
-    <p class='hq-small'>각 저장소의 승인 대기 문서에서 날짜별로 모았습니다. 날짜는 한국 시간. PR 은 여기서 바로 승인·보류할 수 있고, Claude 가 그 저장소 규칙대로 머지와 기록을 한 뒤 결과를 여기에 표시합니다.</p>
+    <div class='hq-h'><h2>내가 할 일</h2><p class='hq-small'>승인·보류를 누르면 Claude 가 09:13·18:13 에 처리합니다</p></div>
     <p class='hq-small' id='unsaved' hidden>저장되지 않았습니다. 다시 눌러 주세요.</p>
     <div class='hq-todo' data-draw='todo' data-source='todos'></div>
   </section>
-  <section class='hq-card' id='prs'>
-    <h2>열린 PR</h2>
-    <p class='hq-small'>제목에 '승인'이 들어간 것을 승인 대기로 셉니다.</p>
-    <ul class='hq-prs' data-draw='prlist' data-source='prs'></ul>
+  <section class='hq-card' id='costs'>
+    <div class='hq-h'><h2>이번 달 AI 비용</h2><p class='hq-small'>세로선 = 월 한도 (기본 $5)</p></div>
+    <div class='hq-bars' data-draw='bars' data-source='cost_by_project'></div>
+    <div class='hq-trend' id='trend'>
+      <h3>달마다</h3>
+      <div class='hq-bars' data-draw='trend' data-source='cost_by_month'></div>
+    </div>
+    <p class='hq-small'>저장소 기록 파일에 남은 비용만 더했습니다.</p>
   </section>
-  </div>
 </div>
 
 <section class='hq-sec' id='repos'>
-  <h2>저장소 현황</h2>
-  <p class='hq-small'>각 저장소가 스스로 적어 둔 최신 보고·결과 파일에서 한 줄씩 옮겼습니다. 7일 넘게 커밋이 없으면 '조용함'.</p>
-  <div class='hq-scroll'>
-  <table class='stack' data-source='repos' data-row-key='repo'>
-    <thead><tr><th data-field='repo'>저장소</th><th data-field='project'>명단 프로젝트</th><th data-field='state'>상태</th><th data-field='last_commit'>마지막 커밋</th><th data-field='headline'>지금 상황</th><th data-field='next'>다음 할 일</th><th data-field='open_prs'>열린 PR</th></tr></thead>
-    <tbody data-draw='repoRows'></tbody>
-  </table>
-  </div>
+  <div class='hq-h'><h2>저장소 현황</h2><p class='hq-small'>본사 규칙 머리말을 넣은 저장소 <span data-draw='kLink' data-source='hq_linked'>—</span> · 7일 넘게 커밋이 없으면 조용함</p></div>
+  <div class='hq-repos' data-draw='repoRows' data-source='repos'></div>
 </section>
 
-<section class='hq-sec' id='projects'>
-  <h2>프로젝트 명단</h2>
-  <p class='hq-small'>본사 projects.md 그대로입니다. — 는 아직 비어 있어 사용자가 채울 칸입니다.</p>
+<div class='hq-folds'>
+<details class='hq-fold' id='prs'>
+  <summary>열린 PR 전체 <span class='hq-small' data-draw='kOpen' data-source='pr_open'>—</span></summary>
+  <ul class='hq-prs' data-draw='prlist' data-source='prs'></ul>
+</details>
+
+<details class='hq-fold' id='projects'>
+  <summary>프로젝트 명단 <span class='hq-small'>본사 projects.md 그대로</span></summary>
   <div class='hq-scroll'>
   <table class='stack' data-source='projects' data-row-key='name'>
     <thead><tr><th data-field='name'>이름</th><th data-field='repo'>저장소</th><th data-field='status'>상태</th><th data-field='monthly_limit'>월 비용 한도</th><th data-field='next'>다음 할 일</th><th data-field='last_check'>마지막 점검일</th></tr></thead>
     <tbody data-draw='projRows'></tbody>
   </table>
   </div>
-</section>
+</details>
 
-<section class='hq-sec' id='rules'>
-  <h2>본사 규칙 요약</h2>
-  <p class='hq-small'>원문은 ai-hq 의 rules/ 폴더. 본사 규칙과 프로젝트 규칙이 다르면 더 엄격한 쪽을 따릅니다.</p>
+<details class='hq-fold' id='rules'>
+  <summary>본사 규칙 요약 <span class='hq-small'>원문은 ai-hq 의 rules/ · 더 엄격한 쪽을 따름</span></summary>
   <div class='hq-rules'>
-    <div class='hq-card'><h3>승인 받고 하는 것</h3><ul><li>main 병합, 배포</li><li>API 키·환경변수·외부 계정 변경</li><li>실제 주문·매매 연결</li><li>파일·데이터 삭제</li><li>유료 API 사용량이 크게 느는 변경</li></ul></div>
-    <div class='hq-card'><h3>비용</h3><ul><li>더 싼 모델·방법 먼저</li><li>1회 $1 또는 월 $5 넘을 것 같으면 실행 전에 승인</li><li>프로젝트별 한도는 명단에, 비어 있으면 기본값</li></ul></div>
-    <div class='hq-card'><h3>보고와 요청 형식</h3><ul><li>보고: 한 일 · 남은 일 · 막힌 점 · 대략 쓴 비용</li><li>승인 요청: 무엇을 · 왜 · 영향 범위 · 되돌리는 방법을 한 번에</li><li>답은 「승인」 또는 「보류」</li></ul></div>
+    <div><h3>승인 받고 하는 것</h3><ul><li>main 병합, 배포</li><li>API 키·환경변수·외부 계정 변경</li><li>실제 주문·매매 연결</li><li>파일·데이터 삭제</li><li>유료 API 사용량이 크게 느는 변경</li></ul></div>
+    <div><h3>비용</h3><ul><li>더 싼 모델·방법 먼저</li><li>1회 $1 또는 월 $5 넘을 것 같으면 실행 전에 승인</li><li>프로젝트별 한도는 명단에, 비어 있으면 기본값</li></ul></div>
+    <div><h3>보고와 요청 형식</h3><ul><li>보고: 한 일 · 남은 일 · 막힌 점 · 대략 쓴 비용</li><li>승인 요청: 무엇을 · 왜 · 영향 범위 · 되돌리는 방법을 한 번에</li><li>답은 「승인」 또는 「보류」</li></ul></div>
   </div>
-</section>
-
-<p class='hq-small' id='built'>자료를 모은 시각 <span data-draw='builtAt' data-source='built' data-field='built_kst' data-row='0'>—</span> KST · 열린 PR 은 GitHub 검색, 나머지는 각 저장소 파일을 읽어서 만들었습니다.</p>
+</details>
+</div>
 </div>
 
 <script>
@@ -204,21 +219,19 @@ dash.calc('unlisted_count', { title: '명단 밖 저장소 수', description: 'p
 dash.calc('hq_linked', { title: '본사 머리말 넣은 저장소', description: 'CLAUDE.md 에 ai-hq 링크가 있는 저장소 / 전체',
   inputs: ['repos'], fn: (repos) => repos.filter((r) => r.hq_header === true).length + ' / ' + repos.length });
 
-const val = (id, el, fmt) => {
+const val = (id, el, fmt, alarm) => {
   const d = dash.data(id);
   el.classList.toggle('dash-skeleton', d.status === 'loading');
   el.textContent = d.status === 'ok' && d.data != null ? fmt(d.data) : (d.status === 'error' ? '못 읽음' : '—');
+  if (alarm) { el.classList.remove('bad', 'warn'); if (d.status === 'ok' && d.data > 0) el.classList.add(alarm); }
 };
 const count = (unit) => (v) => v + unit;
-dash.draw('month', (el) => val('cost_month', el, (v) => v));
-dash.draw('total', (el) => val('cost_total', el, usd));
+dash.draw('month', (el) => val('cost_month', el, (v) => Number(String(v).slice(5)) + '월'));
 dash.draw('kTotal', (el) => val('cost_total', el, usd));
-dash.draw('overN', (el) => val('over_count', el, count('개')));
-dash.draw('kOver', (el) => val('over_count', el, count('개')));
-dash.draw('waitN', (el) => val('pr_waiting', el, count('개')));
-dash.draw('kWait', (el) => val('pr_waiting', el, count('개')));
+dash.draw('kOver', (el) => val('over_count', el, count('개'), 'bad'));
+dash.draw('kWait', (el) => val('pr_waiting', el, count('개'), 'warn'));
 dash.draw('kOpen', (el) => val('pr_open', el, count('개')));
-dash.draw('unlistedN', (el) => val('unlisted_count', el, count('개')));
+dash.draw('unlistedN', (el) => val('unlisted_count', el, count('개'), 'warn'));
 dash.draw('kLink', (el) => val('hq_linked', el, (v) => v));
 dash.draw('builtAt', (el) => { const d = dash.data('built'); el.textContent = d.status === 'ok' && d.data[0] ? d.data[0].built_kst : '—'; });
 
@@ -290,10 +303,13 @@ const saveDec = async (repo, num, title, decision) => {
   } catch (e) { ok = false; }
   document.querySelectorAll('#unsaved').forEach((p) => { p.hidden = ok; });
 };
+const prInfo = (repo, num) => { const d = dash.data('prs'); return d.status === 'ok' ? d.data.find((p) => p.repo === repo && Number(p.number) === Number(num)) : null; };
 const decUI = (repo, num, title) => {
   const box = mk('div', 'hq-dec');
   const ds = dash.data('decisions');
   if (ds.status !== 'ok') return box;
+  const info = prInfo(repo, num);
+  if (info && info.no_button === true) { box.append(mk('span', 'hq-tag', '아직 승인 단계 아님')); return box; }
   const r = ds.data.find((x) => x.id === decId(repo, num));
   if (r) {
     const st = String(r.status || '처리 대기');
@@ -328,7 +344,8 @@ dash.draw('todo', (el) => {
   const DOW = ['일', '월', '화', '수', '목', '금', '토'];
   const groups = [];
   d.data.forEach((r, i) => { let g = groups.find((x) => x.when === r.when); if (!g) groups.push(g = { when: r.when, items: [] }); g.items.push([r, i]); });
-  el.replaceChildren(...groups.map((g) => {
+  const wasOpen = !!el.querySelector('details[open]');
+  const boxes = groups.map((g) => {
     const box = mk('div', 'hq-day');
     const h = mk('h3');
     const isDate = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(g.when);
@@ -347,15 +364,32 @@ dash.draw('todo', (el) => {
       const t = String(r.link).startsWith('https://') ? mk('a', null, String(r.task)) : mk('span', null, String(r.task));
       if (t.tagName === 'A') { t.href = r.link; t.target = '_blank'; t.rel = 'noopener'; }
       t.dataset.source = 'todos'; t.dataset.field = 'task'; t.dataset.row = String(i);
-      li.append(t, mk('div', 'repo', String(r.repo) + (r.ref ? ' · ' + r.ref : '')));
+      const txt = mk('div');
+      txt.append(t, mk('div', 'repo', String(r.repo) + (r.ref ? ' · ' + r.ref : '')));
+      li.append(txt);
       const pr = prOf(r.link);
+      const info = pr ? prInfo(pr.repo, pr.num) : null;
+      if (info && info.note) txt.append(mk('div', 'hq-note', String(info.note)));
       if (pr) li.append(decUI(pr.repo, pr.num, r.task));
       return li;
     }));
     box.append(h, ul);
+    box.dataset.later = g.when === '날짜 없음' ? '1' : '';
     return box;
-  }));
+  });
+  const later = boxes.filter((x) => x.dataset.later);
+  const out = boxes.filter((x) => !x.dataset.later);
+  if (later.length) {
+    const n = later.reduce((s, x) => s + x.querySelectorAll('li').length, 0);
+    const det = mk('details', 'hq-more'); det.open = wasOpen || !out.length;
+    det.append(mk('summary', null, '날짜를 정하지 않은 일 ' + n + '개'));
+    later.forEach((x) => { x.querySelector('h3').remove(); x.style.gridTemplateColumns = 'minmax(0,1fr)'; det.append(x); });
+    out.push(det);
+  }
+  el.replaceChildren(...out);
 });
+
+
 
 dash.draw('prlist', (el) => {
   const d = dash.data('prs');
@@ -371,7 +405,9 @@ dash.draw('prlist', (el) => {
     const meta = mk('div', 'meta');
     if (p.waiting_approval === true) { meta.append(mk('span', 'hq-tag warn', '승인 대기'), ' '); }
     meta.append(String(p.repo) + ' #' + p.number + ' · ' + p.opened + ' 열림');
-    li.append(head, meta, decUI(String(p.repo), Number(p.number), String(p.title)));
+    const txt = mk('div'); txt.append(head, meta);
+    if (p.note) txt.append(mk('div', 'hq-note', String(p.note)));
+    li.append(txt, decUI(String(p.repo), Number(p.number), String(p.title)));
     return li;
   }));
 });
@@ -381,17 +417,22 @@ const STATE = { '움직임': 'ok', '조용함': 'warn', '중단': '', '못 읽�
 
 dash.draw('repoRows', (el) => {
   const d = dash.data('repos');
-  if (d.status !== 'ok') { el.replaceChildren(); const tr = mk('tr'); const td = mk('td', 'hq-empty', d.status === 'error' ? '저장소 자료를 읽지 못했습니다.' : '불러오는 중…'); td.colSpan = 7; tr.append(td); el.append(tr); return; }
-  el.replaceChildren(...d.data.map((r) => {
-    const tr = mk('tr');
-    const name = cell('저장소', r.repo);
-    const p = cell('명단 프로젝트', r.project);
-    if (r.in_list === false) { p.replaceChildren(mk('span', 'hq-tag warn', '명단에 없음')); if (r.project) p.append(' ' + r.project); }
-    const st = mk('td'); st.dataset.l = '상태'; st.append(mk('span', 'hq-tag ' + (STATE[r.state] ?? ''), String(r.state)));
-    const last = cell('마지막 커밋', r.last_commit, 'd');
-    if (r.days_quiet != null) last.append(mk('div', 'hq-small', r.days_quiet === 0 ? '오늘' : r.days_quiet + '일 전'));
-    tr.append(name, p, st, last, cell('지금 상황', r.headline), cell('다음 할 일', r.next), cell('열린 PR', r.open_prs == null ? '모름' : r.open_prs, 'n'));
-    return tr;
+  if (d.status !== 'ok') return failed(el, d, '저장소');
+  el.replaceChildren(...d.data.map((r, i) => {
+    const card = mk('div', 'hq-repo');
+    const top = mk('div', 'top');
+    const name = mk('h3', null, String(r.repo));
+    name.dataset.source = 'repos'; name.dataset.field = 'repo'; name.dataset.row = String(i);
+    top.append(name, mk('span', 'hq-tag ' + (STATE[r.state] ?? ''), String(r.state)));
+    if (r.days_quiet != null) top.append(mk('span', 'hq-small when', r.days_quiet === 0 ? '오늘 커밋' : r.days_quiet + '일 전 커밋'));
+    card.append(top, mk('div', r.headline ? null : 'hq-muted', r.headline ? String(r.headline) : '—'));
+    if (r.next) card.append(mk('div', 'hq-small', '다음: ' + r.next));
+    const tags = mk('div', 'tags');
+    if (r.in_list === false) tags.append(mk('span', 'hq-tag warn', '명단에 없음'));
+    else if (r.project) tags.append(mk('span', 'hq-tag', String(r.project)));
+    if (r.open_prs > 0) tags.append(mk('span', 'hq-tag', '열린 PR ' + r.open_prs));
+    if (tags.childNodes.length) card.append(tags);
+    return card;
   }));
 });
 
