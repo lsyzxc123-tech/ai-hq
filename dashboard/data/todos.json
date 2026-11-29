@@ -18,7 +18,7 @@
  {
   "when": "2026-11-30",
   "rank": "12026-11-30",
-  "task": "#80 건강검진 + 자동 복구 \"승인 #80\" 여부",
+  "task": "#80 건강검진 + 자동 복구",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/80",
   "ref": ""
@@ -26,7 +26,7 @@
  {
   "when": "2026-12-01",
   "rank": "12026-12-01",
-  "task": "#107 휴장일·반일장 달력 승인 여부 (수리 ③)",
+  "task": "#107 휴장일·반일장 달력 (수리 ③)",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/107",
   "ref": ""
@@ -34,7 +34,7 @@
  {
   "when": "2026-12-02",
   "rank": "12026-12-02",
-  "task": "#108 시세 신선도 검사 승인 여부 (수리 ④, #107 뒤)",
+  "task": "#108 시세 신선도 검사 (수리 ④, #107 뒤)",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/108",
   "ref": ""
@@ -42,7 +42,7 @@
  {
   "when": "2026-12-03",
   "rank": "12026-12-03",
-  "task": "#109 일일 업무 가드 승인 여부 (수리 ①, #108 뒤)",
+  "task": "#109 일일 업무 가드 (수리 ①, #108 뒤)",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/109",
   "ref": ""

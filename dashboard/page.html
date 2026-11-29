@@ -41,7 +41,7 @@
 .hq-fold>summary .hq-small{font-weight:400}
 .hq-fold[open]>summary{margin-bottom:12px}
 .hq-folds{display:grid;gap:12px}
-.hq-dec{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end}
+.hq-dec{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end;max-width:22em}
 .hq-btn{font:inherit;font-size:var(--cds-font-size-caption);min-height:36px;padding:4px 16px;border-radius:999px;border:1px solid var(--color-fg);background:var(--color-fg);color:var(--color-bg);cursor:pointer}
 .hq-btn.ghost{background:transparent;color:var(--color-fg);border-color:var(--color-border-line)}
 .hq-btn:focus-visible{outline:2px solid var(--color-fg);outline-offset:2px}
@@ -313,11 +313,11 @@ const decUI = (repo, num, title) => {
   const r = ds.data.find((x) => x.id === decId(repo, num));
   if (r) {
     const st = String(r.status || '처리 대기');
-    const tag = mk('span', 'hq-tag ' + (st === '처리됨' ? 'ok' : st === '막힘' ? 'bad' : 'warn'), String(r.decision) + ' 누름 · ' + fmtT(r.at) + ' · ' + st);
+    const tag = mk('span', 'hq-tag ' + (st === '처리됨' ? 'ok' : st === '막힘' ? 'bad' : 'warn'), st === '예약' ? '자동 ' + String(r.decision) + ' 예약' : String(r.decision) + ' 누름 · ' + fmtT(r.at) + ' · ' + st);
     tag.dataset.source = 'decisions'; tag.dataset.field = 'status'; tag.dataset.where = 'id=' + encodeURIComponent(decId(repo, num));
     box.append(tag);
-    if (r.note) box.append(mk('span', 'hq-small', String(r.note)));
-    if (st === '처리 대기') { const c = mk('button', 'hq-btn ghost', '취소'); c.type = 'button'; c.onclick = () => saveDec(repo, num, title, null); box.append(c); }
+    if (r.note && st !== '예약') box.append(mk('span', 'hq-small', String(r.note)));
+    if (st === '처리 대기' || st === '예약') { const c = mk('button', 'hq-btn ghost', '취소'); c.type = 'button'; c.onclick = () => saveDec(repo, num, title, null); box.append(c); }
     return box;
   }
   const ask = (decision) => {
