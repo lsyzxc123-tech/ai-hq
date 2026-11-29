@@ -1,0 +1,66 @@
+[
+ {
+  "repo": "ai-securities",
+  "number": 109,
+  "title": "[승인 대기 · 4단계 비용(실행 횟수)] 수리 ①: 일일 업무 가드 — 자산 줄이 비었으면 늦은 예약을 건너뛰지 않음",
+  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/109",
+  "opened": "2026-11-28",
+  "waiting_approval": true
+ },
+ {
+  "repo": "ai-securities",
+  "number": 108,
+  "title": "[승인 대기 · 4단계 평가 기준] 수리 ④: 시세 신선도 검사 — 그날 봉이 없으면 하루 전 시세로 판정하지 않음",
+  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/108",
+  "opened": "2026-11-28",
+  "waiting_approval": true
+ },
+ {
+  "repo": "ai-securities",
+  "number": 107,
+  "title": "[승인 대기 · 4단계 평가 기준] 수리 ③: 휴장일·반일장 달력 — 거래일을 평일 대신 NYSE 달력으로 셈",
+  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/107",
+  "opened": "2026-11-28",
+  "waiting_approval": true
+ },
+ {
+  "repo": "ai-securities",
+  "number": 105,
+  "title": "[승인 대기 · 4단계 보안] PR 시험에 CI 밖 시험 6개 추가 (replay_test 는 고친 뒤)",
+  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/105",
+  "opened": "2026-11-28",
+  "waiting_approval": true
+ },
+ {
+  "repo": "ai-securities",
+  "number": 100,
+  "title": "[제안 · 승인 뒤 머지] 예약 누락 대책 1/2: 주간 진화 회의 같은 주 중복 막기 (+ 바깥 감시 확대안)",
+  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/100",
+  "opened": "2026-11-28",
+  "waiting_approval": true
+ },
+ {
+  "repo": "oci-auto-retry",
+  "number": 3,
+  "title": "AMD Micro 서버 기반 자동 재시도: systemd 타이머, Instance Principal, LocalState",
+  "url": "https://github.com/lsyzxc123-tech/oci-auto-retry/pull/3",
+  "opened": "2026-11-26",
+  "waiting_approval": false
+ },
+ {
+  "repo": "oci-auto-retry",
+  "number": 2,
+  "title": "용량 부족 시 같은 실행에서 재계획, 기본 60분·선택 20분, 비용 원장·자동 중지·읽기 전용 점검",
+  "url": "https://github.com/lsyzxc123-tech/oci-auto-retry/pull/2",
+  "opened": "2026-11-26",
+  "waiting_approval": false
+ },
+ {
+  "repo": "ai-securities",
+  "number": 80,
+  "title": "A. 건강검진 + 자동 복구 (일일 업무 뒤 점검·경보·코드 커밋 되돌리기·대시보드 시스템 상태)",
+  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/80",
+  "opened": "2026-11-24",
+  "waiting_approval": false
+ }
+]

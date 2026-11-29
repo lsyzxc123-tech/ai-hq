@@ -1,0 +1,28 @@
+# 본사 대시보드
+
+- 보는 곳: https://claude.ai/artifact/DFw8yjwhbkgVBeTmih2FT2 (claude.ai 비공개 페이지, 폰·웹 모두 열림. 처음엔 본인만 볼 수 있음)
+- 서버 없음, 비밀값 없음, 돈 드는 API 호출 없음. 다른 저장소는 **읽기만** 함.
+
+## 보여 주는 것
+| 칸 | 어디서 |
+|---|---|
+| 이번 달 AI 비용 (프로젝트별, 월 $5 기본 기준선) | chart-ai `results/api_usage.csv`, earnings-ai `data/*.csv` 의 `cost_usd`, ai-securities `ledger/api_usage.csv`(토큰×단가)·`ledger/autoloop_cost.csv` |
+| 열린 PR · 승인 대기 PR | GitHub 검색 (제목에 '승인'이 있으면 승인 대기로 셈) |
+| 저장소 현황 (마지막 커밋, 지금 상황, 다음 할 일) | 각 저장소의 최신 보고서·결과 파일 한 줄 |
+| 프로젝트 명단 | 이 저장소 `projects.md` |
+| 본사 규칙 요약 | 이 저장소 `rules/` (페이지에 글로 적어 둠) |
+
+비용은 **저장소가 기록한 것만** 더한다. Claude Code 세션처럼 기록 파일에 안 남는 사용은 빠진다.
+
+## 갱신하는 법
+Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드 갱신해줘" 라고 하면:
+1. `python dashboard/build.py` → `dashboard/data/*.json` 다시 만듦
+2. 그 파일들을 대시보드 페이지 자료로 다시 올림
+3. 바뀐 숫자(이전 → 이후)를 보고
+
+## 파일
+| 경로 | 내용 |
+|---|---|
+| `build.py` | 자료 만드는 스크립트 (형제 폴더의 저장소를 읽음) |
+| `data/*.json` | 마지막으로 만든 자료 |
+| `page.html` | 대시보드 화면 원본 (페이지에 올린 것과 같은 내용) |
