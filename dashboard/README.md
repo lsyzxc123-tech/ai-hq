@@ -9,6 +9,7 @@
 | 이번 달 AI 비용 (프로젝트별, 월 $5 기본 기준선) | chart-ai `results/api_usage.csv`, earnings-ai `data/*.csv` 의 `cost_usd`, ai-securities `ledger/api_usage.csv`(토큰×단가)·`ledger/autoloop_cost.csv` |
 | 열린 PR · 승인 대기 PR | GitHub 검색 (제목에 '승인'이 있으면 승인 대기로 셈) |
 | 저장소 현황 (마지막 커밋, 지금 상황, 다음 할 일) | 각 저장소의 최신 보고서·결과 파일 한 줄 |
+| 전체 개발 로드맵 (프로젝트별 진행률, 단계 막대, 지금 여기, 남은 일) | 이 저장소 `roadmap.md` 의 체크 항목 수 |
 | 프로젝트 명단 | 이 저장소 `projects.md` |
 | 본사 규칙 요약 | 이 저장소 `rules/` (페이지에 글로 적어 둠) |
 
@@ -25,6 +26,7 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 | 경로 | 내용 |
 |---|---|
 | `build.py` | 자료 만드는 스크립트 (형제 폴더의 저장소를 읽음) |
+| `roadmap.py` | `../roadmap.md` 의 체크 항목을 세어 진행률 계산. 직접 돌리면 roadmap.md 의 진행 줄·요약 표를 다시 씀 |
 | `data/*.json` | 마지막으로 만든 자료 |
 | `page.html` | 대시보드 화면 원본 (페이지에 올린 것과 같은 내용) |
 | `todos.md` | "내가 할 일" 원본 (날짜별). 갱신 때 각 저장소 승인 대기 문서를 보고 고침 |
