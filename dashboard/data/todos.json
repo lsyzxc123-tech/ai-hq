@@ -16,9 +16,9 @@
   "ref": "reports/게이트_재점검2_2026-11-28.md"
  },
  {
-  "when": "2026-11-30",
-  "rank": "12026-11-30",
-  "task": "#80 건강검진 + 자동 복구",
+  "when": "지금",
+  "rank": "0",
+  "task": "#80 건강검진: 자동 머지 막힘 (최신 main 과 충돌 3곳). 충돌 해결 승인 여부 정하기",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/80",
   "ref": ""

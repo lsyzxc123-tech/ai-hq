@@ -3,13 +3,13 @@
 - 대시보드를 갱신할 때 Claude 가 각 저장소의 승인 대기 문서(예: ai-securities `docs/승인_대기.md`)를 다시 읽고 이 표를 고친다.
 - 날짜 칸: `YYYY-MM-DD` (그날 할 일, KST) · `지금` (날짜가 지났거나 언제든 바로) · `날짜 없음`.
 - 표에 없는 '승인 대기' PR 은 build.py 가 `날짜 없음` 으로 자동 추가한다.
-- 마지막 정리: 2026-11-30 02:00 KST (#80·#107·#108·#109 자동 승인 예약, 토큰 만료 알림 추가)
+- 마지막 정리: 2026-11-30 09:20 KST (#80 예약 승인 막힘 — 충돌이 미리 적힌 해결법 밖, 나머지 예약 3건 그대로)
 
 | 날짜 | 할 일 | 저장소 | 근거 |
 |---|---|---|---|
 | 지금 | 외부 토큰 3개 범위 확인 (사용자만 가능, 11-25 전 권장이었음) | ai-securities | docs/승인_대기.md 2절 |
 | 지금 | 2차 재점검 보류 사유 문구 고르기 (결론 '보류'는 같고 문구만 2가지) | ai-securities | reports/게이트_재점검2_2026-11-28.md |
-| 2026-11-30 | #80 건강검진 + 자동 복구 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/80 |
+| 지금 | #80 건강검진: 자동 머지 막힘 (최신 main 과 충돌 3곳). 충돌 해결 승인 여부 정하기 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/80 |
 | 2026-12-01 | #107 휴장일·반일장 달력 (수리 ③) | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/107 |
 | 2026-12-02 | #108 시세 신선도 검사 (수리 ④, #107 뒤) | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/108 |
 | 2026-12-03 | #109 일일 업무 가드 (수리 ①, #108 뒤) | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/109 |
