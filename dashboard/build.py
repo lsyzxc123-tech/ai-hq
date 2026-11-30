@@ -13,6 +13,8 @@ from collections import defaultdict
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
+import roadmap as roadmap_md
+
 HQ = Path(__file__).resolve().parent.parent
 ROOT = HQ.parent
 OUT = HQ / "dashboard" / "data"
@@ -251,6 +253,7 @@ def main():
         "prs": prs or [],
         "todos": todos(prs),
         "decisions": decisions(),
+        "roadmap": roadmap_md.rows(read(HQ / "roadmap.md")),
         "built": [{"built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
                    "hq_commit": git("ai-hq", "rev-parse", "--short", "HEAD"),
                    "prs_known": prs is not None}],

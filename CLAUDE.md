@@ -19,5 +19,6 @@
 | `rules/cost.md` | 비용 원칙 |
 | `rules/report.md` | 작업 보고 형식 |
 | `projects.md` | 프로젝트 명단 |
+| `roadmap.md` | 전체 개발 로드맵 (단계·진행률·현재 위치·남은 작업). 작업이 끝날 때마다 갱신 — `rules/report.md` |
 | `templates/project-CLAUDE.md` | 새 프로젝트용 CLAUDE.md 뼈대 |
 | `dashboard/` | 본사 대시보드 (자료 스크립트·화면 원본, 갱신법은 `dashboard/README.md`) |
