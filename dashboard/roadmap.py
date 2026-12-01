@@ -15,6 +15,7 @@ DATES, METRICS = "일정", "지표"
 SKIP = ("아직 시작 안 함", "고치는 법", DATES, METRICS)
 BEGIN, END = "<!-- 요약 시작 -->", "<!-- 요약 끝 -->"
 STATE = {"x": "done", "X": "done", "~": "now", " ": "todo"}
+TAG = re.compile(r"\s*@[\w.-]+#\d+")  # 항목 끝의 PR 연결 표시 (sync.py 가 읽음, 화면에는 안 나옴)
 HEAD = {"저장소": "repos", "목표": "goal", "고비": "milestone", "출처": "source"}
 
 
@@ -48,16 +49,19 @@ def parse(text):
                 proj[HEAD[m.group(1)]] = m.group(2).strip()
         elif line.startswith("> 메모:"):
             phase["note"] = line.split(":", 1)[1].strip()
+        elif line.startswith("> 여기:"):
+            phase["here"] = True
         else:
             m = re.match(r"- \[([ xX~])\]\s*(.+)", line)
             if m:
-                phase["items"].append((STATE[m.group(1)], m.group(2).strip()))
+                phase["items"].append((STATE[m.group(1)], TAG.sub("", m.group(2)).strip()))
     out = []
     for p in projects:
-        # 지금 여기 = 진행 중(~) 항목이 있는 첫 단계, 없으면 처음으로 100% 가 아닌 단계
+        # 지금 여기 = '> 여기:' 줄이 있는 단계 → 진행 중(~) 항목이 있는 첫 단계 → 처음으로 100% 가 아닌 단계
         full = lambda ph: ph["items"] and all(st == "done" for st, _ in ph["items"])
-        here = next((ph for ph in p["phases"] if any(st == "now" for st, _ in ph["items"])),
-                    next((ph for ph in p["phases"] if not full(ph)), None))
+        here = next((ph for ph in p["phases"] if ph.get("here") and not full(ph)),
+                    next((ph for ph in p["phases"] if any(st == "now" for st, _ in ph["items"])),
+                         next((ph for ph in p["phases"] if not full(ph)), None)))
         phases = []
         for ph in p["phases"]:
             pick = lambda s: [t for st, t in ph["items"] if st == s]
