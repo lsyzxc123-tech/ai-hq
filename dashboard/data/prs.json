@@ -1,9 +1,9 @@
 [
  {
   "repo": "price-tag-atlas",
-  "number": 10,
-  "title": "텔레그램 알림 연결(보내기 전용)",
-  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas/pull/10",
+  "number": 19,
+  "title": "Roadmap: Spanish-language channel registered as a stage 6 candidate",
+  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas/pull/19",
   "opened": "2026-12-01",
   "waiting_approval": false,
   "draft": false,
@@ -11,12 +11,12 @@
   "no_button": false
  },
  {
-  "repo": "ai-hq",
-  "number": 6,
-  "title": "[승인 대기] 로드맵 세세한 형식: 노선도 + 일정 + 지표",
-  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/6",
+  "repo": "price-tag-atlas",
+  "number": 18,
+  "title": "음량 목표 미달 수정: 믹스에 피크 리미터 추가",
+  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas/pull/18",
   "opened": "2026-12-01",
-  "waiting_approval": true,
+  "waiting_approval": false,
   "draft": false,
   "note": "",
   "no_button": false
