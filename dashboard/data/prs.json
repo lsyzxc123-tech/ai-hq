@@ -1,9 +1,9 @@
 [
  {
   "repo": "price-tag-atlas",
-  "number": 19,
-  "title": "Roadmap: Spanish-language channel registered as a stage 6 candidate",
-  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas/pull/19",
+  "number": 21,
+  "title": "재생목록 등록 재시도, 삭제된 비공개 영상 정리, 테스트용 형식 지정",
+  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas/pull/21",
   "opened": "2026-12-01",
   "waiting_approval": false,
   "draft": false,
@@ -12,9 +12,20 @@
  },
  {
   "repo": "price-tag-atlas",
-  "number": 18,
-  "title": "음량 목표 미달 수정: 믹스에 피크 리미터 추가",
-  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas/pull/18",
+  "number": 20,
+  "title": "지속 학습 루프: 시청 지속 곡선·공식 채널에서 배우기, 검수 v6 도입부 시점",
+  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas/pull/20",
+  "opened": "2026-12-01",
+  "waiting_approval": false,
+  "draft": false,
+  "note": "",
+  "no_button": false
+ },
+ {
+  "repo": "bid-brief",
+  "number": 4,
+  "title": "방문 집계 추가 (GoatCounter, 쿠키 없음)",
+  "url": "https://github.com/lsyzxc123-tech/bid-brief/pull/4",
   "opened": "2026-12-01",
   "waiting_approval": false,
   "draft": false,
@@ -30,17 +41,6 @@
   "waiting_approval": true,
   "draft": false,
   "note": "승인하면 점수 높은 종목 고르기가 무작위보다 나은지 비교하는 연구 도구가 들어갑니다. 장부는 읽기만 하고 비용 $0. 날짜 상관없음.",
-  "no_button": false
- },
- {
-  "repo": "ai-securities",
-  "number": 111,
-  "title": "[승인 대기 · 4단계 비용·보안] 감시: 월 비용 알림 — Actions 1,500분 · AI API 상한 80%",
-  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/111",
-  "opened": "2026-12-01",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 이번 달 Actions 사용이 1,500분, AI 비용이 상한의 80%를 넘을 때 텔레그램 알림이 옵니다. 알림만 하고 매매 동작은 안 바뀝니다. 날짜 상관없음.",
   "no_button": false
  },
  {
