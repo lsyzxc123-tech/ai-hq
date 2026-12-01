@@ -1,7 +1,7 @@
 <meta name="dash-one-writer">
 <meta name="dash-form" content="dashboard">
 <style>
-/* 본사 상황판. 순서: 한 줄 요약 → 로드맵 → 내가 할 일(날짜순) → 비용 → 저장소 현황 → 접어 둔 참고 자료(PR 전체·명단·규칙)
+/* 본사 상황판. 순서: 한 줄 요약 → 로드맵(전체 % · 너가 할 일 · 노선도 · 일정 · 지표) → 내가 할 일(날짜순) → 비용 → 저장소 현황 → 접어 둔 참고 자료(PR 전체·명단·규칙)
    색은 대시보드 토큰 그대로. 경고색은 '한도 넘김·먼저 할 일'에만 쓴다. 간격은 gap-md / gap-lg 두 가지만 */
 .hq{container-type:inline-size;word-break:keep-all;overflow-wrap:anywhere;color:var(--color-fg);font-family:var(--font-anthropic-sans);display:grid;gap:var(--cds-gap-lg)}
 .hq *{box-sizing:border-box;min-width:0}
@@ -63,22 +63,62 @@
 .hq-tag.ok{color:var(--color-ok);border-color:currentColor}
 .hq-tag.warn{color:var(--color-warn);border-color:currentColor}
 .hq-tag.bad{color:var(--color-bad);border-color:currentColor}
-.hq-road{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:var(--cds-gap-lg) var(--cds-gap-lg);min-height:160px;align-items:start}
-.hq-rp{display:grid;gap:10px;align-content:start}
-.hq-rp .top{display:flex;gap:12px;align-items:baseline;justify-content:space-between}
-.hq-rp .big{font-family:var(--font-anthropic-serif);font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hq-rtop{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:var(--cds-gap-md);align-items:stretch}
+.hq-rsum{display:grid;gap:10px;align-content:start}
+.hq-rnum{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
+.hq-rbig{font-family:var(--font-anthropic-serif);font-size:clamp(52px,12cqi,84px);line-height:1;font-variant-numeric:tabular-nums;min-width:2.2em;min-height:1em}
+.hq-rbar{height:14px;border-radius:7px;background:var(--cds-chart-grid);overflow:hidden}
+.hq-rbar i{display:block;height:100%;background:var(--color-fg);border-radius:7px}
+.hq-rchips{list-style:none;margin:0;padding:0;display:grid;gap:6px;min-height:120px;align-content:start}
+.hq-rchips li{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:2px 8px;align-items:baseline}
+.hq-rchips .sw{width:12px;height:12px;border-radius:50%;background:var(--c);align-self:center}
+.hq-rchips .wh{grid-column:2 / -1;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-rchips .pc{font-variant-numeric:tabular-nums;font-weight:var(--cds-font-weight-medium)}
+.hq-rmine{background:color-mix(in srgb,var(--color-warn) 13%,var(--color-panel));border-radius:var(--cds-radius);padding:var(--cds-gap-md);display:grid;gap:8px;align-content:start}
+.hq-rmine ol{list-style:none;margin:0;padding:0;display:grid;gap:8px;min-height:120px;align-content:start}
+.hq-rmine li{display:grid;grid-template-columns:7.4em minmax(0,1fr);gap:2px 10px}
+.hq-rmine .when{font-weight:var(--cds-font-weight-medium);font-variant-numeric:tabular-nums}
+.hq-rmine .pj{display:block;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-road{display:grid;gap:var(--cds-gap-md);min-height:240px;align-content:start}
+.hq-line{border-top:1px solid var(--color-border-line);padding-top:12px}
+.hq-line:first-child{border-top:0;padding-top:0}
+.hq-line>summary{gap:4px 10px}
+.hq-line>summary .nm{font-size:var(--cds-font-size-heading)}
+.hq-line>summary .sw{width:14px;height:14px;border-radius:50%;background:var(--c);flex:none}
+.hq-line>summary .big{margin-left:auto;font-family:var(--font-anthropic-serif);font-weight:400;font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums;color:var(--c);white-space:nowrap}
+.hq-line>summary .wh{flex-basis:100%;font-weight:400;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);padding-left:28px}
+.hq-lbody{display:grid;gap:12px;padding-top:10px}
+.hq-lmeta{display:grid;gap:2px;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
 .hq-steps{display:flex;gap:3px}
-.hq-step{flex:1;height:12px;background:var(--cds-chart-grid);border-radius:3px;position:relative;overflow:hidden}
-.hq-step i{position:absolute;inset:0 auto 0 0;background:var(--hq-c);border-radius:3px}
+.hq-step{flex:1;height:10px;background:var(--cds-chart-grid);border-radius:3px;position:relative;overflow:hidden}
+.hq-step i{position:absolute;inset:0 auto 0 0;background:var(--c);border-radius:3px}
 .hq-step.cur{outline:2px solid var(--color-fg);outline-offset:1px;overflow:visible}
-.hq-phases{list-style:none;margin:0;padding:0;display:grid}
-.hq-phases>li{display:grid;grid-template-columns:1.6em minmax(0,1fr) auto;gap:2px 6px;align-items:baseline;padding-block:7px;border-top:1px solid var(--color-border-line)}
-.hq-phases>li.wait{color:var(--color-fg-muted)}
-.hq-phases>li.cur .nm{font-weight:var(--cds-font-weight-medium)}
-.hq-phases .pc{font-variant-numeric:tabular-nums;white-space:nowrap}
-.hq-phases .sub{grid-column:2 / -1}
-.hq-phases .sub ul{margin:4px 0 0;padding-left:1.1em;display:grid;gap:3px;font-size:var(--cds-font-size-caption)}
-.hq-phases .sub summary{font-weight:400;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);min-height:28px}
+.hq-st{position:relative;display:grid;grid-template-columns:48px minmax(0,1fr);gap:12px;padding-bottom:18px}
+.hq-st::before{content:'';position:absolute;left:19px;top:26px;bottom:-4px;width:10px;background:var(--c);opacity:var(--o,1)}
+.hq-st:last-child{padding-bottom:0}
+.hq-st:last-child::before{display:none}
+.hq-st .dot{width:48px;height:48px;border-radius:50%;background:var(--color-panel);border:7px solid var(--c);display:grid;place-items:center;font-weight:700;font-variant-numeric:tabular-nums;position:relative;z-index:1}
+.hq-st.cur .dot{background:var(--c);color:#fff;box-shadow:0 0 0 6px color-mix(in srgb,var(--c) 25%,transparent)}
+.hq-st.off .dot{border-color:var(--cds-chart-grid);color:var(--color-fg-muted)}
+.hq-st .box{background:var(--color-bg);border-radius:var(--cds-radius);padding:12px 14px;display:grid;gap:6px;align-content:start}
+.hq-st .hd{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;align-items:baseline}
+.hq-st .hd b{font-weight:var(--cds-font-weight-medium);font-size:var(--cds-font-size-heading);line-height:1.3}
+.hq-st .pct{font-family:var(--font-anthropic-serif);font-size:22px;line-height:1.1;color:var(--c);white-space:nowrap;font-variant-numeric:tabular-nums}
+.hq-st.off .pct{color:var(--color-fg-muted)}
+.hq-here{display:inline-block;font-size:var(--cds-font-size-caption);font-weight:var(--cds-font-weight-medium);padding:1px 10px;border-radius:999px;background:var(--c);color:#fff;margin-left:6px;vertical-align:2px;white-space:nowrap}
+.hq-mini{height:8px;border-radius:4px;background:var(--cds-chart-grid);overflow:hidden}
+.hq-mini i{display:block;height:100%;background:var(--c);border-radius:4px}
+.hq-grp>p,.hq-grp>summary{margin:0;font-size:var(--cds-font-size-caption);font-weight:var(--cds-font-weight-medium);color:var(--color-fg-muted);min-height:24px}
+.hq-grp ul{margin:2px 0 0;padding-left:1.4em;display:grid;gap:3px}
+.hq-grp.done li::marker{content:'✓  ';color:var(--color-ok)}
+.hq-grp.now li::marker{content:'●  ';color:var(--c)}
+.hq-grp.rem li::marker{content:'○  ';color:var(--color-fg-muted)}
+.hq-grp.done li{color:var(--color-fg-muted)}
+.hq-you{display:inline-block;font-size:var(--cds-font-size-caption);font-weight:var(--cds-font-weight-medium);padding:0 7px;border-radius:999px;background:color-mix(in srgb,var(--color-warn) 22%,var(--color-panel));color:var(--color-fg);white-space:nowrap}
+.hq-stnote{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-rsub{display:grid;gap:8px}
+.hq-rsub tbody tr.you td:first-child{font-weight:var(--cds-font-weight-medium)}
+@media (prefers-reduced-motion:no-preference){.hq-st.cur .dot{animation:hq-pulse 2.4s ease-in-out infinite}@keyframes hq-pulse{50%{box-shadow:0 0 0 11px color-mix(in srgb,var(--c) 10%,transparent)}}}
 .hq-sec{display:grid;gap:var(--cds-gap-md)}
 .hq-repos{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:var(--cds-gap-md);min-height:120px}
 .hq-repo{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-gap-md);display:grid;gap:6px;align-content:start}
@@ -98,13 +138,18 @@
 .hq a{color:inherit;text-decoration:none}
 .hq a:hover{text-decoration:underline}
 @container (max-width:760px){
-.hq-main{grid-template-columns:minmax(0,1fr)}
+.hq-main,.hq-rtop{grid-template-columns:minmax(0,1fr)}
 }
 @container (max-width:560px){
 .hq-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
 .hq-kpi:nth-child(odd){border-left:0}
 .hq-kpi:nth-child(n+3){border-top:1px solid var(--color-border-line)}
 .hq-card{padding:var(--cds-gap-md)}
+.hq-st{grid-template-columns:36px minmax(0,1fr);gap:8px}
+.hq-st .dot{width:36px;height:36px;border-width:5px;font-size:14px}
+.hq-st::before{left:14px;width:8px;top:20px}
+.hq-st .box{padding:10px 12px}
+.hq-line>summary .wh{padding-left:0}
 .hq-day{grid-template-columns:minmax(0,1fr);gap:8px}
 .hq-day h3{flex-direction:row;align-items:baseline;gap:8px}
 .hq-day li,.hq-prs li{grid-template-columns:minmax(0,1fr)}
@@ -131,9 +176,44 @@
 </div>
 
 <section class='hq-card' id='roadmap'>
-  <div class='hq-h'><h2>전체 개발 로드맵</h2><p class='hq-small'>전체 <span data-draw='rmTotal' data-source='roadmap_total'>—</span> · 진행률 = 끝난 항목 ÷ 전체 항목 · 테두리 칸 = 지금 여기</p></div>
-  <div class='hq-road' data-draw='road' data-source='roadmap roadmap_projects'></div>
-  <p class='hq-small'>원본은 ai-hq 의 roadmap.md. 작업이 끝날 때마다 Claude 가 고칩니다.</p>
+  <div class='hq-h'><h2>전체 개발 로드맵</h2><p class='hq-small'>진행률 = 완료 항목 ÷ 전체 항목 (작업량·기간 비율 아님)</p></div>
+  <div class='hq-rtop'>
+    <div class='hq-rsum' id='roadmap-total'>
+      <div class='hq-rnum'>
+        <div class='hq-rbig dash-skeleton' data-draw='rmTotal' data-source='roadmap_total'>—</div>
+        <div><div>프로젝트 <span data-draw='rmCount' data-source='roadmap_projects'>—</span>개 평균</div><div class='hq-small'>항목 <span data-draw='rmItems' data-source='roadmap_items'>—</span> 완료</div></div>
+      </div>
+      <div class='hq-rbar' data-draw='rmBar' data-source='roadmap_total'></div>
+      <ul class='hq-rchips' data-draw='rmChips' data-source='roadmap_projects'></ul>
+    </div>
+    <aside class='hq-rmine' id='roadmap-mine'>
+      <h3>너가 할 일 (날짜순)</h3>
+      <ol data-draw='rmMine' data-source='roadmap_dates'></ol>
+    </aside>
+  </div>
+  <div class='hq-rsub' id='roadmap-lines'>
+    <div class='hq-h'><h3>노선도</h3><p class='hq-small'>✓ 완료 · ● 진행 중 · ○ 남음 · <span class='hq-you'>너</span> 네가 해야 하는 일 · 지금 역만 펴 둠, 다른 역은 눌러서 펴기</p></div>
+    <div class='hq-road' data-draw='road' data-source='roadmap roadmap_projects'></div>
+  </div>
+  <div class='hq-rsub' id='roadmap-dates'>
+    <h3>일정</h3>
+    <div class='hq-scroll'>
+    <table class='stack' data-source='roadmap_dates' data-row-key='id'>
+      <thead><tr><th data-field='date'>날짜 (KST)</th><th data-field='project'>프로젝트</th><th data-field='what'>일</th><th data-field='who'>누가</th></tr></thead>
+      <tbody data-draw='rmDates'></tbody>
+    </table>
+    </div>
+  </div>
+  <div class='hq-rsub' id='roadmap-metrics'>
+    <div class='hq-h'><h3>지표</h3><p class='hq-small'>출처가 있는 값만. 미수집은 0 이 아님</p></div>
+    <div class='hq-scroll'>
+    <table class='stack' data-source='roadmap_metrics' data-row-key='id'>
+      <thead><tr><th data-field='project'>프로젝트</th><th data-field='item'>항목</th><th data-field='value'>값</th><th data-field='target'>목표·기준</th><th data-field='source'>출처</th></tr></thead>
+      <tbody data-draw='rmMetrics'></tbody>
+    </table>
+    </div>
+  </div>
+  <p class='hq-small'>원본은 ai-hq 의 roadmap.md. 작업이 진행되거나 끝날 때마다 Claude 가 고칩니다.</p>
 </section>
 
 <div class='hq-main'>
@@ -311,68 +391,143 @@ dash.draw('trend', (el) => {
   }));
 });
 
+const isCur = (r) => r.current === true || r.current === 'true';
 dash.calc('roadmap_projects', {
-  title: '프로젝트별 로드맵 진행률', description: '프로젝트마다 단계 진행률(끝난 항목 ÷ 전체 항목)의 평균과 지금 단계',
+  title: '프로젝트별 로드맵 진행률', description: '프로젝트마다 단계 진행률(완료 항목 ÷ 전체 항목)의 평균, 항목 수, 지금 단계',
   inputs: ['roadmap'],
   fn: (roadmap) => {
     const out = [];
     for (const r of roadmap) {
       let p = out.find((x) => x.project === r.project);
-      if (!p) out.push(p = { project: r.project, goal: r.goal, repos: r.repos, sum: 0, phases: 0, current: '', next: '' });
-      p.sum += Number(r.pct); p.phases += 1;
-      if (r.current === true || r.current === 'true') { p.current = r.order + '단계 ' + r.phase; p.next = r.next; }
+      if (!p) out.push(p = { project: r.project, goal: r.goal, repos: r.repos, milestone: r.milestone || '', origin: r.source || '', sum: 0, phases: 0, done: 0, total: 0, current: '', now: '', next: '' });
+      p.sum += Number(r.pct); p.phases += 1; p.done += Number(r.done); p.total += Number(r.total);
+      if (r.current === true || r.current === 'true') { p.current = r.order + '단계 ' + r.phase; p.now = String(r.now_items || '').split('\n')[0]; p.next = r.next; }
     }
-    return out.map((p) => ({ project: p.project, goal: p.goal, repos: p.repos, pct: Math.round(p.sum / p.phases), phases: p.phases, current: p.current, next: p.next }));
+    return out.map((p) => ({ project: p.project, goal: p.goal, repos: p.repos, milestone: p.milestone, origin: p.origin, pct: Math.round(p.sum / p.phases), phases: p.phases, done: p.done, total: p.total, current: p.current, now: p.now, next: p.next }));
   },
 });
 dash.calc('roadmap_total', { title: '전체 진행률', description: '프로젝트 진행률의 평균 (%)',
   inputs: ['roadmap_projects'], fn: (rows) => (rows && rows.length ? Math.round(rows.reduce((s, r) => s + r.pct, 0) / rows.length) : null) });
+dash.calc('roadmap_items', { title: '완료 항목 / 전체 항목', description: '모든 프로젝트의 완료 항목 수와 전체 항목 수',
+  inputs: ['roadmap'], fn: (rows) => rows.reduce((s, r) => s + Number(r.done), 0) + ' / ' + rows.reduce((s, r) => s + Number(r.total), 0) });
 dash.draw('rmTotal', (el) => val('roadmap_total', el, (v) => v + '%'));
+dash.draw('rmItems', (el) => val('roadmap_items', el, (v) => v));
+dash.draw('rmCount', (el) => { const d = dash.data('roadmap_projects'); el.textContent = d.status === 'ok' && d.data ? String(d.data.length) : '—'; });
+dash.draw('rmBar', (el) => {
+  const d = dash.data('roadmap_total'); const i = mk('i');
+  i.style.width = (d.status === 'ok' && d.data != null ? d.data : 0) + '%';
+  el.setAttribute('role', 'img'); el.setAttribute('aria-label', '전체 진행률 ' + (d.data == null ? '—' : d.data + '%'));
+  el.replaceChildren(i);
+});
+
+// 노선 색: 프로젝트 순서대로 (지하철 노선도처럼 노선마다 한 색)
+const LINES = ['#e6261f', '#0a5cff', '#d98a00', '#00a05a', '#8a3ffc', '#00a3b4'];
+const lineOf = (i) => LINES[i % LINES.length];
+const split = (v) => String(v || '').split('\n').filter(Boolean);
+// 항목 끝의 '(너)' 는 떼어 '너' 표시로 바꾼다
+const item = (text) => {
+  const li = mk('li'); const m = /\s*\(너\)\s*$/.exec(text);
+  li.append(m ? text.slice(0, m.index) + ' ' : text);
+  if (m) li.append(mk('span', 'hq-you', '너'));
+  return li;
+};
+const group = (cls, label, list, fold, key, open) => {
+  const ul = mk('ul'); ul.append(...list.map(item));
+  if (!fold) { const g = mk('div', 'hq-grp ' + cls); g.append(mk('p', null, label), ul); return g; }
+  const g = mk('details', 'hq-grp ' + cls); g.dataset.k = key; g.open = open.has(key);
+  g.append(mk('summary', null, label + ' ' + list.length + '개'), ul); return g;
+};
+
+dash.draw('rmChips', (el) => {
+  const ps = dash.data('roadmap_projects');
+  if (ps.status !== 'ok' || !ps.data) return el.replaceChildren();
+  el.replaceChildren(...ps.data.map((p, i) => {
+    const li = mk('li'); li.style.setProperty('--c', lineOf(i));
+    const pc = mk('span', 'pc', p.pct + '%');
+    pc.dataset.source = 'roadmap_projects'; pc.dataset.field = 'pct'; pc.dataset.row = String(i);
+    li.append(mk('span', 'sw'), mk('span', null, String(p.project)), pc,
+      mk('span', 'wh', (p.current ? '지금 ' + p.current : '모든 단계 완료') + (p.milestone ? ' · 고비 ' + p.milestone : '')));
+    return li;
+  }));
+});
+
+dash.draw('rmMine', (el) => {
+  const d = dash.data('roadmap_dates');
+  if (d.status !== 'ok') { const li = mk('li', 'hq-empty', d.status === 'error' ? '일정을 읽지 못했습니다.' : '불러오는 중…'); return el.replaceChildren(li); }
+  const mine = d.data.filter((r) => String(r.who).trim() === '너');
+  if (!mine.length) return el.replaceChildren(mk('li', 'hq-empty', '날짜가 정해진 네 일이 없습니다.'));
+  el.replaceChildren(...mine.map((r) => {
+    const li = mk('li'); const w = mk('span'); w.append(String(r.what), mk('span', 'pj', String(r.project)));
+    li.append(mk('span', 'when', String(r.date)), w); return li;
+  }));
+});
 
 dash.draw('road', (el) => {
   const d = dash.data('roadmap'), ps = dash.data('roadmap_projects');
   if (d.status !== 'ok' || ps.status !== 'ok' || !ps.data) return failed(el, d, '로드맵');
   if (!d.data.length) return el.replaceChildren(mk('p', 'hq-empty', '로드맵에 적힌 단계가 없습니다.'));
+  // 다시 그릴 때 접고 편 상태를 지킨다 (프로젝트는 처음엔 펴 둠)
+  const first = !el.querySelector('details');
   const open = new Set([...el.querySelectorAll('details[open]')].map((x) => x.dataset.k));
-  const isCur = (r) => r.current === true || r.current === 'true';
   el.replaceChildren(...ps.data.map((p, i) => {
     const rows = d.data.filter((r) => r.project === p.project).sort((a, b) => a.order - b.order);
-    const box = mk('div', 'hq-rp');
-    const top = mk('div', 'top');
+    const line = mk('details', 'hq-line'); line.dataset.k = 'p~' + p.project; line.open = first || open.has(line.dataset.k);
+    line.style.setProperty('--c', lineOf(i));
+    const sum = mk('summary');
     const big = mk('span', 'big', p.pct + '%');
     big.dataset.source = 'roadmap_projects'; big.dataset.field = 'pct'; big.dataset.row = String(i);
-    top.append(mk('h3', null, String(p.project)), big);
+    sum.append(mk('span', 'sw'), mk('span', 'nm', String(p.project)), big,
+      mk('span', 'wh', (p.current ? '지금 ' + p.current : '모든 단계 완료') + ' · 항목 ' + p.done + '/' + p.total + (p.milestone ? ' · 다음 고비 ' + p.milestone : '')));
+    const body = mk('div', 'hq-lbody');
+    const meta = mk('div', 'hq-lmeta');
+    if (p.goal) meta.append(mk('div', null, '목표: ' + p.goal));
+    if (p.repos) meta.append(mk('div', null, '저장소: ' + p.repos));
+    if (p.origin) meta.append(mk('div', null, '출처: ' + p.origin));
     const steps = mk('div', 'hq-steps');
     steps.setAttribute('role', 'img');
     steps.setAttribute('aria-label', p.project + ' ' + p.pct + '%, ' + rows.map((r) => r.order + '단계 ' + r.pct + '%').join(', '));
-    steps.append(...rows.map((r) => { const s = mk('div', 'hq-step' + (isCur(r) ? ' cur' : '')); const f = mk('i'); f.style.width = Number(r.pct) + '%'; f.style.setProperty('--hq-c', dash.colors[0]); s.append(f); return s; }));
-    const list = mk('ul', 'hq-phases');
-    list.append(...rows.map((r) => {
+    steps.append(...rows.map((r) => { const s = mk('div', 'hq-step' + (isCur(r) ? ' cur' : '')); const f = mk('i'); f.style.width = Number(r.pct) + '%'; s.append(f); return s; }));
+    const metro = mk('div', 'hq-metro');
+    metro.append(...rows.map((r) => {
       const cur = isCur(r), pct = Number(r.pct);
-      const li = mk('li', cur ? 'cur' : (pct === 0 ? 'wait' : ''));
-      const name = mk('span', 'nm', r.order + '. ' + r.phase + ' ');
-      if (cur) name.append(mk('span', 'hq-tag warn', '지금 여기'));
-      const pc = mk('span', 'pc', pct + '%');
+      const done = split(r.done_items), now = split(r.now_items), rem = split(r.remaining);
+      const off = !cur && pct === 0 && !now.length;
+      const st = mk('div', 'hq-st' + (cur ? ' cur' : off ? ' off' : ''));
+      if (off) st.style.setProperty('--o', '.18');
+      const box = mk('div', 'box');
+      const hd = mk('div', 'hd'); const b = mk('b', null, r.order + '단계 ' + r.phase);
+      if (cur) b.append(mk('span', 'hq-here', '지금 여기'));
+      const pc = mk('span', 'pct', pct + '%');
       pc.dataset.source = 'roadmap'; pc.dataset.field = 'pct'; pc.dataset.where = 'id=' + encodeURIComponent(r.id);
-      const cnt = mk('span', 'pc');
-      cnt.append(pc, mk('span', 'hq-muted', ' · ' + r.done + '/' + r.total));
-      li.append(mk('span', null, pct === 100 ? '✓' : cur ? '▶' : pct > 0 ? '◐' : '○'), name, cnt);
-      const left = String(r.remaining || '').split('\n').filter(Boolean);
-      if (left.length) {
-        const sub = mk('div', 'sub');
-        const ul = mk('ul'); ul.append(...left.map((x) => mk('li', null, x)));
-        if (cur) { sub.append(mk('div', 'hq-small', '남은 일 ' + left.length + '개')); sub.append(ul); }
-        else { const det = mk('details'); det.dataset.k = String(r.id); det.open = open.has(det.dataset.k); det.append(mk('summary', null, '남은 일 ' + left.length + '개'), ul); sub.append(det); }
-        li.append(sub);
-      }
-      return li;
+      hd.append(b, pc);
+      const mini = mk('div', 'hq-mini'); const f = mk('i'); f.style.width = pct + '%'; mini.append(f);
+      const cnt = ['완료 ' + done.length]; if (now.length) cnt.push('진행 중 ' + now.length); if (rem.length) cnt.push('남음 ' + rem.length);
+      box.append(hd, mini, mk('div', 'hq-stnote', cnt.join(' · ') + ' (전체 ' + r.total + ')'));
+      // 지금 역은 전부 펴서 보여 주고, 다른 역의 완료·남은 목록은 접어 둔다 (누르면 펴짐). 진행 중은 어디서나 보임
+      if (done.length) box.append(group('done', '완료', done, !cur, 'd~' + r.id, open));
+      if (now.length) box.append(group('now', '진행 중', now, false));
+      if (rem.length) box.append(group('rem', '남은 작업', rem, !cur, 'r~' + r.id, open));
+      if (r.note) box.append(mk('div', 'hq-stnote', String(r.note)));
+      st.append(mk('div', 'dot', String(r.order)), box);
+      return st;
     }));
-    box.append(top);
-    if (p.goal) box.append(mk('p', 'hq-small', String(p.goal)));
-    box.append(steps, list);
-    return box;
+    body.append(meta, steps, metro);
+    line.append(sum, body);
+    return line;
   }));
 });
+
+const rmTable = (id, cols, what) => (el) => {
+  const d = dash.data(id);
+  if (d.status !== 'ok') { const tr = mk('tr'); const td = mk('td', 'hq-empty', d.status === 'error' ? what + ' 읽지 못했습니다.' : '불러오는 중…'); td.colSpan = cols.length; tr.append(td); return el.replaceChildren(tr); }
+  el.replaceChildren(...d.data.map((r) => {
+    const tr = mk('tr', String(r.who || '').trim() === '너' ? 'you' : null); tr.dataset.key = String(r.id);
+    tr.append(...cols.map(([label, field, cls]) => { const td = mk('td', cls || null, String(r[field] == null ? '' : r[field])); td.dataset.l = label; return td; }));
+    return tr;
+  }));
+};
+dash.draw('rmDates', rmTable('roadmap_dates', [['날짜', 'date', 'd'], ['프로젝트', 'project'], ['일', 'what'], ['누가', 'who']], '일정을'));
+dash.draw('rmMetrics', rmTable('roadmap_metrics', [['프로젝트', 'project'], ['항목', 'item'], ['값', 'value'], ['목표·기준', 'target'], ['출처', 'source']], '지표를'));
 
 const decId = (repo, num) => repo + '~' + num;
 const prOf = (url) => { const p = String(url).split('/'); const i = p.indexOf('pull'); return i > 1 && /^[0-9]+$/.test(p[i + 1] || '') ? { repo: p[i - 1], num: Number(p[i + 1]) } : null; };

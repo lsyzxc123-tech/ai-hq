@@ -254,6 +254,8 @@ def main():
         "todos": todos(prs),
         "decisions": decisions(),
         "roadmap": roadmap_md.rows(read(HQ / "roadmap.md")),
+        "roadmap_dates": roadmap_md.dates(read(HQ / "roadmap.md")),
+        "roadmap_metrics": roadmap_md.metrics(read(HQ / "roadmap.md")),
         "built": [{"built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
                    "hq_commit": git("ai-hq", "rev-parse", "--short", "HEAD"),
                    "prs_known": prs is not None}],

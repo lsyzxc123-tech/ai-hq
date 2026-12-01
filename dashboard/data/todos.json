@@ -86,5 +86,21 @@
   "repo": "ai-securities",
   "link": "",
   "ref": "docs/승인_대기.md 2절"
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#114 승인 여부: [승인 대기 · 4단계 smoke] 연구: R-021-1·R-021-2 점수 순서 비교 도구 (읽기 전용, $0)",
+  "repo": "ai-securities",
+  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/114",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#111 승인 여부: [승인 대기 · 4단계 비용·보안] 감시: 월 비용 알림 — Actions 1,500분 · AI API 상한 80%",
+  "repo": "ai-securities",
+  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/111",
+  "ref": ""
  }
 ]

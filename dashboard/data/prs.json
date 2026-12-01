@@ -1,5 +1,38 @@
 [
  {
+  "repo": "price-tag-atlas",
+  "number": 8,
+  "title": "예산 상한을 Claude API 월 $50만으로 정리(구독료 제외)",
+  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas/pull/8",
+  "opened": "2026-12-01",
+  "waiting_approval": false,
+  "draft": false,
+  "note": "",
+  "no_button": false
+ },
+ {
+  "repo": "ai-securities",
+  "number": 114,
+  "title": "[승인 대기 · 4단계 smoke] 연구: R-021-1·R-021-2 점수 순서 비교 도구 (읽기 전용, $0)",
+  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/114",
+  "opened": "2026-12-01",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "",
+  "no_button": false
+ },
+ {
+  "repo": "ai-securities",
+  "number": 111,
+  "title": "[승인 대기 · 4단계 비용·보안] 감시: 월 비용 알림 — Actions 1,500분 · AI API 상한 80%",
+  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/111",
+  "opened": "2026-12-01",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "",
+  "no_button": false
+ },
+ {
   "repo": "momentum-bot",
   "number": 1,
   "title": "v2 합격 기준 점검 결과 + 설계서·합격기준 수정안",
@@ -30,17 +63,6 @@
   "waiting_approval": true,
   "draft": false,
   "note": "승인하면 그날 시세가 안 들어온 날은 판정·장부 기록을 하지 않고 알림만 보냅니다. #107 다음, 12-02 제안.",
-  "no_button": false
- },
- {
-  "repo": "ai-securities",
-  "number": 107,
-  "title": "[승인 대기 · 4단계 평가 기준] 수리 ③: 휴장일·반일장 달력 — 거래일을 평일 대신 NYSE 달력으로 셈",
-  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/107",
-  "opened": "2026-11-28",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 거래일을 평일이 아니라 NYSE 달력(휴장일·반일장)으로 셉니다. 지난 판정 72줄 중 1줄만 달라집니다. 수리 3개 중 첫 번째, 12-01 제안.",
   "no_button": false
  },
  {
