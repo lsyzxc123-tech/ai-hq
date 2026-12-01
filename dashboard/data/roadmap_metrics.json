@@ -1,0 +1,138 @@
+[
+ {
+  "id": "0",
+  "project": "AI 증권사",
+  "item": "섀도 수익률 (11-05 ~ 11-30, 17거래일)",
+  "value": "−4.72%",
+  "target": "SPY −4.42% (0.30%p 뒤짐)",
+  "source": "ai-securities docs/분석/SPY대비부진_진단_2026-12-01.md"
+ },
+ {
+  "id": "1",
+  "project": "AI 증권사",
+  "item": "MDD",
+  "value": "−7.21% (SPY 의 0.72배)",
+  "target": "2.5배 넘으면 중지",
+  "source": "같은 문서"
+ },
+ {
+  "id": "2",
+  "project": "AI 증권사",
+  "item": "청산 거래",
+  "value": "18건 · 승률 16.7% · PF 0.09",
+  "target": "기록용",
+  "source": "같은 문서"
+ },
+ {
+  "id": "3",
+  "project": "AI 증권사",
+  "item": "11월 Actions 사용",
+  "value": "1,405분",
+  "target": "1,500분 넘으면 알림 (#111)",
+  "source": "ai-securities docs/승인_대기.md #111 줄"
+ },
+ {
+  "id": "4",
+  "project": "AI 증권사",
+  "item": "11월 AI API 비용",
+  "value": "$6.87",
+  "target": "월 한도 $10",
+  "source": "같은 문서 · 본사 projects.md"
+ },
+ {
+  "id": "5",
+  "project": "AI 증권사",
+  "item": "열린 PR",
+  "value": "6개",
+  "target": "10개 넘으면 새 PR 금지",
+  "source": "ai-securities docs/로드맵.md (12-01 18:09)"
+ },
+ {
+  "id": "6",
+  "project": "모멘텀 봇",
+  "item": "v1 판정",
+  "value": "기준 5개 중 4개 미달",
+  "target": "5개 모두 충족",
+  "source": "momentum-bot reports/백테스트결과_2026-11-06.md"
+ },
+ {
+  "id": "7",
+  "project": "모멘텀 봇",
+  "item": "v2 예상 AI 비용",
+  "value": "월 약 $2~3.8 (추정)",
+  "target": "월 $5",
+  "source": "momentum-bot PR #1"
+ },
+ {
+  "id": "8",
+  "project": "모멘텀 봇",
+  "item": "운으로 합격할 확률",
+  "value": "5~7%",
+  "target": "낮을수록 좋음",
+  "source": "momentum-bot PR #1 (reports/합격기준_점검_2026-11-29.md)"
+ },
+ {
+  "id": "9",
+  "project": "OCI 무료 서버 확보",
+  "item": "429 비율 (20분 간격)",
+  "value": "66%",
+  "target": "20% 미만",
+  "source": "AI 블로그 로드맵 화면 (11-30 19:04 까지 50회 중 33회)"
+ },
+ {
+  "id": "10",
+  "project": "OCI 무료 서버 확보",
+  "item": "429 비율 (30분 간격)",
+  "value": "70% (27회 중 19회)",
+  "target": "20% 미만",
+  "source": "oci-auto-retry deploy/AUTOMATION_PLAN.md (12-01)"
+ },
+ {
+  "id": "11",
+  "project": "OCI 무료 서버 확보",
+  "item": "용량 부족까지 간 Apply",
+  "value": "20분 0.8회/시 · 30분 약 0.6회/시",
+  "target": "많을수록 좋음",
+  "source": "같은 문서"
+ },
+ {
+  "id": "12",
+  "project": "OCI 무료 서버 확보",
+  "item": "지금 서버",
+  "value": "AMD Micro 0.125 OCPU · 1 GB · 50 GB",
+  "target": "A1 2 OCPU · 12 GB · 100 GB",
+  "source": "AI 블로그 로드맵 화면 · oci-auto-retry PR #3"
+ },
+ {
+  "id": "13",
+  "project": "AI 블로그",
+  "item": "월 고정비",
+  "value": "0원",
+  "target": "0원",
+  "source": "AI 블로그 로드맵 화면 (11-30)"
+ },
+ {
+  "id": "14",
+  "project": "AI 블로그",
+  "item": "공개 후보 글",
+  "value": "8편 (전부 85점 이상)",
+  "target": "첫 글 12-18",
+  "source": "같은 화면"
+ },
+ {
+  "id": "15",
+  "project": "AI 블로그",
+  "item": "검색 노출·클릭",
+  "value": "미수집",
+  "target": "첫 글 공개 뒤부터",
+  "source": "같은 화면"
+ },
+ {
+  "id": "16",
+  "project": "AI 본사",
+  "item": "본사 규칙 연결",
+  "value": "8개 중 1개",
+  "target": "8개",
+  "source": "이 문서 AI 본사 4단계"
+ }
+]

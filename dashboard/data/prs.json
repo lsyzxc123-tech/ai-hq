@@ -1,11 +1,22 @@
 [
  {
   "repo": "price-tag-atlas",
-  "number": 8,
-  "title": "예산 상한을 Claude API 월 $50만으로 정리(구독료 제외)",
-  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas/pull/8",
+  "number": 10,
+  "title": "텔레그램 알림 연결(보내기 전용)",
+  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas/pull/10",
   "opened": "2026-12-01",
   "waiting_approval": false,
+  "draft": false,
+  "note": "",
+  "no_button": false
+ },
+ {
+  "repo": "ai-hq",
+  "number": 6,
+  "title": "[승인 대기] 로드맵 세세한 형식: 노선도 + 일정 + 지표",
+  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/6",
+  "opened": "2026-12-01",
+  "waiting_approval": true,
   "draft": false,
   "note": "",
   "no_button": false

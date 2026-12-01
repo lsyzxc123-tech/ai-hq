@@ -44,6 +44,7 @@ jobs:
           HQ_DECISION_TOKEN: ${{ secrets.HQ_DECISION_TOKEN }}
         run: |
           pip install -q cryptography==43.0.3
+          python dashboard/sync.py   # 로드맵 자동 연결 (읽기만, 이 실행 안에서만 반영)
           python dashboard/build.py
           python dashboard/publish.py
       - name: 사이트 게시 (ai-hq-dashboard main 덮어쓰기)
