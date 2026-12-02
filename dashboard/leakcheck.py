@@ -1,12 +1,13 @@
 """공개 저장소 점검: 새면 안 되는 것이 공개 저장소에 있는지 찾는다 (읽기만, 비용 0).
 
-찾는 것 6가지
+찾는 것 7가지
   비밀값        API 키·토큰·개인 키·비밀 파일(.env 등)           → 빨강 (바로 폐기)
-  비공개 코드    비공개 저장소의 줄이 공개 저장소에 그대로 있음      → 빨강
+  비공개 코드    비공개 저장소의 핵심(프롬프트·장부·규칙·문서)이 공개 저장소에 그대로 있음 → 빨강
   프롬프트       AI 지시문 원본으로 보이는 파일                    → 노랑 (공개해도 되는지 판단)
   전략 수치      매매 규칙 숫자(RSI·손절·임계값 등)가 몰린 파일      → 노랑
   개인 정보      최근 14일 커밋에 남은 개인 메일 주소               → 노랑
   보안 설정      GitHub 의 비밀값 자동 검사·푸시 차단이 꺼진 저장소   → 노랑 (읽을 권한이 있을 때만)
+  실행 설정      공개 저장소의 자동 실행이 비밀값을 흘릴 수 있는 설정   → 빨강 (결과 파일 공개 올리기는 노랑)
 
 - 공개 저장소 목록: GitHub 에서 직접 읽음 (새 공개 저장소도 자동으로 잡힘). 못 읽으면 설정 파일의 목록.
 - 옆 폴더에 저장소가 있으면 그걸 읽고, 없으면 공개 저장소를 임시로 받아서 읽는다.
@@ -67,6 +68,19 @@ STRATEGY_LINE = re.compile(
     r"(?i)(?:rsi|sma|ema|atr|stop|손절|익절|진입|청산|threshold|임계|가중|weight|lookback|hold|min_rs|min_pct|거부권|veto|kill"
     r"|drawdown|낙폭|take_profit|target|position|비중|score|컷|top_n|rank|momentum|rebalance|보유|entry|exit|cut)"
     r"[\w가-힣]*['\"]?\s*[:=]\s*-?\d")
+# 공개 저장소의 자동 실행 설정에서 비밀값이 새는 길
+WF_RED = [
+    ("pull_request_target·issue_comment 로 도는데 비밀값을 씀 (남의 PR·댓글이 비밀값을 꺼낼 수 있음)",
+     re.compile(r"^\s*(?:pull_request_target|issue_comment)\s*:", re.M), re.compile(r"secrets\.(?!GITHUB_TOKEN)")),
+    ("비밀값을 실행 기록에 찍음 (echo·print)",
+     re.compile(r"(?:echo|printf|print\()[^\n|>]*\$\{\{\s*secrets\.", re.M), None),
+    ("비밀값이 있는 채로 명령을 그대로 찍는 설정 (set -x · 디버그)",
+     re.compile(r"^\s*set -[a-z]*x|ACTIONS_STEP_DEBUG|ACTIONS_RUNNER_DEBUG", re.M), re.compile(r"secrets\.(?!GITHUB_TOKEN)")),
+]
+WF_YELLOW = [
+    ("비공개 저장소를 읽는 실행이 결과 파일을 공개로 올림 (upload-artifact)",
+     re.compile(r"actions/upload-artifact"), re.compile(r"repository:[^\n]*\n(?:[^\n]*\n){0,3}?[^\n]*token:\s*\$\{\{\s*secrets\.")),
+]
 SAFE_MAIL = re.compile(r"(?i)noreply\.github\.com$|@(?:github|anthropic|openai)\.com$")
 # 지어낸 예시 값 (시험 코드 등) 은 비밀값으로 치지 않는다
 DUMMY = re.compile(r"(?i)example|dummy|fake|sample|placeholder|xxxx|1234567|abcdef|secret[-_]?here|your[-_]")
@@ -125,8 +139,10 @@ def norm(line):
     return re.sub(r"\s+", " ", line.strip())
 
 
-def private_lines(private_dirs, skip_dirs):
-    """비공개 저장소의 '의미 있는 줄' 지문. 공통 머리말(본사 템플릿 등)은 뺀다."""
+def private_lines(private_dirs, skip_dirs, shared=None):
+    """비공개 저장소의 '의미 있는 줄' 지문. 공통 머리말(본사 템플릿 등)과, 공개 실행 저장소로
+    일부러 내보낸 코드 경로(`shared_code`)는 뺀다 — 남는 것이 프롬프트·장부·규칙·문서 같은 핵심."""
+    shared = shared or {}
     common = set()
     for d in skip_dirs:
         for n in files(d):
@@ -137,7 +153,9 @@ def private_lines(private_dirs, skip_dirs):
     for repo, d in private_dirs.items():
         for n in files(d):
             p = d / n
-            if p.suffix.lower() not in CODE_EXT or n.startswith((".github/", "results/", "reports/", "data/", "ledger/")):
+            if p.suffix.lower() not in CODE_EXT or n.startswith((".github/", "results/", "reports/", "data/")):
+                continue
+            if n.startswith(tuple(shared.get(repo, []))):
                 continue
             for ln in (text_of(p) or "").splitlines():
                 s = norm(ln)
@@ -193,6 +211,12 @@ def scan_repo(repo, d, cfg, prints):
                     seen.add(kind)
                     add("비밀값", "빨강", n, i, kind)
         ext = Path(n).suffix.lower()
+        if n.startswith(".github/workflows/"):
+            for level, rules in (("빨강", WF_RED), ("노랑", WF_YELLOW)):
+                for note, rx, also in rules:
+                    m = rx.search(t)
+                    if m and (also is None or also.search(t)):
+                        add("실행 설정", level, n, t[:m.start()].count("\n") + 1, note)
         if repo != "ai-hq" and ext in CODE_EXT and prints:
             hits = [(i, prints[h]) for i, ln in enumerate(lines, 1)
                     for h in [hashlib.sha1(norm(ln).encode()).hexdigest()] if h in prints]
@@ -242,20 +266,27 @@ def scan(history=False):
         prev = json.loads(OUT.read_text(encoding="utf-8"))[0]
     except Exception:
         prev = {}
+    # GitHub 에 물어서 모르는 저장소: 로그인 없이 읽히면 공개다
+    for n in [n for n, v in vis.items() if v is None]:
+        r = run("git", "-c", "credential.helper=", "ls-remote", "--heads", f"https://github.com/{OWNER}/{n}.git",
+                timeout=60)
+        if r and r.returncode == 0 and r.stdout.strip() and not (ROOT / n / ".git").exists():
+            vis[n] = "public"
     public = sorted(n for n, v in vis.items() if v == "public")
     unknown = sorted(n for n, v in vis.items() if v is None)
     if not public:  # GitHub 를 못 읽음 → 지난 목록으로
         public = prev.get("public", [])
     private = [n for n in cfg.get("private", []) if vis.get(n) != "public"]
     private_dirs = {n: ROOT / n for n in private if (ROOT / n / ".git").exists()}
-    prints = private_lines(private_dirs, [HQ / "templates"])
+    prints = private_lines(private_dirs, [HQ / "templates"], cfg.get("shared_code"))
     found, scanned, missed = [], [], []
     with tempfile.TemporaryDirectory() as tmp:
         for repo in public:
             d = ROOT / repo
             if not (d / ".git").exists():
                 d = Path(tmp) / repo
-                r = run("git", "clone", "-q", "--depth", "1", f"https://github.com/{OWNER}/{repo}.git", str(d), timeout=300)
+                depth = ["--no-single-branch"] if history else ["--depth", "1"]
+                r = run("git", "clone", "-q", *depth, f"https://github.com/{OWNER}/{repo}.git", str(d), timeout=300)
                 if not r or r.returncode != 0:
                     missed.append(repo)
                     continue
@@ -311,6 +342,10 @@ def todo(result):
     kind = lambda *ks: [f for f in live if f["kind"] in ks]
     row(kind("비밀값"), "🚨 공개 저장소에 비밀값",
         "지금 그 키를 발급한 곳에서 폐기·재발급하고 Claude 에게 '유출 정리 ㄱ'")
+    row([f for f in kind("실행 설정") if f["level"] == "빨강"], "🚨 공개 저장소 자동 실행이 비밀값을 흘릴 수 있음",
+        "Claude 에게 '유출 정리 ㄱ'")
+    row([f for f in kind("실행 설정") if f["level"] == "노랑"], "⚠️ 공개 저장소 자동 실행이 결과 파일을 공개로 올림",
+        "Claude 에게 '실행 설정 봐줘'")
     row(kind("비공개 코드"), "🚨 비공개 저장소 내용이 공개 저장소에 있음",
         "Claude 에게 '유출 정리 ㄱ' (일부러 둔 거면 '공개 허용 <저장소>')")
     row(kind("프롬프트", "전략 수치"), "⚠️ 공개 저장소에 프롬프트·전략 수치",
