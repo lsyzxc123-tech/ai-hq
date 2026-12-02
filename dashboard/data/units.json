@@ -21,7 +21,7 @@
   "threads": 4,
   "health": "주의",
   "health_note": "공개 점검 개인 정보 (ai-hq)",
-  "open_prs": 0
+  "open_prs": 1
  },
  {
   "id": "securities",

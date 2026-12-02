@@ -10,6 +10,14 @@
  {
   "when": "지금",
   "rank": "0",
+  "task": "#14 조직 명부 승인 여부 — 이 대화나 대시보드에서 \"승인 14\" 또는 \"보류 14\"",
+  "repo": "ai-hq",
+  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/14",
+  "ref": ""
+ },
+ {
+  "when": "지금",
+  "rank": "0",
   "task": "본사 읽기 토큰(HQ_READ_TOKEN) 권한 확인 — github.com → Settings → Developer settings → Fine-grained tokens → HQ_READ_TOKEN → 저장소에 price-tag-atlas 가 없으면 추가 (Contents: Read-only), 권한에 Actions: Read-only 추가 → 저장. 안 하면 사이트의 유튜브 로드맵과 \"비공개 저장소가 다시 도는지\" 감시가 자동으로 안 바뀜 (Claude 가 대시보드를 갱신할 때만 바뀜)",
   "repo": "ai-hq",
   "link": "",
