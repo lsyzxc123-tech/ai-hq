@@ -2,7 +2,8 @@
 
 1. 문서 연결 — roadmap.md 의 `<!-- 자동 시작: <저장소> <경로> -->` ~ `<!-- 자동 끝 -->` 사이를
    그 저장소 로드맵 문서(옆 폴더에 받아 둔 것)에서 다시 만든다. 문서가 없으면 그대로 둔다.
-   읽는 형식: `### A. 이름 — 3/5` 아래 표(첫 칸 상태 ✅🔵⚪🟡⛔), `## 중기`·`## 장기` 표.
+   읽는 형식 2가지: 본사 형식(`### 번호. 이름` + `- [x]`/`- [~]`/`- [ ]` 항목 — momentum-bot·oci-auto-retry),
+   표 형식(`### A. 이름 — 3/5` 아래 표, 첫 칸 상태 ✅🔵⚪🟡⛔, `## 중기`·`## 장기` 표 — ai-securities).
 2. PR 연결 — 항목 끝의 `@저장소#번호` 표시를 GitHub 상태로 맞춘다 (모든 저장소).
    전부 머지됨 → [x] · 하나라도 열림 → [~] ('(너)' 결정 항목은 그대로) · 머지 없이 닫힘 → 그대로 두고 알림. gh 가 없으면 건너뜀.
 
@@ -59,8 +60,27 @@ def items_of(lines):
     return out
 
 
+def from_hq_doc(text, first):
+    """본사 형식(### 번호. 이름 + - [x]/[~]/[ ] 항목)으로 쓴 저장소 문서 → 단계 번호만 first 부터 다시 매겨 그대로 옮김."""
+    out, n, on = [], first, False
+    for line in text.splitlines():
+        m = re.match(r"### \d+\.\s*(.+)", line)
+        if m:
+            if on:
+                out.append("")
+            out.append(f"### {n}. {m.group(1).strip()}")
+            n, on = n + 1, True
+        elif line.startswith("#"):
+            on = False
+        elif on and (re.match(r"- \[[ xX~]\] ", line) or line.startswith(("> 메모:", "> 여기:"))):
+            out.append(line.rstrip())
+    return "\n".join(out).rstrip()
+
+
 def from_doc(text, first):
     """저장소 로드맵 문서 → 본사 형식 단계 글. 단계 번호는 first 부터."""
+    if re.search(r"^### \d+\.", text, re.M) and not re.search(r"^### [A-Z]\. ", text, re.M):
+        return from_hq_doc(text, first)
     blocks, cur = [], None
     for line in text.splitlines():
         m = re.match(r"### ([A-Z])\. (.+?)(?: — .*)?$", line)
