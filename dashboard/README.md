@@ -26,7 +26,7 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 | 경로 | 내용 |
 |---|---|
 | `build.py` | 자료 만드는 스크립트 (형제 폴더의 저장소를 읽음) |
-| `sync.py` | 로드맵 자동 연결: 자동 구간을 저장소 로드맵 문서(ai-securities·momentum-bot·oci-auto-retry 의 `docs/로드맵.md`)에서 다시 만들고, `@저장소#번호` 항목을 PR 상태로 맞춤. 사이트 게시 때마다 실행 |
+| `sync.py` | 로드맵 자동 연결: 자동 구간을 저장소 로드맵 문서(ai-securities·chart-ai·earnings-ai·swing-lab·momentum-bot·oci-auto-retry 의 `docs/로드맵.md`)에서 다시 만들고, `@저장소#번호` 항목을 PR 상태로 맞춤. 사이트 게시 때마다 실행 |
 | `roadmap.py` | `../roadmap.md` 의 항목(`[x]` 완료·`[~]` 진행 중·`[ ]` 남음)을 세어 진행률 계산, 일정·지표 표 읽기. 직접 돌리면 roadmap.md 의 진행 줄·요약 표를 다시 씀 |
 | `data/*.json` | 마지막으로 만든 자료 |
 | `page.html` | 대시보드 화면 원본 (페이지에 올린 것과 같은 내용) |

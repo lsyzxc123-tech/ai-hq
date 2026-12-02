@@ -2,7 +2,7 @@
 
 1. 문서 연결 — roadmap.md 의 `<!-- 자동 시작: <저장소> <경로> -->` ~ `<!-- 자동 끝 -->` 사이를
    그 저장소 로드맵 문서(옆 폴더에 받아 둔 것)에서 다시 만든다. 문서가 없으면 그대로 둔다.
-   읽는 형식 2가지: 본사 형식(`### 번호. 이름` + `- [x]`/`- [~]`/`- [ ]` 항목 — momentum-bot·oci-auto-retry),
+   읽는 형식 2가지: 본사 형식(`### 번호. 이름` + `- [x]`/`- [~]`/`- [ ]` 항목 — momentum-bot·oci-auto-retry·chart-ai·earnings-ai·swing-lab),
    표 형식(`### A. 이름 — 3/5` 아래 표, 첫 칸 상태 ✅🔵⚪🟡⛔, `## 중기`·`## 장기` 표 — ai-securities).
 2. PR 연결 — 항목 끝의 `@저장소#번호` 표시를 GitHub 상태로 맞춘다 (모든 저장소).
    전부 머지됨 → [x] · 하나라도 열림 → [~] ('(너)' 결정 항목은 그대로) · 머지 없이 닫힘 → 그대로 두고 알림. gh 가 없으면 건너뜀.
@@ -115,18 +115,22 @@ def from_doc(text, first):
 
 
 def link_docs(text, log):
-    def one(m):
+    """자동 구간을 위에서부터 차례로 다시 만든다. 단계 번호는 같은 프로젝트에서 앞에 이미 만든 구간 다음부터 이어 매긴다."""
+    out, pos = "", 0
+    for m in AUTO.finditer(text):
+        out += text[pos:m.start()]
+        pos = m.end()
         repo, path = m.group(1), m.group(2)
         src = ROOT / repo / path
         if not src.exists():
             log.append(f"문서 연결 건너뜀: {repo}/{path} 없음")
-            return m.group(0)
-        before = text[: m.start()]
-        first = max([int(x) for x in re.findall(r"^### (\d+)\.", before[before.rfind("\n## "):], re.M)] or [0]) + 1
+            out += m.group(0)
+            continue
+        first = max([int(x) for x in re.findall(r"^### (\d+)\.", out[out.rfind("\n## "):], re.M)] or [0]) + 1
         body = from_doc(src.read_text(encoding="utf-8"), first)
         log.append(f"문서 연결: {repo}/{path} → 단계 {body.count('### ')}개")
-        return f"<!-- 자동 시작: {repo} {path} -->\n{body}\n<!-- 자동 끝 -->"
-    return AUTO.sub(one, text)
+        out += f"<!-- 자동 시작: {repo} {path} -->\n{body}\n<!-- 자동 끝 -->"
+    return out + text[pos:]
 
 
 def pr_state(repo, num, cache):
