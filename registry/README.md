@@ -1,0 +1,43 @@
+# 조직 명부 (registry)
+
+`units.yaml` 이 본사 조직의 **단일 원본**이다. 부서·저장소·토큰·예산·권한은 여기서만 고친다.
+대시보드(`dashboard/build.py`), 로드맵 자동 연결(`sync.py`), 공개 점검(`leakcheck.py`), Actions 사용량(`usage.py`),
+사이트 게시 워크플로(`.github/workflows/hq-dashboard.yml`)가 모두 이 파일을 읽는다.
+
+**공개 저장소다.** 비밀값·토큰 값·전략 숫자·프롬프트는 적지 않는다 (이름·날짜·한도만).
+
+## 새 부서 넣기 (코드 수정 없음)
+1. `units:` 아래에 한 항목을 넣는다 (아래 칸 설명). 상위 부서 `parent` 를 고른다.
+2. `python dashboard/registry.py check` → 오류 0 확인. 토큰을 넣었으면 `python dashboard/registry.py write`.
+3. 본사 바로 아래 부서면 `projects.md` 에 같은 이름 줄을 넣고 저장소 칸을 명부와 같게 (check 가 확인).
+4. `python dashboard/sync.py` → 로드맵에 그 저장소 자동 구간이 생김 (없던 칸이면 `## 일정` 앞에 새 칸).
+5. `python -m unittest discover -s tests` 통과 → PR.
+
+그러면 다음 게시부터 저장소 칸·조직도·공개 점검·사용량·토큰 알림·로드맵이 자동으로 따라온다.
+사이트가 비공개 저장소를 읽으려면 `HQ_READ_TOKEN` 에 그 저장소 읽기 권한을 더해야 한다 (사용자 할 일).
+
+## 칸
+| 칸 | 뜻 |
+|---|---|
+| `id` | 바뀌지 않는 이름 (영어 소문자·숫자·점·빼기). 하위 부서는 `상위.이름` 으로 쓰면 읽기 쉽다 |
+| `name` · `aliases` | 부르는 이름. 이름·별칭은 부서끼리 겹치면 안 됨 (말로 부를 때 한 곳을 가리키게) |
+| `type` | hq · company · division · department · project · team · agent (깊이 제한 없음) |
+| `parent` | 상위 부서 id. 맨 위 본사만 `null`. 순환 금지 |
+| `status` | active(운영 중) · paused(멈춤) · idea(아이디어) · suspended(정지) · archived(보관) · quarantined(격리 — 확인 전, 권한 없음) |
+| `role` · `capabilities` | 하는 일, 할 수 있는 일 (일을 맡길 부서를 고를 때 씀) |
+| `policies` | 따르는 규칙 문서. 상위 것을 모두 물려받고 자기 것을 더함 |
+| `permissions` | merge · deploy · secrets · real_trade · delete · spend_over_limit 의 단계 (`levels`: 금지 > 승인 후 > 시험 통과 후 자동 > 자동). 하위는 상위보다 **느슨해질 수 없다** |
+| `exceptions` | 상위보다 느슨하게 할 때만: 키·값·승인한 사람·날짜·근거 문서. 없으면 검사 오류 |
+| `budget.monthly_usd` | 월 한도 (USD). 비면 상위 한도를 같이 씀. 하위 한도 합은 자기 한도를 넘을 수 없다 |
+| `roadmap_section` | `roadmap.md` 의 `## 칸 이름`. 비면 상위 것 |
+| `threads` | 이 부서 일을 한 Claude 대화 제목 |
+| `repos` | 소유 저장소. 한 저장소는 한 부서만. `kind`: 본사·핵심·실행·게시·사이트, `visibility`: public/private, `pair`: 핵심↔실행 짝 (실행은 공개, 짝인 핵심은 비공개 — `rules/repos.md`), `roadmap`: 로드맵 문서 경로 · `PR`(PR 목록으로) · `null`, `read: false` = 본사가 받아 읽지 않음 (게시 전용) |
+| `tokens` | 토큰 이름·넣는 저장소(`secret_in`)·쓰는 곳·만료일. 값은 적지 않음. 만료 14일 전부터 '내가 할 일' |
+
+## 검사 (`python dashboard/registry.py check`)
+오류: id 중복 · 상위 없음 · 순환 · 본사 2개 · 저장소 중복 소유 · 이름/별칭 겹침 · 실행 저장소 비공개 · 짝 안 맞음 ·
+권한이 상위보다 느슨함(예외 기록 없이) · 하위 한도 합 초과 · 보관·정지·격리 부서 아래 운영 중 부서 · 토큰 저장소 없음 ·
+`tokens.md` 표가 명부와 다름 · `projects.md` 저장소 칸이 명부와 다름.
+경고: 핵심이 공개인 옛 구조 · 토큰 만료일이 2주 안에 몰림.
+
+게시 때 오류가 있으면 대시보드 '내가 할 일' 맨 위에 올라간다. 공개 점검은 명부에 없는 공개 저장소도 찾는다.

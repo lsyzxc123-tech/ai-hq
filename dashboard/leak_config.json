@@ -1,25 +1,5 @@
 {
- "private": [
-  "ai-securities",
-  "price-tag-atlas",
-  "chart-ai",
-  "earnings-ai",
-  "swing-lab"
- ],
- "known": [
-  "ai-hq",
-  "ai-hq-dashboard",
-  "ai-securities-dashboard",
-  "momentum-bot",
-  "oci-auto-retry",
-  "bid-brief",
-  "price-tag-atlas-site",
-  "ai-securities-engine",
-  "price-tag-atlas-pipeline",
-  "chart-ai-engine",
-  "earnings-ai-engine",
-  "swing-lab-engine"
- ],
+ "_note": "저장소 공개 여부(private·known)는 명부 registry/units.yaml 에서 읽는다. 여기는 allow·shared_code 만.",
  "allow": [
   {
    "repo": "price-tag-atlas-pipeline",

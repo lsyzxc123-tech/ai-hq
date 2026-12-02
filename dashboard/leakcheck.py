@@ -94,10 +94,21 @@ def run(*cmd, cwd=None, timeout=120):
 
 
 def config():
+    """leak_config.json (allow·shared_code) + 명부(registry/units.yaml)의 저장소 공개 여부 (private·known)."""
     try:
-        return json.loads(CONFIG.read_text(encoding="utf-8"))
+        cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
     except Exception:
-        return {"private": [], "known": [], "allow": []}
+        cfg = {"allow": []}
+    try:
+        import registry
+        rs = registry.repos(registry.load())
+        cfg["private"] = [r["name"] for r in rs if r["visibility"] == "private"]
+        cfg["known"] = [r["name"] for r in rs if r["visibility"] == "public"]
+        cfg["registered"] = True
+    except Exception:  # 명부를 못 읽으면 설정 파일 값(있으면)으로
+        cfg.setdefault("private", [])
+        cfg.setdefault("known", [])
+    return cfg
 
 
 def visibility(cfg):
@@ -309,6 +320,17 @@ def scan(history=False):
         if vis.get(n) == "public":
             found.append({"repo": n, "kind": "비공개 코드", "level": "빨강", "path": "", "line": 0,
                           "note": "비공개로 두기로 한 저장소가 공개 상태", "allowed": ""})
+    # 명부와 다른 저장소: 명부에 없는 공개 저장소, 명부에는 공개인데 비공개인 저장소
+    if cfg.get("registered"):
+        for n in public:
+            if n not in cfg["known"] and n not in cfg["private"]:
+                found.append({"repo": n, "kind": "명부", "level": "노랑", "path": "", "line": 0,
+                              "note": "명부(registry/units.yaml)에 없는 공개 저장소 — 부서에 넣거나 지우기",
+                              "allowed": allowed(cfg, n, "명부", "")})
+        for n in cfg["known"]:
+            if vis.get(n) == "private":
+                found.append({"repo": n, "kind": "명부", "level": "노랑", "path": "", "line": 0,
+                              "note": "명부에는 공개인데 실제로는 비공개 — 명부 visibility 고치기", "allowed": ""})
     live = [f for f in found if not f["allowed"]]
     return [{
         "checked_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
@@ -354,6 +376,8 @@ def todo(result):
         "github.com → 오른쪽 위 프로필 → Settings → Emails → 'Keep my email addresses private' 체크. 이미 켰으면 할 일 없음 (옛 커밋 때문에 14일 동안 보이다 사라짐)")
     row(kind("보안 설정"), "⚠️ 비밀값 자동 차단이 꺼진 공개 저장소",
         "그 저장소 → Settings → Advanced Security → Secret Protection · Push protection 둘 다 Enable")
+    row(kind("명부"), "⚠️ 명부와 실제 저장소가 다름",
+        "Claude 에게 '명부 맞춰줘' (새 저장소면 어느 부서인지 같이 말하기)")
     if r["missed"]:
         rows.append({"when": "지금", "rank": "0", "task": f"공개 점검이 못 읽은 저장소: {', '.join(r['missed'])}",
                      "repo": "ai-hq", "link": "", "ref": "dashboard/공개점검.md"})

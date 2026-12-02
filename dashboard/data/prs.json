@@ -1,79 +1,13 @@
 [
  {
   "repo": "ai-hq",
-  "number": 13,
-  "title": "[승인 대기] 실행 저장소 5개 본사 연결 + 저장소 구조 원칙 (#12 포함)",
-  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/13",
+  "number": 14,
+  "title": "[승인 대기] 조직 명부(registry) + 저장소 목록을 명부에서 읽기 + 조직도 칸",
+  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/14",
   "opened": "2026-12-02",
   "waiting_approval": true,
   "draft": false,
-  "note": "승인하면 실행 저장소 5개가 본사 로드맵·명단·대시보드·공개 점검에 연결되고, 본사 규칙에 저장소 구조 원칙(핵심 비공개 · 실행 공개, 시험은 짧게, 토큰 만료일 분산)이 들어갑니다. #12 를 포함하므로 #12 는 따로 승인하지 않아도 됩니다. 비용 $0.",
-  "no_button": false
- },
- {
-  "repo": "swing-lab-engine",
-  "number": 1,
-  "title": "[승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
-  "url": "https://github.com/lsyzxc123-tech/swing-lab-engine/pull/1",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 이 저장소 CLAUDE.md 맨 위에 본사 규칙 머리말이 들어갑니다. 문서 한 파일, 실행 동작은 그대로.",
-  "no_button": false
- },
- {
-  "repo": "earnings-ai-engine",
-  "number": 1,
-  "title": "[승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
-  "url": "https://github.com/lsyzxc123-tech/earnings-ai-engine/pull/1",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 이 저장소 CLAUDE.md 맨 위에 본사 규칙 머리말이 들어갑니다. 문서 한 파일, 실행 동작은 그대로.",
-  "no_button": false
- },
- {
-  "repo": "chart-ai-engine",
-  "number": 1,
-  "title": "[승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
-  "url": "https://github.com/lsyzxc123-tech/chart-ai-engine/pull/1",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 이 저장소 CLAUDE.md 맨 위에 본사 규칙 머리말이 들어갑니다. 문서 한 파일, 실행 동작은 그대로.",
-  "no_button": false
- },
- {
-  "repo": "ai-hq",
-  "number": 12,
-  "title": "[승인 대기] 실행 저장소 2개 본사 연결 (로드맵 PR 목록 자동 단계·명단·대시보드)",
-  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/12",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "#13 에 들어 있습니다. #13 을 승인하면 같이 끝납니다.",
-  "no_button": true
- },
- {
-  "repo": "price-tag-atlas-pipeline",
-  "number": 3,
-  "title": "[승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
-  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas-pipeline/pull/3",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "",
-  "no_button": false
- },
- {
-  "repo": "ai-securities-engine",
-  "number": 2,
-  "title": "[승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
-  "url": "https://github.com/lsyzxc123-tech/ai-securities-engine/pull/2",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "",
+  "note": "승인하면 조직 명부(registry/units.yaml)가 저장소·부서·토큰 목록의 원본이 되고, 대시보드에 조직도 칸이 생깁니다. 새 부서는 명부에 한 항목만 넣으면 대시보드·로드맵·공개 점검이 따라옵니다. 사이트 게시 방식(저장소 받기)도 명부 목록으로 바뀝니다. 비용 $0.",
   "no_button": false
  },
  {

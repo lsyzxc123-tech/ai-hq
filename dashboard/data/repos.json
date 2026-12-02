@@ -2,13 +2,13 @@
  {
   "repo": "ai-hq",
   "project": "AI 본사",
-  "role": "공통 규칙·프로젝트 명단",
+  "role": "AI 본사",
   "state": "움직임",
   "last_commit": "2026-12-02",
   "days_quiet": 1,
   "headline": "규칙 3종·명단·템플릿 준비됨",
   "next": "",
-  "open_prs": 2,
+  "open_prs": 1,
   "in_list": true,
   "hq_header": true
  },
@@ -34,7 +34,7 @@
   "days_quiet": 1,
   "headline": "",
   "next": "",
-  "open_prs": 1,
+  "open_prs": 0,
   "in_list": true,
   "hq_header": false
  },
@@ -54,7 +54,7 @@
  {
   "repo": "chart-ai",
   "project": "AI 증권사",
-  "role": "차트 분석 AI 부서 (핵심 — 비공개)",
+  "role": "차트 분석 핵심 (비공개)",
   "state": "움직임",
   "last_commit": "2026-12-02",
   "days_quiet": 1,
@@ -73,14 +73,14 @@
   "days_quiet": 1,
   "headline": "",
   "next": "",
-  "open_prs": 1,
+  "open_prs": 0,
   "in_list": true,
-  "hq_header": true
+  "hq_header": false
  },
  {
   "repo": "earnings-ai",
   "project": "AI 증권사",
-  "role": "실적 발표문 채점 AI 부서 (핵심 — 비공개)",
+  "role": "실적 발표 핵심 (비공개)",
   "state": "움직임",
   "last_commit": "2026-12-02",
   "days_quiet": 1,
@@ -99,14 +99,14 @@
   "days_quiet": 1,
   "headline": "",
   "next": "",
-  "open_prs": 1,
+  "open_prs": 0,
   "in_list": true,
-  "hq_header": true
+  "hq_header": false
  },
  {
   "repo": "swing-lab",
   "project": "AI 증권사",
-  "role": "RSI(2) 스크리너·백테스트 부서 (핵심 — 비공개)",
+  "role": "규칙 스크리너 핵심 (비공개)",
   "state": "움직임",
   "last_commit": "2026-12-02",
   "days_quiet": 1,
@@ -125,14 +125,14 @@
   "days_quiet": 1,
   "headline": "",
   "next": "",
-  "open_prs": 1,
+  "open_prs": 0,
   "in_list": true,
-  "hq_header": true
+  "hq_header": false
  },
  {
   "repo": "momentum-bot",
   "project": "모멘텀 봇",
-  "role": "모멘텀 봇 (v1 종료, v2 설계)",
+  "role": "모멘텀 봇 (v1 종료",
   "state": "중단",
   "last_commit": "2026-12-02",
   "days_quiet": 1,
@@ -158,7 +158,7 @@
  {
   "repo": "price-tag-atlas",
   "project": "Price Tag Atlas (유튜브)",
-  "role": "유튜브 영상 제작·게시 파이프라인",
+  "role": "유튜브 영상 제작·게시 운영 자료",
   "state": "움직임",
   "last_commit": "2026-12-02",
   "days_quiet": 1,
@@ -171,20 +171,20 @@
  {
   "repo": "price-tag-atlas-pipeline",
   "project": "Price Tag Atlas (유튜브)",
-  "role": "실행 저장소 — 코드·자동 실행만 (공개), 운영 자료는 price-tag-atlas",
+  "role": "실행 저장소 — 코드·자동 실행만 (공개), 핵심은 price-tag-atlas",
   "state": "움직임",
   "last_commit": "2026-12-02",
   "days_quiet": 1,
   "headline": "",
   "next": "",
-  "open_prs": 1,
+  "open_prs": 0,
   "in_list": true,
   "hq_header": false
  },
  {
   "repo": "price-tag-atlas-site",
   "project": "Price Tag Atlas (유튜브)",
-  "role": "채널 홈·개인정보 처리방침 페이지 (공개)",
+  "role": "채널 홈·개인정보 처리방침 페이지",
   "state": "움직임",
   "last_commit": "2026-12-02",
   "days_quiet": 1,
@@ -197,7 +197,7 @@
  {
   "repo": "bid-brief",
   "project": "공고브리프",
-  "role": "베타 신청 페이지 (공개)",
+  "role": "베타 신청 페이지",
   "state": "움직임",
   "last_commit": "2026-12-02",
   "days_quiet": 1,
