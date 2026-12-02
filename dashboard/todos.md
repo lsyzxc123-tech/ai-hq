@@ -14,12 +14,7 @@
 | 2026-12-03 | #109 일일 업무 가드 (수리 ①, #108 뒤) | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/109 |
 | 날짜 없음 | #8 로드맵 자동 연결 (부서 3개 추가, #7 포함) 승인 여부 | ai-hq | https://github.com/lsyzxc123-tech/ai-hq/pull/8 |
 | 날짜 없음 | 본사 읽기 토큰(HQ_READ_TOKEN)에 price-tag-atlas 읽기 권한 추가 — 안 하면 사이트의 유튜브 로드맵이 자동 갱신 안 됨. github.com → Settings → Developer settings → Fine-grained tokens → 그 토큰 → Repository access 에 price-tag-atlas 추가 | ai-hq | dashboard/tokens.md |
-| 날짜 없음 | #118 본사 규칙 머리말 승인 여부 (문서만) | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/118 |
-| 날짜 없음 | #10 본사 규칙 머리말 + 로드맵 문서 승인 여부 | chart-ai | https://github.com/lsyzxc123-tech/chart-ai/pull/10 |
-| 날짜 없음 | #1 본사 규칙 CLAUDE.md + 로드맵 문서 승인 여부 | earnings-ai | https://github.com/lsyzxc123-tech/earnings-ai/pull/1 |
-| 날짜 없음 | #6 본사 규칙 머리말 + 로드맵 문서 승인 여부 | swing-lab | https://github.com/lsyzxc123-tech/swing-lab/pull/6 |
-| 날짜 없음 | #3 본사 규칙 머리말 승인 여부 (문서만, 실행 없음) | momentum-bot | https://github.com/lsyzxc123-tech/momentum-bot/pull/3 |
-| 날짜 없음 | #5 본사 규칙 CLAUDE.md 승인 여부 | oci-auto-retry | https://github.com/lsyzxc123-tech/oci-auto-retry/pull/5 |
+| 날짜 없음 | #118 본사 규칙 머리말 — 할 일 없음: 승인 받음, GitHub 결제 문제가 풀려 PR 시험이 통과하면 머지 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/118 |
 | 날짜 없음 | #100 예약 누락 대책 승인 여부 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/100 |
 | 날짜 없음 | #105 PR 시험 보강 승인 여부 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/105 |
 | 날짜 없음 | #114 점수 순서 비교 도구 — 할 일 없음: 3단계로 내려가 #108 머지 뒤 자동 머지 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/114 |

@@ -1,5 +1,16 @@
 [
  {
+  "repo": "ai-hq",
+  "number": 10,
+  "title": "[승인 대기] 대시보드: GitHub Actions 사용량 경고 (무료 분 80%)",
+  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/10",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "",
+  "no_button": false
+ },
+ {
   "repo": "ai-securities",
   "number": 118,
   "title": "[승인 대기 · 4단계 CLAUDE.md] 본사 규칙 머리말 넣기 (문서만)",
