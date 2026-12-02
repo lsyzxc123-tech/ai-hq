@@ -34,6 +34,62 @@
  {
   "when": "날짜 없음",
   "rank": "9",
+  "task": "#8 로드맵 자동 연결 (부서 3개 추가, #7 포함) 승인 여부",
+  "repo": "ai-hq",
+  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/8",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#118 본사 규칙 머리말 승인 여부 (문서만)",
+  "repo": "ai-securities",
+  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/118",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#10 본사 규칙 머리말 + 로드맵 문서 승인 여부",
+  "repo": "chart-ai",
+  "link": "https://github.com/lsyzxc123-tech/chart-ai/pull/10",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#1 본사 규칙 CLAUDE.md + 로드맵 문서 승인 여부",
+  "repo": "earnings-ai",
+  "link": "https://github.com/lsyzxc123-tech/earnings-ai/pull/1",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#6 본사 규칙 머리말 + 로드맵 문서 승인 여부",
+  "repo": "swing-lab",
+  "link": "https://github.com/lsyzxc123-tech/swing-lab/pull/6",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#3 본사 규칙 머리말 승인 여부 (문서만, 실행 없음)",
+  "repo": "momentum-bot",
+  "link": "https://github.com/lsyzxc123-tech/momentum-bot/pull/3",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#5 본사 규칙 CLAUDE.md 승인 여부",
+  "repo": "oci-auto-retry",
+  "link": "https://github.com/lsyzxc123-tech/oci-auto-retry/pull/5",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
   "task": "#100 예약 누락 대책 승인 여부",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/100",
@@ -82,9 +138,9 @@
  {
   "when": "날짜 없음",
   "rank": "9",
-  "task": "#7 승인 여부: [승인 대기] 로드맵 자동 연결: 모멘텀 봇·OCI 저장소 문서 읽기",
-  "repo": "ai-hq",
-  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/7",
+  "task": "#116 승인 여부: [승인 대기 · 4단계 비용(새 워크플로)] 연구: 코인 신호 R-C1 백테스트 (BTC·ETH 50일선, 섀도·비중 0)",
+  "repo": "ai-securities",
+  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/116",
   "ref": ""
  },
  {
