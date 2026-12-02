@@ -129,10 +129,42 @@
  },
  {
   "id": "16",
+  "project": "Price Tag Atlas (유튜브)",
+  "item": "월 예산",
+  "value": "상한 $50 (Claude Pro $20 포함) · 계획 지출 약 $29",
+  "target": "상한 안",
+  "source": "price-tag-atlas docs/SYSTEM_SPEC.md"
+ },
+ {
+  "id": "17",
+  "project": "Price Tag Atlas (유튜브)",
+  "item": "첫 공개",
+  "value": "쇼츠 2026-12-02 02:00 KST",
+  "target": "—",
+  "source": "price-tag-atlas docs/ROADMAP.md (12-02 16:10 갱신)"
+ },
+ {
+  "id": "18",
+  "project": "Price Tag Atlas (유튜브)",
+  "item": "구독·시청 시간",
+  "value": "미수집",
+  "target": "수익화 단계 기준: 구독 500 / 시청 3,000시간",
+  "source": "같은 문서 5단계"
+ },
+ {
+  "id": "19",
+  "project": "공고브리프",
+  "item": "베타 신청 수·방문 수",
+  "value": "미수집",
+  "target": "12-03 중간 집계",
+  "source": "bid-brief PR #4 (방문 집계는 머지 뒤부터)"
+ },
+ {
+  "id": "20",
   "project": "AI 본사",
   "item": "본사 규칙 연결",
-  "value": "8개 중 1개 끝 · 6개 PR 승인 대기 · 1개 제외(게시 전용)",
-  "target": "7개",
+  "value": "저장소 13개 중 1개 끝 · 9개 PR 승인 대기 · 2개 제외(게시 전용) · 1개 보류(빈 저장소)",
+  "target": "11개 (제외 2개 빼고)",
   "source": "이 문서 AI 본사 4단계"
  }
 ]

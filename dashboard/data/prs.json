@@ -1,24 +1,13 @@
 [
  {
-  "repo": "oci-auto-retry",
-  "number": 5,
-  "title": "[승인 대기] 본사 규칙 CLAUDE.md 만들기 (문서만)",
-  "url": "https://github.com/lsyzxc123-tech/oci-auto-retry/pull/5",
+  "repo": "ai-hq",
+  "number": 10,
+  "title": "[승인 대기] 대시보드: GitHub Actions 사용량 경고 (무료 분 80%)",
+  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/10",
   "opened": "2026-12-02",
   "waiting_approval": true,
   "draft": false,
-  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다.",
-  "no_button": false
- },
- {
-  "repo": "momentum-bot",
-  "number": 3,
-  "title": "[승인 대기] 본사 규칙 머리말 넣기 (문서만)",
-  "url": "https://github.com/lsyzxc123-tech/momentum-bot/pull/3",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다. v2 코드·PR #1 과 상관없습니다.",
+  "note": "",
   "no_button": false
  },
  {
