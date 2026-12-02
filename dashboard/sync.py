@@ -5,6 +5,9 @@
    읽는 형식 3가지: 본사 형식(`### 번호. 이름` + `- [x]`/`- [~]`/`- [ ]` 항목 — momentum-bot·oci-auto-retry·chart-ai·earnings-ai·swing-lab),
    표 형식(`### A. 이름 — 3/5` 아래 표, 첫 칸 상태 ✅🔵⚪🟡⛔, `## 중기`·`## 장기` 표 — ai-securities),
    단계 문서 형식(`## 현재 위치` 의 `번호 이름 막대 NN%` 줄 + `### 번호. 이름` 아래 들여 쓴 `- [x]`/`- [ ]` — price-tag-atlas `docs/ROADMAP.md`).
+   경로 자리에 `PR` 이라고 쓰면 (`<!-- 자동 시작: <저장소> PR -->`) 문서 대신 그 저장소의 PR 목록으로 단계 하나를 만든다
+   (열림 → 진행 중, 머지 → 완료, 머지 없이 닫힘 → 뺌). 로드맵 문서를 둘 수 없는 공개 실행 저장소용 — ai-securities-engine·price-tag-atlas-pipeline.
+   GitHub 을 못 읽으면 그대로 둔다.
 2. PR 연결 — 항목 끝의 `@저장소#번호` 표시를 GitHub 상태로 맞춘다 (모든 저장소).
    전부 머지됨 → [x] · 하나라도 열림 → [~] ('(너)' 결정 항목은 그대로) · 머지 없이 닫힘 → 그대로 두고 알림. gh 가 없으면 건너뜀.
 
@@ -23,6 +26,7 @@ OWNER = "lsyzxc123-tech"
 AUTO = re.compile(r"<!-- 자동 시작: (\S+) (\S+) -->\n.*?<!-- 자동 끝 -->", re.S)
 TAG = re.compile(r"@([\w.-]+)#(\d+)")
 MARK = {"✅": "x", "🔵": "~", "⚪": " ", "🟡": " ", "⛔": " "}
+PR_KEEP = 10  # PR 단계에 남기는 머지된 PR 수 (최근 것부터). 열린 PR 은 전부 보인다
 
 
 def clean(s):
@@ -161,6 +165,31 @@ def from_doc(text, first):
     return "\n".join(out).rstrip()
 
 
+def from_prs(repo, first):
+    """공개 실행 저장소의 PR 목록 → 본사 형식 단계 1개. 못 읽으면 None.
+    항목 끝에 `@저장소#번호` 를 붙여 두므로 뒤의 PR 연결(link_prs)과도 맞는다. 제목은 그 저장소에 이미 공개된 글이다."""
+    try:
+        out = subprocess.run(["gh", "api", "-X", "GET", f"repos/{OWNER}/{repo}/pulls", "-f", "state=all",
+                              "-f", "sort=created", "-f", "direction=desc", "-f", "per_page=100"],
+                             capture_output=True, text=True, timeout=60)
+        prs = json.loads(out.stdout)
+        if not isinstance(prs, list):
+            return None
+    except Exception:
+        return None
+    opened = [p for p in prs if p.get("state") == "open"]
+    merged = sorted((p for p in prs if p.get("merged_at")), key=lambda p: p["merged_at"], reverse=True)
+    lines = [f"### {first}. 실행 저장소 PR ({repo}, 공개)",
+             f"> 메모: 이 저장소의 PR 목록을 자동으로 읽음 (열림 → 진행 중, 머지 → 완료). 머지된 것은 최근 {PR_KEEP}개만 남김"
+             + (f" (전체 {len(merged)}개)" if len(merged) > PR_KEEP else "")]
+    title = lambda p: cut(clean(p.get("title") or "").replace("@", "＠"), 90)
+    lines += [f"- [~] PR #{p['number']} {title(p)}{' (초안)' if p.get('draft') else ''} @{repo}#{p['number']}" for p in opened]
+    lines += [f"- [x] PR #{p['number']} {title(p)} ({p['merged_at'][5:10]} 머지) @{repo}#{p['number']}" for p in merged[:PR_KEEP]]
+    if not opened and not merged:
+        lines.append("- [ ] 아직 PR 없음")
+    return "\n".join(lines)
+
+
 def link_docs(text, log):
     """자동 구간을 위에서부터 차례로 다시 만든다. 단계 번호는 같은 프로젝트에서 앞에 이미 만든 구간 다음부터 이어 매긴다."""
     out, pos = "", 0
@@ -168,12 +197,21 @@ def link_docs(text, log):
         out += text[pos:m.start()]
         pos = m.end()
         repo, path = m.group(1), m.group(2)
+        first = max([int(x) for x in re.findall(r"^### (\d+)\.", out[out.rfind("\n## "):], re.M)] or [0]) + 1
+        if path == "PR":
+            body = from_prs(repo, first)
+            if body is None:
+                log.append(f"PR 목록 건너뜀: {repo} 못 읽음")
+                out += m.group(0)
+            else:
+                log.append(f"PR 목록: {repo} → 항목 {body.count('- [')}개")
+                out += f"<!-- 자동 시작: {repo} PR -->\n{body}\n<!-- 자동 끝 -->"
+            continue
         src = ROOT / repo / path
         if not src.exists():
             log.append(f"문서 연결 건너뜀: {repo}/{path} 없음")
             out += m.group(0)
             continue
-        first = max([int(x) for x in re.findall(r"^### (\d+)\.", out[out.rfind("\n## "):], re.M)] or [0]) + 1
         body = from_doc(src.read_text(encoding="utf-8"), first)
         log.append(f"문서 연결: {repo}/{path} → 단계 {body.count('### ')}개")
         out += f"<!-- 자동 시작: {repo} {path} -->\n{body}\n<!-- 자동 끝 -->"

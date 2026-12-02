@@ -10,7 +10,7 @@
  },
  {
   "name": "AI 증권사",
-  "repo": "lsyzxc123-tech/ai-securities, lsyzxc123-tech/chart-ai, lsyzxc123-tech/earnings-ai, lsyzxc123-tech/swing-lab, lsyzxc123-tech/ai-securities-dashboard",
+  "repo": "lsyzxc123-tech/ai-securities, lsyzxc123-tech/ai-securities-engine, lsyzxc123-tech/chart-ai, lsyzxc123-tech/earnings-ai, lsyzxc123-tech/swing-lab, lsyzxc123-tech/ai-securities-dashboard",
   "status": "진행 중",
   "monthly_limit": "$10",
   "next": "수리 PR #107 → #108 → #109 승인, 3차 재점검 기준 고정 (12-06 까지)",
@@ -28,7 +28,7 @@
  },
  {
   "name": "Price Tag Atlas (유튜브)",
-  "repo": "lsyzxc123-tech/price-tag-atlas, lsyzxc123-tech/price-tag-atlas-site, lsyzxc123-tech/price-tag-atlas-engine",
+  "repo": "lsyzxc123-tech/price-tag-atlas, lsyzxc123-tech/price-tag-atlas-pipeline, lsyzxc123-tech/price-tag-atlas-site",
   "status": "진행 중",
   "monthly_limit": "$50 (Claude Pro $20 포함, 저장소 SYSTEM_SPEC 에서 오너 승인한 상한)",
   "next": "12-09 뒤 첫 지표 판정",

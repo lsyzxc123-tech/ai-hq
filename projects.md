@@ -5,9 +5,9 @@
 | 이름 | 저장소 | 상태 | 월 비용 한도 | 다음 할 일 | 만드는 이유 | 마지막 점검일 |
 |---|---|---|---|---|---|---|
 | AI 본사 | lsyzxc123-tech/ai-hq, lsyzxc123-tech/ai-hq-dashboard | 진행 중 | | 본사 규칙 PR 7개 승인 (본사 #8 · 증권사 #118 · 차트 #10 · 실적 #1 · 스윙 #6 · 모멘텀 #3 · OCI #5) | 모든 AI 프로젝트의 공통 규칙·명단·대시보드를 한곳에서 관리 | 2026-12-02 |
-| AI 증권사 | lsyzxc123-tech/ai-securities, lsyzxc123-tech/chart-ai, lsyzxc123-tech/earnings-ai, lsyzxc123-tech/swing-lab, lsyzxc123-tech/ai-securities-dashboard | 진행 중 | $10 | 수리 PR #107 → #108 → #109 승인, 3차 재점검 기준 고정 (12-06 까지) | 섀도 매매로 수익률을 검증 (낙폭이 SPY 의 2.5배를 넘으면 중지). 부서: 차트·실적·스윙 | 2026-11-29 |
+| AI 증권사 | lsyzxc123-tech/ai-securities, lsyzxc123-tech/ai-securities-engine, lsyzxc123-tech/chart-ai, lsyzxc123-tech/earnings-ai, lsyzxc123-tech/swing-lab, lsyzxc123-tech/ai-securities-dashboard | 진행 중 | $10 | 수리 PR #107 → #108 → #109 승인, 3차 재점검 기준 고정 (12-06 까지) | 섀도 매매로 수익률을 검증 (낙폭이 SPY 의 2.5배를 넘으면 중지). 부서: 차트·실적·스윙 | 2026-11-29 |
 | AI 블로그 | | 진행 중 | | | | |
-| Price Tag Atlas (유튜브) | lsyzxc123-tech/price-tag-atlas, lsyzxc123-tech/price-tag-atlas-site, lsyzxc123-tech/price-tag-atlas-engine | 진행 중 | $50 (Claude Pro $20 포함, 저장소 SYSTEM_SPEC 에서 오너 승인한 상한) | 12-09 뒤 첫 지표 판정 | 공공 통계로 생활 물가를 해설하는 유튜브 채널을 자동 운영 | 2026-12-02 |
+| Price Tag Atlas (유튜브) | lsyzxc123-tech/price-tag-atlas, lsyzxc123-tech/price-tag-atlas-pipeline, lsyzxc123-tech/price-tag-atlas-site | 진행 중 | $50 (Claude Pro $20 포함, 저장소 SYSTEM_SPEC 에서 오너 승인한 상한) | 12-09 뒤 첫 지표 판정 | 공공 통계로 생활 물가를 해설하는 유튜브 채널을 자동 운영 | 2026-12-02 |
 | 공고브리프 | lsyzxc123-tech/bid-brief | 진행 중 | | 방문 집계 PR #4 승인 여부, 12-03 신청 중간 집계 | 나라장터 공고를 참가자격으로 걸러 아침 메일로 보내는 서비스 (지금은 베타 신청 페이지) | 2026-12-02 |
 | Bybit 선물 봇 | 없음 | 아이디어 | | | | |
 | 초단타 봇 | 없음 | 아이디어 | | | | |

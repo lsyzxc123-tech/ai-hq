@@ -114,6 +114,30 @@
  {
   "when": "날짜 없음",
   "rank": "9",
+  "task": "#3 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
+  "repo": "price-tag-atlas-pipeline",
+  "link": "https://github.com/lsyzxc123-tech/price-tag-atlas-pipeline/pull/3",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#2 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
+  "repo": "ai-securities-engine",
+  "link": "https://github.com/lsyzxc123-tech/ai-securities-engine/pull/2",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#11 승인 여부: [승인 대기] 공개 저장소 점검: 비밀값·프롬프트·전략 수치 자동 점검 + 할 일 경고",
+  "repo": "ai-hq",
+  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/11",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
   "task": "#10 승인 여부: [승인 대기] 대시보드: GitHub Actions 사용량 경고 (무료 분 80%)",
   "repo": "ai-hq",
   "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/10",

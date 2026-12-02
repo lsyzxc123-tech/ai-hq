@@ -8,7 +8,7 @@
   "days_quiet": 0,
   "headline": "규칙 3종·명단·템플릿 준비됨",
   "next": "",
-  "open_prs": 1,
+  "open_prs": 2,
   "in_list": true,
   "hq_header": true
  },
@@ -24,6 +24,19 @@
   "open_prs": 6,
   "in_list": true,
   "hq_header": false
+ },
+ {
+  "repo": "ai-securities-engine",
+  "project": "AI 증권사",
+  "role": "실행 저장소 — 코드·자동 실행만 (공개), 핵심은 ai-securities",
+  "state": "움직임",
+  "last_commit": "2026-12-02",
+  "days_quiet": 0,
+  "headline": "",
+  "next": "",
+  "open_prs": 1,
+  "in_list": true,
+  "hq_header": true
  },
  {
   "repo": "ai-securities-dashboard",
@@ -58,7 +71,7 @@
   "state": "움직임",
   "last_commit": "2026-12-02",
   "days_quiet": 0,
-  "headline": "평일 21:30 KST 자동 채점 중 · 마지막 보고서 2026-12-01",
+  "headline": "평일 21:30 KST 자동 채점 중 · 마지막 보고서 2026-12-02",
   "next": "",
   "open_prs": 0,
   "in_list": true,
@@ -107,39 +120,52 @@
   "repo": "price-tag-atlas",
   "project": "Price Tag Atlas (유튜브)",
   "role": "유튜브 영상 제작·게시 파이프라인",
-  "state": "못 읽음",
-  "last_commit": "",
-  "days_quiet": null,
-  "headline": "이 세션에 저장소가 없음",
+  "state": "움직임",
+  "last_commit": "2026-12-02",
+  "days_quiet": 0,
+  "headline": "",
   "next": "",
-  "open_prs": null,
+  "open_prs": 0,
   "in_list": true,
-  "hq_header": false
+  "hq_header": true
+ },
+ {
+  "repo": "price-tag-atlas-pipeline",
+  "project": "Price Tag Atlas (유튜브)",
+  "role": "실행 저장소 — 코드·자동 실행만 (공개), 운영 자료는 price-tag-atlas",
+  "state": "움직임",
+  "last_commit": "2026-12-02",
+  "days_quiet": 0,
+  "headline": "",
+  "next": "",
+  "open_prs": 2,
+  "in_list": true,
+  "hq_header": true
  },
  {
   "repo": "price-tag-atlas-site",
   "project": "Price Tag Atlas (유튜브)",
   "role": "채널 홈·개인정보 처리방침 페이지 (공개)",
-  "state": "못 읽음",
-  "last_commit": "",
-  "days_quiet": null,
-  "headline": "이 세션에 저장소가 없음",
+  "state": "움직임",
+  "last_commit": "2026-12-02",
+  "days_quiet": 0,
+  "headline": "",
   "next": "",
-  "open_prs": null,
+  "open_prs": 0,
   "in_list": true,
-  "hq_header": false
+  "hq_header": true
  },
  {
   "repo": "bid-brief",
   "project": "공고브리프",
   "role": "베타 신청 페이지 (공개)",
-  "state": "못 읽음",
-  "last_commit": "",
-  "days_quiet": null,
-  "headline": "이 세션에 저장소가 없음",
+  "state": "움직임",
+  "last_commit": "2026-12-02",
+  "days_quiet": 0,
+  "headline": "",
   "next": "",
-  "open_prs": null,
+  "open_prs": 1,
   "in_list": true,
-  "hq_header": false
+  "hq_header": true
  }
 ]
