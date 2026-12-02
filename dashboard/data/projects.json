@@ -1,7 +1,7 @@
 [
  {
   "name": "AI 본사",
-  "repo": "lsyzxc123-tech/ai-hq, lsyzxc123-tech/ai-hq-dashboard",
+  "repo": "lsyzxc123-tech/ai-hq, lsyzxc123-tech/ai-hq-dashboard, lsyzxc123-tech/ai-hq-inbox",
   "status": "진행 중",
   "monthly_limit": "",
   "next": "실행 저장소 연결 PR 승인 (본사 #12 포함 PR · 엔진 4개 · 파이프라인 #3), 12-03 공개 실행 첫 정기 실행 확인",

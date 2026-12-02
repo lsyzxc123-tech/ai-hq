@@ -1,6 +1,6 @@
 [
  {
-  "checked_kst": "2026-12-03 00:51",
+  "checked_kst": "2026-12-03 03:17",
   "public": [
    "ai-hq",
    "ai-hq-dashboard",
@@ -31,6 +31,7 @@
   ],
   "missed": [],
   "private_compared": [
+   "ai-hq-inbox",
    "ai-securities",
    "chart-ai",
    "earnings-ai",

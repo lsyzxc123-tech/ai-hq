@@ -10,10 +10,18 @@
  {
   "when": "지금",
   "rank": "0",
-  "task": "#14 조직 명부 승인 여부 — 이 대화나 대시보드에서 \"승인 14\" 또는 \"보류 14\"",
+  "task": "지시 칸 토큰(HQ_INBOX_TOKEN) 만들기 — github.com → Settings → Developer settings → Fine-grained tokens → Generate new token. 이름 `HQ_INBOX_TOKEN`, 만료 Custom 2027-03-16, Repository access: Only select → `ai-hq-inbox` 하나, 권한 Contents: Read and write (나머지 없음) → 만든 값을 ai-hq → Settings → Secrets and variables → Actions → New repository secret 에 같은 이름으로 저장. 다 하면 Claude 에게 '지시 토큰 넣었어'. 안 하면 사이트 지시 칸이 꺼져 있음 (claude.ai 대시보드 지시 칸은 바로 됨)",
   "repo": "ai-hq",
-  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/14",
-  "ref": ""
+  "link": "",
+  "ref": "dashboard/지시처리.md"
+ },
+ {
+  "when": "지금",
+  "rank": "0",
+  "task": "ai-hq-inbox Actions 끄기 — github.com/lsyzxc123-tech/ai-hq-inbox → Settings → Actions → General → Disable actions → Save (워크플로가 없어 지금도 안 돌지만 혹시 몰라 꺼 둠)",
+  "repo": "ai-hq-inbox",
+  "link": "",
+  "ref": "ai-hq-inbox/README.md"
  },
  {
   "when": "지금",

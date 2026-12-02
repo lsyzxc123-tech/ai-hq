@@ -11,17 +11,17 @@
   "status_ko": "운영 중",
   "aliases": "본사, ai-hq, HQ",
   "role": "모든 AI 프로젝트의 공통 규칙·명단·로드맵·대시보드·승인 관리",
-  "capabilities": "규칙 관리, 명단, 로드맵, 대시보드, 승인 처리, 공개 저장소 점검, Actions 사용량 감시",
-  "repos": "ai-hq (본사·공개) · ai-hq-dashboard (게시·공개)",
-  "repo_names": "ai-hq, ai-hq-dashboard",
+  "capabilities": "규칙 관리, 명단, 로드맵, 대시보드, 승인 처리, 지시 처리, 보고서 수집, 공개 저장소 점검, Actions 사용량 감시",
+  "repos": "ai-hq (본사·공개) · ai-hq-dashboard (게시·공개) · ai-hq-inbox (핵심·비공개)",
+  "repo_names": "ai-hq, ai-hq-dashboard, ai-hq-inbox",
   "monthly_limit": null,
-  "token_count": 3,
+  "token_count": 4,
   "next_token_expiry": "2027-02-27",
   "permissions": "merge 승인 후 · deploy 승인 후 · secrets 승인 후 · real_trade 승인 후 · delete 승인 후 · spend_over_limit 승인 후",
-  "threads": 4,
+  "threads": 5,
   "health": "주의",
   "health_note": "공개 점검 개인 정보 (ai-hq)",
-  "open_prs": 1
+  "open_prs": 0
  },
  {
   "id": "securities",

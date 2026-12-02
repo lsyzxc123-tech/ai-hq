@@ -1,16 +1,5 @@
 [
  {
-  "repo": "ai-hq",
-  "number": 14,
-  "title": "[승인 대기] 조직 명부(registry) + 저장소 목록을 명부에서 읽기 + 조직도 칸",
-  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/14",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 조직 명부(registry/units.yaml)가 저장소·부서·토큰 목록의 원본이 되고, 대시보드에 조직도 칸이 생깁니다. 새 부서는 명부에 한 항목만 넣으면 대시보드·로드맵·공개 점검이 따라옵니다. 사이트 게시 방식(저장소 받기)도 명부 목록으로 바뀝니다. 비용 $0.",
-  "no_button": false
- },
- {
   "repo": "ai-securities",
   "number": 116,
   "title": "[승인 대기 · 4단계 비용(새 워크플로)] 연구: 코인 신호 R-C1 백테스트 (BTC·ETH 50일선, 섀도·비중 0)",

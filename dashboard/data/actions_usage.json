@@ -15,7 +15,7 @@
     "minutes": 1939,
     "minutes_since": 0,
     "runs": 144,
-    "measured_kst": "2026-12-03 00:50",
+    "measured_kst": "2026-12-03 03:16",
     "stale": false
    },
    {
@@ -23,7 +23,7 @@
     "minutes": 77,
     "minutes_since": 0,
     "runs": 55,
-    "measured_kst": "2026-12-03 00:50",
+    "measured_kst": "2026-12-03 03:16",
     "stale": false
    },
    {
@@ -31,7 +31,7 @@
     "minutes": 8,
     "minutes_since": 0,
     "runs": 2,
-    "measured_kst": "2026-12-03 00:50",
+    "measured_kst": "2026-12-03 03:16",
     "stale": false
    },
    {
@@ -39,7 +39,7 @@
     "minutes": 4,
     "minutes_since": 0,
     "runs": 1,
-    "measured_kst": "2026-12-03 00:50",
+    "measured_kst": "2026-12-03 03:16",
     "stale": false
    },
    {
@@ -47,7 +47,15 @@
     "minutes": 1,
     "minutes_since": 0,
     "runs": 1,
-    "measured_kst": "2026-12-03 00:50",
+    "measured_kst": "2026-12-03 03:16",
+    "stale": false
+   },
+   {
+    "repo": "ai-hq-inbox",
+    "minutes": 0,
+    "minutes_since": 0,
+    "runs": 0,
+    "measured_kst": "2026-12-03 03:16",
     "stale": false
    }
   ],
@@ -69,6 +77,6 @@
   "moved_public_on": "2026-12-03",
   "used_since": 0,
   "stale": false,
-  "measured_kst": "2026-12-03 00:50"
+  "measured_kst": "2026-12-03 03:16"
  }
 ]
