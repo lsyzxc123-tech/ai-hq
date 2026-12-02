@@ -1,0 +1,125 @@
+"""'본사에 지시' 큐 시험: python -m unittest discover -s tests   (네트워크 없음)"""
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HQ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HQ / "dashboard"))
+
+import orders  # noqa: E402
+
+OID = "o20261203010000abcd"
+OID2 = "o20261203020000wxyz"
+
+
+class OrderQueue(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = Path(self.tmp.name) / "orders.jsonl"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def cur(self):
+        return {o["id"]: o for o in orders.current(self.p)}
+
+    def test_add_and_lifecycle(self):
+        orders.add(OID, "  차트 AI 성적 정리해줘  ", self.p)
+        self.assertEqual(self.cur()[OID]["status"], "대기")
+        self.assertEqual(self.cur()[OID]["text"], "차트 AI 성적 정리해줘")
+        orders.set_state(OID, "처리 중", "", self.p)
+        orders.set_state(OID, "완료", "정리함: reports/x.md", self.p)
+        o = self.cur()[OID]
+        self.assertEqual((o["status"], o["text"], o["answer"]), ("완료", "차트 AI 성적 정리해줘", "정리함: reports/x.md"))
+        # 줄은 덧붙이기만
+        self.assertEqual(len(self.p.read_text(encoding="utf-8").splitlines()), 3)
+
+    def test_closed_order_cannot_change(self):
+        orders.add(OID, "a", self.p)
+        orders.set_state(OID, "완료", "끝", self.p)
+        for st in ("처리 중", "취소", "완료"):
+            with self.assertRaises(orders.OrderError):
+                orders.set_state(OID, st, "", self.p)
+
+    def test_cancel_only_while_waiting(self):
+        orders.add(OID, "a", self.p)
+        orders.add(OID2, "b", self.p)
+        orders.set_state(OID, "취소", "", self.p)
+        self.assertEqual(self.cur()[OID]["status"], "취소")
+        orders.set_state(OID2, "처리 중", "", self.p)
+        with self.assertRaises(orders.OrderError):
+            orders.set_state(OID2, "취소", "", self.p)
+
+    def test_rejects_bad_input(self):
+        for bad in ("", "o123", "../etc", "O20261203010000abcd", OID + "x"):
+            with self.assertRaises(orders.OrderError):
+                orders.add(bad, "x", self.p)
+        with self.assertRaises(orders.OrderError):
+            orders.add(OID, "   ", self.p)
+        with self.assertRaises(orders.OrderError):
+            orders.add(OID, "가" * (orders.MAX_TEXT + 1), self.p)
+        with self.assertRaises(orders.OrderError):
+            orders.set_state(OID, "처리 중", "", self.p)  # 없는 id
+        orders.add(OID, "x", self.p)
+        with self.assertRaises(orders.OrderError):
+            orders.add(OID, "두 번", self.p)  # 같은 id 두 번
+        with self.assertRaises(orders.OrderError):
+            orders.set_state(OID, "아무거나", "", self.p)
+
+    def test_control_chars_removed_newlines_kept(self):
+        orders.add(OID, "첫 줄\r\n둘째\x00 줄\x1b[31m", self.p)
+        self.assertEqual(self.cur()[OID]["text"], "첫 줄\n둘째 줄[31m")
+
+    def test_broken_or_foreign_lines_ignored(self):
+        orders.add(OID, "a", self.p)
+        with open(self.p, "a", encoding="utf-8") as f:
+            f.write("{not json\n")
+            f.write(json.dumps({"id": OID, "status": "완료", "answer": "가짜 상태값 아님"}) + "\n")
+            f.write(json.dumps({"id": "evil", "status": "대기", "text": "x"}) + "\n")
+            f.write(json.dumps({"id": OID2, "status": "해킹", "text": "x"}) + "\n")
+        c = self.cur()
+        self.assertEqual(set(c), {OID})
+        self.assertEqual(c[OID]["status"], "완료")  # 모양이 맞는 줄은 상태로 읽음 (쓰기는 커밋 권한자만)
+
+    def test_newest_first(self):
+        self.p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in [
+            {"id": OID, "at": "2026-12-03T01:00:00Z", "status": "대기", "text": "옛"},
+            {"id": OID2, "at": "2026-12-03T02:00:00Z", "status": "대기", "text": "새"},
+        ]) + "\n", encoding="utf-8")
+        self.assertEqual([o["id"] for o in orders.current(self.p)], [OID2, OID])
+
+    def test_queue_not_in_public_repo(self):
+        # ai-hq 는 공개 저장소 → 지시 큐는 보관함(비공개)에만
+        self.assertFalse((HQ / "dashboard" / "orders.jsonl").exists())
+        self.assertNotEqual(orders.PATH.resolve().parent, HQ.resolve())
+        self.assertFalse(str(orders.PATH.resolve()).startswith(str(HQ.resolve()) + "/"))
+
+
+class OrderWorkflow(unittest.TestCase):
+    """워크플로가 지시 글을 셸에 직접 넣지 않고, 주인만 받는지."""
+
+    def test_workflow_safety(self):
+        y = (HQ / ".github" / "workflows" / "hq-order.yml").read_text(encoding="utf-8")
+        self.assertIn("if: github.actor == github.repository_owner", y)
+        self.assertNotIn("pull_request_target", y)
+        run_lines = [l for l in y.splitlines() if "${{" in l and "inputs.text" in l]
+        self.assertEqual(len(run_lines), 1)
+        self.assertRegex(run_lines[0].strip(), r"^ORDER_TEXT: \$\{\{ inputs\.text \}\}$")
+        self.assertFalse(re.search(r"run:.*inputs\.", y))
+
+    def test_site_and_page_wired(self):
+        tpl = (HQ / "dashboard" / "site_template.html").read_text(encoding="utf-8")
+        page = (HQ / "dashboard" / "page.html").read_text(encoding="utf-8")
+        pub = (HQ / "dashboard" / "publish.py").read_text(encoding="utf-8")
+        self.assertIn("hq-order.yml/dispatches", tpl)
+        self.assertIn("data-draw='orderList'", page)
+        self.assertIn('"orders"', pub)
+        # 화면은 글을 textContent 로만 넣는다
+        self.assertNotIn("innerHTML", page)
+
+
+if __name__ == "__main__":
+    unittest.main()

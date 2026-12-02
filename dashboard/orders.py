@@ -1,0 +1,135 @@
+"""대시보드 '본사에 지시' 큐 (비공개 보관함 ai-hq-inbox 의 orders.jsonl, 한 줄씩 덧붙임 — 지시마다 마지막 줄이 현재 상태).
+
+ai-hq 는 공개 저장소라 지시·답 글을 여기에 두지 않는다. 보관함 위치 = 환경 변수 HQ_INBOX (없으면 ai-hq 옆 폴더 ai-hq-inbox).
+
+줄 모양: {"id", "at", "status", "text", "answer", "source"}
+- 사이트 '보내기' → hq-order.yml → `add`   (status 대기)
+- 사이트 '취소'   → hq-order.yml → `cancel` (대기일 때만)
+- 예약 작업(Claude) → `start` (처리 중) → `done` / `need` (승인 필요) / `block` (막힘)
+처리 순서·금지 작업은 dashboard/지시처리.md.
+
+실행:
+  python dashboard/orders.py add <id> --text-env ORDER_TEXT
+  python dashboard/orders.py cancel <id>
+  python dashboard/orders.py pending          # 대기 지시 수 (0 이면 예약 작업이 바로 끝냄)
+  python dashboard/orders.py show             # 현재 상태 전부 (JSON)
+  python dashboard/orders.py start|done|need|block <id> [--answer "..."]
+"""
+import argparse
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+INBOX = Path(os.environ.get("HQ_INBOX") or Path(__file__).resolve().parent.parent.parent / "ai-hq-inbox")
+PATH = INBOX / "orders.jsonl"
+ID_RE = re.compile(r"^o[0-9]{14}[a-z0-9]{4}$")  # o + YYYYMMDDHHMMSS(UTC) + 임의 4자
+MAX_TEXT = 2000
+MAX_ANSWER = 4000
+STATES = {"대기", "처리 중", "완료", "승인 필요", "막힘", "취소"}
+OPEN = {"대기", "처리 중"}
+CMD_STATE = {"start": "처리 중", "done": "완료", "need": "승인 필요", "block": "막힘"}
+
+
+class OrderError(ValueError):
+    pass
+
+
+def now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def clean(text, limit):
+    """줄바꿈·탭만 남기고 제어 문자 제거, 길이 제한."""
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(text or "")).replace("\r\n", "\n").strip()
+    if len(text) > limit:
+        raise OrderError(f"글자 수 {len(text)} > {limit}")
+    return text
+
+
+def read(path=PATH):
+    rows = []
+    if path.exists():
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                print(f"orders.jsonl {n}번째 줄을 읽지 못해 건너뜀", file=sys.stderr)
+    return rows
+
+
+def current(path=PATH):
+    """지시마다 마지막 줄. 처음 보낸 글(text)·보낸 시각(at)은 첫 줄에서, 나머지는 마지막 줄에서."""
+    first, last = {}, {}
+    for r in read(path):
+        oid = r.get("id")
+        if not isinstance(oid, str) or not ID_RE.match(oid) or r.get("status") not in STATES:
+            continue
+        first.setdefault(oid, r)
+        last[oid] = r
+    out = []
+    for oid, r in last.items():
+        f = first[oid]
+        out.append({"id": oid, "at": f.get("at", ""), "text": f.get("text", ""), "status": r["status"],
+                    "answer": r.get("answer", "") if r is not f else "", "updated": r.get("at", ""),
+                    "source": r.get("source", "")})
+    return sorted(out, key=lambda o: o["at"], reverse=True)
+
+
+def _append(row, path=PATH):
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def add(oid, text, path=PATH, source="사이트"):
+    if not ID_RE.match(oid or ""):
+        raise OrderError("지시 id 모양이 이상함")
+    text = clean(text, MAX_TEXT)
+    if not text:
+        raise OrderError("지시 내용이 비었음")
+    if any(o["id"] == oid for o in current(path)):
+        raise OrderError("이미 있는 지시 id")  # 같은 버튼이 두 번 눌려도 한 번만
+    _append({"id": oid, "at": now(), "status": "대기", "text": text, "answer": "", "source": source}, path)
+
+
+def set_state(oid, status, answer="", path=PATH, source="Claude"):
+    if status not in STATES:
+        raise OrderError("상태 값이 이상함")
+    cur = {o["id"]: o for o in current(path)}.get(oid)
+    if not cur:
+        raise OrderError("없는 지시 id")
+    if cur["status"] not in OPEN:
+        raise OrderError(f"이미 끝난 지시 ({cur['status']})")
+    if status == "취소" and cur["status"] != "대기":
+        raise OrderError("처리가 시작된 지시는 취소할 수 없음")
+    _append({"id": oid, "at": now(), "status": status, "text": "", "answer": clean(answer, MAX_ANSWER), "source": source}, path)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["add", "cancel", "pending", "show", *CMD_STATE])
+    ap.add_argument("id", nargs="?")
+    ap.add_argument("--text-env", default="ORDER_TEXT", help="지시 내용을 읽을 환경 변수 (셸에 글을 넣지 않으려고)")
+    ap.add_argument("--answer", default="")
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "add":
+            add(a.id, os.environ.get(a.text_env, ""))
+        elif a.cmd == "cancel":
+            set_state(a.id, "취소", "사용자가 취소", source="사이트")
+        elif a.cmd == "pending":
+            print(sum(o["status"] in OPEN for o in current()))
+        elif a.cmd == "show":
+            print(json.dumps(current(), ensure_ascii=False, indent=1))
+        else:
+            set_state(a.id, CMD_STATE[a.cmd], a.answer)
+    except OrderError as e:
+        sys.exit(f"지시 처리 거부: {e}")
+
+
+if __name__ == "__main__":
+    main()

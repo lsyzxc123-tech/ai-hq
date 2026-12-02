@@ -42,7 +42,7 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 va
   </form>
   <div id="app" hidden>
     <div class="bar">
-      <span>매일 09시·18시쯤 갱신 · <a href="https://claude.ai/artifact/DFw8yjwhbkgVBeTmih2FT2">claude.ai 대시보드</a></span>
+      <span>매일 09시·18시쯤 + 지시·버튼 처리 때 갱신 · <a href="https://claude.ai/artifact/DFw8yjwhbkgVBeTmih2FT2">claude.ai 대시보드</a></span>
       <button type="button" id="lock">잠그기</button>
     </div>
     <script>
@@ -89,7 +89,7 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 va
   const gate = document.getElementById('gate'), app = document.getElementById('app'), err = document.getElementById('err');
   const show = (data) => {
     // 승인 토큰이 없으면 버튼을 그리지 않는다 (결정 자료를 '없음'으로)
-    if (!data.decision_token) delete data.decisions;
+    if (!data.decision_token) { delete data.decisions; data.orders_off = true; }
     window.DS = data; gate.hidden = true; app.hidden = false; window.HQ_RUN();
   };
   // page.html 의 승인·보류·취소 버튼 → ai-hq 의 '본사 대시보드 승인 기록' 워크플로 실행
@@ -108,6 +108,28 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 va
     const list = (window.DS.decisions || []).filter((d) => d.id !== id);
     if (decision) list.push({ id, repo, number: num, decision, at: new Date().toISOString(), status: '처리 대기', note: '기록 중, 몇 분 뒤 화면에 확정' });
     window.DS.decisions = list;
+    window.HQ_RUN();
+    return true;
+  };
+  // page.html 의 '본사에 지시' 보내기·취소 → ai-hq 의 '본사 대시보드 지시 기록' 워크플로 실행 (같은 토큰)
+  window.HQ_ORDER = async (action, id, text) => {
+    const tok = window.DS && window.DS.decision_token;
+    if (!tok) return false;
+    try {
+      const inputs = { action, id };
+      if (action === '보내기') inputs.text = String(text);
+      const r = await fetch('https://api.github.com/repos/lsyzxc123-tech/ai-hq/actions/workflows/hq-order.yml/dispatches', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json' },
+        body: JSON.stringify({ ref: 'main', inputs }),
+      });
+      if (r.status !== 204) return false;
+    } catch (x) { return false; }
+    const list = (window.DS.orders || []).filter((o) => o.id !== id);
+    const old = (window.DS.orders || []).find((o) => o.id === id);
+    if (action === '보내기') list.unshift({ id, at: new Date().toISOString(), text: String(text), status: '대기', answer: '', note: '기록 중, 몇 분 뒤 화면에 확정' });
+    else if (old) list.unshift({ ...old, status: '취소', answer: '취소 기록 중' });
+    window.DS.orders = list;
     window.HQ_RUN();
     return true;
   };

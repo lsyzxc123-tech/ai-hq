@@ -32,6 +32,13 @@ jobs:
             [ "$r" = ai-hq ] && continue
             gh repo clone "lsyzxc123-tech/$r" "$r" -- -q --depth 1 || echo "::warning::$r 못 받음 (HQ_READ_TOKEN 권한 확인)"
           done
+      - name: 비공개 보관함 받기 (지시 큐·보고서 — 이 공개 저장소에 커밋하지 않고 암호문 안에만)
+        env:
+          HQ_INBOX_TOKEN: ${{ secrets.HQ_INBOX_TOKEN }}
+        run: |
+          [ -n "$HQ_INBOX_TOKEN" ] || { echo "::warning::HQ_INBOX_TOKEN 없음 — 지시 칸 꺼짐"; exit 0; }
+          git clone -q --depth 1 "https://x-access-token:${HQ_INBOX_TOKEN}@github.com/lsyzxc123-tech/ai-hq-inbox.git" ai-hq-inbox >/dev/null 2>&1 \
+            || echo "::warning::ai-hq-inbox 못 받음 (HQ_INBOX_TOKEN 권한 확인)"
       - name: 자료 모으기·암호화
         working-directory: ai-hq
         env:
