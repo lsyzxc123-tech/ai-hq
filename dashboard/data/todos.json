@@ -2,7 +2,7 @@
  {
   "when": "지금",
   "rank": "0",
-  "task": "⚠️ 공개 저장소에 프롬프트·전략 수치 7건: chart-ai (프롬프트 2, 전략 수치 1) · earnings-ai (프롬프트 3) · swing-lab (전략 수치 1) → 공개해도 되면 Claude 에게 '공개 허용 <저장소>', 안 되면 '비공개로 <저장소>'",
+  "task": "⚠️ 공개 커밋에 개인 메일 주소 5건: ai-hq · bid-brief · momentum-bot · oci-auto-retry · price-tag-atlas-site → github.com → 오른쪽 위 프로필 → Settings → Emails → 'Keep my email addresses private' 체크. 이미 켰으면 할 일 없음 (옛 커밋 때문에 14일 동안 보이다 사라짐)",
   "repo": "ai-hq",
   "link": "",
   "ref": "dashboard/공개점검.md"
@@ -10,34 +10,18 @@
  {
   "when": "지금",
   "rank": "0",
-  "task": "⚠️ 공개 커밋에 개인 메일 주소 8건: ai-hq · bid-brief · chart-ai · earnings-ai · momentum-bot · oci-auto-retry · price-tag-atlas-site · swing-lab → github.com → 오른쪽 위 프로필 → Settings → Emails → 'Keep my email addresses private' 체크. 이미 켰으면 할 일 없음 (옛 커밋 때문에 14일 동안 보이다 사라짐)",
-  "repo": "ai-hq",
-  "link": "",
-  "ref": "dashboard/공개점검.md"
- },
- {
-  "when": "지금",
-  "rank": "0",
-  "task": "GitHub Actions 무료 분 다 씀 — 약 2,016분 / 2,000분. 많이 쓴 곳: price-tag-atlas 1,939분 · ai-securities 77분. 2027-01-01 09:00 KST 에 0으로 돌아감. 비공개 저장소 Actions 는 그때까지 멈춤 (지출 한도를 올리면 유료로 계속 돎)",
-  "repo": "ai-hq",
-  "link": "https://github.com/settings/billing/usage",
-  "ref": ""
- },
- {
-  "when": "지금",
-  "rank": "0",
-  "task": "GitHub Actions 지출 한도 정하기 — 비공개 저장소(ai-securities · price-tag-atlas) Actions 가 12-02 14:33 KST 부터 멈춤. 원인: 12월 무료 2,000분을 이틀 만에 다 씀 (price-tag-atlas 약 1,939분). github.com → 오른쪽 위 프로필 → Settings → Billing and licensing → Budgets and alerts → Actions 예산을 $5 로 (결제 수단 등록 필요). 안 하면 01-01 09:00 KST 까지 멈춘 채로 있음. 공개 저장소는 그대로 돎",
-  "repo": "ai-hq",
-  "link": "https://github.com/settings/billing/budgets",
-  "ref": ""
- },
- {
-  "when": "지금",
-  "rank": "0",
-  "task": "본사 읽기 토큰(HQ_READ_TOKEN) 권한 추가 — github.com → Settings → Developer settings → Fine-grained tokens → HQ_READ_TOKEN → 저장소에 price-tag-atlas · price-tag-atlas-engine 추가 (Contents: Read-only), 권한에 Actions: Read-only 추가 → 저장. 안 하면 사이트의 유튜브 로드맵과 Actions 사용량이 자동으로 안 바뀜 (Claude 가 대시보드를 갱신할 때만 바뀜)",
+  "task": "본사 읽기 토큰(HQ_READ_TOKEN) 권한 확인 — github.com → Settings → Developer settings → Fine-grained tokens → HQ_READ_TOKEN → 저장소에 price-tag-atlas 가 없으면 추가 (Contents: Read-only), 권한에 Actions: Read-only 추가 → 저장. 안 하면 사이트의 유튜브 로드맵과 \"비공개 저장소가 다시 도는지\" 감시가 자동으로 안 바뀜 (Claude 가 대시보드를 갱신할 때만 바뀜)",
   "repo": "ai-hq",
   "link": "",
   "ref": "dashboard/README.md"
+ },
+ {
+  "when": "지금",
+  "rank": "0",
+  "task": "부서 실행 저장소 3개 외부 기여자 PR 승인 설정 — chart-ai-engine · earnings-ai-engine · swing-lab-engine 각각 Settings → Actions → General → \"Require approval for all external contributors\" 선택 → Save. 이미 했으면 할 일 없음 (Claude 는 이 설정을 못 읽음)",
+  "repo": "ai-hq",
+  "link": "",
+  "ref": "rules/repos.md"
  },
  {
   "when": "지금",
@@ -122,9 +106,33 @@
  {
   "when": "날짜 없음",
   "rank": "9",
-  "task": "#12 승인 여부: [승인 대기] 실행 저장소 2개 본사 연결 (로드맵 PR 목록 자동 단계·명단·대시보드)",
+  "task": "#13 승인 여부: [승인 대기] 실행 저장소 5개 본사 연결 + 저장소 구조 원칙 (#12 포함)",
   "repo": "ai-hq",
-  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/12",
+  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/13",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#1 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
+  "repo": "swing-lab-engine",
+  "link": "https://github.com/lsyzxc123-tech/swing-lab-engine/pull/1",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#1 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
+  "repo": "earnings-ai-engine",
+  "link": "https://github.com/lsyzxc123-tech/earnings-ai-engine/pull/1",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#1 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
+  "repo": "chart-ai-engine",
+  "link": "https://github.com/lsyzxc123-tech/chart-ai-engine/pull/1",
   "ref": ""
  },
  {
@@ -141,14 +149,6 @@
   "task": "#2 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
   "repo": "ai-securities-engine",
   "link": "https://github.com/lsyzxc123-tech/ai-securities-engine/pull/2",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#11 승인 여부: [승인 대기] 공개 저장소 점검: 비밀값·프롬프트·전략 수치 자동 점검 + 할 일 경고",
-  "repo": "ai-hq",
-  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/11",
   "ref": ""
  },
  {

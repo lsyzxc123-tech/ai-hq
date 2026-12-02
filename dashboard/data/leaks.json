@@ -1,19 +1,19 @@
 [
  {
-  "checked_kst": "2026-12-02 23:05",
+  "checked_kst": "2026-12-03 00:36",
   "public": [
    "ai-hq",
    "ai-hq-dashboard",
    "ai-securities-dashboard",
    "ai-securities-engine",
    "bid-brief",
-   "chart-ai",
-   "earnings-ai",
+   "chart-ai-engine",
+   "earnings-ai-engine",
    "momentum-bot",
    "oci-auto-retry",
    "price-tag-atlas-pipeline",
    "price-tag-atlas-site",
-   "swing-lab"
+   "swing-lab-engine"
   ],
   "scanned": [
    "ai-hq",
@@ -21,33 +21,27 @@
    "ai-securities-dashboard",
    "ai-securities-engine",
    "bid-brief",
-   "chart-ai",
-   "earnings-ai",
+   "chart-ai-engine",
+   "earnings-ai-engine",
    "momentum-bot",
    "oci-auto-retry",
    "price-tag-atlas-pipeline",
    "price-tag-atlas-site",
-   "swing-lab"
+   "swing-lab-engine"
   ],
   "missed": [],
   "private_compared": [
    "ai-securities",
-   "price-tag-atlas"
+   "chart-ai",
+   "earnings-ai",
+   "price-tag-atlas",
+   "swing-lab"
   ],
   "history": false,
   "red": 0,
-  "yellow": 15,
-  "allowed": 21,
+  "yellow": 5,
+  "allowed": 36,
   "findings": [
-   {
-    "repo": "chart-ai",
-    "kind": "비공개 코드",
-    "level": "빨강",
-    "path": "docs/국면별_성과_기준.md",
-    "line": 10,
-    "note": "비공개 저장소와 같은 줄 9개 (예: ai-securities/docs/국면별_성과_기준.md)",
-    "allowed": "부서 공통 기준 문서 (국면 표 정의 — 부서 저장소에 원래 같이 두는 문서) — 2026-12-02 점검에서 Claude 가 판단"
-   },
    {
     "repo": "price-tag-atlas-pipeline",
     "kind": "비공개 코드",
@@ -74,15 +68,6 @@
     "line": 2,
     "note": "비공개 저장소와 같은 줄 41개 (예: price-tag-atlas/rights/ledger.json)",
     "allowed": "공개 실행 저장소에 견본(ops.sample)·권리 장부로 일부러 둔 것 — 2026-12-02 점검에서 Claude 가 판단, 사용자 확인 전"
-   },
-   {
-    "repo": "swing-lab",
-    "kind": "비공개 코드",
-    "level": "빨강",
-    "path": "docs/국면별_성과_기준.md",
-    "line": 10,
-    "note": "비공개 저장소와 같은 줄 9개 (예: ai-securities/docs/국면별_성과_기준.md)",
-    "allowed": "부서 공통 기준 문서 (국면 표 정의 — 부서 저장소에 원래 같이 두는 문서) — 2026-12-02 점검에서 Claude 가 판단"
    },
    {
     "repo": "ai-hq",
@@ -175,76 +160,148 @@
     "allowed": ""
    },
    {
-    "repo": "chart-ai",
-    "kind": "개인 정보",
-    "level": "노랑",
-    "path": "(커밋 기록)",
-    "line": 0,
-    "note": "최근 14일 커밋 1개에 개인 메일 주소가 보임",
-    "allowed": ""
-   },
-   {
-    "repo": "chart-ai",
+    "repo": "chart-ai-engine",
     "kind": "프롬프트",
     "level": "노랑",
     "path": "chart_ai.py",
-    "line": 271,
+    "line": 277,
     "note": "AI 지시문 원본으로 보임",
-    "allowed": ""
+    "allowed": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
    },
    {
-    "repo": "chart-ai",
+    "repo": "chart-ai-engine",
     "kind": "전략 수치",
     "level": "노랑",
-    "path": "drawdown_research.py",
-    "line": 23,
-    "note": "규칙 숫자로 보이는 줄 6개",
-    "allowed": ""
+    "path": "core.sample/params.json",
+    "line": 3,
+    "note": "규칙 숫자로 보이는 줄 19개",
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
    },
    {
-    "repo": "chart-ai",
+    "repo": "chart-ai-engine",
     "kind": "프롬프트",
     "level": "노랑",
-    "path": "scan.py",
-    "line": 27,
-    "note": "AI 지시문 원본으로 보임",
-    "allowed": ""
-   },
-   {
-    "repo": "earnings-ai",
-    "kind": "개인 정보",
-    "level": "노랑",
-    "path": "(커밋 기록)",
+    "path": "core.sample/prompts/backtest.BT_NOTE.txt",
     "line": 0,
-    "note": "최근 14일 커밋 1개에 개인 메일 주소가 보임",
-    "allowed": ""
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
    },
    {
-    "repo": "earnings-ai",
+    "repo": "chart-ai-engine",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "core.sample/prompts/chart_ai.REVIEW_SYSTEM.txt",
+    "line": 0,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+   },
+   {
+    "repo": "chart-ai-engine",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "core.sample/prompts/chart_ai.SYSTEM.txt",
+    "line": 0,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+   },
+   {
+    "repo": "chart-ai-engine",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "core.sample/prompts/scan.FILTER_SYSTEM.txt",
+    "line": 0,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+   },
+   {
+    "repo": "earnings-ai-engine",
     "kind": "프롬프트",
     "level": "노랑",
     "path": "backfill.py",
-    "line": 146,
+    "line": 144,
     "note": "AI 지시문 원본으로 보임",
-    "allowed": ""
+    "allowed": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
    },
    {
-    "repo": "earnings-ai",
+    "repo": "earnings-ai-engine",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "core.sample/prompts/backfill.GENERATOR.txt",
+    "line": 0,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+   },
+   {
+    "repo": "earnings-ai-engine",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "core.sample/prompts/backfill.OUT_FMT.txt",
+    "line": 0,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+   },
+   {
+    "repo": "earnings-ai-engine",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "core.sample/prompts/earnings_ai.COMMON_HEAD.txt",
+    "line": 0,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+   },
+   {
+    "repo": "earnings-ai-engine",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "core.sample/prompts/earnings_ai.DEFAULT_RUBRIC.txt",
+    "line": 0,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+   },
+   {
+    "repo": "earnings-ai-engine",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "core.sample/prompts/earnings_ai.GENERATOR.txt",
+    "line": 0,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+   },
+   {
+    "repo": "earnings-ai-engine",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "core.sample/prompts/earnings_ai.SCORE_FMT.txt",
+    "line": 0,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+   },
+   {
+    "repo": "earnings-ai-engine",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "core.sample/prompts/midcap.OUT_FMT.txt",
+    "line": 0,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+   },
+   {
+    "repo": "earnings-ai-engine",
     "kind": "프롬프트",
     "level": "노랑",
     "path": "earnings_ai.py",
-    "line": 41,
+    "line": 205,
     "note": "AI 지시문 원본으로 보임",
-    "allowed": ""
+    "allowed": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
    },
    {
-    "repo": "earnings-ai",
+    "repo": "earnings-ai-engine",
     "kind": "프롬프트",
     "level": "노랑",
     "path": "midcap.py",
-    "line": 153,
+    "line": 151,
     "note": "AI 지시문 원본으로 보임",
-    "allowed": ""
+    "allowed": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
    },
    {
     "repo": "momentum-bot",
@@ -346,22 +403,13 @@
     "allowed": ""
    },
    {
-    "repo": "swing-lab",
-    "kind": "개인 정보",
-    "level": "노랑",
-    "path": "(커밋 기록)",
-    "line": 0,
-    "note": "최근 14일 커밋 1개에 개인 메일 주소가 보임",
-    "allowed": ""
-   },
-   {
-    "repo": "swing-lab",
+    "repo": "swing-lab-engine",
     "kind": "전략 수치",
     "level": "노랑",
-    "path": "config.yaml",
-    "line": 12,
+    "path": "config.sample.yaml",
+    "line": 8,
     "note": "규칙 숫자로 보이는 줄 7개",
-    "allowed": ""
+    "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
    }
   ]
  }

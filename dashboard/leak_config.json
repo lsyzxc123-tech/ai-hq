@@ -1,35 +1,26 @@
 {
  "private": [
   "ai-securities",
-  "price-tag-atlas"
+  "price-tag-atlas",
+  "chart-ai",
+  "earnings-ai",
+  "swing-lab"
  ],
  "known": [
   "ai-hq",
   "ai-hq-dashboard",
   "ai-securities-dashboard",
-  "chart-ai",
-  "earnings-ai",
-  "swing-lab",
   "momentum-bot",
   "oci-auto-retry",
   "bid-brief",
   "price-tag-atlas-site",
   "ai-securities-engine",
-  "price-tag-atlas-pipeline"
+  "price-tag-atlas-pipeline",
+  "chart-ai-engine",
+  "earnings-ai-engine",
+  "swing-lab-engine"
  ],
  "allow": [
-  {
-   "repo": "chart-ai",
-   "kind": "비공개 코드",
-   "path": "docs/국면별_성과_기준.md",
-   "why": "부서 공통 기준 문서 (국면 표 정의 — 부서 저장소에 원래 같이 두는 문서) — 2026-12-02 점검에서 Claude 가 판단"
-  },
-  {
-   "repo": "swing-lab",
-   "kind": "비공개 코드",
-   "path": "docs/국면별_성과_기준.md",
-   "why": "부서 공통 기준 문서 (국면 표 정의 — 부서 저장소에 원래 같이 두는 문서) — 2026-12-02 점검에서 Claude 가 판단"
-  },
   {
    "repo": "price-tag-atlas-pipeline",
    "kind": "비공개 코드",
@@ -77,6 +68,42 @@
    "kind": "전략 수치",
    "path": "ops.sample/config/*",
    "why": "견본 설정값 — 2026-12-02 Claude 가 직접 읽어 확인"
+  },
+  {
+   "repo": "chart-ai-engine",
+   "kind": "프롬프트",
+   "path": "core.sample/prompts/*",
+   "why": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+  },
+  {
+   "repo": "chart-ai-engine",
+   "kind": "프롬프트",
+   "path": "*.py",
+   "why": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
+  },
+  {
+   "repo": "earnings-ai-engine",
+   "kind": "프롬프트",
+   "path": "core.sample/prompts/*",
+   "why": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+  },
+  {
+   "repo": "earnings-ai-engine",
+   "kind": "프롬프트",
+   "path": "*.py",
+   "why": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
+  },
+  {
+   "repo": "chart-ai-engine",
+   "kind": "전략 수치",
+   "path": "core.sample/params.json",
+   "why": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+  },
+  {
+   "repo": "swing-lab-engine",
+   "kind": "전략 수치",
+   "path": "config.sample.yaml",
+   "why": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
   }
  ],
  "shared_code": {
@@ -100,6 +127,16 @@
    "CLAUDE.md",
    "SECURITY.md",
    ".env.example"
+  ],
+  "chart-ai": [
+   "docs/HANDOFF.md"
+  ],
+  "earnings-ai": [
+   "docs/HANDOFF.md"
+  ],
+  "swing-lab": [
+   "docs/HANDOFF.md",
+   "common.py"
   ]
  }
 }

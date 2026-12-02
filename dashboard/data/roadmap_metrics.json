@@ -163,16 +163,24 @@
   "id": "20",
   "project": "전체",
   "item": "12월 GitHub Actions 사용 (비공개 저장소, 추정)",
-  "value": "약 2,016분 (price-tag-atlas 1,939 · ai-securities 77)",
-  "target": "무료 2,000분 · 1,600분부터 경고",
-  "source": "ai-hq dashboard/data/actions_usage.json (12-02 KST)"
+  "value": "약 2,029분 (price-tag-atlas 1,939 · ai-securities 77 · 부서 3개 13) · 12-03 부터 0분",
+  "target": "무료 2,000분 · 옮긴 뒤에는 0분이 정상",
+  "source": "ai-hq dashboard/data/actions_usage.json (12-03 00:27 KST)"
  },
  {
   "id": "21",
+  "project": "전체",
+  "item": "저장소 구조",
+  "value": "공개 실행 5개 ↔ 비공개 핵심 5개 · 공개 점검 빨강 0건",
+  "target": "빨강 0건",
+  "source": "ai-hq dashboard/공개점검.md (12-03 00:29 KST)"
+ },
+ {
+  "id": "22",
   "project": "AI 본사",
   "item": "본사 규칙 연결",
-  "value": "저장소 13개 중 1개 끝 · 9개 PR 승인 대기 · 2개 제외(게시 전용) · 1개 보류(빈 저장소)",
-  "target": "11개 (제외 2개 빼고)",
-  "source": "이 문서 AI 본사 4단계"
+  "value": "저장소 17개 중 10개 끝 · 5개 PR 승인 대기(실행 저장소) · 2개 제외(게시 전용)",
+  "target": "15개 (제외 2개 빼고)",
+  "source": "이 문서 AI 본사 4단계 (12-03)"
  }
 ]
