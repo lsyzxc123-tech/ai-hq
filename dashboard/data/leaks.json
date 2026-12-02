@@ -1,6 +1,6 @@
 [
  {
-  "checked_kst": "2026-12-02 20:28",
+  "checked_kst": "2026-12-02 21:01",
   "public": [
    "ai-hq",
    "ai-hq-dashboard",
@@ -25,7 +25,9 @@
    "price-tag-atlas-site",
    "swing-lab"
   ],
-  "missed": [],
+  "missed": [
+   "price-tag-atlas-engine"
+  ],
   "private_compared": [
    "ai-securities",
    "price-tag-atlas",
@@ -61,6 +63,15 @@
     "path": "(커밋 기록)",
     "line": 0,
     "note": "최근 14일 커밋 8개에 개인 메일 주소가 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "ai-hq",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "dashboard/leakcheck.py",
+    "line": 64,
+    "note": "AI 지시문 원본으로 보임",
     "allowed": ""
    },
    {
@@ -160,15 +171,6 @@
     "path": "(커밋 기록)",
     "line": 0,
     "note": "최근 14일 커밋 4개에 개인 메일 주소가 보임",
-    "allowed": ""
-   },
-   {
-    "repo": "price-tag-atlas-site",
-    "kind": "보안 설정",
-    "level": "노랑",
-    "path": "",
-    "line": 0,
-    "note": "GitHub 비밀값 자동 검사·푸시 차단이 꺼져 있음",
     "allowed": ""
    },
    {
