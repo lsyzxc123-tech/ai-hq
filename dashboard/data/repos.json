@@ -47,7 +47,7 @@
   "days_quiet": 4,
   "headline": "평일 자동 분석 중 · 마지막 결과 2026-11-27",
   "next": "그 다음 과제: 규칙 매매 낙폭을 SPY 수준으로 줄이는 방법 연구",
-  "open_prs": 0,
+  "open_prs": 1,
   "in_list": true,
   "hq_header": false
  },
@@ -102,5 +102,44 @@
   "open_prs": 4,
   "in_list": true,
   "hq_header": false
+ },
+ {
+  "repo": "price-tag-atlas",
+  "project": "Price Tag Atlas (유튜브)",
+  "role": "유튜브 영상 제작·게시 파이프라인",
+  "state": "움직임",
+  "last_commit": "2026-12-02",
+  "days_quiet": 0,
+  "headline": "",
+  "next": "",
+  "open_prs": 1,
+  "in_list": true,
+  "hq_header": true
+ },
+ {
+  "repo": "price-tag-atlas-site",
+  "project": "Price Tag Atlas (유튜브)",
+  "role": "채널 홈·개인정보 처리방침 페이지 (공개)",
+  "state": "움직임",
+  "last_commit": "2026-12-02",
+  "days_quiet": 0,
+  "headline": "",
+  "next": "",
+  "open_prs": 1,
+  "in_list": true,
+  "hq_header": true
+ },
+ {
+  "repo": "bid-brief",
+  "project": "공고브리프",
+  "role": "베타 신청 페이지 (공개)",
+  "state": "움직임",
+  "last_commit": "2026-12-02",
+  "days_quiet": 0,
+  "headline": "",
+  "next": "",
+  "open_prs": 2,
+  "in_list": true,
+  "hq_header": true
  }
 ]

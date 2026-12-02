@@ -1,5 +1,38 @@
 [
  {
+  "repo": "bid-brief",
+  "number": 5,
+  "title": "[승인 대기] 본사 규칙 CLAUDE.md 추가 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/bid-brief/pull/5",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "승인하면 공고브리프 저장소에 본사 규칙 CLAUDE.md 가 생깁니다. 신청 페이지는 그대로입니다.",
+  "no_button": false
+ },
+ {
+  "repo": "price-tag-atlas-site",
+  "number": 1,
+  "title": "[승인 대기] 본사 규칙 CLAUDE.md 추가 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas-site/pull/1",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "승인하면 채널 홈 저장소에 본사 규칙 CLAUDE.md 가 생깁니다. 사이트 화면은 그대로입니다.",
+  "no_button": false
+ },
+ {
+  "repo": "price-tag-atlas",
+  "number": 47,
+  "title": "[승인 대기] 본사 규칙 머리말 추가 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas/pull/47",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "승인하면 유튜브 저장소 CLAUDE.md 맨 위에 본사 규칙 링크가 들어갑니다. 문서만 바뀌고 매일 자동 제작은 그대로입니다.",
+  "no_button": false
+ },
+ {
   "repo": "ai-hq",
   "number": 8,
   "title": "[승인 대기] 로드맵 자동 연결: 부서 3개 추가 (#7 포함)",
@@ -48,6 +81,17 @@
   "number": 6,
   "title": "[승인 대기] 본사 규칙 머리말 + 로드맵 문서 (문서만)",
   "url": "https://github.com/lsyzxc123-tech/swing-lab/pull/6",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다. 부서 로드맵 문서도 같이 들어가 본사 로드맵이 자동으로 읽습니다.",
+  "no_button": false
+ },
+ {
+  "repo": "chart-ai",
+  "number": 10,
+  "title": "[승인 대기] 본사 규칙 머리말 + 로드맵 문서 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/chart-ai/pull/10",
   "opened": "2026-12-02",
   "waiting_approval": true,
   "draft": false,

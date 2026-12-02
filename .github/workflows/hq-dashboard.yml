@@ -34,6 +34,16 @@ jobs:
         with: { repository: lsyzxc123-tech/momentum-bot, path: momentum-bot, token: "${{ secrets.HQ_READ_TOKEN }}" }
       - uses: actions/checkout@v4
         with: { repository: lsyzxc123-tech/oci-auto-retry, path: oci-auto-retry, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      # 새로 붙은 저장소: 토큰에 권한이 아직 없어도 게시가 멈추지 않게 실패를 넘긴다 (그 저장소 칸만 '못 읽음' 으로 나옴)
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with: { repository: lsyzxc123-tech/price-tag-atlas, path: price-tag-atlas, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with: { repository: lsyzxc123-tech/price-tag-atlas-site, path: price-tag-atlas-site, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with: { repository: lsyzxc123-tech/bid-brief, path: bid-brief, token: "${{ secrets.HQ_READ_TOKEN }}" }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: 자료 모으기·암호화
