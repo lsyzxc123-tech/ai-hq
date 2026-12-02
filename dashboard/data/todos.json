@@ -2,6 +2,14 @@
  {
   "when": "지금",
   "rank": "0",
+  "task": "GitHub 결제 문제 풀기 — Actions 작업이 12-02 14:33 KST 부터 전부 시작 안 됨 (예약 실행·PR 시험·사이트 게시 포함). github.com → 오른쪽 위 프로필 → Settings → Billing and licensing 에서 결제 수단·지출 한도 확인",
+  "repo": "ai-securities",
+  "link": "https://github.com/lsyzxc123-tech/ai-securities/actions/runs/46863326044",
+  "ref": ""
+ },
+ {
+  "when": "지금",
+  "rank": "0",
   "task": "외부 토큰 3개 범위 확인 (사용자만 가능, 11-25 전 권장이었음)",
   "repo": "ai-securities",
   "link": "",
