@@ -18,7 +18,7 @@
  {
   "when": "2026-12-02",
   "rank": "12026-12-02",
-  "task": "#108 시세 신선도 검사 (수리 ④) — 할 일 없음: 채팅 승인(8e251d1) 끝, 08:47 일일 업무 정상이면 머지",
+  "task": "#108 시세 신선도 검사 (수리 ④) — 할 일 없음: 채팅 승인(8e251d1) 끝, 오늘 일일 업무(09:15 현재 아직 안 돎) 정상이면 머지. 옛 예약(1afd997)은 무효",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/108",
   "ref": ""
@@ -50,15 +50,7 @@
  {
   "when": "날짜 없음",
   "rank": "9",
-  "task": "#111 월 비용 알림 승인 여부 (채팅에 \"승인 111 <SHA>\")",
-  "repo": "ai-securities",
-  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/111",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#114 점수 순서 비교 도구 승인 여부 (채팅에 \"승인 114 <SHA>\")",
+  "task": "#114 점수 순서 비교 도구 — 할 일 없음: 3단계로 내려가 #108 머지 뒤 자동 머지",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/114",
   "ref": ""
@@ -86,5 +78,29 @@
   "repo": "ai-securities",
   "link": "",
   "ref": "docs/승인_대기.md 2절"
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#7 승인 여부: [승인 대기] 로드맵 자동 연결: 모멘텀 봇·OCI 저장소 문서 읽기",
+  "repo": "ai-hq",
+  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/7",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#4 승인 여부: [승인 대기] docs: 로드맵 문서 추가 (본사 자동 연결용, 문서만)",
+  "repo": "oci-auto-retry",
+  "link": "https://github.com/lsyzxc123-tech/oci-auto-retry/pull/4",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
+  "task": "#2 승인 여부: [승인 대기] docs: 로드맵 문서 추가 (본사 자동 연결용, 문서만)",
+  "repo": "momentum-bot",
+  "link": "https://github.com/lsyzxc123-tech/momentum-bot/pull/2",
+  "ref": ""
  }
 ]
