@@ -34,11 +34,5 @@
   "repo": "ai-securities",
   "cost_usd": 0.0176,
   "records": 8
- },
- {
-  "month": "2026-12",
-  "repo": "earnings-ai",
-  "cost_usd": 0.0073,
-  "records": 4
  }
 ]

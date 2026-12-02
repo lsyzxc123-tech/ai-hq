@@ -23,7 +23,7 @@
   "next": "수리 PR(③ 달력·④ 시세 신선도 검사 → ② 101 → ① 가드)을 사용자 승인으로 머지한다. 그 뒤 새 점검 기간 기준을 시작 전에 고정한다(초안 docs/분석/게이트_3차점검_기준초안_2026-11-28.md)",
   "open_prs": 5,
   "in_list": true,
-  "hq_header": false
+  "hq_header": true
  },
  {
   "repo": "ai-securities-dashboard",
@@ -58,7 +58,7 @@
   "state": "움직임",
   "last_commit": "2026-12-02",
   "days_quiet": 0,
-  "headline": "평일 21:30 KST 자동 채점 중 · 마지막 보고서 2026-12-02",
+  "headline": "평일 21:30 KST 자동 채점 중 · 마지막 보고서 2026-12-01",
   "next": "",
   "open_prs": 0,
   "in_list": true,
@@ -107,39 +107,39 @@
   "repo": "price-tag-atlas",
   "project": "Price Tag Atlas (유튜브)",
   "role": "유튜브 영상 제작·게시 파이프라인",
-  "state": "움직임",
-  "last_commit": "2026-12-02",
-  "days_quiet": 0,
-  "headline": "",
+  "state": "못 읽음",
+  "last_commit": "",
+  "days_quiet": null,
+  "headline": "이 세션에 저장소가 없음",
   "next": "",
-  "open_prs": 0,
+  "open_prs": null,
   "in_list": true,
-  "hq_header": true
+  "hq_header": false
  },
  {
   "repo": "price-tag-atlas-site",
   "project": "Price Tag Atlas (유튜브)",
   "role": "채널 홈·개인정보 처리방침 페이지 (공개)",
-  "state": "움직임",
-  "last_commit": "2026-12-02",
-  "days_quiet": 0,
-  "headline": "",
+  "state": "못 읽음",
+  "last_commit": "",
+  "days_quiet": null,
+  "headline": "이 세션에 저장소가 없음",
   "next": "",
-  "open_prs": 0,
+  "open_prs": null,
   "in_list": true,
-  "hq_header": true
+  "hq_header": false
  },
  {
   "repo": "bid-brief",
   "project": "공고브리프",
   "role": "베타 신청 페이지 (공개)",
-  "state": "움직임",
-  "last_commit": "2026-12-02",
-  "days_quiet": 0,
-  "headline": "",
+  "state": "못 읽음",
+  "last_commit": "",
+  "days_quiet": null,
+  "headline": "이 세션에 저장소가 없음",
   "next": "",
-  "open_prs": 1,
+  "open_prs": null,
   "in_list": true,
-  "hq_header": true
+  "hq_header": false
  }
 ]

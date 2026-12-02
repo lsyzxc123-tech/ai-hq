@@ -82,14 +82,6 @@
  {
   "when": "날짜 없음",
   "rank": "9",
-  "task": "#118 본사 규칙 머리말 — 할 일 없음: 승인 받음, GitHub 결제 문제가 풀려 PR 시험이 통과하면 머지",
-  "repo": "ai-securities",
-  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/118",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
   "task": "#100 예약 누락 대책 승인 여부",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/100",

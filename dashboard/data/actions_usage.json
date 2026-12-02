@@ -13,9 +13,9 @@
    {
     "repo": "price-tag-atlas",
     "minutes": 1939,
-    "runs": 144,
-    "measured_kst": "2026-12-02 23:04",
-    "stale": false
+    "runs": 140,
+    "measured_kst": "2026-12-02 20:03",
+    "stale": true
    },
    {
     "repo": "ai-securities",
@@ -39,12 +39,13 @@
    "earnings-ai",
    "swing-lab",
    "momentum-bot",
-   "oci-auto-retry",
+   "oci-auto-retry"
+  ],
+  "unreadable": [
    "price-tag-atlas-site",
    "ai-hq-dashboard",
    "bid-brief"
   ],
-  "unreadable": [],
   "stale": true,
   "measured_kst": "2026-12-02 23:04"
  }
