@@ -1,16 +1,5 @@
 [
  {
-  "repo": "ai-hq",
-  "number": 8,
-  "title": "[승인 대기] 로드맵 자동 연결: 부서 3개 추가 (#7 포함)",
-  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/8",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 차트·실적·스윙 부서의 진행이 본사 로드맵에 자동으로 나옵니다. #7(모멘텀 봇·OCI 연결)을 포함하므로 #7 은 따로 승인하지 않아도 됩니다.",
-  "no_button": false
- },
- {
   "repo": "oci-auto-retry",
   "number": 5,
   "title": "[승인 대기] 본사 규칙 CLAUDE.md 만들기 (문서만)",
@@ -33,28 +22,6 @@
   "no_button": false
  },
  {
-  "repo": "earnings-ai",
-  "number": 1,
-  "title": "[승인 대기] 본사 규칙 CLAUDE.md + 로드맵 문서 (문서만)",
-  "url": "https://github.com/lsyzxc123-tech/earnings-ai/pull/1",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다. 부서 로드맵 문서도 같이 들어가 본사 로드맵이 자동으로 읽습니다.",
-  "no_button": false
- },
- {
-  "repo": "swing-lab",
-  "number": 6,
-  "title": "[승인 대기] 본사 규칙 머리말 + 로드맵 문서 (문서만)",
-  "url": "https://github.com/lsyzxc123-tech/swing-lab/pull/6",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다. 부서 로드맵 문서도 같이 들어가 본사 로드맵이 자동으로 읽습니다.",
-  "no_button": false
- },
- {
   "repo": "ai-securities",
   "number": 118,
   "title": "[승인 대기 · 4단계 CLAUDE.md] 본사 규칙 머리말 넣기 (문서만)",
@@ -71,39 +38,6 @@
   "title": "[승인 대기 · 4단계 비용(새 워크플로)] 연구: 코인 신호 R-C1 백테스트 (BTC·ETH 50일선, 섀도·비중 0)",
   "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/116",
   "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "",
-  "no_button": false
- },
- {
-  "repo": "ai-hq",
-  "number": 7,
-  "title": "[승인 대기] 로드맵 자동 연결: 모멘텀 봇·OCI 저장소 문서 읽기",
-  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/7",
-  "opened": "2026-12-01",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "",
-  "no_button": false
- },
- {
-  "repo": "oci-auto-retry",
-  "number": 4,
-  "title": "[승인 대기] docs: 로드맵 문서 추가 (본사 자동 연결용, 문서만)",
-  "url": "https://github.com/lsyzxc123-tech/oci-auto-retry/pull/4",
-  "opened": "2026-12-01",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "",
-  "no_button": false
- },
- {
-  "repo": "momentum-bot",
-  "number": 2,
-  "title": "[승인 대기] docs: 로드맵 문서 추가 (본사 자동 연결용, 문서만)",
-  "url": "https://github.com/lsyzxc123-tech/momentum-bot/pull/2",
-  "opened": "2026-12-01",
   "waiting_approval": true,
   "draft": false,
   "note": "",

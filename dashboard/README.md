@@ -7,6 +7,7 @@
 | 칸 | 어디서 |
 |---|---|
 | 이번 달 AI 비용 (프로젝트별, 월 $5 기본 기준선) | chart-ai `results/api_usage.csv`, earnings-ai `data/*.csv` 의 `cost_usd`, ai-securities `ledger/api_usage.csv`(토큰×단가)·`ledger/autoloop_cost.csv` |
+| GitHub Actions 무료 분 (이번 달 쓴 분 / 한도, 80% 넘으면 경고 + '내가 할 일' 맨 위) | 비공개 저장소의 실행 목록을 읽어 작업 시간을 더한 **추정** (`usage.py`). 계정 결제 화면 숫자는 토큰으로 못 읽음. 요금제가 다르면 `usage_config.json` 의 `included_minutes` (Free 2000 · Pro 3000) 를 고침 |
 | 열린 PR · 승인 대기 PR | GitHub 검색 (제목에 '승인'이 있으면 승인 대기로 셈) |
 | 저장소 현황 (마지막 커밋, 지금 상황, 다음 할 일) | 각 저장소의 최신 보고서·결과 파일 한 줄 |
 | 전체 개발 로드맵 (전체 %, 너가 할 일, 프로젝트별 노선도: 역마다 완료·진행 중·남은 작업, 일정, 지표) | 이 저장소 `roadmap.md` 의 항목 수와 `## 일정`·`## 지표` 표 |
@@ -26,6 +27,7 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 | 경로 | 내용 |
 |---|---|
 | `build.py` | 자료 만드는 스크립트 (형제 폴더의 저장소를 읽음) |
+| `usage.py` · `usage_config.json` | GitHub Actions 이번 달 사용량 추정과 설정(무료 분·경고 비율·세는 저장소). 공개 저장소는 무료라 건너뜀. 못 읽은 저장소는 지난 값을 씀. `build.py` 가 부름 |
 | `sync.py` | 로드맵 자동 연결: 자동 구간을 저장소 로드맵 문서에서 다시 만들고, `@저장소#번호` 항목을 PR 상태로 맞춤. 사이트 게시 때마다 실행 |
 | `roadmap.py` | `../roadmap.md` 의 항목(`[x]` 완료·`[~]` 진행 중·`[ ]` 남음)을 세어 진행률 계산, 일정·지표 표 읽기. 직접 돌리면 roadmap.md 의 진행 줄·요약 표를 다시 씀 |
 | `data/*.json` | 마지막으로 만든 자료 |
@@ -46,7 +48,7 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 ### 사용자가 한 번만 할 설정 (GitHub 웹)
 1. 새 저장소 `ai-hq-dashboard` (Public, 빈 저장소) → Settings → Pages → Source: Deploy from a branch, Branch: `main` / `/ (root)`
 2. 토큰 2개 (Settings → Developer settings → Fine-grained tokens, 만료 90일 권장)
-   - `HQ_READ_TOKEN`: 저장소 ai-securities, ai-securities-dashboard, chart-ai, earnings-ai, swing-lab, momentum-bot, oci-auto-retry → Contents: Read, Pull requests: Read
+   - `HQ_READ_TOKEN`: 저장소 ai-securities, ai-securities-dashboard, chart-ai, earnings-ai, swing-lab, momentum-bot, oci-auto-retry → Contents: Read, Pull requests: Read. Actions 사용량을 사이트가 직접 세려면 여기에 price-tag-atlas, price-tag-atlas-engine 저장소와 Actions: Read 를 더함 (없으면 저장소에 남은 지난 값을 보여 줌)
    - `HQ_DASHBOARD_TOKEN`: 저장소 ai-hq-dashboard 하나 → Contents: Read and write
    - `HQ_DECISION_TOKEN`: 저장소 ai-hq 하나 → Actions: Read and write (그 외 권한 없음)
 3. ai-hq → Settings → Secrets and variables → Actions 에 `HQ_READ_TOKEN`, `HQ_DASHBOARD_TOKEN`, `HQ_DECISION_TOKEN`, `HQ_DASHBOARD_PASSWORD`(8자 이상) 추가
