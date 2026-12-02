@@ -13,6 +13,7 @@ from collections import defaultdict
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
+import registry
 import roadmap as roadmap_md
 import usage as actions_usage
 
@@ -27,25 +28,16 @@ KST = timezone(timedelta(hours=9))
 # sonnet = chart-ai review 행(10651 in / 1277 out → $0.0341)
 PRICE = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0)}
 
-# 저장소 → (본사 명단의 프로젝트, 한 줄 역할). 명단(projects.md)에 저장소가 없으면 in_list=False 로 표시.
-REPOS = {
-    "ai-hq": ("AI 본사", "공통 규칙·프로젝트 명단"),
-    "ai-securities": ("AI 증권사", "섀도 매매 본부 (게이트·장부·부서 점수)"),
-    "ai-securities-engine": ("AI 증권사", "실행 저장소 — 코드·자동 실행만 (공개), 핵심은 ai-securities"),
-    "ai-securities-dashboard": ("AI 증권사", "증권사 대시보드 게시용"),
-    "chart-ai": ("AI 증권사", "차트 분석 AI 부서 (핵심 — 비공개)"),
-    "chart-ai-engine": ("AI 증권사", "실행 저장소 — 코드·자동 실행만 (공개), 핵심은 chart-ai"),
-    "earnings-ai": ("AI 증권사", "실적 발표문 채점 AI 부서 (핵심 — 비공개)"),
-    "earnings-ai-engine": ("AI 증권사", "실행 저장소 — 코드·자동 실행만 (공개), 핵심은 earnings-ai"),
-    "swing-lab": ("AI 증권사", "RSI(2) 스크리너·백테스트 부서 (핵심 — 비공개)"),
-    "swing-lab-engine": ("AI 증권사", "실행 저장소 — 코드·자동 실행만 (공개), 핵심은 swing-lab"),
-    "momentum-bot": ("모멘텀 봇", "모멘텀 봇 (v1 종료, v2 설계)"),
-    "oci-auto-retry": ("OCI 무료 서버 확보", "OCI 무료 서버 자동 확보"),
-    "price-tag-atlas": ("Price Tag Atlas (유튜브)", "유튜브 영상 제작·게시 파이프라인"),
-    "price-tag-atlas-pipeline": ("Price Tag Atlas (유튜브)", "실행 저장소 — 코드·자동 실행만 (공개), 운영 자료는 price-tag-atlas"),
-    "price-tag-atlas-site": ("Price Tag Atlas (유튜브)", "채널 홈·개인정보 처리방침 페이지 (공개)"),
-    "bid-brief": ("공고브리프", "베타 신청 페이지 (공개)"),
-}
+# 조직 명부 (registry/units.yaml) — 저장소·부서·토큰 목록의 단일 원본. 새 부서는 명부에만 넣으면 여기도 따라온다.
+try:
+    REG = registry.load()
+    REG_ERRORS, REG_WARNINGS = registry.validate(REG)
+except Exception as e:  # 명부 파일이 깨짐 → 빈 명부로 계속 (할 일 맨 위에 오류)
+    REG, REG_ERRORS, REG_WARNINGS = {"units": []}, [f"명부를 못 읽음 ({type(e).__name__})"], []
+_REG_REPOS = registry.repos(REG)
+# 저장소 → (명단의 프로젝트, 한 줄 역할). 본사가 읽지 않는 게시 전용 저장소(read: false)는 뺀다.
+REPOS = {r["name"]: (r["project"], registry.repo_role(r)) for r in _REG_REPOS if r["read"]}
+PAUSED = {r["name"] for r in _REG_REPOS if r["status"] in ("paused", "suspended", "archived")}
 
 
 def git(repo, *args):
@@ -165,7 +157,7 @@ def repos(prs, listed):
         last = git(repo, "log", "-1", "--format=%cs")
         quiet = (today - datetime.strptime(last, "%Y-%m-%d").date()).days if last else None
         head, nxt = headline(repo)
-        stopped = repo == "momentum-bot"
+        stopped = repo in PAUSED
         state = "중단" if stopped else ("조용함" if quiet is not None and quiet > 7 else "움직임")
         rows.append({
             "repo": repo, "project": project, "role": role, "state": state, "last_commit": last,
@@ -174,6 +166,49 @@ def repos(prs, listed):
             "in_list": repo in listed,
             "hq_header": "ai-hq" in read(ROOT / repo / "CLAUDE.md") if repo != "ai-hq" else True,
         })
+    return rows
+
+
+# ---------- 조직도 (명부 + 저장소 현황·토큰·공개 점검으로 건강 상태) ----------
+def units(data):
+    """명부의 부서를 깊이 우선 순서로. 건강 = 자기 저장소들의 상태·토큰 만료·공개 점검 결과 중 가장 나쁜 것."""
+    today = datetime.now(KST).date()
+    repo_state = {r["repo"]: r["state"] for r in data.get("repos", [])}
+    leaks = (data.get("leaks") or [{}])[0].get("findings", [])
+    rows = registry.tree_rows(REG)
+    for row in rows:
+        bad, warn = [], []
+        if row["status"] in ("active",):
+            for n in row["repo_names"]:
+                st = repo_state.get(n)
+                if st == "못 읽음":
+                    bad.append(f"{n} 못 읽음")
+                elif st == "조용함":
+                    warn.append(f"{n} 7일 넘게 커밋 없음")
+        for t in registry.tokens(REG):
+            if t["unit"] == row["id"] and re.fullmatch(r"\d{4}-\d\d-\d\d", t["expires"]):
+                left = (datetime.strptime(t["expires"], "%Y-%m-%d").date() - today).days
+                if left < 0:
+                    bad.append(f"{t['name']} 만료")
+                elif left <= 14:
+                    warn.append(f"{t['name']} 만료 {left}일 전")
+        for f in leaks:
+            if f["repo"] in row["repo_names"] and not f.get("allowed"):
+                (bad if f["level"] == "빨강" else warn).append(f"공개 점검 {f['kind']} ({f['repo']})")
+        if row["status"] in ("idea", "archived"):
+            health = "—"
+        elif bad:
+            health = "나쁨"
+        elif warn:
+            health = "주의"
+        elif row["status"] == "active" and not row["repo_names"]:
+            health, warn = "주의", ["저장소가 본사에 안 붙음"]
+        else:
+            health = "좋음"
+        row["health"] = health
+        row["health_note"] = " · ".join(dict.fromkeys(bad + warn))
+        row["open_prs"] = sum(1 for p in data.get("prs") or [] if p["repo"] in row["repo_names"])
+        row["repo_names"] = ", ".join(row["repo_names"])
     return rows
 
 
@@ -223,18 +258,17 @@ def todos(prs, usage=None):
         rows.append({"when": when, "rank": rank, "task": task, "repo": repo,
                      "link": ref if ref.startswith("https://") else "", "ref": "" if ref.startswith("https://") else ref})
     today = datetime.now(KST).date()
-    for line in read(HQ / "dashboard" / "tokens.md").splitlines():
-        c = [x.strip() for x in line.strip().strip("|").split("|")]
-        if len(c) != 4 or not re.fullmatch(r"\d{4}-\d\d-\d\d", c[2]):
+    for t in registry.tokens(REG):  # 토큰 만료일 = 명부 (dashboard/tokens.md 표도 명부에서 만든 것)
+        if not re.fullmatch(r"\d{4}-\d\d-\d\d", t["expires"]):
             continue
-        left = (datetime.strptime(c[2], "%Y-%m-%d").date() - today).days
+        left = (datetime.strptime(t["expires"], "%Y-%m-%d").date() - today).days
         if left > 14:
             continue
-        when = c[2] if left >= 0 else "지금"
+        when = t["expires"] if left >= 0 else "지금"
         state = f"만료 {left}일 전" if left > 0 else ("오늘 만료" if left == 0 else f"만료 {-left}일 지남")
         rows.append({"when": when, "rank": "0" if when == "지금" else "1" + when,
-                     "task": f"{c[0]} 토큰 새로 만들기 ({state}) → {c[3]}", "repo": "ai-hq", "link": "",
-                     "ref": "dashboard/tokens.md"})
+                     "task": f"{t['name']} ({t['secret_in']}) 토큰 새로 만들기 ({state}) → {t['secret_in']} Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸고, Claude 에게 '토큰 만료일 <새 날짜>'",
+                     "repo": t["secret_in"], "link": "", "ref": "registry/units.yaml"})
     for p in prs or []:
         tag = f"#{p['number']}"
         if p["waiting_approval"] and not any(r["repo"] == p["repo"] and tag in r["task"] + r["link"] for r in rows):
@@ -283,6 +317,10 @@ def main():
     except Exception as e:
         data["todos"] = [{"when": "지금", "rank": "0", "task": f"공개 저장소 점검이 실패함 ({type(e).__name__}) — Claude 에게 '공개 점검 고쳐줘'",
                           "repo": "ai-hq", "link": "", "ref": "dashboard/leakcheck.py"}] + data["todos"]
+    data["units"] = units(data)
+    if REG_ERRORS:
+        data["todos"] = [{"when": "지금", "rank": "0", "task": f"조직 명부 오류 {len(REG_ERRORS)}건: {REG_ERRORS[0]} — Claude 에게 '명부 고쳐줘'",
+                          "repo": "ai-hq", "link": "", "ref": "registry/units.yaml"}] + data["todos"]
     for name, rows in data.items():
         (OUT / f"{name}.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print(f"{name}.json: {len(rows)}줄")

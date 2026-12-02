@@ -106,54 +106,6 @@
  {
   "when": "날짜 없음",
   "rank": "9",
-  "task": "#13 승인 여부: [승인 대기] 실행 저장소 5개 본사 연결 + 저장소 구조 원칙 (#12 포함)",
-  "repo": "ai-hq",
-  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/13",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#1 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
-  "repo": "swing-lab-engine",
-  "link": "https://github.com/lsyzxc123-tech/swing-lab-engine/pull/1",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#1 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
-  "repo": "earnings-ai-engine",
-  "link": "https://github.com/lsyzxc123-tech/earnings-ai-engine/pull/1",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#1 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
-  "repo": "chart-ai-engine",
-  "link": "https://github.com/lsyzxc123-tech/chart-ai-engine/pull/1",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#3 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
-  "repo": "price-tag-atlas-pipeline",
-  "link": "https://github.com/lsyzxc123-tech/price-tag-atlas-pipeline/pull/3",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#2 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
-  "repo": "ai-securities-engine",
-  "link": "https://github.com/lsyzxc123-tech/ai-securities-engine/pull/2",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
   "task": "#116 승인 여부: [승인 대기 · 4단계 비용(새 워크플로)] 연구: 코인 신호 R-C1 백테스트 (BTC·ETH 50일선, 섀도·비중 0)",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/116",

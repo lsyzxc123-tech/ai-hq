@@ -11,6 +11,10 @@
 2. PR 연결 — 항목 끝의 `@저장소#번호` 표시를 GitHub 상태로 맞춘다 (모든 저장소).
    전부 머지됨 → [x] · 하나라도 열림 → [~] ('(너)' 결정 항목은 그대로) · 머지 없이 닫힘 → 그대로 두고 알림. gh 가 없으면 건너뜀.
 
+0. 명부 연결 — 명부(registry/units.yaml)에서 로드맵을 읽는 저장소(roadmap: 경로 또는 PR)인데 roadmap.md 에 자동 구간이 없으면
+   그 부서의 `## 로드맵 칸`(roadmap_section) 끝에 자동 구간을 새로 넣는다. 칸이 없으면 `## 일정` 앞에 새 칸을 만든다.
+   → 새 부서·저장소는 명부에 한 항목만 넣으면 로드맵이 따라온다. 명부에 없는 자동 구간은 알림만 한다.
+
 실행: python dashboard/sync.py   (ai-hq 폴더에서. 끝에 roadmap.py 의 진행률 다시 쓰기까지 함)
 """
 import json
@@ -18,6 +22,7 @@ import re
 import subprocess
 from pathlib import Path
 
+import registry
 import roadmap as roadmap_md
 
 HQ = Path(__file__).resolve().parent.parent
@@ -251,10 +256,55 @@ def link_prs(text, log):
     return "\n".join(out) + "\n"
 
 
+def ensure_sections(text, reg, log):
+    """명부에서 로드맵을 읽는 저장소마다 자동 구간이 있게 한다 (없으면 넣음). 다른 줄은 건드리지 않는다."""
+    have = {(m.group(1), m.group(2)) for m in AUTO.finditer(text)}
+    want = registry.roadmap_links(reg)
+    for sec, repo, path in want:
+        if (repo, path) in have:
+            continue
+        if any(r == repo for r, _ in have):
+            log.append(f"명부와 다름: {repo} 자동 구간의 경로가 명부({path})와 다름 — 그대로 둠")
+            continue
+        lines = text.split("\n")
+        head = next((i for i, l in enumerate(lines) if l.strip() == f"## {sec}"), None)
+        end = len(lines) if head is None else next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        nums = [] if head is None else [int(m.group(1)) for l in lines[head + 1:end] for m in [re.match(r"### (\d+)\.", l)] if m]
+        block = (f"<!-- 자동 시작: {repo} {path} -->\n### {max(nums or [0]) + 1}. {repo} (명부에서 자동 추가 — 다음 연결 때 채워짐)\n"
+                 f"- [ ] 아직 못 읽음\n<!-- 자동 끝 -->\n")
+        if head is None:  # 칸이 없음 → '## 일정' 앞에 새 칸
+            unit = next((u for u in registry.units(reg) if registry.section(reg, u["id"]) == sec), {})
+            new = [f"## {sec}", f"- 저장소: {repo}", f"- 목표: {unit.get('role', '')}", "- 고비: ",
+                   "- 출처: 명부(registry/units.yaml)에서 자동으로 만든 칸", ""] + block.split("\n")
+            at = next((i for i, l in enumerate(lines) if l.strip() == "## 일정"), len(lines))
+            lines[at:at] = new
+            log.append(f"명부 연결: '{sec}' 칸 새로 만들고 {repo} {path} 넣음")
+        else:
+            while end > head + 1 and not lines[end - 1].strip():
+                end -= 1
+            lines[end:end] = [""] + block.rstrip("\n").split("\n")
+            log.append(f"명부 연결: '{sec}' 칸에 {repo} {path} 넣음")
+        text = "\n".join(lines)
+        have.add((repo, path))
+    known = {(r, p) for _, r, p in want}
+    for repo, path in sorted(have - known):
+        log.append(f"명부에 없는 자동 구간: {repo} {path} (명부에 넣거나 roadmap.md 에서 빼기)")
+    return text
+
+
 def main():
     log = []
     old = roadmap_md.PATH.read_text(encoding="utf-8")
-    new = roadmap_md.rewrite(link_prs(link_docs(old, log), log))
+    try:
+        reg = registry.load()
+        err, _ = registry.validate(reg)
+        text = old if err else ensure_sections(old, reg, log)
+        if err:
+            log.append(f"명부 오류 {len(err)}건 — 명부 연결 건너뜀 (python dashboard/registry.py check)")
+    except Exception as e:
+        text = old
+        log.append(f"명부를 못 읽어 명부 연결 건너뜀 ({type(e).__name__})")
+    new = roadmap_md.rewrite(link_prs(link_docs(text, log), log))
     roadmap_md.PATH.write_text(new, encoding="utf-8")
     print("\n".join(log) or "연결할 것 없음")
     print("바뀜" if new != old else "그대로")

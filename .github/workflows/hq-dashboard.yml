@@ -20,47 +20,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { path: ai-hq }
-      - uses: actions/checkout@v4
-        with: { repository: lsyzxc123-tech/ai-securities, path: ai-securities, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        with: { repository: lsyzxc123-tech/ai-securities-dashboard, path: ai-securities-dashboard, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        with: { repository: lsyzxc123-tech/chart-ai, path: chart-ai, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        with: { repository: lsyzxc123-tech/earnings-ai, path: earnings-ai, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        with: { repository: lsyzxc123-tech/swing-lab, path: swing-lab, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        with: { repository: lsyzxc123-tech/momentum-bot, path: momentum-bot, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        with: { repository: lsyzxc123-tech/oci-auto-retry, path: oci-auto-retry, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      # 새로 붙은 저장소: 토큰에 권한이 아직 없어도 게시가 멈추지 않게 실패를 넘긴다 (그 저장소 칸만 '못 읽음' 으로 나옴)
-      - uses: actions/checkout@v4
-        continue-on-error: true
-        with: { repository: lsyzxc123-tech/price-tag-atlas, path: price-tag-atlas, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        continue-on-error: true
-        with: { repository: lsyzxc123-tech/price-tag-atlas-site, path: price-tag-atlas-site, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        continue-on-error: true
-        with: { repository: lsyzxc123-tech/bid-brief, path: bid-brief, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        continue-on-error: true
-        with: { repository: lsyzxc123-tech/ai-securities-engine, path: ai-securities-engine, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        continue-on-error: true
-        with: { repository: lsyzxc123-tech/price-tag-atlas-pipeline, path: price-tag-atlas-pipeline, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        continue-on-error: true
-        with: { repository: lsyzxc123-tech/chart-ai-engine, path: chart-ai-engine, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        continue-on-error: true
-        with: { repository: lsyzxc123-tech/earnings-ai-engine, path: earnings-ai-engine, token: "${{ secrets.HQ_READ_TOKEN }}" }
-      - uses: actions/checkout@v4
-        continue-on-error: true
-        with: { repository: lsyzxc123-tech/swing-lab-engine, path: swing-lab-engine, token: "${{ secrets.HQ_READ_TOKEN }}" }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
+      - name: 다른 저장소 받기 (목록 = 명부 registry/units.yaml)
+        # 명부에 저장소를 넣으면 여기도 자동으로 받는다. 토큰에 권한이 아직 없는 저장소는 건너뛰고 그 칸만 '못 읽음'
+        env:
+          GH_TOKEN: ${{ secrets.HQ_READ_TOKEN }}
+        run: |
+          pip install -q pyyaml==6.0.2 cryptography==43.0.3
+          for r in $(python ai-hq/dashboard/registry.py repos --read); do
+            [ "$r" = ai-hq ] && continue
+            gh repo clone "lsyzxc123-tech/$r" "$r" -- -q --depth 1 || echo "::warning::$r 못 받음 (HQ_READ_TOKEN 권한 확인)"
+          done
       - name: 자료 모으기·암호화
         working-directory: ai-hq
         env:
@@ -68,7 +39,7 @@ jobs:
           HQ_DASHBOARD_PASSWORD: ${{ secrets.HQ_DASHBOARD_PASSWORD }}
           HQ_DECISION_TOKEN: ${{ secrets.HQ_DECISION_TOKEN }}
         run: |
-          pip install -q cryptography==43.0.3
+          python dashboard/registry.py check || true   # 오류는 build.py 가 '내가 할 일' 맨 위에 올림
           python dashboard/sync.py   # 로드맵 자동 연결 (읽기만, 이 실행 안에서만 반영)
           python dashboard/build.py
           python dashboard/publish.py

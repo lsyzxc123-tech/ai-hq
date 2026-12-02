@@ -2,7 +2,5 @@
  "included_minutes": 2000,
  "warn_ratio": 0.8,
  "moved_public_on": "2026-12-03",
- "repos": ["ai-hq", "ai-securities", "ai-securities-engine", "ai-securities-dashboard", "chart-ai", "chart-ai-engine",
-           "earnings-ai", "earnings-ai-engine", "swing-lab", "swing-lab-engine", "momentum-bot", "oci-auto-retry",
-           "price-tag-atlas", "price-tag-atlas-pipeline", "price-tag-atlas-site", "ai-hq-dashboard", "bid-brief"]
+ "_note": "세는 저장소는 명부 registry/units.yaml 에서 읽는다"
 }

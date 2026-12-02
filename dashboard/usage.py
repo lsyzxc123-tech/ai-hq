@@ -112,6 +112,9 @@ def measure(now=None):
     stamp = now.astimezone(KST).strftime("%Y-%m-%d %H:%M")
     rows, public, lost = [], [], []
     since = cfg.get("moved_public_on") or None
+    if "repos" not in cfg:  # 세는 저장소 = 명부(registry/units.yaml)의 모든 저장소
+        import registry
+        cfg["repos"] = [r["name"] for r in registry.repos(registry.load())]
     for repo in cfg["repos"]:
         kind, mins, n, after = repo_usage(repo, first, since)
         if kind == "public":

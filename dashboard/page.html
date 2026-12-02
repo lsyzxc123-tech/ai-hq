@@ -119,6 +119,14 @@
 .hq-rsub{display:grid;gap:8px}
 .hq-rsub tbody tr.you td:first-child{font-weight:var(--cds-font-weight-medium)}
 @media (prefers-reduced-motion:no-preference){.hq-st.cur .dot{animation:hq-pulse 2.4s ease-in-out infinite}@keyframes hq-pulse{50%{box-shadow:0 0 0 11px color-mix(in srgb,var(--c) 10%,transparent)}}}
+.hq-org{display:grid;gap:10px}
+.hq-org select{justify-self:start;font:inherit;padding:4px 8px;border-radius:var(--cds-radius);border:1px solid var(--color-border-line);background:var(--color-panel);color:var(--color-fg)}
+.hq-org ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.hq-org li{display:grid;gap:3px;padding:8px 12px;border-left:3px solid var(--color-border-line);background:var(--color-panel);border-radius:0 var(--cds-radius) var(--cds-radius) 0}
+.hq-org li.ok{border-left-color:var(--color-ok)}.hq-org li.warn{border-left-color:var(--color-warn)}.hq-org li.bad{border-left-color:var(--color-bad)}
+.hq-org li.idea{opacity:.6}
+.hq-org .row{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}
+.hq-org .row b{font-weight:var(--cds-font-weight-medium)}
 .hq-sec{display:grid;gap:var(--cds-gap-md)}
 .hq-repos{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:var(--cds-gap-md);min-height:120px}
 .hq-repo{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-gap-md);display:grid;gap:6px;align-content:start}
@@ -236,6 +244,11 @@
     </div>
   </section>
 </div>
+
+<section class='hq-sec' id='org'>
+  <div class='hq-h'><h2>조직도</h2><p class='hq-small'>원본 ai-hq <code>registry/units.yaml</code> · 건강 = 저장소 상태·토큰 만료·공개 점검 중 가장 나쁜 것</p></div>
+  <div class='hq-org' data-draw='orgTree' data-source='units'></div>
+</section>
 
 <section class='hq-sec' id='repos'>
   <div class='hq-h'><h2>저장소 현황</h2><p class='hq-small'>본사 규칙 머리말을 넣은 저장소 <span data-draw='kLink' data-source='hq_linked'>—</span> · 7일 넘게 커밋이 없으면 조용함</p></div>
@@ -700,6 +713,41 @@ dash.draw('prlist', (el) => {
 
 const cell = (label, text, cls) => { const td = mk('td', cls); td.dataset.l = label; if (text === '' || text == null) { td.append(mk('span', 'hq-muted', '—')); } else td.textContent = String(text); return td; };
 const STATE = { '움직임': 'ok', '조용함': 'warn', '중단': '', '못 읽음': 'bad' };
+
+const HEALTH = { '좋음': 'ok', '주의': 'warn', '나쁨': 'bad' };
+dash.draw('orgTree', (el) => {
+  const d = dash.data('units');
+  if (d.status !== 'ok') return failed(el, d, '조직도');
+  if (!d.data.length) return el.replaceChildren(mk('p', 'hq-empty', '명부가 비어 있습니다.'));
+  const tops = d.data.filter((u) => u.depth === 1 && u.status !== 'idea');
+  const sel = mk('select'); sel.setAttribute('aria-label', '보는 범위');
+  sel.append(new Option('전체', ''), ...tops.map((u) => new Option(u.name, u.id)));
+  const list = mk('ul');
+  const inside = (u, root) => { for (let x = u; x; x = d.data.find((y) => y.id === x.parent)) if (x.id === root) return true; return false; };
+  const render = () => {
+    const root = sel.value;
+    const rows = d.data.filter((u) => !root || inside(u, root));
+    const base = root ? Math.min(...rows.map((u) => u.depth)) : 0;
+    list.replaceChildren(...rows.map((u) => {
+      const li = mk('li', (HEALTH[u.health] || '') + (u.status === 'idea' ? ' idea' : ''));
+      li.style.marginLeft = ((u.depth - base) * 22) + 'px';
+      const row = mk('div', 'row');
+      row.append(mk('b', null, String(u.name)), mk('span', 'hq-tag', String(u.type_ko)));
+      if (u.status !== 'active') row.append(mk('span', 'hq-tag' + (u.status === 'paused' ? ' warn' : ''), String(u.status_ko)));
+      if (u.health && u.health !== '—') row.append(mk('span', 'hq-tag ' + (HEALTH[u.health] || ''), String(u.health)));
+      if (u.monthly_limit != null) row.append(mk('span', 'hq-small', '월 한도 $' + u.monthly_limit));
+      if (u.open_prs > 0) row.append(mk('span', 'hq-small', '열린 PR ' + u.open_prs));
+      li.append(row);
+      if (u.status !== 'idea' && u.role) li.append(mk('div', 'hq-small', String(u.role)));
+      if (u.repos) li.append(mk('div', 'hq-small', '저장소: ' + u.repos));
+      if (u.health_note) li.append(mk('div', 'hq-small', '⚠ ' + u.health_note));
+      return li;
+    }));
+  };
+  sel.onchange = render;
+  el.replaceChildren(sel, list);
+  render();
+});
 
 dash.draw('repoRows', (el) => {
   const d = dash.data('repos');
