@@ -897,7 +897,7 @@
   "current": true,
   "next": "GitHub Actions 지출 한도 정하기 — Settings → Billing → Budgets (너)",
   "note": "",
-  "done_items": "claude.ai 대시보드 (PR #1, 11-29)\n내가 할 일 (날짜별)\n승인/보류 버튼·하루 2번 자동 처리 (09:13·18:13)\n비밀번호 사이트 하루 2번 게시 (09:07·18:07)\n화면 정리·PR 한 줄 설명 (PR #2, 11-29)\n토큰 만료 알림·날짜별 예약 승인 (PR #4, 11-30)\nGitHub Actions 무료 분 사용량 경고 — 80% 넘으면 비용 칸·할 일에 표시 (PR #10, 12-02 승인 대기)",
+  "done_items": "claude.ai 대시보드 (PR #1, 11-29)\n내가 할 일 (날짜별)\n승인/보류 버튼·하루 2번 자동 처리 (09:13·18:13)\n비밀번호 사이트 하루 2번 게시 (09:07·18:07)\n화면 정리·PR 한 줄 설명 (PR #2, 11-29)\n토큰 만료 알림·날짜별 예약 승인 (PR #4, 11-30)\nGitHub Actions 무료 분 사용량 경고 — 80% 넘으면 비용 칸·할 일에 표시 (PR #10, 12-02 머지 44fe49d)",
   "now_items": "",
   "remaining": "GitHub Actions 지출 한도 정하기 — Settings → Billing → Budgets (너)\nHQ_READ_TOKEN 에 Actions 읽기 + price-tag-atlas 저장소 2개 추가 — 사이트가 사용량을 스스로 다시 셈 (너)"
  },

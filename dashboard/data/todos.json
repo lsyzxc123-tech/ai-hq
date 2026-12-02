@@ -58,14 +58,6 @@
  {
   "when": "날짜 없음",
   "rank": "9",
-  "task": "#10 GitHub Actions 사용량 경고 승인 여부 (대시보드 자료·화면만)",
-  "repo": "ai-hq",
-  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/10",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
   "task": "#100 예약 누락 대책 승인 여부",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/100",

@@ -14,7 +14,6 @@
 | 지금 | 2차 재점검 보류 사유 문구 고르기 (결론 '보류'는 같고 문구만 2가지) | ai-securities | reports/게이트_재점검2_2026-11-28.md |
 | 2026-12-02 | #108 시세 신선도 검사 (수리 ④) — 할 일 없음: 채팅 승인(8e251d1) 끝, 오늘 일일 업무(09:15 현재 아직 안 돎) 정상이면 머지. 옛 예약(1afd997)은 무효 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/108 |
 | 2026-12-03 | #109 일일 업무 가드 (수리 ①, #108 뒤) | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/109 |
-| 날짜 없음 | #10 GitHub Actions 사용량 경고 승인 여부 (대시보드 자료·화면만) | ai-hq | https://github.com/lsyzxc123-tech/ai-hq/pull/10 |
 | 날짜 없음 | #100 예약 누락 대책 승인 여부 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/100 |
 | 날짜 없음 | #105 PR 시험 보강 승인 여부 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/105 |
 | 날짜 없음 | #114 점수 순서 비교 도구 — 할 일 없음: 3단계로 내려가 #108 머지 뒤 자동 머지 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/114 |

@@ -494,7 +494,7 @@
 - [x] 비밀번호 사이트 하루 2번 게시 (09:07·18:07)
 - [x] 화면 정리·PR 한 줄 설명 (PR #2, 11-29)
 - [x] 토큰 만료 알림·날짜별 예약 승인 (PR #4, 11-30)
-- [x] GitHub Actions 무료 분 사용량 경고 — 80% 넘으면 비용 칸·할 일에 표시 (PR #10, 12-02 승인 대기) @ai-hq#10
+- [x] GitHub Actions 무료 분 사용량 경고 — 80% 넘으면 비용 칸·할 일에 표시 (PR #10, 12-02 머지 44fe49d) @ai-hq#10
 - [ ] GitHub Actions 지출 한도 정하기 — Settings → Billing → Budgets (너)
 - [ ] HQ_READ_TOKEN 에 Actions 읽기 + price-tag-atlas 저장소 2개 추가 — 사이트가 사용량을 스스로 다시 셈 (너)
 
@@ -537,7 +537,6 @@
 | 날짜 | 프로젝트 | 일 | 누가 |
 |---|---|---|---|
 | 지금 | 전체 | GitHub Actions 지출 한도 정하기 — 12월 무료 2,000분을 다 써서 비공개 저장소(ai-securities · price-tag-atlas) 실행이 12-02 14:33 KST 부터 멈춤. 안 하면 01-01 09:00 까지 멈춤 | 너 |
-| 지금 | AI 본사 | PR #10 (Actions 사용량 경고) "승인" 여부 답하기 | 너 |
 | 지금 | 공고브리프 | GoatCounter 에 사이트 코드 `bidbrief` 로 가입 → PR #4 승인 여부 | 너 |
 | 지금 | AI 본사 | AI 블로그 저장소를 프로젝트에 붙이기 (Project settings → 저장소) | 너 |
 | 지금 | AI 본사 | 로드맵 문서 PR 2개 (momentum-bot #2 · oci-auto-retry #4) "승인" 여부 답하기 (본사 #7 은 #8 에 포함) | 너 |
