@@ -36,6 +36,9 @@ REPOS = {
     "swing-lab": ("AI 증권사", "RSI(2) 스크리너·백테스트 부서"),
     "momentum-bot": ("모멘텀 봇", "모멘텀 봇 (v1 종료, v2 설계)"),
     "oci-auto-retry": ("OCI 무료 서버 확보", "OCI 무료 서버 자동 확보"),
+    "price-tag-atlas": ("Price Tag Atlas (유튜브)", "유튜브 영상 제작·게시 파이프라인"),
+    "price-tag-atlas-site": ("Price Tag Atlas (유튜브)", "채널 홈·개인정보 처리방침 페이지 (공개)"),
+    "bid-brief": ("공고브리프", "베타 신청 페이지 (공개)"),
 }
 
 

@@ -2,8 +2,9 @@
 
 1. 문서 연결 — roadmap.md 의 `<!-- 자동 시작: <저장소> <경로> -->` ~ `<!-- 자동 끝 -->` 사이를
    그 저장소 로드맵 문서(옆 폴더에 받아 둔 것)에서 다시 만든다. 문서가 없으면 그대로 둔다.
-   읽는 형식 2가지: 본사 형식(`### 번호. 이름` + `- [x]`/`- [~]`/`- [ ]` 항목 — momentum-bot·oci-auto-retry·chart-ai·earnings-ai·swing-lab),
-   표 형식(`### A. 이름 — 3/5` 아래 표, 첫 칸 상태 ✅🔵⚪🟡⛔, `## 중기`·`## 장기` 표 — ai-securities).
+   읽는 형식 3가지: 본사 형식(`### 번호. 이름` + `- [x]`/`- [~]`/`- [ ]` 항목 — momentum-bot·oci-auto-retry·chart-ai·earnings-ai·swing-lab),
+   표 형식(`### A. 이름 — 3/5` 아래 표, 첫 칸 상태 ✅🔵⚪🟡⛔, `## 중기`·`## 장기` 표 — ai-securities),
+   단계 문서 형식(`## 현재 위치` 의 `번호 이름 막대 NN%` 줄 + `### 번호. 이름` 아래 들여 쓴 `- [x]`/`- [ ]` — price-tag-atlas `docs/ROADMAP.md`).
 2. PR 연결 — 항목 끝의 `@저장소#번호` 표시를 GitHub 상태로 맞춘다 (모든 저장소).
    전부 머지됨 → [x] · 하나라도 열림 → [~] ('(너)' 결정 항목은 그대로) · 머지 없이 닫힘 → 그대로 두고 알림. gh 가 없으면 건너뜀.
 
@@ -77,8 +78,54 @@ def from_hq_doc(text, first):
     return "\n".join(out).rstrip()
 
 
+def cut(s, n=110):
+    return s if len(s) <= n else s[:n].rstrip() + "…"
+
+
+def from_stage_doc(text):
+    """단계 문서 형식(price-tag-atlas docs/ROADMAP.md) → 본사 형식. 단계 번호·이름은 원본 그대로 (0단계부터).
+    항목은 단계 아래의 체크 줄. 체크 줄이 없는 단계는 원본 표시(100% → 완료, 0% → 남음, 그 사이 → 진행 중)로 한 줄을 만든다.
+    줄 그은(~~) 항목은 다른 것으로 대체된 일이라 뺀다. 원본이 손으로 적은 % 는 메모에 남긴다 (본사 % 는 항목 수라 다를 수 있음)."""
+    top = {}
+    for m in re.finditer(r"^(\d+)\s+(.+?)\s+[█░]+\s+(\d+)%[ \t]*(.*)$", text, re.M):
+        rest = m.group(4)
+        top[int(m.group(1))] = {"name": m.group(2).strip(), "pct": int(m.group(3)), "here": "◀" in rest,
+                                "note": clean(rest.replace("◀", "").replace("✔", ""))}
+    stages, cur = [], None
+    for line in text.splitlines():
+        m = re.match(r"### (\d+)\.\s*(.+)", line)
+        if m:
+            cur = {"n": int(m.group(1)), "name": clean(m.group(2)), "items": [], "goal": ""}
+            stages.append(cur)
+        elif line.startswith("#") or line.startswith("---"):
+            cur = None
+        elif cur is not None:
+            i = re.match(r"\s*- \[([ xX~])\] (.+)", line)
+            if i and not i.group(2).startswith("~~"):
+                cur["items"].append((i.group(1).lower(), cut(clean(i.group(2)))))
+            elif line.startswith("- 산출물:") and not cur["goal"]:
+                cur["goal"] = cut(clean(line.split(":", 1)[1]))
+    out = []
+    for st in stages:
+        t = top.get(st["n"], {})
+        out.append(f"### {st['n']}. {t.get('name') or st['name']}")
+        if t.get("here"):
+            out.append("> 여기: 원본 문서가 '진행 중'으로 표시")
+        if t:
+            out.append(cut(f"> 메모: 원본 문서 표시 {t['pct']}%" + (f" · {t['note']}" if t["note"] else ""), 170))
+        items = st["items"]
+        if not items:
+            mark = "x" if t.get("pct") == 100 else ("~" if t.get("pct") else " ")
+            items = [(mark, st["goal"] or st["name"])]
+        out += [f"- [{s}] {x}" for s, x in items]
+        out.append("")
+    return "\n".join(out).rstrip()
+
+
 def from_doc(text, first):
     """저장소 로드맵 문서 → 본사 형식 단계 글. 단계 번호는 first 부터."""
+    if re.search(r"^## 현재 위치", text, re.M):
+        return from_stage_doc(text)
     if re.search(r"^### \d+\.", text, re.M) and not re.search(r"^### [A-Z]\. ", text, re.M):
         return from_hq_doc(text, first)
     blocks, cur = [], None
