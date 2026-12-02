@@ -8,6 +8,8 @@
 
 | 날짜 | 할 일 | 저장소 | 근거 |
 |---|---|---|---|
+| 지금 | 지시 칸 토큰(HQ_INBOX_TOKEN) 만들기 — github.com → Settings → Developer settings → Fine-grained tokens → Generate new token. 이름 `HQ_INBOX_TOKEN`, 만료 Custom 2027-03-16, Repository access: Only select → `ai-hq-inbox` 하나, 권한 Contents: Read and write (나머지 없음) → 만든 값을 ai-hq → Settings → Secrets and variables → Actions → New repository secret 에 같은 이름으로 저장. 다 하면 Claude 에게 '지시 토큰 넣었어'. 안 하면 사이트 지시 칸이 꺼져 있음 (claude.ai 대시보드 지시 칸은 바로 됨) | ai-hq | dashboard/지시처리.md |
+| 지금 | ai-hq-inbox Actions 끄기 — github.com/lsyzxc123-tech/ai-hq-inbox → Settings → Actions → General → Disable actions → Save (워크플로가 없어 지금도 안 돌지만 혹시 몰라 꺼 둠) | ai-hq-inbox | ai-hq-inbox/README.md |
 | 지금 | 본사 읽기 토큰(HQ_READ_TOKEN) 권한 확인 — github.com → Settings → Developer settings → Fine-grained tokens → HQ_READ_TOKEN → 저장소에 price-tag-atlas 가 없으면 추가 (Contents: Read-only), 권한에 Actions: Read-only 추가 → 저장. 안 하면 사이트의 유튜브 로드맵과 "비공개 저장소가 다시 도는지" 감시가 자동으로 안 바뀜 (Claude 가 대시보드를 갱신할 때만 바뀜) | ai-hq | dashboard/README.md |
 | 지금 | 부서 실행 저장소 3개 외부 기여자 PR 승인 설정 — chart-ai-engine · earnings-ai-engine · swing-lab-engine 각각 Settings → Actions → General → "Require approval for all external contributors" 선택 → Save. 이미 했으면 할 일 없음 (Claude 는 이 설정을 못 읽음) | ai-hq | rules/repos.md |
 | 지금 | 외부 토큰 3개 범위 확인 (사용자만 가능, 11-25 전 권장이었음) | ai-securities | docs/승인_대기.md 2절 |
