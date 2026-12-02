@@ -1,0 +1,33 @@
+{
+ "private": [
+  "ai-securities",
+  "price-tag-atlas",
+  "price-tag-atlas-engine"
+ ],
+ "known": [
+  "ai-hq",
+  "ai-hq-dashboard",
+  "ai-securities-dashboard",
+  "chart-ai",
+  "earnings-ai",
+  "swing-lab",
+  "momentum-bot",
+  "oci-auto-retry",
+  "bid-brief",
+  "price-tag-atlas-site"
+ ],
+ "allow": [
+  {
+   "repo": "chart-ai",
+   "kind": "비공개 코드",
+   "path": "docs/국면별_성과_기준.md",
+   "why": "부서 공통 기준 문서 (국면 표 정의 — 부서 저장소에 원래 같이 두는 문서) — 2026-12-02 점검에서 Claude 가 판단"
+  },
+  {
+   "repo": "swing-lab",
+   "kind": "비공개 코드",
+   "path": "docs/국면별_성과_기준.md",
+   "why": "부서 공통 기준 문서 (국면 표 정의 — 부서 저장소에 원래 같이 두는 문서) — 2026-12-02 점검에서 Claude 가 판단"
+  }
+ ]
+}

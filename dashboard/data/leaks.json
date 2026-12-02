@@ -1,0 +1,203 @@
+[
+ {
+  "checked_kst": "2026-12-02 20:28",
+  "public": [
+   "ai-hq",
+   "ai-hq-dashboard",
+   "ai-securities-dashboard",
+   "bid-brief",
+   "chart-ai",
+   "earnings-ai",
+   "momentum-bot",
+   "oci-auto-retry",
+   "price-tag-atlas-site",
+   "swing-lab"
+  ],
+  "scanned": [
+   "ai-hq",
+   "ai-hq-dashboard",
+   "ai-securities-dashboard",
+   "bid-brief",
+   "chart-ai",
+   "earnings-ai",
+   "momentum-bot",
+   "oci-auto-retry",
+   "price-tag-atlas-site",
+   "swing-lab"
+  ],
+  "missed": [],
+  "private_compared": [
+   "ai-securities",
+   "price-tag-atlas",
+   "price-tag-atlas-engine"
+  ],
+  "history": true,
+  "red": 0,
+  "yellow": 16,
+  "allowed": 2,
+  "findings": [
+   {
+    "repo": "chart-ai",
+    "kind": "비공개 코드",
+    "level": "빨강",
+    "path": "docs/국면별_성과_기준.md",
+    "line": 10,
+    "note": "비공개 저장소와 같은 줄 9개 (예: ai-securities/docs/국면별_성과_기준.md)",
+    "allowed": "부서 공통 기준 문서 (국면 표 정의 — 부서 저장소에 원래 같이 두는 문서) — 2026-12-02 점검에서 Claude 가 판단"
+   },
+   {
+    "repo": "swing-lab",
+    "kind": "비공개 코드",
+    "level": "빨강",
+    "path": "docs/국면별_성과_기준.md",
+    "line": 10,
+    "note": "비공개 저장소와 같은 줄 9개 (예: ai-securities/docs/국면별_성과_기준.md)",
+    "allowed": "부서 공통 기준 문서 (국면 표 정의 — 부서 저장소에 원래 같이 두는 문서) — 2026-12-02 점검에서 Claude 가 판단"
+   },
+   {
+    "repo": "ai-hq",
+    "kind": "개인 정보",
+    "level": "노랑",
+    "path": "(커밋 기록)",
+    "line": 0,
+    "note": "최근 14일 커밋 8개에 개인 메일 주소가 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "bid-brief",
+    "kind": "개인 정보",
+    "level": "노랑",
+    "path": "(커밋 기록)",
+    "line": 0,
+    "note": "최근 14일 커밋 5개에 개인 메일 주소가 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "chart-ai",
+    "kind": "개인 정보",
+    "level": "노랑",
+    "path": "(커밋 기록)",
+    "line": 0,
+    "note": "최근 14일 커밋 1개에 개인 메일 주소가 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "chart-ai",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "chart_ai.py",
+    "line": 271,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "chart-ai",
+    "kind": "전략 수치",
+    "level": "노랑",
+    "path": "drawdown_research.py",
+    "line": 23,
+    "note": "규칙 숫자로 보이는 줄 6개",
+    "allowed": ""
+   },
+   {
+    "repo": "chart-ai",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "scan.py",
+    "line": 27,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "earnings-ai",
+    "kind": "개인 정보",
+    "level": "노랑",
+    "path": "(커밋 기록)",
+    "line": 0,
+    "note": "최근 14일 커밋 1개에 개인 메일 주소가 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "earnings-ai",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "backfill.py",
+    "line": 146,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "earnings-ai",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "earnings_ai.py",
+    "line": 41,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "earnings-ai",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "midcap.py",
+    "line": 153,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "momentum-bot",
+    "kind": "개인 정보",
+    "level": "노랑",
+    "path": "(커밋 기록)",
+    "line": 0,
+    "note": "최근 14일 커밋 2개에 개인 메일 주소가 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "oci-auto-retry",
+    "kind": "개인 정보",
+    "level": "노랑",
+    "path": "(커밋 기록)",
+    "line": 0,
+    "note": "최근 14일 커밋 4개에 개인 메일 주소가 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "price-tag-atlas-site",
+    "kind": "보안 설정",
+    "level": "노랑",
+    "path": "",
+    "line": 0,
+    "note": "GitHub 비밀값 자동 검사·푸시 차단이 꺼져 있음",
+    "allowed": ""
+   },
+   {
+    "repo": "price-tag-atlas-site",
+    "kind": "개인 정보",
+    "level": "노랑",
+    "path": "(커밋 기록)",
+    "line": 0,
+    "note": "최근 14일 커밋 1개에 개인 메일 주소가 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "swing-lab",
+    "kind": "개인 정보",
+    "level": "노랑",
+    "path": "(커밋 기록)",
+    "line": 0,
+    "note": "최근 14일 커밋 1개에 개인 메일 주소가 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "swing-lab",
+    "kind": "전략 수치",
+    "level": "노랑",
+    "path": "config.yaml",
+    "line": 12,
+    "note": "규칙 숫자로 보이는 줄 7개",
+    "allowed": ""
+   }
+  ]
+ }
+]
