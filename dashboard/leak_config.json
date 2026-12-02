@@ -1,0 +1,142 @@
+{
+ "private": [
+  "ai-securities",
+  "price-tag-atlas",
+  "chart-ai",
+  "earnings-ai",
+  "swing-lab"
+ ],
+ "known": [
+  "ai-hq",
+  "ai-hq-dashboard",
+  "ai-securities-dashboard",
+  "momentum-bot",
+  "oci-auto-retry",
+  "bid-brief",
+  "price-tag-atlas-site",
+  "ai-securities-engine",
+  "price-tag-atlas-pipeline",
+  "chart-ai-engine",
+  "earnings-ai-engine",
+  "swing-lab-engine"
+ ],
+ "allow": [
+  {
+   "repo": "price-tag-atlas-pipeline",
+   "kind": "비공개 코드",
+   "path": "ops.sample/*",
+   "why": "공개 실행 저장소에 견본(ops.sample)·권리 장부로 일부러 둔 것 — 2026-12-02 점검에서 Claude 가 판단, 사용자 확인 전"
+  },
+  {
+   "repo": "price-tag-atlas-pipeline",
+   "kind": "비공개 코드",
+   "path": "rights/ledger.json",
+   "why": "공개 실행 저장소에 견본(ops.sample)·권리 장부로 일부러 둔 것 — 2026-12-02 점검에서 Claude 가 판단, 사용자 확인 전"
+  },
+  {
+   "repo": "ai-hq",
+   "kind": "프롬프트",
+   "path": "dashboard/leakcheck.py",
+   "why": "점검 스크립트 자신 (찾는 글자 모양이 들어 있음)"
+  },
+  {
+   "repo": "ai-securities-engine",
+   "kind": "프롬프트",
+   "path": "scripts/*",
+   "why": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 prompts/) — 2026-12-02 Claude 가 직접 읽어 확인"
+  },
+  {
+   "repo": "ai-securities-engine",
+   "kind": "전략 수치",
+   "path": "tests/*",
+   "why": "시험용 가짜 자료의 숫자 (실제 규칙은 비공개 firm/*.yaml) — 2026-12-02 Claude 가 직접 읽어 확인"
+  },
+  {
+   "repo": "price-tag-atlas-pipeline",
+   "kind": "프롬프트",
+   "path": "ops.sample/prompts/*",
+   "why": "줄인 견본 (원본은 비공개 prompts/, 예: planner 5줄 vs 원본 96줄) — 2026-12-02 Claude 가 직접 읽어 확인"
+  },
+  {
+   "repo": "price-tag-atlas-pipeline",
+   "kind": "프롬프트",
+   "path": "src/pta/agents/planner.py",
+   "why": "틀만 있고 규칙 본문은 실행 때 비공개에서 읽음 — 2026-12-02 Claude 가 직접 읽어 확인"
+  },
+  {
+   "repo": "price-tag-atlas-pipeline",
+   "kind": "전략 수치",
+   "path": "ops.sample/config/*",
+   "why": "견본 설정값 — 2026-12-02 Claude 가 직접 읽어 확인"
+  },
+  {
+   "repo": "chart-ai-engine",
+   "kind": "프롬프트",
+   "path": "core.sample/prompts/*",
+   "why": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+  },
+  {
+   "repo": "chart-ai-engine",
+   "kind": "프롬프트",
+   "path": "*.py",
+   "why": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
+  },
+  {
+   "repo": "earnings-ai-engine",
+   "kind": "프롬프트",
+   "path": "core.sample/prompts/*",
+   "why": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+  },
+  {
+   "repo": "earnings-ai-engine",
+   "kind": "프롬프트",
+   "path": "*.py",
+   "why": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
+  },
+  {
+   "repo": "chart-ai-engine",
+   "kind": "전략 수치",
+   "path": "core.sample/params.json",
+   "why": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+  },
+  {
+   "repo": "swing-lab-engine",
+   "kind": "전략 수치",
+   "path": "config.sample.yaml",
+   "why": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+  }
+ ],
+ "shared_code": {
+  "ai-securities": [
+   "scripts/",
+   "tests/",
+   "dashboard/",
+   "requirements.txt",
+   "docs/HANDOFF.md"
+  ],
+  "price-tag-atlas": [
+   "src/",
+   "tests/",
+   "scripts/",
+   "assets/",
+   "contracts/",
+   ".claude/",
+   "pyproject.toml",
+   "requirements",
+   "README.md",
+   "CLAUDE.md",
+   "SECURITY.md",
+   ".env.example"
+  ],
+  "chart-ai": [
+   "docs/HANDOFF.md"
+  ],
+  "earnings-ai": [
+   "docs/HANDOFF.md"
+  ],
+  "swing-lab": [
+   "docs/HANDOFF.md",
+   "common.py"
+  ]
+ }
+}

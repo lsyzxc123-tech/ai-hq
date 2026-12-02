@@ -50,6 +50,15 @@ jobs:
       - uses: actions/checkout@v4
         continue-on-error: true
         with: { repository: lsyzxc123-tech/price-tag-atlas-pipeline, path: price-tag-atlas-pipeline, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with: { repository: lsyzxc123-tech/chart-ai-engine, path: chart-ai-engine, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with: { repository: lsyzxc123-tech/earnings-ai-engine, path: earnings-ai-engine, token: "${{ secrets.HQ_READ_TOKEN }}" }
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with: { repository: lsyzxc123-tech/swing-lab-engine, path: swing-lab-engine, token: "${{ secrets.HQ_READ_TOKEN }}" }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: 자료 모으기·암호화

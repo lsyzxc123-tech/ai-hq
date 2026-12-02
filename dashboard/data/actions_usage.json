@@ -1,0 +1,74 @@
+[
+ {
+  "month": "2026-12",
+  "used": 2029,
+  "included": 2000,
+  "warn_at": 1600,
+  "pct": 101,
+  "state": "초과",
+  "left": 0,
+  "projected": null,
+  "resets": "2027-01-01 09:00",
+  "by_repo": [
+   {
+    "repo": "price-tag-atlas",
+    "minutes": 1939,
+    "minutes_since": 0,
+    "runs": 144,
+    "measured_kst": "2026-12-03 00:33",
+    "stale": false
+   },
+   {
+    "repo": "ai-securities",
+    "minutes": 77,
+    "minutes_since": 0,
+    "runs": 55,
+    "measured_kst": "2026-12-03 00:33",
+    "stale": false
+   },
+   {
+    "repo": "earnings-ai",
+    "minutes": 8,
+    "minutes_since": 0,
+    "runs": 2,
+    "measured_kst": "2026-12-03 00:33",
+    "stale": false
+   },
+   {
+    "repo": "swing-lab",
+    "minutes": 4,
+    "minutes_since": 0,
+    "runs": 1,
+    "measured_kst": "2026-12-03 00:33",
+    "stale": false
+   },
+   {
+    "repo": "chart-ai",
+    "minutes": 1,
+    "minutes_since": 0,
+    "runs": 1,
+    "measured_kst": "2026-12-03 00:33",
+    "stale": false
+   }
+  ],
+  "public_skipped": [
+   "ai-hq",
+   "ai-securities-engine",
+   "ai-securities-dashboard",
+   "chart-ai-engine",
+   "earnings-ai-engine",
+   "swing-lab-engine",
+   "momentum-bot",
+   "oci-auto-retry",
+   "price-tag-atlas-pipeline",
+   "price-tag-atlas-site",
+   "ai-hq-dashboard",
+   "bid-brief"
+  ],
+  "unreadable": [],
+  "moved_public_on": "2026-12-03",
+  "used_since": 0,
+  "stale": false,
+  "measured_kst": "2026-12-03 00:33"
+ }
+]

@@ -1,5 +1,49 @@
 [
  {
+  "repo": "swing-lab-engine",
+  "number": 1,
+  "title": "[승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/swing-lab-engine/pull/1",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "",
+  "no_button": false
+ },
+ {
+  "repo": "earnings-ai-engine",
+  "number": 1,
+  "title": "[승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/earnings-ai-engine/pull/1",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "",
+  "no_button": false
+ },
+ {
+  "repo": "chart-ai-engine",
+  "number": 1,
+  "title": "[승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/chart-ai-engine/pull/1",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "",
+  "no_button": false
+ },
+ {
+  "repo": "ai-hq",
+  "number": 12,
+  "title": "[승인 대기] 실행 저장소 2개 본사 연결 (로드맵 PR 목록 자동 단계·명단·대시보드)",
+  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/12",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "",
+  "no_button": false
+ },
+ {
   "repo": "price-tag-atlas-pipeline",
   "number": 3,
   "title": "[승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
@@ -19,50 +63,6 @@
   "waiting_approval": true,
   "draft": false,
   "note": "",
-  "no_button": false
- },
- {
-  "repo": "price-tag-atlas-pipeline",
-  "number": 2,
-  "title": "Daily summary carries dated reminders",
-  "url": "https://github.com/lsyzxc123-tech/price-tag-atlas-pipeline/pull/2",
-  "opened": "2026-12-02",
-  "waiting_approval": false,
-  "draft": false,
-  "note": "",
-  "no_button": false
- },
- {
-  "repo": "ai-hq",
-  "number": 11,
-  "title": "[승인 대기] 공개 저장소 점검: 비밀값·프롬프트·전략 수치 자동 점검 + 할 일 경고",
-  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/11",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "",
-  "no_button": false
- },
- {
-  "repo": "ai-hq",
-  "number": 10,
-  "title": "[승인 대기] 대시보드: GitHub Actions 사용량 경고 (무료 분 80%)",
-  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/10",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "",
-  "no_button": false
- },
- {
-  "repo": "ai-securities",
-  "number": 118,
-  "title": "[승인 대기 · 4단계 CLAUDE.md] 본사 규칙 머리말 넣기 (문서만)",
-  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/118",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다. 날짜 상관없음.",
   "no_button": false
  },
  {

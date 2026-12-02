@@ -230,6 +230,10 @@
       <div class='hq-bars' data-draw='trend' data-source='cost_by_month'></div>
     </div>
     <p class='hq-small'>저장소 기록 파일에 남은 비용만 더했습니다.</p>
+    <div class='hq-trend' id='actions'>
+      <h3>GitHub Actions 무료 분 <span data-draw='actTag' data-source='actions_usage'></span></h3>
+      <div class='hq-bars' data-draw='actions' data-source='actions_usage'></div>
+    </div>
   </section>
 </div>
 
@@ -260,6 +264,7 @@
     <div><h3>승인 받고 하는 것</h3><ul><li>main 병합, 배포</li><li>API 키·환경변수·외부 계정 변경</li><li>실제 주문·매매 연결</li><li>파일·데이터 삭제</li><li>유료 API 사용량이 크게 느는 변경</li></ul></div>
     <div><h3>비용</h3><ul><li>더 싼 모델·방법 먼저</li><li>1회 $1 또는 월 $5 넘을 것 같으면 실행 전에 승인</li><li>프로젝트별 한도는 명단에, 비어 있으면 기본값</li></ul></div>
     <div><h3>보고와 요청 형식</h3><ul><li>보고: 한 일 · 남은 일 · 막힌 점 · 대략 쓴 비용</li><li>승인 요청: 무엇을 · 왜 · 영향 범위 · 되돌리는 방법을 한 번에</li><li>답은 「승인」 또는 「보류」</li></ul></div>
+    <div><h3>저장소 구조</h3><ul><li>새 프로젝트는 처음부터 핵심 비공개 · 실행 공개</li><li>자동 실행·시험은 공개 실행 저장소에서. 비공개 저장소 시험은 짧게, PR 열 때 한 번</li><li>토큰 만료일은 2주 넘게 떨어지게 나눠 잡기</li></ul></div>
   </div>
 </details>
 </div>
@@ -367,6 +372,47 @@ dash.draw('bars', (el) => {
     row.append(top, track, note);
     return row;
   }));
+});
+
+// GitHub Actions 이번 달 사용량 (dashboard/usage.py 추정). 세로선 = 경고선
+dash.draw('actTag', (el) => {
+  const d = dash.data('actions_usage'), u = d.status === 'ok' && d.data && d.data[0];
+  // 실행을 공개 저장소로 옮긴 뒤(moved_public_on)에는 초과여도 멈출 실행이 없다 → 비공개가 다시 돌 때만 빨강
+  const moved = u && u.moved_public_on;
+  const bad = u && (moved ? u.used_since > 0 : u.state !== '정상');
+  el.className = bad ? 'hq-tag ' + (moved || u.state === '초과' ? 'bad' : 'warn') : (moved ? 'hq-tag ok' : '');
+  el.textContent = bad ? (moved ? '비공개 다시 돎' : u.state) : (moved ? '실행은 공개에서 (무료)' : '');
+});
+dash.draw('actions', (el) => {
+  const d = dash.data('actions_usage'), u = d.status === 'ok' && d.data && d.data[0];
+  if (!u) return el.replaceChildren(mk('p', 'hq-empty', d.status === 'loading' ? '불러오는 중…' : '아직 사용량 자료가 없습니다.'));
+  const n = (v) => Number(v).toLocaleString('ko-KR');
+  const max = Math.max(u.used, u.included) * 1.05;
+  const row = mk('div', 'hq-bar');
+  const top = mk('div', 'top');
+  const amt = mk('span', 'amt');
+  const v = mk('span', null, '약 ' + n(u.used) + '분');
+  v.dataset.source = 'actions_usage'; v.dataset.field = 'used'; v.dataset.row = '0';
+  amt.append(v, mk('span', 'hq-muted', ' / ' + n(u.included) + '분'));
+  top.append(mk('span', 'name', Number(String(u.month).slice(5)) + '월 · ' + u.pct + '%'), amt);
+  const track = mk('div', 'track');
+  const fill = mk('div', 'fill' + (u.state === '초과' ? ' over' : ''));
+  fill.style.width = (u.used / max * 100).toFixed(1) + '%';
+  fill.style.setProperty('--hq-c', u.state === '경고' ? 'var(--color-warn)' : dash.colors[0]);
+  const lim = mk('div', 'lim'); lim.style.left = (u.warn_at / max * 100).toFixed(1) + '%';
+  track.append(fill, lim);
+  track.setAttribute('role', 'img');
+  track.setAttribute('aria-label', 'Actions ' + n(u.used) + '분, 무료 ' + n(u.included) + '분, 경고선 ' + n(u.warn_at) + '분');
+  const parts = (u.by_repo || []).filter((r) => r.minutes > 0).map((r) => r.repo + ' ' + n(r.minutes) + '분' + (r.stale ? ' (지난 값 ' + String(r.measured_kst).slice(5) + ')' : ''));
+  const lines = [mk('div', 'parts', parts.join(' · ') || '쓴 저장소 없음')];
+  let tail = '세로선 = 경고선 ' + n(u.warn_at) + '분 · ' + String(u.resets).slice(5, 10).replace('-', '/') + ' 09:00 에 0으로';
+  if (u.projected != null) tail += ' · 이 속도면 월말 약 ' + n(u.projected) + '분';
+  lines.push(mk('div', 'parts', tail));
+  if (u.moved_public_on) lines.push(mk('div', 'parts', String(u.moved_public_on).slice(5).replace('-', '/') + ' 부터 실행은 공개 저장소(무료)에서 돎 · 그 뒤 비공개 저장소 사용 ' + n(u.used_since || 0) + '분 (0 이어야 정상)'));
+  if ((u.unreadable || []).length) lines.push(mk('div', 'parts', '못 읽은 저장소(빠짐): ' + u.unreadable.join(', ')));
+  lines.push(mk('div', 'parts', '비공개 저장소만 셉니다 (공개는 무료). 실행 시간을 더한 추정값 · ' + u.measured_kst + ' KST'));
+  row.append(top, track, ...lines);
+  el.replaceChildren(row);
 });
 
 dash.draw('trend', (el) => {

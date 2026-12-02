@@ -7,11 +7,13 @@
 | 칸 | 어디서 |
 |---|---|
 | 이번 달 AI 비용 (프로젝트별, 월 $5 기본 기준선) | chart-ai `results/api_usage.csv`, earnings-ai `data/*.csv` 의 `cost_usd`, ai-securities `ledger/api_usage.csv`(토큰×단가)·`ledger/autoloop_cost.csv` |
+| GitHub Actions 무료 분 (이번 달 쓴 분 / 한도, 80% 넘으면 경고 + '내가 할 일' 맨 위) | 비공개 저장소의 실행 목록을 읽어 작업 시간을 더한 **추정** (`usage.py`). 계정 결제 화면 숫자는 토큰으로 못 읽음. 요금제가 다르면 `usage_config.json` 의 `included_minutes` (Free 2000 · Pro 3000) 를 고침 |
 | 열린 PR · 승인 대기 PR | GitHub 검색 (제목에 '승인'이 있으면 승인 대기로 셈) |
 | 저장소 현황 (마지막 커밋, 지금 상황, 다음 할 일) | 각 저장소의 최신 보고서·결과 파일 한 줄 |
 | 전체 개발 로드맵 (전체 %, 너가 할 일, 프로젝트별 노선도: 역마다 완료·진행 중·남은 작업, 일정, 지표) | 이 저장소 `roadmap.md` 의 항목 수와 `## 일정`·`## 지표` 표 |
 | 프로젝트 명단 | 이 저장소 `projects.md` |
 | 본사 규칙 요약 | 이 저장소 `rules/` (페이지에 글로 적어 둠) |
+| 공개 저장소 점검 (찾으면 '내가 할 일' 맨 위에 경고) | 계정의 공개 저장소를 전부 읽어 비밀값·비공개 저장소 핵심 내용·프롬프트·전략 수치·개인 메일·보안 설정·자동 실행 설정(비밀값을 흘리는 워크플로)을 찾음 (`leakcheck.py`). 결과 `공개점검.md` |
 
 비용은 **저장소가 기록한 것만** 더한다. Claude Code 세션처럼 기록 파일에 안 남는 사용은 빠진다.
 
@@ -26,7 +28,8 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 | 경로 | 내용 |
 |---|---|
 | `build.py` | 자료 만드는 스크립트 (형제 폴더의 저장소를 읽음) |
-| `sync.py` | 로드맵 자동 연결: 자동 구간을 저장소 로드맵 문서(ai-securities·chart-ai·earnings-ai·swing-lab·momentum-bot·oci-auto-retry 의 `docs/로드맵.md`, price-tag-atlas 의 `docs/ROADMAP.md`)에서 다시 만들고, `@저장소#번호` 항목을 PR 상태로 맞춤. 공개 실행 저장소(ai-securities-engine·price-tag-atlas-pipeline)는 문서 대신 PR 목록으로 단계 하나를 만듦 (`<!-- 자동 시작: 저장소 PR -->`). 사이트 게시 때마다 실행 |
+| `usage.py` · `usage_config.json` | GitHub Actions 이번 달 사용량 추정과 설정(무료 분·경고 비율·세는 저장소). 공개 저장소는 무료라 건너뜀. 못 읽은 저장소는 지난 값을 씀. `moved_public_on` = 실행을 공개 저장소로 옮긴 날 — 그날부터 비공개 저장소가 쓴 분을 따로 세고, 0 이 아니면 '내가 할 일' 맨 위에 올림 (옮긴 뒤에는 무료 분 초과 자체는 안 올림). `build.py` 가 부름 |
+| `sync.py` | 로드맵 자동 연결: 자동 구간을 저장소 로드맵 문서(ai-securities·chart-ai·earnings-ai·swing-lab·momentum-bot·oci-auto-retry 의 `docs/로드맵.md`, price-tag-atlas 의 `docs/ROADMAP.md`)에서 다시 만들고, `@저장소#번호` 항목을 PR 상태로 맞춤. 공개 실행 저장소(ai-securities-engine·chart-ai-engine·earnings-ai-engine·swing-lab-engine·price-tag-atlas-pipeline)는 문서 대신 PR 목록으로 단계 하나를 만듦 (`<!-- 자동 시작: 저장소 PR -->`). 사이트 게시 때마다 실행 |
 | `roadmap.py` | `../roadmap.md` 의 항목(`[x]` 완료·`[~]` 진행 중·`[ ]` 남음)을 세어 진행률 계산, 일정·지표 표 읽기. 직접 돌리면 roadmap.md 의 진행 줄·요약 표를 다시 씀 |
 | `data/*.json` | 마지막으로 만든 자료 |
 | `page.html` | 대시보드 화면 원본 (페이지에 올린 것과 같은 내용) |
@@ -35,6 +38,8 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 | `tokens.md` | 토큰 이름과 만료일 (값은 없음). 만료 14일 전부터 '내가 할 일'에 자동으로 올라감 |
 | `decisions.csv` | 사이트 버튼 결정과 처리 결과 기록 (한 줄씩 덧붙임, PR 마다 마지막 줄이 현재 상태) |
 | `승인처리.md` | 대시보드 승인·보류 버튼을 Claude 가 처리하는 순서 |
+| `leakcheck.py` · `leak_config.json` | 공개 저장소 점검과 설정. `build.py` 가 부름 (사이트 게시 때마다 = 하루 2번). 공개 저장소 목록은 GitHub 에서 직접 읽어 새 공개 저장소도 자동으로 잡음. `private` = 비공개로 두기로 한 저장소(공개로 바뀌면 빨강, 그 안의 줄이 공개 저장소에 8줄 넘게 보이면 빨강), `shared_code` = 비공개 저장소 안에서도 공개 실행 저장소(ai-securities-engine · price-tag-atlas-pipeline · 부서 엔진 3개)로 일부러 내보낸 코드 경로 (부서 3개는 옛 코드를 통째로 옮겨 적은 `docs/HANDOFF.md`)(비교에서 뺌 — 남는 프롬프트·장부·규칙·문서만 핵심으로 봄), `allow` = 공개해도 된다고 정한 것(저장소·종류·파일·이유). 비밀값의 값은 어디에도 안 적음. `--history` 를 붙이면 지난 커밋·모든 브랜치까지 봄 |
+| `공개점검.md` · `data/leaks.json` | 마지막 점검 결과 (종류·파일·줄만) |
 
 ## 웹사이트 (AI 증권사 사이트와 같은 방식, 설정 전에는 꺼져 있음)
 - 주소(설정 뒤): https://lsyzxc123-tech.github.io/ai-hq-dashboard/ · 비밀번호로 잠김, 보기 전용
@@ -46,7 +51,7 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 ### 사용자가 한 번만 할 설정 (GitHub 웹)
 1. 새 저장소 `ai-hq-dashboard` (Public, 빈 저장소) → Settings → Pages → Source: Deploy from a branch, Branch: `main` / `/ (root)`
 2. 토큰 2개 (Settings → Developer settings → Fine-grained tokens, 만료 90일 권장)
-   - `HQ_READ_TOKEN`: 저장소 ai-securities, ai-securities-dashboard, chart-ai, earnings-ai, swing-lab, momentum-bot, oci-auto-retry → Contents: Read, Pull requests: Read
+   - `HQ_READ_TOKEN`: 저장소 ai-securities, ai-securities-dashboard, chart-ai, earnings-ai, swing-lab, momentum-bot, oci-auto-retry → Contents: Read, Pull requests: Read. Actions 사용량을 사이트가 직접 세려면 여기에 price-tag-atlas 저장소와 Actions: Read 를 더함 (없으면 저장소에 남은 지난 값을 보여 줌)
    - `HQ_DASHBOARD_TOKEN`: 저장소 ai-hq-dashboard 하나 → Contents: Read and write
    - `HQ_DECISION_TOKEN`: 저장소 ai-hq 하나 → Actions: Read and write (그 외 권한 없음)
 3. ai-hq → Settings → Secrets and variables → Actions 에 `HQ_READ_TOKEN`, `HQ_DASHBOARD_TOKEN`, `HQ_DECISION_TOKEN`, `HQ_DASHBOARD_PASSWORD`(8자 이상) 추가

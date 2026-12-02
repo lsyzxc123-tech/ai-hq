@@ -4,13 +4,13 @@
   "repo": "lsyzxc123-tech/ai-hq, lsyzxc123-tech/ai-hq-dashboard",
   "status": "진행 중",
   "monthly_limit": "",
-  "next": "본사 규칙 PR 7개 승인 (본사 #8 · 증권사 #118 · 차트 #10 · 실적 #1 · 스윙 #6 · 모멘텀 #3 · OCI #5)",
+  "next": "실행 저장소 연결 PR 승인 (본사 #12 포함 PR · 엔진 4개 · 파이프라인 #3), 12-03 공개 실행 첫 정기 실행 확인",
   "why": "모든 AI 프로젝트의 공통 규칙·명단·대시보드를 한곳에서 관리",
   "last_check": "2026-12-02"
  },
  {
   "name": "AI 증권사",
-  "repo": "lsyzxc123-tech/ai-securities, lsyzxc123-tech/ai-securities-engine, lsyzxc123-tech/chart-ai, lsyzxc123-tech/earnings-ai, lsyzxc123-tech/swing-lab, lsyzxc123-tech/ai-securities-dashboard",
+  "repo": "lsyzxc123-tech/ai-securities, lsyzxc123-tech/ai-securities-engine, lsyzxc123-tech/chart-ai, lsyzxc123-tech/chart-ai-engine, lsyzxc123-tech/earnings-ai, lsyzxc123-tech/earnings-ai-engine, lsyzxc123-tech/swing-lab, lsyzxc123-tech/swing-lab-engine, lsyzxc123-tech/ai-securities-dashboard",
   "status": "진행 중",
   "monthly_limit": "$10",
   "next": "수리 PR #107 → #108 → #109 승인, 3차 재점검 기준 고정 (12-06 까지)",

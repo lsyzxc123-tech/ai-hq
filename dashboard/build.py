@@ -1,7 +1,7 @@
 """본사 대시보드 자료 만들기.
 
 옆에 같이 받아 둔 저장소(../ai-securities 등)를 읽기만 해서 dashboard/data/*.json 을 만든다.
-다른 저장소는 고치지 않는다. 비밀값·네트워크 호출 없음 (열린 PR 수만 gh 가 있으면 검색, 없으면 빈칸).
+다른 저장소는 고치지 않는다. 비밀값 없음. 네트워크는 gh 로 읽기만 (열린 PR 목록, Actions 사용량 — `usage.py`). gh 가 없으면 빈칸.
 
 실행: python dashboard/build.py   (ai-hq 폴더에서, 형제 폴더에 다른 저장소가 있어야 함)
 """
@@ -14,6 +14,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 import roadmap as roadmap_md
+import usage as actions_usage
 
 HQ = Path(__file__).resolve().parent.parent
 ROOT = HQ.parent
@@ -32,9 +33,12 @@ REPOS = {
     "ai-securities": ("AI 증권사", "섀도 매매 본부 (게이트·장부·부서 점수)"),
     "ai-securities-engine": ("AI 증권사", "실행 저장소 — 코드·자동 실행만 (공개), 핵심은 ai-securities"),
     "ai-securities-dashboard": ("AI 증권사", "증권사 대시보드 게시용"),
-    "chart-ai": ("AI 증권사", "차트 분석 AI 부서"),
-    "earnings-ai": ("AI 증권사", "실적 발표문 채점 AI 부서"),
-    "swing-lab": ("AI 증권사", "RSI(2) 스크리너·백테스트 부서"),
+    "chart-ai": ("AI 증권사", "차트 분석 AI 부서 (핵심 — 비공개)"),
+    "chart-ai-engine": ("AI 증권사", "실행 저장소 — 코드·자동 실행만 (공개), 핵심은 chart-ai"),
+    "earnings-ai": ("AI 증권사", "실적 발표문 채점 AI 부서 (핵심 — 비공개)"),
+    "earnings-ai-engine": ("AI 증권사", "실행 저장소 — 코드·자동 실행만 (공개), 핵심은 earnings-ai"),
+    "swing-lab": ("AI 증권사", "RSI(2) 스크리너·백테스트 부서 (핵심 — 비공개)"),
+    "swing-lab-engine": ("AI 증권사", "실행 저장소 — 코드·자동 실행만 (공개), 핵심은 swing-lab"),
     "momentum-bot": ("모멘텀 봇", "모멘텀 봇 (v1 종료, v2 설계)"),
     "oci-auto-retry": ("OCI 무료 서버 확보", "OCI 무료 서버 자동 확보"),
     "price-tag-atlas": ("Price Tag Atlas (유튜브)", "유튜브 영상 제작·게시 파이프라인"),
@@ -204,9 +208,12 @@ def costs():
             for (m, repo), v in sorted(s.items())]
 
 
-def todos(prs):
-    """dashboard/todos.md 표 + 표에 없는 승인 대기 PR (날짜 없음)."""
+def todos(prs, usage=None):
+    """dashboard/todos.md 표 + Actions 사용량 경고 + 표에 없는 승인 대기 PR (날짜 없음)."""
     rows = []
+    warn = actions_usage.todo(usage[0]) if usage else None
+    if warn:
+        rows.append(warn)
     for line in read(HQ / "dashboard" / "todos.md").splitlines():
         c = [x.strip() for x in line.strip().strip("|").split("|")]
         if len(c) != 4 or c[0] in ("날짜", "") or set(c[0]) <= set("-"):
@@ -251,12 +258,14 @@ def main():
     proj = projects()
     listed = {x.strip().split("/")[-1] for p in proj for x in p["repo"].split(",") if "/" in x}
     prs = open_prs()
+    usage = actions_usage.measure()  # GitHub Actions 이번 달 사용량 추정 (읽기만)
     data = {
         "projects": proj,
         "repos": repos(prs, listed),
         "costs": costs(),
         "prs": prs or [],
-        "todos": todos(prs),
+        "actions_usage": usage,
+        "todos": todos(prs, usage),
         "decisions": decisions(),
         "roadmap": roadmap_md.rows(read(HQ / "roadmap.md")),
         "roadmap_dates": roadmap_md.dates(read(HQ / "roadmap.md")),
@@ -265,6 +274,15 @@ def main():
                    "hq_commit": git("ai-hq", "rev-parse", "--short", "HEAD"),
                    "prs_known": prs is not None}],
     }
+    # 공개 저장소 점검 (leakcheck.py): 찾은 게 있으면 '내가 할 일' 맨 위에 올린다. 실패해도 게시는 계속
+    try:
+        import leakcheck
+        data["leaks"] = leakcheck.scan()
+        (HQ / "dashboard" / "공개점검.md").write_text(leakcheck.report(data["leaks"]), encoding="utf-8")
+        data["todos"] = leakcheck.todo(data["leaks"]) + data["todos"]
+    except Exception as e:
+        data["todos"] = [{"when": "지금", "rank": "0", "task": f"공개 저장소 점검이 실패함 ({type(e).__name__}) — Claude 에게 '공개 점검 고쳐줘'",
+                          "repo": "ai-hq", "link": "", "ref": "dashboard/leakcheck.py"}] + data["todos"]
     for name, rows in data.items():
         (OUT / f"{name}.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print(f"{name}.json: {len(rows)}줄")
