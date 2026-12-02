@@ -287,6 +287,18 @@ def decisions():
              "status": r["status"], "note": r.get("note", "")} for k, r in last.items() if r["decision"] != "취소"]
 
 
+def orders_ready():
+    """비공개 보관함(ai-hq-inbox)을 받아 왔는지. 없으면 사이트 지시 칸을 끈다."""
+    import orders as orders_q
+    return (orders_q.INBOX / "orders.jsonl").exists()
+
+
+def orders():
+    """dashboard/orders.jsonl ('본사에 지시' 큐) → 지시마다 현재 상태, 최근 30개."""
+    import orders as orders_q
+    return orders_q.current()[:30]
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     proj = projects()
@@ -301,12 +313,14 @@ def main():
         "actions_usage": usage,
         "todos": todos(prs, usage),
         "decisions": decisions(),
+        "orders": orders(),
         "roadmap": roadmap_md.rows(read(HQ / "roadmap.md")),
         "roadmap_dates": roadmap_md.dates(read(HQ / "roadmap.md")),
         "roadmap_metrics": roadmap_md.metrics(read(HQ / "roadmap.md")),
         "built": [{"built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
                    "hq_commit": git("ai-hq", "rev-parse", "--short", "HEAD"),
-                   "prs_known": prs is not None}],
+                   "prs_known": prs is not None,
+                   "orders_ready": orders_ready()}],
     }
     # 공개 저장소 점검 (leakcheck.py): 찾은 게 있으면 '내가 할 일' 맨 위에 올린다. 실패해도 게시는 계속
     try:

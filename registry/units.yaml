@@ -15,7 +15,7 @@ units:
     parent: null
     aliases: [본사, ai-hq, HQ]
     role: 모든 AI 프로젝트의 공통 규칙·명단·로드맵·대시보드·승인 관리
-    capabilities: [규칙 관리, 명단, 로드맵, 대시보드, 승인 처리, 공개 저장소 점검, Actions 사용량 감시]
+    capabilities: [규칙 관리, 명단, 로드맵, 대시보드, 승인 처리, 지시 처리, 보고서 수집, 공개 저장소 점검, Actions 사용량 감시]
     status: active
     owner: lsyzxc123-tech
     policies: [rules/approval.md, rules/cost.md, rules/report.md, rules/repos.md]
@@ -28,15 +28,18 @@ units:
       spend_over_limit: 승인 후
     budget: {monthly_usd: null, per_run_usd: 1, default_unit_monthly_usd: 5}
     roadmap_section: AI 본사
-    threads: [AI 본사 대시보드 만들기, 공개 저장소 비밀 유출 점검, 공개 분리 결과 본사 반영, 본사 조직도 명부 만들기]
+    threads: [대시보드 지시 칸 만들기, AI 본사 대시보드 만들기, 공개 저장소 비밀 유출 점검, 공개 분리 결과 본사 반영, 본사 조직도 명부 만들기]
     repos:
       - {name: ai-hq, kind: 본사, visibility: public, roadmap: null}
       - {name: ai-hq-dashboard, kind: 게시, visibility: public, roadmap: null, read: false,
          note: 본사 대시보드 사이트 (게시 때마다 통째로 덮어씀)}
+      - {name: ai-hq-inbox, kind: 핵심, visibility: private, roadmap: null, read: false,
+         note: 본사 비공개 보관함 — 대시보드 지시 큐·보고서 (워크플로 없음, HQ_INBOX_TOKEN 으로 따로 받음)}
     tokens:
       - {name: HQ_READ_TOKEN, secret_in: ai-hq, use: 사이트 만들 때 다른 저장소 읽기, expires: "2027-02-27"}
       - {name: HQ_DASHBOARD_TOKEN, secret_in: ai-hq, use: ai-hq-dashboard 에 사이트 올리기, expires: "2027-02-27"}
       - {name: HQ_DECISION_TOKEN, secret_in: ai-hq, use: 사이트 승인·보류 버튼, expires: "2027-02-27"}
+      - {name: HQ_INBOX_TOKEN, secret_in: ai-hq, use: 사이트 지시 칸 — ai-hq-inbox 읽고 쓰기, expires: "2027-03-16"}
 
   - id: securities
     name: AI 증권사
