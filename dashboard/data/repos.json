@@ -43,39 +43,39 @@
   "project": "AI 증권사",
   "role": "차트 분석 AI 부서",
   "state": "움직임",
-  "last_commit": "2026-12-02",
-  "days_quiet": 0,
+  "last_commit": "2026-11-28",
+  "days_quiet": 4,
   "headline": "평일 자동 분석 중 · 마지막 결과 2026-11-27",
   "next": "그 다음 과제: 규칙 매매 낙폭을 SPY 수준으로 줄이는 방법 연구",
   "open_prs": 1,
   "in_list": true,
-  "hq_header": true
+  "hq_header": false
  },
  {
   "repo": "earnings-ai",
   "project": "AI 증권사",
   "role": "실적 발표문 채점 AI 부서",
   "state": "움직임",
-  "last_commit": "2026-12-02",
-  "days_quiet": 0,
+  "last_commit": "2026-12-01",
+  "days_quiet": 1,
   "headline": "평일 21:30 KST 자동 채점 중 · 마지막 보고서 2026-12-01",
   "next": "",
   "open_prs": 1,
   "in_list": true,
-  "hq_header": true
+  "hq_header": false
  },
  {
   "repo": "swing-lab",
   "project": "AI 증권사",
   "role": "RSI(2) 스크리너·백테스트 부서",
   "state": "움직임",
-  "last_commit": "2026-12-02",
-  "days_quiet": 0,
+  "last_commit": "2026-12-01",
+  "days_quiet": 1,
   "headline": "2026-11-30 스크리너: 실적 7일 이내로 제외: BF-B, HRL 후보 8개",
   "next": "",
   "open_prs": 1,
   "in_list": true,
-  "hq_header": true
+  "hq_header": false
  },
  {
   "repo": "momentum-bot",
