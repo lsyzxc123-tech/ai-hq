@@ -1,6 +1,94 @@
 [
  {
   "repo": "ai-hq",
+  "number": 8,
+  "title": "[승인 대기] 로드맵 자동 연결: 부서 3개 추가 (#7 포함)",
+  "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/8",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "승인하면 차트·실적·스윙 부서의 진행이 본사 로드맵에 자동으로 나옵니다. #7(모멘텀 봇·OCI 연결)을 포함하므로 #7 은 따로 승인하지 않아도 됩니다.",
+  "no_button": false
+ },
+ {
+  "repo": "oci-auto-retry",
+  "number": 5,
+  "title": "[승인 대기] 본사 규칙 CLAUDE.md 만들기 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/oci-auto-retry/pull/5",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다.",
+  "no_button": false
+ },
+ {
+  "repo": "momentum-bot",
+  "number": 3,
+  "title": "[승인 대기] 본사 규칙 머리말 넣기 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/momentum-bot/pull/3",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다. v2 코드·PR #1 과 상관없습니다.",
+  "no_button": false
+ },
+ {
+  "repo": "earnings-ai",
+  "number": 1,
+  "title": "[승인 대기] 본사 규칙 CLAUDE.md + 로드맵 문서 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/earnings-ai/pull/1",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다. 부서 로드맵 문서도 같이 들어가 본사 로드맵이 자동으로 읽습니다.",
+  "no_button": false
+ },
+ {
+  "repo": "swing-lab",
+  "number": 6,
+  "title": "[승인 대기] 본사 규칙 머리말 + 로드맵 문서 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/swing-lab/pull/6",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다. 부서 로드맵 문서도 같이 들어가 본사 로드맵이 자동으로 읽습니다.",
+  "no_button": false
+ },
+ {
+  "repo": "chart-ai",
+  "number": 10,
+  "title": "[승인 대기] 본사 규칙 머리말 + 로드맵 문서 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/chart-ai/pull/10",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다. 부서 로드맵 문서도 같이 들어가 본사 로드맵이 자동으로 읽습니다.",
+  "no_button": false
+ },
+ {
+  "repo": "ai-securities",
+  "number": 118,
+  "title": "[승인 대기 · 4단계 CLAUDE.md] 본사 규칙 머리말 넣기 (문서만)",
+  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/118",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다. 날짜 상관없음.",
+  "no_button": false
+ },
+ {
+  "repo": "ai-securities",
+  "number": 116,
+  "title": "[승인 대기 · 4단계 비용(새 워크플로)] 연구: 코인 신호 R-C1 백테스트 (BTC·ETH 50일선, 섀도·비중 0)",
+  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/116",
+  "opened": "2026-12-02",
+  "waiting_approval": true,
+  "draft": false,
+  "note": "",
+  "no_button": false
+ },
+ {
+  "repo": "ai-hq",
   "number": 7,
   "title": "[승인 대기] 로드맵 자동 연결: 모멘텀 봇·OCI 저장소 문서 읽기",
   "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/7",
@@ -74,17 +162,6 @@
   "waiting_approval": true,
   "draft": false,
   "note": "승인하면 자산 기록이 비어 있을 때 늦은 예약 실행을 건너뛰지 않고 다시 돌립니다. 실행 횟수가 조금 늘 수 있습니다. #108 다음, 12-03 제안.",
-  "no_button": false
- },
- {
-  "repo": "ai-securities",
-  "number": 108,
-  "title": "[승인 대기 · 4단계 평가 기준] 수리 ④: 시세 신선도 검사 — 그날 봉이 없으면 하루 전 시세로 판정하지 않음",
-  "url": "https://github.com/lsyzxc123-tech/ai-securities/pull/108",
-  "opened": "2026-11-28",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 그날 시세가 안 들어온 날은 판정·장부 기록을 하지 않고 알림만 보냅니다. 새 내용(8e251d1)은 12-01 채팅으로 승인됨 — 12-02 일일 업무 정상 확인 뒤 머지.",
   "no_button": false
  },
  {
