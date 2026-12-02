@@ -351,7 +351,7 @@ def todo(result):
     row(kind("프롬프트", "전략 수치"), "⚠️ 공개 저장소에 프롬프트·전략 수치",
         "공개해도 되면 Claude 에게 '공개 허용 <저장소>', 안 되면 '비공개로 <저장소>'")
     row(kind("개인 정보"), "⚠️ 공개 커밋에 개인 메일 주소",
-        "github.com → 오른쪽 위 프로필 → Settings → Emails → 'Keep my email addresses private' 체크 (14일 뒤 경고가 사라짐)")
+        "github.com → 오른쪽 위 프로필 → Settings → Emails → 'Keep my email addresses private' 체크. 이미 켰으면 할 일 없음 (옛 커밋 때문에 14일 동안 보이다 사라짐)")
     row(kind("보안 설정"), "⚠️ 비밀값 자동 차단이 꺼진 공개 저장소",
         "그 저장소 → Settings → Advanced Security → Secret Protection · Push protection 둘 다 Enable")
     if r["missed"]:
