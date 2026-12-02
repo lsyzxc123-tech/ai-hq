@@ -669,7 +669,6 @@ const sendOrder = async (action, id, text, prev) => {
       await ref.set({ id, at: String(o.at || ''), text: String(o.text || ''), status: '취소', answer: '사용자가 취소' });
       localOrders = localOrders.map((o) => o.id === id ? { ...o, status: '취소' } : o);
     }
-    document.querySelectorAll('[data-draw="orderList"]').forEach((el) => drawOrders(el));
     return true;
   } catch (e) { return false; }
 };
