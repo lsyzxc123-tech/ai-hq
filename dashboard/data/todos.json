@@ -2,10 +2,26 @@
  {
   "when": "지금",
   "rank": "0",
-  "task": "GitHub 결제 문제 풀기 — Actions 작업이 12-02 14:33 KST 부터 전부 시작 안 됨 (예약 실행·PR 시험·사이트 게시 포함). github.com → 오른쪽 위 프로필 → Settings → Billing and licensing 에서 결제 수단·지출 한도 확인",
-  "repo": "ai-securities",
-  "link": "https://github.com/lsyzxc123-tech/ai-securities/actions/runs/46863326044",
+  "task": "GitHub Actions 무료 분 다 씀 — 약 2,016분 / 2,000분. 많이 쓴 곳: price-tag-atlas 1,939분 · ai-securities 77분. 2027-01-01 09:00 KST 에 0으로 돌아감. 비공개 저장소 Actions 는 그때까지 멈춤 (지출 한도를 올리면 유료로 계속 돎)",
+  "repo": "ai-hq",
+  "link": "https://github.com/settings/billing/usage",
   "ref": ""
+ },
+ {
+  "when": "지금",
+  "rank": "0",
+  "task": "GitHub Actions 지출 한도 정하기 — 비공개 저장소(ai-securities · price-tag-atlas) Actions 가 12-02 14:33 KST 부터 멈춤. 원인: 12월 무료 2,000분을 이틀 만에 다 씀 (price-tag-atlas 약 1,939분). github.com → 오른쪽 위 프로필 → Settings → Billing and licensing → Budgets and alerts → Actions 예산을 $5 로 (결제 수단 등록 필요). 안 하면 01-01 09:00 KST 까지 멈춘 채로 있음. 공개 저장소는 그대로 돎",
+  "repo": "ai-hq",
+  "link": "https://github.com/settings/billing/budgets",
+  "ref": ""
+ },
+ {
+  "when": "지금",
+  "rank": "0",
+  "task": "본사 읽기 토큰(HQ_READ_TOKEN) 권한 추가 — github.com → Settings → Developer settings → Fine-grained tokens → HQ_READ_TOKEN → 저장소에 price-tag-atlas · price-tag-atlas-engine 추가 (Contents: Read-only), 권한에 Actions: Read-only 추가 → 저장. 안 하면 사이트의 유튜브 로드맵과 Actions 사용량이 자동으로 안 바뀜 (Claude 가 대시보드를 갱신할 때만 바뀜)",
+  "repo": "ai-hq",
+  "link": "",
+  "ref": "dashboard/README.md"
  },
  {
   "when": "지금",
@@ -42,18 +58,10 @@
  {
   "when": "날짜 없음",
   "rank": "9",
-  "task": "#8 로드맵 자동 연결 (부서 3개 추가, #7 포함) 승인 여부",
+  "task": "#10 GitHub Actions 사용량 경고 승인 여부 (대시보드 자료·화면만)",
   "repo": "ai-hq",
-  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/8",
+  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/10",
   "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "본사 읽기 토큰(HQ_READ_TOKEN)에 price-tag-atlas 읽기 권한 추가 — 안 하면 사이트의 유튜브 로드맵이 자동 갱신 안 됨. github.com → Settings → Developer settings → Fine-grained tokens → 그 토큰 → Repository access 에 price-tag-atlas 추가",
-  "repo": "ai-hq",
-  "link": "",
-  "ref": "dashboard/tokens.md"
  },
  {
   "when": "날짜 없음",
@@ -110,14 +118,6 @@
   "repo": "ai-securities",
   "link": "",
   "ref": "docs/승인_대기.md 2절"
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#10 승인 여부: [승인 대기] 대시보드: GitHub Actions 사용량 경고 (무료 분 80%)",
-  "repo": "ai-hq",
-  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/10",
-  "ref": ""
  },
  {
   "when": "날짜 없음",

@@ -7,7 +7,7 @@
   "opened": "2026-12-02",
   "waiting_approval": true,
   "draft": false,
-  "note": "",
+  "note": "승인하면 대시보드·사이트의 비용 칸에 GitHub Actions 이번 달 사용량 막대가 생기고, 무료 분의 80% 를 넘으면 '내가 할 일' 맨 위에 경고가 뜹니다. 다른 저장소는 읽기만 하고 비용은 0입니다.",
   "no_button": false
  },
  {

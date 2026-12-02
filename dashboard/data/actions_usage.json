@@ -1,0 +1,51 @@
+[
+ {
+  "month": "2026-12",
+  "used": 2016,
+  "included": 2000,
+  "warn_at": 1600,
+  "pct": 101,
+  "state": "초과",
+  "left": 0,
+  "projected": null,
+  "resets": "2027-01-01 09:00",
+  "by_repo": [
+   {
+    "repo": "price-tag-atlas",
+    "minutes": 1939,
+    "runs": 140,
+    "measured_kst": "2026-12-02 20:03",
+    "stale": false
+   },
+   {
+    "repo": "ai-securities",
+    "minutes": 77,
+    "runs": 50,
+    "measured_kst": "2026-12-02 20:03",
+    "stale": false
+   },
+   {
+    "repo": "price-tag-atlas-engine",
+    "minutes": 0,
+    "runs": 0,
+    "measured_kst": "2026-12-02 20:03",
+    "stale": false
+   }
+  ],
+  "public_skipped": [
+   "ai-hq",
+   "ai-securities-dashboard",
+   "chart-ai",
+   "earnings-ai",
+   "swing-lab",
+   "momentum-bot",
+   "oci-auto-retry",
+   "price-tag-atlas-site",
+   "ai-hq-dashboard",
+   "bid-brief"
+  ],
+  "unreadable": [],
+  "stale": false,
+  "measured_kst": "2026-12-02 20:03"
+ }
+]
