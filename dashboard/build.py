@@ -1,7 +1,7 @@
 """본사 대시보드 자료 만들기.
 
 옆에 같이 받아 둔 저장소(../ai-securities 등)를 읽기만 해서 dashboard/data/*.json 을 만든다.
-다른 저장소는 고치지 않는다. 비밀값·네트워크 호출 없음 (열린 PR 수만 gh 가 있으면 검색, 없으면 빈칸).
+다른 저장소는 고치지 않는다. 비밀값 없음. 네트워크는 gh 로 읽기만 (열린 PR 목록, Actions 사용량 — `usage.py`). gh 가 없으면 빈칸.
 
 실행: python dashboard/build.py   (ai-hq 폴더에서, 형제 폴더에 다른 저장소가 있어야 함)
 """
@@ -14,6 +14,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 import roadmap as roadmap_md
+import usage as actions_usage
 
 HQ = Path(__file__).resolve().parent.parent
 ROOT = HQ.parent
@@ -202,9 +203,12 @@ def costs():
             for (m, repo), v in sorted(s.items())]
 
 
-def todos(prs):
-    """dashboard/todos.md 표 + 표에 없는 승인 대기 PR (날짜 없음)."""
+def todos(prs, usage=None):
+    """dashboard/todos.md 표 + Actions 사용량 경고 + 표에 없는 승인 대기 PR (날짜 없음)."""
     rows = []
+    warn = actions_usage.todo(usage[0]) if usage else None
+    if warn:
+        rows.append(warn)
     for line in read(HQ / "dashboard" / "todos.md").splitlines():
         c = [x.strip() for x in line.strip().strip("|").split("|")]
         if len(c) != 4 or c[0] in ("날짜", "") or set(c[0]) <= set("-"):
@@ -249,12 +253,14 @@ def main():
     proj = projects()
     listed = {x.strip().split("/")[-1] for p in proj for x in p["repo"].split(",") if "/" in x}
     prs = open_prs()
+    usage = actions_usage.measure()  # GitHub Actions 이번 달 사용량 추정 (읽기만)
     data = {
         "projects": proj,
         "repos": repos(prs, listed),
         "costs": costs(),
         "prs": prs or [],
-        "todos": todos(prs),
+        "actions_usage": usage,
+        "todos": todos(prs, usage),
         "decisions": decisions(),
         "roadmap": roadmap_md.rows(read(HQ / "roadmap.md")),
         "roadmap_dates": roadmap_md.dates(read(HQ / "roadmap.md")),

@@ -1,6 +1,6 @@
 [
  {
-  "checked_kst": "2026-12-02 21:29",
+  "checked_kst": "2026-12-02 23:05",
   "public": [
    "ai-hq",
    "ai-hq-dashboard",
@@ -34,7 +34,7 @@
    "ai-securities",
    "price-tag-atlas"
   ],
-  "history": true,
+  "history": false,
   "red": 0,
   "yellow": 15,
   "allowed": 21,
