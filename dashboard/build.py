@@ -269,6 +269,15 @@ def main():
                    "hq_commit": git("ai-hq", "rev-parse", "--short", "HEAD"),
                    "prs_known": prs is not None}],
     }
+    # 공개 저장소 점검 (leakcheck.py): 찾은 게 있으면 '내가 할 일' 맨 위에 올린다. 실패해도 게시는 계속
+    try:
+        import leakcheck
+        data["leaks"] = leakcheck.scan()
+        (HQ / "dashboard" / "공개점검.md").write_text(leakcheck.report(data["leaks"]), encoding="utf-8")
+        data["todos"] = leakcheck.todo(data["leaks"]) + data["todos"]
+    except Exception as e:
+        data["todos"] = [{"when": "지금", "rank": "0", "task": f"공개 저장소 점검이 실패함 ({type(e).__name__}) — Claude 에게 '공개 점검 고쳐줘'",
+                          "repo": "ai-hq", "link": "", "ref": "dashboard/leakcheck.py"}] + data["todos"]
     for name, rows in data.items():
         (OUT / f"{name}.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print(f"{name}.json: {len(rows)}줄")
