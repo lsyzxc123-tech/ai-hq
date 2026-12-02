@@ -3,10 +3,11 @@
 - 대시보드를 갱신할 때 Claude 가 각 저장소의 승인 대기 문서(예: ai-securities `docs/승인_대기.md`)를 다시 읽고 이 표를 고친다.
 - 날짜 칸: `YYYY-MM-DD` (그날 할 일, KST) · `지금` (날짜가 지났거나 언제든 바로) · `날짜 없음`.
 - 표에 없는 '승인 대기' PR 은 build.py 가 `날짜 없음` 으로 자동 추가한다.
-- 마지막 정리: 2026-12-02 19:41 KST (본사 규칙 PR 7개 열림 — 전부 문서만)
+- 마지막 정리: 2026-12-02 19:43 KST (본사 규칙 PR 7개 열림 — 전부 문서만 · GitHub Actions 결제 문제 추가)
 
 | 날짜 | 할 일 | 저장소 | 근거 |
 |---|---|---|---|
+| 지금 | GitHub 결제 문제 풀기 — Actions 작업이 12-02 14:33 KST 부터 전부 시작 안 됨 (예약 실행·PR 시험·사이트 게시 포함). github.com → 오른쪽 위 프로필 → Settings → Billing and licensing 에서 결제 수단·지출 한도 확인 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/actions/runs/46863326044 |
 | 지금 | 외부 토큰 3개 범위 확인 (사용자만 가능, 11-25 전 권장이었음) | ai-securities | docs/승인_대기.md 2절 |
 | 지금 | 2차 재점검 보류 사유 문구 고르기 (결론 '보류'는 같고 문구만 2가지) | ai-securities | reports/게이트_재점검2_2026-11-28.md |
 | 2026-12-02 | #108 시세 신선도 검사 (수리 ④) — 할 일 없음: 채팅 승인(8e251d1) 끝, 오늘 일일 업무(09:15 현재 아직 안 돎) 정상이면 머지. 옛 예약(1afd997)은 무효 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/108 |

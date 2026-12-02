@@ -55,17 +55,6 @@
   "no_button": false
  },
  {
-  "repo": "chart-ai",
-  "number": 10,
-  "title": "[승인 대기] 본사 규칙 머리말 + 로드맵 문서 (문서만)",
-  "url": "https://github.com/lsyzxc123-tech/chart-ai/pull/10",
-  "opened": "2026-12-02",
-  "waiting_approval": true,
-  "draft": false,
-  "note": "승인하면 이 저장소에서 Claude 가 일할 때 본사 승인·비용·보고 규칙을 같이 따르고, 끝나면 본사 로드맵을 고칩니다. 문서만 바뀌고 매일 실행은 그대로입니다. 부서 로드맵 문서도 같이 들어가 본사 로드맵이 자동으로 읽습니다.",
-  "no_button": false
- },
- {
   "repo": "ai-securities",
   "number": 118,
   "title": "[승인 대기 · 4단계 CLAUDE.md] 본사 규칙 머리말 넣기 (문서만)",
