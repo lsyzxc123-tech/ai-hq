@@ -15,13 +15,13 @@
     "minutes": 1939,
     "runs": 140,
     "measured_kst": "2026-12-02 20:03",
-    "stale": false
+    "stale": true
    },
    {
     "repo": "ai-securities",
     "minutes": 77,
-    "runs": 50,
-    "measured_kst": "2026-12-02 20:03",
+    "runs": 54,
+    "measured_kst": "2026-12-02 23:04",
     "stale": false
    },
    {
@@ -29,7 +29,7 @@
     "minutes": 0,
     "runs": 0,
     "measured_kst": "2026-12-02 20:03",
-    "stale": false
+    "stale": true
    }
   ],
   "public_skipped": [
@@ -39,13 +39,14 @@
    "earnings-ai",
    "swing-lab",
    "momentum-bot",
-   "oci-auto-retry",
+   "oci-auto-retry"
+  ],
+  "unreadable": [
    "price-tag-atlas-site",
    "ai-hq-dashboard",
    "bid-brief"
   ],
-  "unreadable": [],
-  "stale": false,
-  "measured_kst": "2026-12-02 20:03"
+  "stale": true,
+  "measured_kst": "2026-12-02 23:04"
  }
 ]
