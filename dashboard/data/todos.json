@@ -50,38 +50,6 @@
  {
   "when": "날짜 없음",
   "rank": "9",
-  "task": "#9 새 프로젝트 2개(유튜브·공고브리프) 로드맵·명단·대시보드 추가 승인 여부 (#8·#7 포함 — 이것만 승인해도 됨)",
-  "repo": "ai-hq",
-  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/9",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#47 본사 규칙 머리말 승인 여부 (문서만)",
-  "repo": "price-tag-atlas",
-  "link": "https://github.com/lsyzxc123-tech/price-tag-atlas/pull/47",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#1 본사 규칙 CLAUDE.md 승인 여부 (문서만)",
-  "repo": "price-tag-atlas-site",
-  "link": "https://github.com/lsyzxc123-tech/price-tag-atlas-site/pull/1",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#5 본사 규칙 CLAUDE.md 승인 여부 (문서만)",
-  "repo": "bid-brief",
-  "link": "https://github.com/lsyzxc123-tech/bid-brief/pull/5",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
   "task": "본사 읽기 토큰(HQ_READ_TOKEN)에 price-tag-atlas 읽기 권한 추가 — 안 하면 사이트의 유튜브 로드맵이 자동 갱신 안 됨. github.com → Settings → Developer settings → Fine-grained tokens → 그 토큰 → Repository access 에 price-tag-atlas 추가",
   "repo": "ai-hq",
   "link": "",
@@ -189,22 +157,6 @@
   "task": "#116 승인 여부: [승인 대기 · 4단계 비용(새 워크플로)] 연구: 코인 신호 R-C1 백테스트 (BTC·ETH 50일선, 섀도·비중 0)",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/116",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#4 승인 여부: [승인 대기] docs: 로드맵 문서 추가 (본사 자동 연결용, 문서만)",
-  "repo": "oci-auto-retry",
-  "link": "https://github.com/lsyzxc123-tech/oci-auto-retry/pull/4",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#2 승인 여부: [승인 대기] docs: 로드맵 문서 추가 (본사 자동 연결용, 문서만)",
-  "repo": "momentum-bot",
-  "link": "https://github.com/lsyzxc123-tech/momentum-bot/pull/2",
   "ref": ""
  }
 ]

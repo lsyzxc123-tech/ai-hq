@@ -4,7 +4,7 @@
   "repo": "lsyzxc123-tech/ai-hq, lsyzxc123-tech/ai-hq-dashboard",
   "status": "진행 중",
   "monthly_limit": "",
-  "next": "본사 규칙 PR 7개 승인 (본사 #8 · 증권사 #118 · 차트 #10 · 실적 #1 · 스윙 #6 · 모멘텀 #3 · OCI #5) + 새 저장소 4개 (본사 #9 · 유튜브 #47 · 유튜브사이트 #1 · 공고 #5)",
+  "next": "본사 규칙 PR 7개 승인 (본사 #8 · 증권사 #118 · 차트 #10 · 실적 #1 · 스윙 #6 · 모멘텀 #3 · OCI #5)",
   "why": "모든 AI 프로젝트의 공통 규칙·명단·대시보드를 한곳에서 관리",
   "last_check": "2026-12-02"
  },
@@ -31,7 +31,7 @@
   "repo": "lsyzxc123-tech/price-tag-atlas, lsyzxc123-tech/price-tag-atlas-site, lsyzxc123-tech/price-tag-atlas-engine",
   "status": "진행 중",
   "monthly_limit": "$50 (Claude Pro $20 포함, 저장소 SYSTEM_SPEC 에서 오너 승인한 상한)",
-  "next": "본사 머리말 PR #47 · 사이트 #1 승인, 12-09 뒤 첫 지표 판정",
+  "next": "12-09 뒤 첫 지표 판정",
   "why": "공공 통계로 생활 물가를 해설하는 유튜브 채널을 자동 운영",
   "last_check": "2026-12-02"
  },
@@ -40,7 +40,7 @@
   "repo": "lsyzxc123-tech/bid-brief",
   "status": "진행 중",
   "monthly_limit": "",
-  "next": "본사 규칙 PR #5 · 방문 집계 PR #4 승인 여부, 12-03 신청 중간 집계",
+  "next": "방문 집계 PR #4 승인 여부, 12-03 신청 중간 집계",
   "why": "나라장터 공고를 참가자격으로 걸러 아침 메일로 보내는 서비스 (지금은 베타 신청 페이지)",
   "last_check": "2026-12-02"
  },

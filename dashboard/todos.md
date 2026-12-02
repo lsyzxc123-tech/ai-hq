@@ -13,10 +13,6 @@
 | 2026-12-02 | #108 시세 신선도 검사 (수리 ④) — 할 일 없음: 채팅 승인(8e251d1) 끝, 오늘 일일 업무(09:15 현재 아직 안 돎) 정상이면 머지. 옛 예약(1afd997)은 무효 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/108 |
 | 2026-12-03 | #109 일일 업무 가드 (수리 ①, #108 뒤) | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/109 |
 | 날짜 없음 | #8 로드맵 자동 연결 (부서 3개 추가, #7 포함) 승인 여부 | ai-hq | https://github.com/lsyzxc123-tech/ai-hq/pull/8 |
-| 날짜 없음 | #9 새 프로젝트 2개(유튜브·공고브리프) 로드맵·명단·대시보드 추가 승인 여부 (#8·#7 포함 — 이것만 승인해도 됨) | ai-hq | https://github.com/lsyzxc123-tech/ai-hq/pull/9 |
-| 날짜 없음 | #47 본사 규칙 머리말 승인 여부 (문서만) | price-tag-atlas | https://github.com/lsyzxc123-tech/price-tag-atlas/pull/47 |
-| 날짜 없음 | #1 본사 규칙 CLAUDE.md 승인 여부 (문서만) | price-tag-atlas-site | https://github.com/lsyzxc123-tech/price-tag-atlas-site/pull/1 |
-| 날짜 없음 | #5 본사 규칙 CLAUDE.md 승인 여부 (문서만) | bid-brief | https://github.com/lsyzxc123-tech/bid-brief/pull/5 |
 | 날짜 없음 | 본사 읽기 토큰(HQ_READ_TOKEN)에 price-tag-atlas 읽기 권한 추가 — 안 하면 사이트의 유튜브 로드맵이 자동 갱신 안 됨. github.com → Settings → Developer settings → Fine-grained tokens → 그 토큰 → Repository access 에 price-tag-atlas 추가 | ai-hq | dashboard/tokens.md |
 | 날짜 없음 | #118 본사 규칙 머리말 승인 여부 (문서만) | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/118 |
 | 날짜 없음 | #10 본사 규칙 머리말 + 로드맵 문서 승인 여부 | chart-ai | https://github.com/lsyzxc123-tech/chart-ai/pull/10 |

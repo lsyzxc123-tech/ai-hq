@@ -8,7 +8,7 @@
   "days_quiet": 0,
   "headline": "규칙 3종·명단·템플릿 준비됨",
   "next": "",
-  "open_prs": 2,
+  "open_prs": 0,
   "in_list": true,
   "hq_header": true
  },
@@ -47,7 +47,7 @@
   "days_quiet": 4,
   "headline": "평일 자동 분석 중 · 마지막 결과 2026-11-27",
   "next": "그 다음 과제: 규칙 매매 낙폭을 SPY 수준으로 줄이는 방법 연구",
-  "open_prs": 1,
+  "open_prs": 0,
   "in_list": true,
   "hq_header": false
  },
@@ -60,7 +60,7 @@
   "days_quiet": 1,
   "headline": "평일 21:30 KST 자동 채점 중 · 마지막 보고서 2026-12-01",
   "next": "",
-  "open_prs": 1,
+  "open_prs": 0,
   "in_list": true,
   "hq_header": false
  },
@@ -73,7 +73,7 @@
   "days_quiet": 1,
   "headline": "2026-11-30 스크리너: 실적 7일 이내로 제외: BF-B, HRL 후보 8개",
   "next": "",
-  "open_prs": 1,
+  "open_prs": 0,
   "in_list": true,
   "hq_header": false
  },
@@ -86,7 +86,7 @@
   "days_quiet": 6,
   "headline": "2026-11-06 백테스트 탈락, 운영 중단",
   "next": "v2 설계 승인 대기 (코드는 승인 뒤)",
-  "open_prs": 3,
+  "open_prs": 1,
   "in_list": true,
   "hq_header": false
  },
@@ -99,7 +99,7 @@
   "days_quiet": 6,
   "headline": "자동 재시도 v1 머지됨 (2026-11-26)",
   "next": "",
-  "open_prs": 4,
+  "open_prs": 2,
   "in_list": true,
   "hq_header": false
  },
@@ -112,7 +112,7 @@
   "days_quiet": 0,
   "headline": "",
   "next": "",
-  "open_prs": 1,
+  "open_prs": 0,
   "in_list": true,
   "hq_header": true
  },
@@ -125,7 +125,7 @@
   "days_quiet": 0,
   "headline": "",
   "next": "",
-  "open_prs": 1,
+  "open_prs": 0,
   "in_list": true,
   "hq_header": true
  },
@@ -138,7 +138,7 @@
   "days_quiet": 0,
   "headline": "",
   "next": "",
-  "open_prs": 2,
+  "open_prs": 1,
   "in_list": true,
   "hq_header": true
  }
