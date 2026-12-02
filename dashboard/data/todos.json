@@ -106,6 +106,14 @@
  {
   "when": "날짜 없음",
   "rank": "9",
+  "task": "#13 승인 여부: [승인 대기] 실행 저장소 5개 본사 연결 + 저장소 구조 원칙 (#12 포함)",
+  "repo": "ai-hq",
+  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/13",
+  "ref": ""
+ },
+ {
+  "when": "날짜 없음",
+  "rank": "9",
   "task": "#1 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
   "repo": "swing-lab-engine",
   "link": "https://github.com/lsyzxc123-tech/swing-lab-engine/pull/1",
@@ -125,14 +133,6 @@
   "task": "#1 승인 여부: [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만)",
   "repo": "chart-ai-engine",
   "link": "https://github.com/lsyzxc123-tech/chart-ai-engine/pull/1",
-  "ref": ""
- },
- {
-  "when": "날짜 없음",
-  "rank": "9",
-  "task": "#12 승인 여부: [승인 대기] 실행 저장소 2개 본사 연결 (로드맵 PR 목록 자동 단계·명단·대시보드)",
-  "repo": "ai-hq",
-  "link": "https://github.com/lsyzxc123-tech/ai-hq/pull/12",
   "ref": ""
  },
  {
