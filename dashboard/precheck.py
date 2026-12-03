@@ -161,6 +161,7 @@ KICKS = [
     ("swing-lab-engine", "screener.yml", "22:37", range(0, 5)),
     ("chart-ai-engine", "chart-ai.yml", "22:07", range(0, 5)),
     ("earnings-ai-engine", "daily.yml", "12:37", range(0, 5)),
+    ("ai-securities-engine", "score.yml", "23:47", range(0, 5)),  # 엔진 외부 호출 문 머지 전엔 호출이 거절됨(실행 안 됨)
 ]
 KICK_GRACE_MIN = 20
 # 사전 점검은 cron(매시 47분)이 떴으면 그대로 두고, 50분 넘게 안 돌았으면 이번 회차가 깨운다 → 다음 회차(1시간 뒤)가 100분 기준 안의 새 결과를 봄
