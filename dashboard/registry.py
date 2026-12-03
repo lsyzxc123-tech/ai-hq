@@ -31,6 +31,9 @@ REQUIRED = ("id", "name", "type", "parent", "status", "owner", "repos")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
 DATE_RE = re.compile(r"^\d{4}-\d\d-\d\d$")
 LIVE = ("active", "paused")  # 살아 있는 상태 (보관·정지·격리 부모 아래에 있으면 안 됨)
+UNKNOWN = "모름"  # 담당 Claude 프로젝트를 아직 모를 때
+CHAN_RE = re.compile(r"^chan_[A-Za-z0-9]+$")
+PROJECT_URL = "https://claude.ai/code/project/"
 
 
 def load(path=PATH):
@@ -131,6 +134,21 @@ def roadmap_links(reg):
             if r["roadmap"] and r["status"] in LIVE]
 
 
+def claude_projects(reg):
+    """key → {key, id, name, evidence, url}."""
+    return {p["key"]: {**p, "url": PROJECT_URL + p["id"] if p.get("id") else ""}
+            for p in reg.get("claude_projects") or [] if isinstance(p, dict) and p.get("key")}
+
+
+def claude_project(reg, uid):
+    """그 부서를 맡은 Claude 프로젝트. → {key, name, url, known}. 칸이 없거나 '모름' 이면 known=False (상위 것을 추정으로 붙이지 않음)."""
+    key = (by_id(reg).get(uid) or {}).get("claude_project")
+    p = claude_projects(reg).get(key)
+    if not p:
+        return {"key": key or "", "name": "", "url": "", "known": False}
+    return {"key": key, "name": p.get("name") or "", "url": p["url"], "known": True}
+
+
 def depth(reg, uid):
     return len(chain(reg, uid)) - 1
 
@@ -157,6 +175,8 @@ def tree_rows(reg):
             "permissions": " · ".join(f"{k} {v}" for k, v in effective_permissions(reg, uid).items()),
             "threads": len(u.get("threads") or []),
             "roadmap_section": section(reg, uid) or "",
+            "claude_project": (lambda c: c["name"] or (f"이름 모름 ({c['key']})" if c["known"] else UNKNOWN))(claude_project(reg, uid)),
+            "claude_project_url": claude_project(reg, uid)["url"],
         })
         for c in children(reg, uid):
             walk(c["id"], d + 1)
@@ -322,6 +342,24 @@ def validate(reg, hq=HQ):
         span = (date.fromisoformat(exp[-1]) - date.fromisoformat(exp[0])).days
         if span < 14:
             warn.append(f"토큰 만료일이 {exp[0]} ~ {exp[-1]} ({span}일) 에 몰림 — 다시 만들 때 2주 넘게 나누기 (rules/repos.md 3)")
+
+    # 담당 Claude 프로젝트: key 한 번만, id 모양, 부서는 있는 key 나 '모름' 만. 운영 중인데 모르면 경고 (사용자가 채움)
+    keys = set()
+    for p in reg.get("claude_projects") or []:
+        if not isinstance(p, dict) or not p.get("key"):
+            err.append("claude_projects: key 없는 항목")
+            continue
+        if p["key"] in keys:
+            err.append(f"claude_projects: key {p['key']} 가 두 번 나옴")
+        keys.add(p["key"])
+        if not CHAN_RE.match(str(p.get("id") or "")):
+            err.append(f"claude_projects {p['key']}: id 는 chan_ 으로 시작 (프로젝트 주소 끝)")
+    for u in units(reg):
+        cp = u.get("claude_project")
+        if cp is not None and cp != UNKNOWN and cp not in keys:
+            err.append(f"{u['id']}: claude_project '{cp}' 가 claude_projects 에 없음 ('{UNKNOWN}' 이면 모름)")
+        if u["status"] in LIVE and cp in (None, UNKNOWN):
+            warn.append(f"{u['id']}: 담당 Claude 프로젝트 모름 — registry/units.yaml claude_project 채우기")
 
     # 본사 규칙 파일은 실제로 있어야
     for p in effective_policies(reg, roots[0]["id"]):

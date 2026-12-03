@@ -8,6 +8,17 @@ owner: lsyzxc123-tech
 # 권한 단계 (왼쪽이 더 엄격). 하위 부서는 상위보다 느슨해질 수 없다. 느슨하게 하려면 exceptions 에 오너 승인 근거를 적는다.
 levels: [금지, 승인 후, 시험 통과 후 자동, 자동]
 
+# 담당 Claude 프로젝트 (claude.ai 프로젝트). 부서마다 `claude_project: <key>` 로 가리킨다. 모르면 `모름` (대시보드 '내가 할 일'에 채우라고 뜸).
+# id = 프로젝트 주소 claude.ai/code/project/<id> 의 끝. name 이 null 이면 이름을 아직 모름 — 사용자가 채운다 (지어내지 않음).
+# 근거(evidence) = 그 프로젝트에서 만든 PR 본문의 프로젝트 링크를 센 것 (2026-12-03, 최근 PR 300개).
+claude_projects:
+  - {key: hq-main, id: chan_011KNf4YMzqt3h8gs45bJ8CP, name: null, evidence: "ai-hq PR 66건 등 전 저장소 PR 의 대부분"}
+  - {key: secretary, id: chan_01VNFeCrwSYFd5nUu56qVpK5, name: 비서, evidence: "이 명부 칸을 만든 프로젝트 (오너 비서, 본사 대시보드로 전 프로젝트 관리)"}
+  - {key: securities-main, id: chan_01XcaK6U42u4jRmKeXCMjjzu, name: null, evidence: "ai-securities PR 8건 (다른 저장소 PR 없음)"}
+  - {key: pta-main, id: chan_012tXBi9h6eo5uJ1kS7AR4nM, name: null, evidence: "price-tag-atlas PR 34건"}
+  - {key: bidbrief-main, id: chan_015s8AuoQ3XNKw24R1oJ5GTs, name: null, evidence: "bid-brief PR 4건 (다른 저장소 PR 없음)"}
+  - {key: oci-main, id: chan_014gyxkzwdNtGdmYfnFE6wGf, name: null, evidence: "oci-auto-retry PR 4건 (다른 저장소 PR 없음)"}
+
 units:
   - id: hq
     name: AI 본사
@@ -17,6 +28,7 @@ units:
     role: 모든 AI 프로젝트의 공통 규칙·명단·로드맵·대시보드·승인 관리
     capabilities: [규칙 관리, 명단, 로드맵, 대시보드, 승인 처리, 지시 처리, 보고서 수집, 공개 저장소 점검, Actions 사용량 감시]
     status: active
+    claude_project: hq-main
     owner: lsyzxc123-tech
     policies: [rules/approval.md, rules/cost.md, rules/report.md, rules/repos.md, rules/agent-security.md]
     permissions:
@@ -49,6 +61,7 @@ units:
     role: 섀도 매매로 수익률을 검증하고 페이퍼를 거쳐 실전으로 (낙폭이 SPY 의 2.5배를 넘으면 중지)
     capabilities: [섀도 매매, 게이트 점검, 장부, 부서 점수, 증권사 대시보드]
     status: active
+    claude_project: securities-main
     owner: lsyzxc123-tech
     policies: [ai-securities/CLAUDE.md, ai-securities/.claude/rules/]
     permissions: {real_trade: 금지}
@@ -74,6 +87,7 @@ units:
     role: 차트 분석 AI 부서
     capabilities: [차트 분석, 평일 자동 분석]
     status: active
+    claude_project: 모름
     owner: lsyzxc123-tech
     policies: [chart-ai/CLAUDE.md]
     permissions: {}
@@ -94,6 +108,7 @@ units:
     role: 실적 발표문 채점 AI 부서
     capabilities: [실적 발표문 채점, 실적 악재 거부권]
     status: active
+    claude_project: 모름
     owner: lsyzxc123-tech
     policies: [earnings-ai/CLAUDE.md]
     permissions: {}
@@ -114,6 +129,7 @@ units:
     role: RSI(2) 스크리너·백테스트 부서
     capabilities: [스크리너, 백테스트]
     status: active
+    claude_project: 모름
     owner: lsyzxc123-tech
     policies: [swing-lab/CLAUDE.md]
     permissions: {}
@@ -134,6 +150,7 @@ units:
     role: AI 가 종목을 고르고 규칙은 리스크 관리만 하는 봇 (v2 방향)
     capabilities: [백테스트]
     status: paused
+    claude_project: 모름
     owner: lsyzxc123-tech
     policies: [momentum-bot/CLAUDE.md]
     permissions: {real_trade: 금지}
@@ -152,6 +169,7 @@ units:
     role: 오사카 무료 ARM 서버를 자리가 날 때까지 자동으로 다시 시도해 확보 (OCI 비용 0원 목표)
     capabilities: [OCI 자동 재시도]
     status: active
+    claude_project: oci-main
     owner: lsyzxc123-tech
     policies: [oci-auto-retry/CLAUDE.md]
     permissions: {}
@@ -170,6 +188,7 @@ units:
     role: 공공 통계로 생활 물가를 해설하는 유튜브 채널을 자동 운영
     capabilities: [기획, 대본, 렌더링, 예약 게시, 분석]
     status: active
+    claude_project: pta-main
     owner: lsyzxc123-tech
     policies: [price-tag-atlas/CLAUDE.md]
     permissions: {merge: 시험 통과 후 자동}
@@ -195,6 +214,7 @@ units:
     role: 나라장터 공고를 참가자격으로 걸러 아침 메일로 보내는 서비스 (지금은 베타 신청 페이지)
     capabilities: [베타 신청 페이지]
     status: active
+    claude_project: bidbrief-main
     owner: lsyzxc123-tech
     policies: [bid-brief/CLAUDE.md]
     permissions: {}
@@ -213,6 +233,7 @@ units:
     role: AI 블로그 운영 (저장소는 아직 본사에 안 붙음)
     capabilities: []
     status: active
+    claude_project: 모름
     owner: lsyzxc123-tech
     policies: []
     permissions: {}

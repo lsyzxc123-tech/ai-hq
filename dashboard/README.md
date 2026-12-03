@@ -21,6 +21,8 @@
 비용은 **저장소가 기록한 것만** 더한다. Claude Code 세션처럼 기록 파일에 안 남는 사용은 빠진다.
 
 ## 갱신하는 법
+**자동 (12-04 부터)**: 예약 작업이 하루 2번(08:41·18:41 KST) `build.py` → claude.ai 자료 올리기 → `alerts.py` 경고를 비서 프로젝트 채팅에. 순서 `자동갱신.md`.
+수동으로 바로 보고 싶을 때만 아래.
 Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드 갱신해줘" 라고 하면:
 1. 각 저장소 승인 대기 문서(ai-securities `docs/승인_대기.md` 등)를 읽고 `dashboard/todos.md` 정리, 열린 PR 마다 `dashboard/pr_notes.md` 에 '승인하면 …' 한 줄 정리
 2. `python dashboard/build.py` → `dashboard/data/*.json` 다시 만듦
@@ -36,6 +38,8 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 | `scorecard.py` | 매매 부서 주간 성적표: 명부에서 `scorecard:` 칸이 있는 부서를 읽어(하드코딩 없음) 각 핵심 저장소 장부로 신호 후 SPY 대비 초과수익·거래 승률·섀도 계좌를 주별·누적으로 계산. `build.py` 가 `data/scorecard.json`(사이트 '성적표' 칸)을 만들고, 게시 워크플로가 지난 완료 주 보고서를 보관함 `reports/YYYY-MM-DD-weekly-scorecard.md` 에 1건씩 남김(이미 있으면 건너뜀, 숫자는 공개 저장소에 안 남음). 새 매매 부서 = 명부에 `scorecard: {dept, source}` 한 줄 |
 | `sync.py` | 로드맵 자동 연결: 자동 구간을 저장소 로드맵 문서(ai-securities·chart-ai·earnings-ai·swing-lab·momentum-bot·oci-auto-retry 의 `docs/로드맵.md`, price-tag-atlas 의 `docs/ROADMAP.md`)에서 다시 만들고, `@저장소#번호` 항목을 PR 상태로 맞춤. 공개 실행 저장소(ai-securities-engine·chart-ai-engine·earnings-ai-engine·swing-lab-engine·price-tag-atlas-pipeline)는 문서 대신 PR 목록으로 단계 하나를 만듦 (`<!-- 자동 시작: 저장소 PR -->`). 사이트 게시 때마다 실행 |
 | `roadmap.py` | `../roadmap.md` 의 항목(`[x]` 완료·`[~]` 진행 중·`[ ]` 남음)을 세어 진행률 계산, 일정·지표 표 읽기. 직접 돌리면 roadmap.md 의 진행 줄·요약 표를 다시 씀 |
+| `status.py` | 한 줄 보고 수집: 보관함 `status/<부서 id>.log`(없으면 부서 비공개 저장소 `reports/status.log`)에서 부서마다 최신 한 줄 → `data/project_status.json` (화면 '프로젝트별 최근 보고', 막힘·오래됨(7일)·보고 없음). 규칙 `rules/report.md` '한 줄 보고'. `status.py check "<줄>"` 로 형식 확인 |
+| `alerts.py` · `자동갱신.md` | 경고 알림: Actions 경고선(1,600분)·승인 4일 대기·프로젝트 막힘·토큰 14일·명부 오류를 채팅 줄로. 보낸 기록은 보관함 `alerts_sent.json` (같은 경고는 3일마다만). 하루 2번 자동 갱신 순서는 `자동갱신.md` |
 | `data/*.json` | 마지막으로 만든 자료 |
 | `page.html` | 대시보드 화면 원본 (페이지에 올린 것과 같은 내용) |
 | `todos.md` | "내가 할 일" 원본 (날짜별). 갱신 때 각 저장소 승인 대기 문서를 보고 고침 |

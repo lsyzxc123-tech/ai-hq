@@ -391,6 +391,10 @@
   <div class='hq-h'><h2>실행 신호등</h2><p class='hq-small'>저장소별 GitHub Actions 최근 실행 · 초록 정상 · 노랑 마지막 실행 실패 · 막힘 무료 한도 초과로 시작 못 함(코드 오류 아님) · 빨강 예약이 안 돔 · 모름 = 못 읽음</p></div>
   <ul class='hq-lamps' data-draw='runLamps' data-source='runs units'></ul>
 </section>
+<section class='hq-card' id='pstatus'>
+  <div class='hq-h'><h2>프로젝트별 최근 보고</h2><p class='hq-small'>각 Claude 프로젝트가 일을 끝낼 때 남긴 한 줄 (한 일·남은 일·막힌 점·비용) · 막힘 먼저 · 한 줄이 없으면 마지막 커밋 날짜 · 규칙 ai-hq <code>rules/report.md</code> '한 줄 보고'</p></div>
+  <ul class='hq-lamps' data-draw='projStatus' data-source='project_status units'></ul>
+</section>
 <section class='hq-card'>
   <div class='hq-h'><h2>최근 활동</h2><p class='hq-small'>머지·승인·보류·지시·답 시간순 (알림은 기록이 없어 빠짐)</p></div>
   <ul class='hq-tl' data-draw='timeline' data-source='merged decisions orders alerts'></ul>
@@ -1447,6 +1451,31 @@ hq('runLamps', (el) => {
     const ago = r.hours_ago == null ? '' : r.hours_ago < 1 ? '방금' : r.hours_ago < 48 ? Math.round(r.hours_ago) + '시간 전' : Math.round(r.hours_ago / 24) + '일 전';
     main.append(mk('b', null, String(r.repo) + (u ? ' · ' + u.name : '')), mk('div', 'hq-small', String(r.note) + (r.last_kst ? ' · 마지막 실행 ' + r.last_kst + ' (' + ago + ')' : '')));
     li.append(dot, main, mk('span', 'hq-tag ' + (LAMP[r.state] || ''), String(r.state)));
+    return li;
+  }));
+});
+
+// ---- 프로젝트별 최근 보고 (project_status 자료: 한 줄 보고, 없으면 마지막 커밋) ----
+const PS_CLS = { '막힘': 'bad', '오래됨': 'warn', '보고 없음': '', '정상': 'ok' };
+const PS_ORD = { '막힘': 0, '오래됨': 1, '정상': 2, '보고 없음': 3 };
+hq('projStatus', (el) => {
+  const d = dash.data('project_status');
+  if (d.status !== 'ok' || !d.data) return failed(el, d, '프로젝트 보고');
+  const rows = d.data.filter((r) => !F.unit || subtree(F.unit).some((u) => u.id === r.unit)).sort((a, b) => (PS_ORD[a.state] ?? 4) - (PS_ORD[b.state] ?? 4) || String(b.at_kst || b.last_commit).localeCompare(String(a.at_kst || a.last_commit)));
+  if (!rows.length) return el.replaceChildren(mk('p', 'hq-empty', '보여 줄 부서가 없습니다.'));
+  el.replaceChildren(...rows.map((r) => {
+    const li = mk('li'); const dot = mk('span', 'hq-dot ' + (PS_CLS[r.state] || '')); dot.title = String(r.state);
+    const main = mk('div'), head = mk('b', null, String(r.name) + ' · ');
+    const url = String(r.claude_project_url || '');
+    if (url.startsWith('https://')) { const a = mk('a', null, String(r.claude_project)); a.href = url; a.target = '_blank'; a.rel = 'noopener'; head.append(a); }
+    else head.append(document.createTextNode(String(r.claude_project || '모름')));
+    let sub;
+    if (r.at_kst) {
+      const ago = r.age_hours == null ? '' : r.age_hours < 48 ? Math.round(r.age_hours) + '시간 전' : Math.round(r.age_hours / 24) + '일 전';
+      sub = r.at_kst + ' (' + ago + ') · 한 일: ' + r.done + ' · 남은 일: ' + r.todo + (r.state === '막힘' ? ' · 막힌 점: ' + r.blocked : '') + (r.cost ? ' · 비용: ' + r.cost : '');
+    } else sub = '한 줄 보고 없음' + (r.last_commit ? ' · 마지막 커밋 ' + r.last_commit : ' · 저장소 없음');
+    main.append(head, mk('div', 'hq-small', sub));
+    li.append(dot, main, mk('span', 'hq-tag ' + (PS_CLS[r.state] || ''), String(r.state)));
     return li;
   }));
 });

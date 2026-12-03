@@ -27,4 +27,4 @@
 | `roadmap.md` | 전체 개발 로드맵 (단계별 완료·진행 중·남은 작업, 일정, 지표 — 세세하게). 작업이 진행되거나 끝날 때마다 갱신 — `rules/report.md` |
 | `templates/project-CLAUDE.md` | 새 프로젝트용 CLAUDE.md 뼈대 |
 | `tests/` | 명부 시험 (`python -m unittest discover -s tests`) |
-| `dashboard/` | 본사 대시보드 (자료 스크립트·화면 원본, 갱신법은 `dashboard/README.md`) |
+| `dashboard/` | 본사 대시보드 (자료 스크립트·화면 원본, 갱신법은 `dashboard/README.md`). 하루 2번 자동 갱신·경고 `dashboard/자동갱신.md`, 프로젝트 한 줄 보고 수집 `dashboard/status.py` |
