@@ -236,6 +236,27 @@ def stale_waiting(items, today, skip=frozenset(), days=STALE_DAYS):
 _ALERTED = []
 
 
+def lamp_lines(rows):
+    """runs.collect 결과 → 경보 줄 (빨강·노랑만. 모름은 경보가 아니라 따로 한 줄). 저장소 이름·워크플로 이름·상태만, 실패 로그는 읽지 않음."""
+    out = [f"- {r['state']} · {r['repo']} · {r['note']}" for r in rows if r["state"] in ("빨강", "노랑")]
+    unk = [r["repo"] for r in rows if r["state"] == "모름"]
+    return out, unk
+
+
+def lamps(now, force=False):
+    if not force and now.hour not in ALERT_HOURS:
+        return
+    import build_names  # 명부의 읽는 저장소 이름만 (자료 모으기 없이)
+    import runs as actions_runs
+    out, unk = lamp_lines(actions_runs.collect(build_names.read_repos()))
+    if out:
+        _ALERTED.append(1)
+        print(f"신호등 경보: 실행이 안 돌거나 실패한 저장소 {len(out)}개")
+        print("\n".join(out))
+    if unk:
+        print(f"(신호등 못 읽은 저장소 {len(unk)}개: {', '.join(unk)} — 이 예약 작업의 읽기 범위 밖이면 정상. 사이트 신호등에서 확인)")
+
+
 def _alerted():
     return bool(_ALERTED)
 
@@ -262,6 +283,10 @@ def stale(force=False, now=None):
         for left, repo, num, title, text, url in soon:
             when = "마감 지남" if left < 0 else "오늘 마감" if left == 0 else "내일 마감"
             print(f"- {when} · {repo} #{num} · {title} · 언제까지: {text} · {url}")
+    try:
+        lamps(now, force)
+    except Exception as e:
+        print(f"신호등 확인 오류 ({type(e).__name__})")
     return 0
 
 

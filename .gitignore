@@ -1,2 +1,9 @@
 site/
 __pycache__/
+
+# 비공개 저장소 PR 제목·실행 상태가 담긴 자료는 암호문 안에만 (공개 저장소에 평문으로 올리지 않음)
+dashboard/data/runs.json
+dashboard/data/merged.json
+dashboard/data/tokens.json
+dashboard/data/templates.json
+dashboard/data/alerts.json

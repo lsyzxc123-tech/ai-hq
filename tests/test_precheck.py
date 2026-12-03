@@ -130,3 +130,14 @@ class Workflow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Lamps(unittest.TestCase):
+    def test_lamp_lines_only_red_yellow_and_unknown_apart(self):
+        import precheck
+        rows = [{"state": "빨강", "repo": "a", "note": "예약 안 돔"}, {"state": "노랑", "repo": "b", "note": "실패"},
+                {"state": "초록", "repo": "c", "note": ""}, {"state": "모름", "repo": "d", "note": ""}]
+        out, unk = precheck.lamp_lines(rows)
+        self.assertEqual(len(out), 2)
+        self.assertEqual(unk, ["d"])
+        self.assertNotIn("c", " ".join(out))
