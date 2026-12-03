@@ -62,3 +62,7 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
    - `HQ_DECISION_TOKEN`: 저장소 ai-hq 하나 → Actions: Read and write (그 외 권한 없음)
 3. ai-hq → Settings → Secrets and variables → Actions 에 `HQ_READ_TOKEN`, `HQ_DASHBOARD_TOKEN`, `HQ_DECISION_TOKEN`, `HQ_DASHBOARD_PASSWORD`(8자 이상) 추가
 4. ai-hq → Actions → "본사 대시보드 사이트" → Run workflow 로 첫 게시
+
+## 발전 6종 (12-03)
+- 한 줄 브리핑 · 일괄 승인 · 실행 신호등(`runs.py`, 못 읽으면 모름) · 최근 활동(머지 `merged_prs()` + 승인 기록 + 지시) · 사용 한도(`tokens` = 명부) · 지시 템플릿(`지시템플릿.md` 표에 한 줄 추가하면 버튼이 늘어남).
+- 새 자료 4개(`runs`·`merged`·`tokens`·`templates`)는 `build.py` 가 만들고 `publish.py` NAMES 로 사이트에 실림. claude.ai 쪽은 datasets/ 문서를 따로 만들어야 함.

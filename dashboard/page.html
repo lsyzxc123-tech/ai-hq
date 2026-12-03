@@ -29,6 +29,26 @@
 .hq-day li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
 .hq-day .repo{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
 .hq-note{font-size:var(--cds-font-size-caption);margin-top:2px}
+.hq-brief{display:flex;flex-wrap:wrap;gap:8px}
+.hq-bchip{font:inherit;display:flex;gap:8px;align-items:baseline;padding:8px 16px;border-radius:999px;border:1px solid var(--color-border-line);background:var(--color-panel);color:var(--color-fg);cursor:pointer}
+.hq-bchip b{font-family:var(--font-anthropic-serif);font-weight:400;font-size:22px;font-variant-numeric:tabular-nums}
+.hq-bchip span{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-bchip.warn b{color:var(--color-warn)}.hq-bchip.bad b{color:var(--color-bad)}
+.hq-bchip:focus-visible{outline:2px solid var(--color-fg);outline-offset:2px}
+.hq-bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:36px}
+.hq-cb{width:18px;height:18px;margin:0 8px 0 0;vertical-align:-3px;accent-color:var(--color-fg)}
+.hq-lamps,.hq-tl,.hq-limits{list-style:none;margin:0;padding:0;display:grid;min-height:40px}
+.hq-lamps li{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding-block:10px;border-top:1px solid var(--color-border-line)}
+.hq-lamps li:first-child{border-top:0}
+.hq-dot{width:12px;height:12px;border-radius:50%;background:var(--color-fg-muted);opacity:.5}
+.hq-dot.ok{background:var(--color-ok);opacity:1}.hq-dot.warn{background:var(--color-warn);opacity:1}.hq-dot.bad{background:var(--color-bad);opacity:1}
+.hq-tl li{display:grid;grid-template-columns:7.5em auto minmax(0,1fr);gap:4px 10px;align-items:baseline;padding-block:8px;border-top:1px solid var(--color-border-line)}
+.hq-tl li:first-child{border-top:0}
+.hq-limits li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;padding-block:8px;border-top:1px solid var(--color-border-line)}
+.hq-limits li:first-child{border-top:0}
+.hq-limits .v.ok{color:var(--color-ok)}.hq-limits .v.warn{color:var(--color-warn)}.hq-limits .v.bad{color:var(--color-bad)}
+.hq-tpl{flex-wrap:wrap;overflow:visible}
+@container (max-width:560px){.hq-tl li{grid-template-columns:auto minmax(0,1fr)}.hq-tl li .t{grid-column:1/-1}}
 .hq-due{font-size:var(--cds-font-size-caption);margin-top:2px;color:var(--color-fg-muted)}
 .hq-due.warn{color:var(--color-warn);font-weight:var(--cds-font-weight-medium)}
 .hq-due.bad{color:var(--color-bad);font-weight:var(--cds-font-weight-medium)}
@@ -344,6 +364,7 @@
 </div>
 
 <section class='hq-view' data-view='summary'>
+<div class='hq-brief' data-draw='brief' data-source='todos prs cost_total'></div>
 <div class='hq-kpis' id='kpis'>
   <div class='hq-kpi' id='kpi-wait'><div class='v dash-skeleton' data-draw='kWait' data-source='pr_waiting'>—</div><div class='l'>승인 기다리는 PR</div></div>
   <div class='hq-kpi' id='kpi-cost'><div class='v dash-skeleton' data-draw='kTotal' data-source='cost_total'>—</div><div class='l'><span data-draw='month' data-source='cost_month'>—</span> AI 비용</div></div>
@@ -358,12 +379,21 @@
   <div class='hq-h'><h2>가장 오래 기다린 승인</h2><p class='hq-small'>색 = 기다린 날수</p></div>
   <div class='hq-scroll'><table class='stack prt'><thead><tr><th>PR</th><th>부서</th><th>대기</th><th>결정</th></tr></thead><tbody data-draw='prTop' data-source='prs units'></tbody></table></div>
 </section>
+<section class='hq-card'>
+  <div class='hq-h'><h2>실행 신호등</h2><p class='hq-small'>저장소별 GitHub Actions 최근 실행 · 초록 정상 · 노랑 마지막 실행 실패 · 빨강 예약이 안 돔 · 모름 = 못 읽음</p></div>
+  <ul class='hq-lamps' data-draw='runLamps' data-source='runs units'></ul>
+</section>
+<section class='hq-card'>
+  <div class='hq-h'><h2>최근 활동</h2><p class='hq-small'>머지·승인·보류·지시·답 시간순 (알림은 기록이 없어 빠짐)</p></div>
+  <ul class='hq-tl' data-draw='timeline' data-source='merged decisions orders'></ul>
+</section>
 </section>
 
 <section class='hq-view' data-view='orders'>
 <section class='hq-card' id='orders'>
   <div class='hq-h'><h2>본사에 지시</h2><p class='hq-small'>3시간마다(00·03·06·09·12·15·18·21시 13분) Claude 가 처리 · 답은 여기와 프로젝트 채팅에</p></div>
   <form class='hq-ask' id='ask'>
+    <div class='hq-pills hq-tpl' role='group' aria-label='자주 쓰는 지시' data-draw='tplBtns' data-source='templates'></div>
     <textarea id='askText' maxlength='2000' placeholder='예: 차트 AI 이번 주 성적 정리해줘' aria-label='지시 내용'></textarea>
     <div class='row'><p class='hq-small' id='askMsg'>돈 쓰는 일·실전 매매·삭제·공개 전환·비밀값은 바로 하지 않고 승인 요청으로 돌립니다.</p><button class='hq-btn' type='submit' id='askBtn'>보내기</button></div>
   </form>
@@ -374,6 +404,7 @@
 <section class='hq-view' data-view='approve'>
 <section class='hq-card' id='waitpr'>
   <div class='hq-h'><h2>승인 대기 PR</h2><p class='hq-small'>대기 시간 색: <span class='hq-tag hq-wait ok'>1일 이내</span> <span class='hq-tag hq-wait warn'>2~3일</span> <span class='hq-tag hq-wait bad'>4일 넘음</span></p></div>
+  <div class='hq-bulk' data-draw='bulkBar' data-source='prs decisions'></div>
   <div class='hq-scroll'><table class='stack prt'><thead><tr><th>PR</th><th>부서</th><th>대기</th><th>결정</th></tr></thead><tbody data-draw='prWait' data-source='prs units'></tbody></table></div>
 </section>
 <section class='hq-card' id='todos'>
@@ -485,6 +516,10 @@
       <div class='hq-bars' data-draw='actions' data-source='actions_usage'></div>
       <div data-draw='actLine' data-source='actions_usage'></div>
     </div>
+  </section>
+  <section class='hq-card' id='limits'>
+    <div class='hq-h'><h2>사용 한도</h2><p class='hq-small'>확인 못 하는 건 모름으로 둠</p></div>
+    <ul class='hq-limits' data-draw='limitPanel' data-source='tokens actions_usage'></ul>
   </section>
 </div>
 </section>
@@ -1271,6 +1306,28 @@ hq('unitGrid', (el) => {
   }));
 });
 
+// ---- 일괄 승인: 체크한 PR 을 모아 한꺼번에 (각 PR 은 원래 승인 버튼과 같은 기록 경로 saveDec) ----
+const SEL = new Map();
+const redrawAll = () => REDRAW.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
+const drawBulk = () => {
+  const el = document.querySelector('.hq-bulk'); if (!el) return;
+  const n = SEL.size;
+  if (!n) { el.replaceChildren(mk('span', 'hq-small', '체크한 PR 을 한꺼번에 승인·보류할 수 있어요')); return; }
+  const btn = (label, ghost) => { const b = mk('button', 'hq-btn' + (ghost ? ' ghost' : ''), label); b.type = 'button'; return b; };
+  const ask = (decision) => {
+    const yes = btn('예, ' + n + '개 ' + decision), no = btn('아니요', true);
+    yes.onclick = async () => {
+      HQM.busy(yes); let ok = 0; const items = [...SEL.entries()];
+      for (const [k, it] of items) { if (await saveDec(it.repo, it.num, it.title, decision)) { ok++; SEL.delete(k); } }
+      HQM.toast(ok + '/' + items.length + '개 ' + decision + ' 눌렀어요'); drawBulk(); redrawAll();
+    };
+    no.onclick = drawBulk;
+    el.replaceChildren(mk('span', 'hq-small', n + '개를 ' + decision + '할까요?'), yes, no);
+  };
+  const a = btn('선택 ' + n + '개 승인'), b = btn('선택 ' + n + '개 보류', true), c = btn('선택 해제', true);
+  a.onclick = () => ask('승인'); b.onclick = () => ask('보류'); c.onclick = () => { SEL.clear(); drawBulk(); redrawAll(); };
+  el.replaceChildren(a, b, c);
+};
 const waitTag = (n) => mk('span', 'hq-tag hq-wait ' + (n <= 1 ? 'ok' : n <= 3 ? 'warn' : 'bad'), n === 0 ? '오늘 올라옴' : n + '일째');
 const prTable = (el, limit) => {
   const d = dash.data('prs');
@@ -1286,6 +1343,12 @@ const prTable = (el, limit) => {
     const c1 = mk('td'); c1.dataset.l = 'PR'; c1.append(t, mk('div', 'hq-small', p.repo + ' #' + p.number + ' · ' + p.opened + ' 열림'));
     if (p.note) c1.append(mk('div', 'hq-note', String(p.note)));
     c1.append(dueLine(p));
+    const dsv = dash.data('decisions'), k = p.repo + '~' + p.number;
+    if (!limit && p.no_button !== true && dsv.status === 'ok' && !dsv.data.some((x) => x.id === decId(String(p.repo), p.number))) {
+      const cb = mk('input', 'hq-cb'); cb.type = 'checkbox'; cb.checked = SEL.has(k); cb.setAttribute('aria-label', '#' + p.number + ' 선택');
+      cb.onchange = () => { if (cb.checked) SEL.set(k, { repo: String(p.repo), num: Number(p.number), title: String(p.title) }); else SEL.delete(k); drawBulk(); };
+      c1.prepend(cb);
+    }
     const u = unitOfRepo(p.repo); const c2 = cell('부서', u ? u.name : '');
     const c3 = mk('td'); c3.dataset.l = '대기'; c3.append(waitTag(ageDays(p.opened)));
     const c4 = mk('td'); c4.dataset.l = '결정'; c4.append(decUI(String(p.repo), Number(p.number), String(p.title)));
@@ -1295,6 +1358,77 @@ const prTable = (el, limit) => {
 };
 hq('prWait', (el) => prTable(el, 0));
 hq('prTop', (el) => prTable(el, 4));
+hq('bulkBar', () => drawBulk());
+
+// ---- 한 줄 브리핑 ----
+hq('brief', (el) => {
+  const t = dash.data('todos'), p = dash.data('prs'), c = dash.data('cost_total');
+  if (t.status !== 'ok' || p.status !== 'ok') return failed(el, t.status !== 'ok' ? t : p, '브리핑');
+  const today = todayKST();
+  const todo = t.data.filter((r) => r.when === '지금' || (/^\d{4}-\d\d-\d\d$/.test(r.when) && r.when <= today)).length;
+  const stuck = p.data.filter((x) => x.waiting_approval === true && ageDays(x.opened) >= 4).length;
+  const chip = (label, val, cls, view) => { const b = mk('button', 'hq-bchip' + (cls ? ' ' + cls : '')); b.type = 'button'; b.append(mk('b', null, val), mk('span', null, label)); b.onclick = () => setView(view); return b; };
+  el.replaceChildren(chip('오늘 할 일', todo + '개', todo ? 'warn' : '', 'approve'), chip('막힌 것 (4일 넘게 기다린 승인)', stuck + '개', stuck ? 'bad' : '', 'approve'), chip('이번 달 AI 비용', c.status === 'ok' && c.data != null ? usd(c.data) : '모름', '', 'cost'));
+});
+
+// ---- 실행 신호등 (runs 자료: 저장소별 Actions 최근 실행, 못 읽으면 모름) ----
+const LAMP = { '초록': 'ok', '노랑': 'warn', '빨강': 'bad' };
+const LAMPORD = { '빨강': 0, '노랑': 1, '모름': 2, '초록': 3, '—': 4 };
+hq('runLamps', (el) => {
+  const d = dash.data('runs');
+  if (d.status !== 'ok' || !d.data) return failed(el, d, '실행 상태');
+  const rows = d.data.filter((r) => repoOk(r.repo)).sort((a, b) => (LAMPORD[a.state] ?? 5) - (LAMPORD[b.state] ?? 5) || String(a.repo).localeCompare(String(b.repo)));
+  if (!rows.length) return el.replaceChildren(mk('p', 'hq-empty', '보여 줄 저장소가 없습니다.'));
+  el.replaceChildren(...rows.map((r) => {
+    const li = mk('li'); const dot = mk('span', 'hq-dot ' + (LAMP[r.state] || '')); dot.title = String(r.state);
+    const u = unitOfRepo(r.repo), main = mk('div');
+    const ago = r.hours_ago == null ? '' : r.hours_ago < 1 ? '방금' : r.hours_ago < 48 ? Math.round(r.hours_ago) + '시간 전' : Math.round(r.hours_ago / 24) + '일 전';
+    main.append(mk('b', null, String(r.repo) + (u ? ' · ' + u.name : '')), mk('div', 'hq-small', String(r.note) + (r.last_kst ? ' · 마지막 실행 ' + r.last_kst + ' (' + ago + ')' : '')));
+    li.append(dot, main, mk('span', 'hq-tag ' + (LAMP[r.state] || ''), String(r.state)));
+    return li;
+  }));
+});
+
+// ---- 활동 타임라인 (머지 + 승인·보류 기록 + 지시·답) ----
+hq('timeline', (el) => {
+  const m = dash.data('merged'), ds = dash.data('decisions'), od = dash.data('orders');
+  if (m.status === 'loading' || ds.status === 'loading') return failed(el, m, '활동');
+  const ev = [], ok = (d) => (d.status === 'ok' && d.data ? d.data : []);
+  ok(m).filter((x) => repoOk(x.repo)).forEach((x) => ev.push({ at: x.at, kind: '머지', cls: 'ok', text: x.repo + ' #' + x.number + ' ' + x.title, url: x.url }));
+  ok(ds).filter((x) => repoOk(x.repo)).forEach((x) => ev.push({ at: x.at, kind: String(x.decision), cls: x.decision === '승인' ? 'ok' : 'warn', text: x.repo + ' #' + x.number + (x.title ? ' ' + x.title : '') + (x.status ? ' · ' + x.status : '') }));
+  if (!F.unit) ok(od).concat(localOrders).forEach((o) => { ev.push({ at: o.at, kind: '지시', cls: '', text: String(o.text) }); if (o.answer) ev.push({ at: o.updated || o.at, kind: '답', cls: '', text: String(o.answer) }); });
+  const lim = F.range === 'all' ? Infinity : Number(F.range) * 864e5, now = Date.now();
+  const rows = ev.filter((e) => e.at && now - Date.parse(e.at) <= lim).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 25);
+  if (!rows.length) return el.replaceChildren(mk('li', 'hq-empty', '이 기간에 기록된 활동이 없습니다.'));
+  el.replaceChildren(...rows.map((e) => {
+    const li = mk('li'); const t = mk('span', 'hq-small t', fmtT(e.at)), tag = mk('span', 'hq-tag ' + e.cls, e.kind);
+    const body = String(e.url).startsWith('https://') ? mk('a', null, e.text) : mk('span', null, e.text);
+    if (body.tagName === 'A') { body.href = e.url; body.target = '_blank'; body.rel = 'noopener'; }
+    li.append(t, tag, body); return li;
+  }));
+});
+
+// ---- 사용 한도 칸 (Actions 분 · Claude 사용량(조회 통로 없음 = 모름) · 토큰 만료일) ----
+hq('limitPanel', (el) => {
+  const a = dash.data('actions_usage'), tk = dash.data('tokens');
+  if (a.status === 'loading' || tk.status === 'loading') return failed(el, a, '한도');
+  const n = (v) => Number(v).toLocaleString('ko-KR'), u = a.status === 'ok' && a.data && a.data[0];
+  const rows = [['GitHub Actions 무료 분 (이번 달)', u ? '약 ' + n(u.used) + ' / ' + n(u.included) + '분 · ' + u.pct + '%' : '모름', u ? (u.state === '정상' ? 'ok' : u.state === '초과' ? 'bad' : 'warn') : ''],
+    ['Claude 사용량', '모름 — 이 화면이 읽을 수 있는 통로가 없음', '']];
+  (tk.status === 'ok' && tk.data ? tk.data : []).forEach((t) => rows.push(['토큰 ' + t.name + ' (' + t.unit + ')', t.left == null ? '만료일 모름' : t.expires + ' · ' + (t.left < 0 ? Math.abs(t.left) + '일 지남' : t.left + '일 남음'), t.left == null ? '' : t.left < 0 ? 'bad' : t.left <= 30 ? 'warn' : 'ok']));
+  el.replaceChildren(...rows.map(([l, v, c]) => { const li = mk('li'); li.append(mk('span', null, l), mk('span', 'v ' + c, v)); return li; }));
+});
+
+// ---- 지시 템플릿 버튼 (누르면 지시 칸에 채움, 자동으로 보내지 않음) ----
+dash.draw('tplBtns', (el) => {
+  const d = dash.data('templates');
+  if (d.status !== 'ok' || !d.data) return el.replaceChildren();
+  el.replaceChildren(...d.data.map((r) => {
+    const b = mk('button', 'hq-pill', String(r.label)); b.type = 'button';
+    b.onclick = () => { const ta = document.getElementById('askText'); if (!ta) return; ta.value = String(r.text); ta.focus(); };
+    return b;
+  }));
+});
 
 // ---- 선 그래프 (SVG 직접 그림, 가볍게) ----
 const SVGNS = 'http://www.w3.org/2000/svg';
