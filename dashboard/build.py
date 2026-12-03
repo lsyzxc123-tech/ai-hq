@@ -131,7 +131,7 @@ def open_prs():
     return [{"repo": i["repository_url"].rsplit("/", 1)[-1], "number": i["number"],
              "title": i["title"], "url": i["html_url"], "opened": i["created_at"][:10],
              "waiting_approval": "승인" in i["title"], "draft": bool(i.get("draft")),
-             **dict(zip(("note", "no_button", "due"), notes.get((i["repository_url"].rsplit("/", 1)[-1], str(i["number"])), ("", False, ""))))}
+             **dict(zip(("note", "no_button", "due"), notes.get((i["repository_url"].rsplit("/", 1)[-1], str(i["number"])), ("", False, "급하지 않음"))))}
             for i in items]
 
 
