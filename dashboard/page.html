@@ -1510,6 +1510,22 @@ hq('scoreBoard', (el) => {
   const add = (title, rows, open) => { const dt = mk('details'); if (open) dt.open = true; dt.append(mk('summary', null, title), scTable(rows, sc.min_n)); kids.push(dt); };
   (sc.weeks || []).forEach((w, i) => add((w.partial ? '이번 주(진행 중) ' : '') + w.start.slice(5) + ' ~ ' + w.end.slice(5), w.rows, i === 0 || w === wk));
   add('처음부터 지금까지', sc.cumulative, true);
+  (sc.models || []).forEach((m) => {
+    const t = mk('table', 'stack'), hr = mk('tr');
+    ['모델', '채점', '비용($)', '건당($)', '성과 건수', '평균 초과(%)', '승률'].forEach((h) => hr.append(mk('th', null, h)));
+    const hd = mk('thead'); hd.append(hr); t.append(hd);
+    const tb = mk('tbody');
+    m.rows.forEach((r) => {
+      const tr = mk('tr'), c = (l, v, cls) => { const td = mk('td', 'n' + (cls ? ' ' + cls : ''), v); td.dataset.l = l; return td; };
+      const nm = mk('td', null, r.model.replace('claude-', '')); nm.dataset.l = '모델'; nm.style.whiteSpace = 'nowrap';
+      tr.append(nm, c('채점', String(r.scored)), c('비용', r.cost.toFixed(2)), c('건당', r.cost_per == null ? '—' : r.cost_per.toFixed(4)),
+        c('성과 건수', String(r.done) + (r.done < sc.min_n ? ' *' : '')), c('평균 초과', scFmt(r.ex, '', true), scCls(r.ex)), c('승률', scFmt(r.win, '%')));
+      tb.append(tr);
+    });
+    t.append(tb);
+    const w = mk('div', 'hq-scroll'); w.append(t);
+    const dt = mk('details'); dt.open = true; dt.append(mk('summary', null, '모델별 · ' + m.name), w, mk('p', 'hq-small', m.note)); kids.push(dt);
+  });
   kids.push(mk('p', 'hq-small', '* = 표본 30건 미만, 참고용')); (sc.notes || []).forEach((n) => kids.push(mk('p', 'hq-small', n)));
   el.replaceChildren(...kids);
 });

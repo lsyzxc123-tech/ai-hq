@@ -78,6 +78,19 @@ class Scorecard(unittest.TestCase):
         d = scorecard.build(reg(), today=date(2026, 12, 3))
         self.assertTrue(any("못 읽음" in g for g in d["gaps"]))
 
+    def test_models_split_and_cost(self):
+        w(scorecard.ROOT / "rb/data/evaluation.csv", ["status", "exit_date", "stock_ret%", "excess%", "model", "cost_usd", "entry_date"],
+          [["완료", "2026-12-02", "4", "3", "m1", "0.02", "2026-11-01"], ["완료", "2026-12-02", "1", "-1", "m2", "0.002", "2026-11-05"],
+           ["보유중 D+3", "", "", "", "m2", "0.002", "2026-11-06"]])
+        d = scorecard.build(reg(), today=date(2026, 12, 3))
+        m = next(x for x in d["models"] if x["id"] == "b")
+        r = {x["model"]: x for x in m["rows"]}
+        self.assertEqual(r["m2"]["scored"], 2)
+        self.assertEqual(r["m2"]["cost_per"], 0.002)
+        self.assertEqual(r["m2"]["done"], 1)
+        self.assertEqual(r["m1"]["ex"], 3.0)
+        self.assertTrue(any("모델별 기록 없음" in g for g in d["gaps"]))  # 모델 기록 없는 부서는 빈 곳으로
+
     def test_report_once_per_week(self):
         d = scorecard.build(reg(), today=date(2026, 12, 3))
         inbox = scorecard.ROOT / "inbox"
