@@ -1,9 +1,8 @@
 site/
 __pycache__/
 
-# 비공개 저장소 PR 제목·실행 상태가 담긴 자료는 암호문 안에만 (공개 저장소에 평문으로 올리지 않음)
-dashboard/data/runs.json
-dashboard/data/merged.json
-dashboard/data/tokens.json
-dashboard/data/templates.json
-dashboard/data/alerts.json
+# 대시보드 평문 자료는 비공개 저장소 내용(PR 제목·로드맵·실행 상태 등)이 섞여 있어 공개 저장소에 올리지 않는다 (사이트에는 암호문으로만).
+# 예외: 이전 값을 이어받아 쓰는 usage.py·leakcheck.py 의 상태 파일 2개 (개수·공개 저장소 점검 결과만)
+dashboard/data/*.json
+!dashboard/data/actions_usage.json
+!dashboard/data/leaks.json
