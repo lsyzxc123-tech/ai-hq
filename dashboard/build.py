@@ -302,6 +302,23 @@ def orders():
     return orders_q.current()[:30]
 
 
+def alert_rows(data):
+    """타임라인에 넣는 '지금 경보' — 이번에 자료를 모은 시각 기준 (기록 파일 없이 지금 상태에서 뽑음). 이름·상태만, 실패 로그 없음."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = [{"at": now, "kind": "경보", "repo": r["repo"], "text": f"신호등 {r['state']} — {r['note']}"}
+            for r in data.get("runs", []) if r["state"] in ("빨강", "노랑")]
+    today = datetime.now(KST).date()
+    decided = {(d["repo"], d["number"]) for d in data.get("decisions", [])}
+    for p in data.get("prs", []):
+        if (p["repo"], p["number"]) in decided:
+            continue  # 이미 승인·보류 눌렀으면 경보 아님
+        if p.get("waiting_approval") and not p.get("no_button") and p.get("opened"):
+            age = (today - datetime.strptime(p["opened"], "%Y-%m-%d").date()).days
+            if age >= 4:
+                rows.append({"at": now, "kind": "경보", "repo": p["repo"], "text": f"승인 {age}일째 대기 — #{p['number']}"})
+    return rows
+
+
 def merged_prs():
     """최근 머지된 PR 30개 (활동 타임라인용). 못 읽으면 빈 목록."""
     try:
@@ -375,6 +392,7 @@ def main():
                           "repo": "ai-hq", "link": "", "ref": "dashboard/leakcheck.py"}] + data["todos"]
     data["units"] = units(data)
     data["runs"] = actions_runs.collect(sorted(REPOS))
+    data["alerts"] = alert_rows(data)
     if REG_ERRORS:
         data["todos"] = [{"when": "지금", "rank": "0", "task": f"조직 명부 오류 {len(REG_ERRORS)}건: {REG_ERRORS[0]} — Claude 에게 '명부 고쳐줘'",
                           "repo": "ai-hq", "link": "", "ref": "registry/units.yaml"}] + data["todos"]

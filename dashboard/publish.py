@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-NAMES = ["projects", "repos", "costs", "prs", "todos", "built", "decisions", "orders", "roadmap", "roadmap_dates", "roadmap_metrics", "actions_usage", "units", "costs_daily", "runs", "merged", "tokens", "templates"]
+NAMES = ["projects", "repos", "costs", "prs", "todos", "built", "decisions", "orders", "roadmap", "roadmap_dates", "roadmap_metrics", "actions_usage", "units", "costs_daily", "runs", "alerts", "merged", "tokens", "templates"]
 ITERATIONS = 310_000
 
 

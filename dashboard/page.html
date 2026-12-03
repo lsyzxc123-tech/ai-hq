@@ -385,7 +385,7 @@
 </section>
 <section class='hq-card'>
   <div class='hq-h'><h2>최근 활동</h2><p class='hq-small'>머지·승인·보류·지시·답 시간순 (알림은 기록이 없어 빠짐)</p></div>
-  <ul class='hq-tl' data-draw='timeline' data-source='merged decisions orders'></ul>
+  <ul class='hq-tl' data-draw='timeline' data-source='merged decisions orders alerts'></ul>
 </section>
 </section>
 
@@ -1391,11 +1391,12 @@ hq('runLamps', (el) => {
 
 // ---- 활동 타임라인 (머지 + 승인·보류 기록 + 지시·답) ----
 hq('timeline', (el) => {
-  const m = dash.data('merged'), ds = dash.data('decisions'), od = dash.data('orders');
+  const m = dash.data('merged'), ds = dash.data('decisions'), od = dash.data('orders'), al = dash.data('alerts');
   if (m.status === 'loading' || ds.status === 'loading') return failed(el, m, '활동');
   const ev = [], ok = (d) => (d.status === 'ok' && d.data ? d.data : []);
   ok(m).filter((x) => repoOk(x.repo)).forEach((x) => ev.push({ at: x.at, kind: '머지', cls: 'ok', text: x.repo + ' #' + x.number + ' ' + x.title, url: x.url }));
   ok(ds).filter((x) => repoOk(x.repo)).forEach((x) => ev.push({ at: x.at, kind: String(x.decision), cls: x.decision === '승인' ? 'ok' : 'warn', text: x.repo + ' #' + x.number + (x.title ? ' ' + x.title : '') + (x.status ? ' · ' + x.status : '') }));
+  ok(al).filter((x) => repoOk(x.repo)).forEach((x) => ev.push({ at: x.at, kind: '경보', cls: 'bad', text: x.repo + ' · ' + x.text }));
   if (!F.unit) ok(od).concat(localOrders).forEach((o) => { ev.push({ at: o.at, kind: '지시', cls: '', text: String(o.text) }); if (o.answer) ev.push({ at: o.updated || o.at, kind: '답', cls: '', text: String(o.answer) }); });
   const lim = F.range === 'all' ? Infinity : Number(F.range) * 864e5, now = Date.now();
   const rows = ev.filter((e) => e.at && now - Date.parse(e.at) <= lim).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 25);
