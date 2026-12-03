@@ -18,9 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with: { path: ai-hq }
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with: { python-version: "3.12" }
       - name: 다른 저장소 받기 (목록 = 명부 registry/units.yaml)
         # 명부에 저장소를 넣으면 여기도 자동으로 받는다. 토큰에 권한이 아직 없는 저장소는 건너뛰고 그 칸만 '못 읽음'

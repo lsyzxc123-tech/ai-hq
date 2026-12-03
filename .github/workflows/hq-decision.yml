@@ -22,8 +22,10 @@ jobs:
   record:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # 계정 주인이 실행한 것만 받는다 (사이트 버튼 = 주인 토큰). hq-order.yml 과 같은 잠금
+    if: github.actor == github.repository_owner
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: 입력 검사·기록
         env:
           REPO: ${{ inputs.repo }}

@@ -25,7 +25,7 @@ jobs:
     # 계정 주인이 실행한 것만 받는다 (사이트 버튼 = 주인 토큰). 다른 사람이 실행하면 아무것도 안 함
     if: github.actor == github.repository_owner
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with: { path: ai-hq }
       - name: 입력 검사·보관함에 기록
         env:
