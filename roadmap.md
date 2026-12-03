@@ -552,8 +552,8 @@
 - [x] claude.ai 대시보드에 지시 칸 반영 (12-03)
 - [x] 3시간 예약 첫 회차(12-03 03:13 KST) 확인 — 시험 보고서 수집·반영됨, #109 예약은 일일 업무 전이라 다음 회차로 (근거 ai-hq-inbox reports/2026-12-03-dashboard-orders-reports.md)
 - [x] 보고서 자동 수집 — 모든 Claude 대화가 비공개 저장소 reports/YYYY-MM-DD-주제.md 에 남기면 3시간마다 로드맵·명부·할 일 반영 + 채팅 한 줄 (12-03) @ai-hq#19
-- [x] 3시간 예약 작업 빈 회차 사용량 줄이기 — 무료 Actions 사전 점검(`hq-precheck.yml`, 예약 26분 전)이 처리할 것을 세고, 예약 작업은 `precheck.py gate` 하나로 0 이면 바로 끝 (12-03) @ai-hq#21
-- [x] 예약 작업 첫 단계를 사전 점검 확인으로 바꿈 (12-03)
+- [x] 3시간 예약 작업 빈 회차 사용량 줄이기 — 무료 Actions 사전 점검(`hq-precheck.yml`, 예약 26분 전)이 처리할 것을 세고, 예약 작업은 `precheck.py gate` 하나로 0 이면 바로 끝 (12-03) @ai-hq#21 @ai-hq#22
+- [x] 예약 작업 첫 단계를 사전 점검 확인으로 바꿈 — 새 예약 작업 trig_01S7YhU2 만들고 옛 trig_01TzypJ7 은 끔 (이 종류는 내용 수정 불가, 12-03)
 - [ ] 사전 점검 첫 회차 확인 — HQ_INBOX_TOKEN 등록 뒤 precheck.json 이 생기고 빈 회차가 "처리할 것 없음" 으로 끝나는지
 - [ ] HQ_INBOX_TOKEN 만들어 ai-hq 시크릿에 등록 (ai-hq-inbox 하나, Contents 읽기·쓰기, 만료 2027-03-16) (너)
 - [ ] ai-hq-inbox Settings → Actions → Disable actions (워크플로 없음, 혹시 몰라 꺼 두기) (너)
