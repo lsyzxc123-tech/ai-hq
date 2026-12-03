@@ -2,7 +2,8 @@
 
 저장소마다 최근 실행 목록을 읽어 상태를 정한다. 못 읽으면 '모름' — 지어내지 않는다.
 - 빨강: 예약(schedule) 실행이 평소 간격보다 한참 안 옴 (평소 간격 = 최근 예약 실행 사이의 중앙값, 마지막 실행이 그 2.5배보다 오래됨)
-- 노랑: 워크플로의 가장 최근 실행이 실패 (7일 안 것만, 이름을 적음)
+- 막힘: 비공개 저장소의 실행이 몇 초 만에 죽음 = 무료 Actions 한도 초과로 시작 못 함 (코드 오류 아님. 한도는 매달 1일 풀림). 실행 시작~끝이 6초 이하인 실패로 판정(안내 문구는 목록 API 에 없음)
+- 노랑: 워크플로의 가장 최근 실행이 실패 (7일 안 것만, 이름을 적음. 한도에 막힌 것은 뺌)
 - 초록: 위 둘 다 아님
 - 실행 기록 없음: '—' (예약·실행이 없는 저장소)
 실행: build.py 가 부른다.
@@ -29,14 +30,24 @@ def _t(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
-def judge(runs, now=None):
+BLOCKED_SECS = 6
+
+
+def _blocked(r):
+    try:
+        return r.get("conclusion") == "failure" and (_t(r["updated_at"]) - _t(r["run_started_at"])).total_seconds() <= BLOCKED_SECS
+    except Exception:
+        return False
+
+
+def judge(runs, now=None, private=False):
     """runs = workflow_runs 목록(최신순). → (상태, 한 줄 설명, 마지막 실행 시각 또는 None)."""
     now = now or datetime.now(timezone.utc)
     runs = [r for r in runs if r.get("status") == "completed" or r.get("conclusion")]
     if not runs:
         return "—", "실행 기록 없음", None
     last = max(_t(r["created_at"]) for r in runs)
-    notes, late, failed = [], [], []
+    notes, late, failed, blocked = [], [], [], []
     by = {}
     for r in runs:
         by.setdefault(r.get("workflow_id"), []).append(r)
@@ -44,7 +55,7 @@ def judge(runs, now=None):
         wf.sort(key=lambda r: r["created_at"], reverse=True)
         name = wf[0].get("name") or "?"
         if wf[0].get("conclusion") in FAILED and (now - _t(wf[0]["created_at"])).days < 7:
-            failed.append(name)
+            (blocked if private and _blocked(wf[0]) else failed).append(name)
         sched = [_t(r["created_at"]) for r in wf if r.get("event") == "schedule"][:7]
         if len(sched) >= 3:
             gaps = [(a - b).total_seconds() / 3600 for a, b in zip(sched, sched[1:])]
@@ -55,11 +66,13 @@ def judge(runs, now=None):
     if late:
         return "빨강", "예약이 안 돔 — " + " · ".join(late[:2]), last
     if failed:
-        return "노랑", "마지막 실행 실패 — " + ", ".join(failed[:3]), last
+        return "노랑", "마지막 실행 실패 — " + ", ".join(failed[:3]) + (f" (한도 막힘 {len(blocked)}개 별도)" if blocked else ""), last
+    if blocked:
+        return "막힘", "무료 Actions 한도 초과로 시작 못 함 (코드 오류 아님, 매달 1일 풀림) — " + ", ".join(blocked[:3]), last
     return "초록", "최근 실행 정상", last
 
 
-def collect(repo_names):
+def collect(repo_names, private=frozenset()):
     now = datetime.now(timezone.utc)
     rows = []
     for name in repo_names:
@@ -67,7 +80,7 @@ def collect(repo_names):
         if d is None:
             rows.append({"repo": name, "state": "모름", "note": "읽지 못함 (토큰 범위 밖이거나 오류)", "last_kst": "", "hours_ago": None})
             continue
-        state, note, last = judge(d.get("workflow_runs") or [], now)
+        state, note, last = judge(d.get("workflow_runs") or [], now, name in private)
         rows.append({"repo": name, "state": state, "note": note,
                      "last_kst": last.astimezone(KST).strftime("%m-%d %H:%M") if last else "",
                      "hours_ago": round((now - last).total_seconds() / 3600, 1) if last else None})

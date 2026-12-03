@@ -141,3 +141,26 @@ class Lamps(unittest.TestCase):
         self.assertEqual(len(out), 2)
         self.assertEqual(unk, ["d"])
         self.assertNotIn("c", " ".join(out))
+
+
+class Blocked(unittest.TestCase):
+    def _run(self, secs, wf=1, name="PR 시험"):
+        return {"status": "completed", "conclusion": "failure", "workflow_id": wf, "name": name, "event": "pull_request",
+                "created_at": "2026-12-02T11:30:21Z", "run_started_at": "2026-12-02T11:30:21Z",
+                "updated_at": f"2026-12-02T11:30:{21 + secs:02d}Z"}
+
+    def test_fast_fail_in_private_repo_is_blocked_not_yellow(self):
+        import runs
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 3, tzinfo=timezone.utc)
+        self.assertEqual(runs.judge([self._run(3)], now, private=True)[0], "막힘")
+        self.assertEqual(runs.judge([self._run(3)], now, private=False)[0], "노랑")
+        self.assertEqual(runs.judge([self._run(12)], now, private=True)[0], "노랑")
+
+    def test_real_failure_beats_blocked(self):
+        import runs
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 3, tzinfo=timezone.utc)
+        st, note, _ = runs.judge([self._run(3, 1), self._run(20, 2, "알림")], now, private=True)
+        self.assertEqual(st, "노랑")
+        self.assertIn("알림", note)

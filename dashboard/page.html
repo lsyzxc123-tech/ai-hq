@@ -380,7 +380,7 @@
   <div class='hq-scroll'><table class='stack prt'><thead><tr><th>PR</th><th>부서</th><th>대기</th><th>결정</th></tr></thead><tbody data-draw='prTop' data-source='prs units'></tbody></table></div>
 </section>
 <section class='hq-card'>
-  <div class='hq-h'><h2>실행 신호등</h2><p class='hq-small'>저장소별 GitHub Actions 최근 실행 · 초록 정상 · 노랑 마지막 실행 실패 · 빨강 예약이 안 돔 · 모름 = 못 읽음</p></div>
+  <div class='hq-h'><h2>실행 신호등</h2><p class='hq-small'>저장소별 GitHub Actions 최근 실행 · 초록 정상 · 노랑 마지막 실행 실패 · 막힘 무료 한도 초과로 시작 못 함(코드 오류 아님) · 빨강 예약이 안 돔 · 모름 = 못 읽음</p></div>
   <ul class='hq-lamps' data-draw='runLamps' data-source='runs units'></ul>
 </section>
 <section class='hq-card'>
@@ -1372,8 +1372,8 @@ hq('brief', (el) => {
 });
 
 // ---- 실행 신호등 (runs 자료: 저장소별 Actions 최근 실행, 못 읽으면 모름) ----
-const LAMP = { '초록': 'ok', '노랑': 'warn', '빨강': 'bad' };
-const LAMPORD = { '빨강': 0, '노랑': 1, '모름': 2, '초록': 3, '—': 4 };
+const LAMP = { '초록': 'ok', '노랑': 'warn', '빨강': 'bad', '막힘': 'warn' };
+const LAMPORD = { '빨강': 0, '노랑': 1, '막힘': 2, '모름': 3, '초록': 4, '—': 4 };
 hq('runLamps', (el) => {
   const d = dash.data('runs');
   if (d.status !== 'ok' || !d.data) return failed(el, d, '실행 상태');
