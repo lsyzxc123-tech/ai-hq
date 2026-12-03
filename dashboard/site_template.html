@@ -87,9 +87,23 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 va
     return JSON.parse(new TextDecoder().decode(plain));
   };
   const gate = document.getElementById('gate'), app = document.getElementById('app'), err = document.getElementById('err');
+  const PKEY = 'hq_orders_pending';
+  const readPending = () => { try { return JSON.parse(sessionStorage.getItem(PKEY) || '{}') || {}; } catch (e) { return {}; } };
+  const writePending = (p) => { try { sessionStorage.setItem(PKEY, JSON.stringify(p)); } catch (e) { /* 저장 못 해도 화면은 동작 */ } };
   const show = (data) => {
     // 승인 토큰이 없으면 버튼을 그리지 않는다 (결정 자료를 '없음'으로)
     if (!data.decision_token) { delete data.decisions; data.orders_off = true; }
+    // 방금 보낸 지시는 사이트가 다시 게시될 때까지(1~3분) 자료에 없다 → 이 탭의 sessionStorage 에 둔 것을 합쳐 새로고침해도 보이게 한다
+    data.orders = (data.orders || []).slice();
+    const pend = readPending();
+    for (const id of Object.keys(pend)) {
+      const o = pend[id], pub = data.orders.find((x) => x.id === id);
+      if (Date.now() - Date.parse(o.at) > 24 * 3600e3) { delete pend[id]; continue; }  // 24시간 지나면 이 탭 기록도 지움
+      if (pub && (!o.cancelled || pub.status !== '대기')) { delete pend[id]; continue; }  // 게시본이 따라잡음
+      if (pub) Object.assign(pub, { status: '취소', answer: '취소 기록 중' });
+      else data.orders.unshift({ id, at: o.at, text: o.text, status: o.cancelled ? '취소' : '대기', answer: o.cancelled ? '취소 기록 중' : '', note: o.cancelled ? '' : '기록 중, 몇 분 뒤 화면에 확정' });
+    }
+    writePending(pend);
     window.DS = data; gate.hidden = true; app.hidden = false; window.HQ_RUN();
   };
   // page.html 의 승인·보류·취소 버튼 → ai-hq 의 '본사 대시보드 승인 기록' 워크플로 실행
@@ -125,6 +139,10 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 va
       });
       if (r.status !== 204) return false;
     } catch (x) { return false; }
+    const pend = readPending();
+    if (action === '보내기') pend[id] = { at: new Date().toISOString(), text: String(text), cancelled: false };
+    else pend[id] = { ...(pend[id] || {}), cancelled: true };
+    writePending(pend);
     const list = (window.DS.orders || []).filter((o) => o.id !== id);
     const old = (window.DS.orders || []).find((o) => o.id === id);
     if (action === '보내기') list.unshift({ id, at: new Date().toISOString(), text: String(text), status: '대기', answer: '', note: '기록 중, 몇 분 뒤 화면에 확정' });

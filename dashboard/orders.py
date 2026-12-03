@@ -80,6 +80,26 @@ def current(path=PATH):
     return sorted(out, key=lambda o: o["at"], reverse=True)
 
 
+KEEP_HOURS = 24  # 끝난 지시(완료·승인 필요·막힘·취소)는 마지막 갱신 뒤 이만큼만 화면에 둔다. 대기·처리 중은 계속 보임
+
+
+def visible(rows, now=None, hours=KEEP_HOURS):
+    """화면에 보일 지시만. 지워지는 게 아니라 안 보일 뿐 — 보관함 orders.jsonl 에는 그대로 남는다."""
+    now = now or datetime.now(timezone.utc)
+    out = []
+    for o in rows:
+        if o["status"] in OPEN:
+            out.append(o)
+            continue
+        try:
+            t = datetime.strptime(o.get("updated") or o["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if (now - t).total_seconds() <= hours * 3600:
+            out.append(o)
+    return out
+
+
 def _append(row, path=PATH):
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")

@@ -297,9 +297,9 @@ def orders_ready():
 
 
 def orders():
-    """dashboard/orders.jsonl ('본사에 지시' 큐) → 지시마다 현재 상태, 최근 30개."""
+    """보관함 orders.jsonl ('본사에 지시' 큐) → 지시마다 현재 상태. 끝난 지시는 24시간 뒤 화면에서 빠짐, 최대 30개."""
     import orders as orders_q
-    return orders_q.current()[:30]
+    return orders_q.visible(orders_q.current())[:30]
 
 
 def alert_rows(data):
