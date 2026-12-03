@@ -1526,6 +1526,21 @@ hq('scoreBoard', (el) => {
     const w = mk('div', 'hq-scroll'); w.append(t);
     const dt = mk('details'); dt.open = true; dt.append(mk('summary', null, '모델별 · ' + m.name), w, mk('p', 'hq-small', m.note)); kids.push(dt);
   });
+  (sc.compare || []).forEach((c) => {
+    const t = mk('table', 'stack'), hr = mk('tr');
+    ['모델', '건수', '순위상관', '점수>0 고른 수', '평균 초과(%)', '적중', '건당($)'].forEach((h) => hr.append(mk('th', null, h)));
+    const hd = mk('thead'); hd.append(hr); t.append(hd);
+    const tb = mk('tbody');
+    c.rows.forEach((r) => {
+      const tr = mk('tr'), k = (l, v, cls) => { const td = mk('td', 'n' + (cls ? ' ' + cls : ''), v); td.dataset.l = l; return td; };
+      const nm = mk('td', null, r.model.replace('claude-', '')); nm.dataset.l = '모델'; nm.style.whiteSpace = 'nowrap';
+      tr.append(nm, k('건수', String(r.n) + (r.n < sc.min_n ? ' *' : '')), k('순위상관', scFmt(r.rank_corr, '', true)), k('고른 수', String(r.picks)), k('평균 초과', scFmt(r.pick_ex, '', true), scCls(r.pick_ex)), k('적중', scFmt(r.pick_hit, '%')), k('건당', r.cost_per.toFixed(4)));
+      tb.append(tr);
+    });
+    t.append(tb);
+    const w = mk('div', 'hq-scroll'); w.append(t);
+    const dt = mk('details'); dt.open = true; dt.append(mk('summary', null, '같은 발표 모델 비교 · ' + c.name), w, mk('p', 'hq-small', '같은 기준·같은 발표문·같은 발표 묶음(고정 규칙으로 뽑음). 순위상관 = 점수와 20일 SPY 대비 초과수익의 순위 일치도')); kids.push(dt);
+  });
   kids.push(mk('p', 'hq-small', '* = 표본 30건 미만, 참고용')); (sc.notes || []).forEach((n) => kids.push(mk('p', 'hq-small', n)));
   el.replaceChildren(...kids);
 });
