@@ -237,6 +237,8 @@
 .hq-tbadge:empty{display:none}
 .hq-filter{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
 .hq-filter[hidden]{display:none}
+.hq-ext{display:inline-flex;align-items:center;min-height:34px;padding:0 14px;border-radius:999px;border:1px solid var(--color-border-line);color:var(--color-fg);text-decoration:none;font-size:var(--cds-font-size-caption)}
+.hq-ext:hover{background:var(--color-bg-hover,rgba(127,127,127,.12))}
 .hq-pills{display:flex;gap:6px;max-width:100%;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .hq-pills::-webkit-scrollbar{display:none}
 .hq-pill{flex:none;font:inherit;font-size:var(--cds-font-size-caption);min-height:34px;padding:0 14px;border-radius:999px;border:1px solid var(--color-border-line);background:transparent;color:var(--color-fg);cursor:pointer;white-space:nowrap}
@@ -354,6 +356,7 @@
 <div class='hq-body'>
 <header class='hq-head'>
   <h1 class='hq-title' id='title'>AI 본사 상황판</h1>
+  <a class='hq-ext' href='https://lsyzxc123-tech.github.io/ai-securities-dashboard/' target='_blank' rel='noopener noreferrer'>증권사 대시보드 ↗</a>
   <p class='hq-small' id='built'><span data-draw='builtAt' data-source='built' data-field='built_kst' data-row='0'>—</span> KST 기준</p>
 </header>
 <div class='hq-toast' id='hqToast' role='status' aria-live='polite'></div>
