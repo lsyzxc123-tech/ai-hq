@@ -188,6 +188,88 @@ def account(unit, lo, hi):
     return out
 
 
+
+# ---------- 모델별 (비용 대비 성과) ----------
+def _models_earnings(unit):
+    base = ROOT / core_repo(unit) / "data"
+    ev = rows(base / "evaluation.csv")
+    if ev is None:
+        return None
+    by = {}
+    for r in ev:
+        m = r.get("model") or "모름"
+        b = by.setdefault(m, {"scored": 0, "cost": 0.0, "done": [], "first": None, "last": None})
+        b["scored"] += 1
+        b["cost"] += num(r.get("cost_usd")) or 0.0
+        d = r.get("entry_date")
+        b["first"] = min(filter(None, [b["first"], d]), default=None)
+        b["last"] = max(filter(None, [b["last"], d]), default=None)
+        if r.get("status") == "완료" and num(r.get("excess%")) is not None:
+            b["done"].append(num(r["excess%"]))
+    return by
+
+
+def _models_chart(unit):
+    base = ROOT / core_repo(unit) / "results"
+    fw, us = rows(base / "forward.csv"), rows(base / "api_usage.csv")
+    if fw is None and us is None:
+        return None
+    by = {}
+    for r in fw or []:
+        m = r.get("model")
+        if not m:  # 모델 기록 없는 줄 = 백테스트 판단
+            continue
+        b = by.setdefault(m, {"scored": 0, "cost": 0.0, "done": [], "first": None, "last": None})
+        b["scored"] += 1
+        a, c = num(r.get("ret_10d")), num(r.get("spy_10d"))
+        if a is not None and c is not None and r.get("judgment") == "Long":
+            b["done"].append(round(a - c, 2))
+        d = r.get("date")
+        b["first"] = min(filter(None, [b["first"], d]), default=None)
+        b["last"] = max(filter(None, [b["last"], d]), default=None)
+    for r in us or []:
+        m = r.get("model")
+        if m:
+            by.setdefault(m, {"scored": 0, "cost": 0.0, "done": [], "first": None, "last": None})["cost"] += num(r.get("cost_usd")) or 0.0
+    return by
+
+
+MODEL_ADAPTERS = {"earnings_eval": (_models_earnings, "채점 1건당 비용, 20일 가상매매 SPY 대비 초과(%)"),
+                  "chart_live": (_models_chart, "실전 판단 수(롱만 성과 집계), 비용 = 백테스트 포함 누적")}
+
+
+def model_rows(units):
+    """모델 기록이 있는 부서만: 모델별 채점 수·비용·성과. 모델 기록이 없는 부서는 gaps 로."""
+    out, gaps = [], []
+    for u in units:
+        src = u["scorecard"].get("source")
+        ad = MODEL_ADAPTERS.get(src)
+        if not ad:
+            gaps.append(f"{u.get('name', u['id'])}: 모델별 기록 없음 (모델 칸이 있는 기록을 안 남김)")
+            continue
+        try:
+            by = ad[0](u)
+        except Exception:
+            by = None
+        if not by:
+            gaps.append(f"{u.get('name', u['id'])}: 모델별 기록을 못 읽음")
+            continue
+        rs = []
+        for m, b in sorted(by.items(), key=lambda kv: kv[1]["first"] or ""):
+            d = b["done"]
+            rs.append({"model": m, "scored": b["scored"], "cost": round(b["cost"], 4),
+                       "cost_per": round(b["cost"] / b["scored"], 4) if b["scored"] else None,
+                       "done": len(d), "ex": avg(d), "win": pct(sum(1 for x in d if x > 0), len(d)),
+                       "first": b["first"], "last": b["last"]})
+        for r in rs:
+            if r["done"] < MIN_N:
+                gaps.append(f"{u.get('name', u['id'])} {r['model']}: 성과가 나온 건 {r['done']}건 — 표본 적음(30건 미만)")
+        if len(rs) > 1 and any(r["scored"] < MIN_N for r in rs):
+            gaps.append(f"{u.get('name', u['id'])}: 모델별 채점 수 차이가 커서 직접 비교는 참고용")
+        out.append({"id": u["id"], "name": u.get("name", u["id"]), "note": ad[1], "rows": rs})
+    return out, gaps
+
+
 # ---------- 조립 ----------
 def trading_units(reg):
     return [u for u in registry.units(reg) if isinstance(u.get("scorecard"), dict) and u.get("status") in registry.LIVE]
@@ -246,7 +328,9 @@ def build(reg=None, today=None):
             gaps.append(f"{r['name']}: 자체 거래(페이퍼) 기록 없음")
         elif t["n"] < MIN_N:
             gaps.append(f"{r['name']}: 청산된 거래 {t['n']}건 — 표본 적음(30건 미만)")
-    return {"built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"), "today": today.isoformat(),
+    models, mgaps = model_rows(units)
+    gaps += mgaps
+    return {"models": models, "built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"), "today": today.isoformat(),
             "min_n": MIN_N, "weeks": weeks, "cumulative": cum, "gaps": gaps,
             "notes": ["신호 후 초과수익 = 신호 다음 거래일부터 5·10거래일 뒤 수익률 − SPY (%p). 체결·비용·손절 반영 안 된 신호 품질 지표",
                       "거래 = 각 부서 장부에서 청산된 가상 거래만. 백테스트 구간은 뺌",
@@ -285,7 +369,12 @@ def report_md(data, w):
         lines += ["## 본사 섀도 계좌 (처음부터 지금까지)",
                   f"- 계좌 {acct['total']:+.2f}% · SPY {acct['spy_total']:+.2f}% · 이번 주 {_f(acct['week'], '%', True)}",
                   f"- 최대 낙폭 {_f(acct['mdd'], '%')} (SPY {_f(acct['spy_mdd'], '%')}) · {acct['days']}거래일", ""]
-    lines += ["## 처음부터 지금까지", week_table({"rows": data["cumulative"]}), "", "## 빈 곳·주의"]
+    lines += ["## 처음부터 지금까지", week_table({"rows": data["cumulative"]}), ""]
+    for m in data.get("models") or []:
+        lines += [f"## 모델별: {m['name']} ({m['note']})", "| 모델 | 채점 | 비용($) | 건당($) | 성과 건수 | 평균 초과 | 승률 |", "|---|---|---|---|---|---|---|"]
+        lines += [f"| {r['model']} | {r['scored']} | {r['cost']:.2f} | {_f(r['cost_per'])} | {r['done']} | {_f(r['ex'], '', True)} | {_f(r['win'], '%')} |" for r in m["rows"]]
+        lines.append("")
+    lines += ["## 빈 곳·주의"]
     lines += [f"- {g}" for g in data["gaps"]] or ["- 없음"]
     lines += [""] + [f"- {n}" for n in data["notes"]]
     return "\n".join(lines) + "\n"
