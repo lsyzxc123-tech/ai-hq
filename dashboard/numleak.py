@@ -243,7 +243,8 @@ def load_allow():
 
 def allowed(allow, f):
     for a in allow:
-        if a.get("repo") in (f["repo"], "*") and fnmatch.fnmatch(f["path"], a.get("path", "*")):
+        if (a.get("repo") in (f["repo"], "*") and fnmatch.fnmatch(f["path"], a.get("path", "*"))
+                and a.get("where", f["where"]) == f["where"] and a.get("kind", f["kind"]) == f["kind"]):
             return a.get("why", "허용")
     return ""
 
