@@ -4,3 +4,7 @@ import registry
 
 def read_repos():
     return sorted(r["name"] for r in registry.repos(registry.load()) if r["read"])
+
+
+def private_repos():
+    return {r["name"] for r in registry.repos(registry.load()) if r["visibility"] == "private"}

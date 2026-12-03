@@ -237,8 +237,8 @@ _ALERTED = []
 
 
 def lamp_lines(rows):
-    """runs.collect 결과 → 경보 줄 (빨강·노랑만. 모름은 경보가 아니라 따로 한 줄). 저장소 이름·워크플로 이름·상태만, 실패 로그는 읽지 않음."""
-    out = [f"- {r['state']} · {r['repo']} · {r['note']}" for r in rows if r["state"] in ("빨강", "노랑")]
+    """runs.collect 결과 → 경보 줄 (빨강·노랑·막힘만. 모름은 경보가 아니라 따로 한 줄). 저장소 이름·워크플로 이름·상태만, 실패 로그는 읽지 않음."""
+    out = [f"- {r['state']} · {r['repo']} · {r['note']}" for r in rows if r["state"] in ("빨강", "노랑", "막힘")]
     unk = [r["repo"] for r in rows if r["state"] == "모름"]
     return out, unk
 
@@ -248,7 +248,7 @@ def lamps(now, force=False):
         return
     import build_names  # 명부의 읽는 저장소 이름만 (자료 모으기 없이)
     import runs as actions_runs
-    out, unk = lamp_lines(actions_runs.collect(build_names.read_repos()))
+    out, unk = lamp_lines(actions_runs.collect(build_names.read_repos(), build_names.private_repos()))
     if out:
         _ALERTED.append(1)
         print(f"신호등 경보: 실행이 안 돌거나 실패한 저장소 {len(out)}개")

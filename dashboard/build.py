@@ -306,7 +306,7 @@ def alert_rows(data):
     """타임라인에 넣는 '지금 경보' — 이번에 자료를 모은 시각 기준 (기록 파일 없이 지금 상태에서 뽑음). 이름·상태만, 실패 로그 없음."""
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = [{"at": now, "kind": "경보", "repo": r["repo"], "text": f"신호등 {r['state']} — {r['note']}"}
-            for r in data.get("runs", []) if r["state"] in ("빨강", "노랑")]
+            for r in data.get("runs", []) if r["state"] in ("빨강", "노랑", "막힘")]
     today = datetime.now(KST).date()
     decided = {(d["repo"], d["number"]) for d in data.get("decisions", [])}
     for p in data.get("prs", []):
@@ -391,7 +391,7 @@ def main():
         data["todos"] = [{"when": "지금", "rank": "0", "task": f"공개 저장소 점검이 실패함 ({type(e).__name__}) — Claude 에게 '공개 점검 고쳐줘'",
                           "repo": "ai-hq", "link": "", "ref": "dashboard/leakcheck.py"}] + data["todos"]
     data["units"] = units(data)
-    data["runs"] = actions_runs.collect(sorted(REPOS))
+    data["runs"] = actions_runs.collect(sorted(REPOS), {r["name"] for r in _REG_REPOS if r["visibility"] == "private"})
     data["alerts"] = alert_rows(data)
     from collections import Counter  # 공개 Actions 로그에는 개수만 (저장소 이름·내용 없음)
     print("신호등 개수:", dict(Counter(r["state"] for r in data["runs"])))
