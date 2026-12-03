@@ -128,6 +128,17 @@ class Workflow(unittest.TestCase):
             self.assertIn("gh workflow run hq-precheck.yml", (HQ / ".github/workflows" / f).read_text(encoding="utf-8"))
 
 
+class KickDue(unittest.TestCase):
+    def test_kick_due(self):
+        from datetime import datetime, timezone
+        D = lambda h, m, d=3: datetime(2026, 12, d, h, m, tzinfo=timezone.utc)  # 12-03 은 목요일
+        self.assertTrue(precheck.kick_due(D(13, 0), None, "12:37", range(0, 5)))  # 지났고 실행 없음 → 깨움
+        self.assertFalse(precheck.kick_due(D(13, 0), D(12, 40), "12:37", range(0, 5)))  # 이미 실행됨
+        self.assertFalse(precheck.kick_due(D(13, 0), None, "12:37", range(0, 3)))  # 요일 아님
+        self.assertFalse(precheck.kick_due(D(12, 45), None, "12:37", range(0, 5)))  # 유예 안
+        self.assertTrue(precheck.kick_due(D(13, 0), D(3, 0), "12:37", range(0, 5)))  # 어제·새벽 실행은 오늘 몫 아님
+
+
 if __name__ == "__main__":
     unittest.main()
 

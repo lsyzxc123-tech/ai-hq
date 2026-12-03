@@ -16,6 +16,7 @@ claude.ai 대시보드 저장 칸은 Actions 가 못 읽으므로 예약 작업�
   python dashboard/precheck.py count            # 세 수 JSON 출력 (Actions)
   python dashboard/precheck.py write            # 보관함 precheck.json 에 씀, 바뀌었으면 "changed" 출력
   python dashboard/precheck.py gate             # 예약 작업 첫 단계
+  python dashboard/precheck.py kick             # 예약이 안 뜬 공개 엔진 정기 실행을 깨움 (gate 가 매 회차 자동으로 부름)
   python dashboard/precheck.py stale            # 대기 알림: 4일 넘게 기다린 승인 대기 PR (하루 한 번, KST 09시대 회차만)
 
 대기 알림 (비용 0): 예약 작업이 gate 다음에 `stale` 을 돌려, 출력이 있으면 프로젝트 채팅에 올린다 (폰 푸시가 켜진 채팅).
@@ -135,6 +136,10 @@ def gate():
             print("(위 '대기 알림' 내용을 프로젝트 채팅에 올린 뒤 아래 결과를 따른다)")
     except Exception:
         pass
+    try:  # 예약이 안 뜨는 공개 저장소 실행 깨우기 (실패해도 아래 점검은 계속)
+        kick()
+    except Exception:
+        pass
     runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?status=success&per_page=1")
     run = ((runs or {}).get("workflow_runs") or [None])[0]
     flag = None
@@ -147,6 +152,58 @@ def gate():
     ok, line = decide(flag, run)
     print(line)
     return 0 if ok else 10
+
+
+# GitHub 가 공개 저장소의 예약(cron)을 안 띄우는 문제 우회 (2026-12-03 조사): 예약 시각이 지났는데 그날 실행이 없으면
+# workflow_dispatch(via=external)로 깨운다. 엔진 쪽 gate 가 AUTORUN 꺼짐·같은 날 중복을 막으므로 여러 번 불러도 안전.
+# (저장소, 워크플로, UTC 예약 시각 HH:MM, 요일 0=월..6=일). 사전 점검 자신은 50분 넘게 안 돌았으면 깨운다.
+KICKS = [
+    ("swing-lab-engine", "screener.yml", "22:37", range(0, 5)),
+    ("chart-ai-engine", "chart-ai.yml", "22:07", range(0, 5)),
+    ("earnings-ai-engine", "daily.yml", "12:37", range(0, 5)),
+]
+KICK_GRACE_MIN = 20
+# 사전 점검은 cron(매시 47분)이 떴으면 그대로 두고, 50분 넘게 안 돌았으면 이번 회차가 깨운다 → 다음 회차(1시간 뒤)가 100분 기준 안의 새 결과를 봄
+PRECHECK_KICK_MIN = 50
+
+
+def kick_due(now, last_run_at, hm, days, grace=KICK_GRACE_MIN):
+    """예약 시각 + grace 가 지났고(같은 UTC 날), 그 예약 시각 이후 실행이 없으면 True."""
+    if now.weekday() not in days:
+        return False
+    h, m = (int(x) for x in hm.split(":"))
+    due = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    if now < due + timedelta(minutes=grace):
+        return False
+    return not (last_run_at and last_run_at >= due)
+
+
+def _parse(ts):
+    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if ts else None
+
+
+def _dispatch(repo, wf, via=True):
+    cmd = ["gh", "api", "-X", "POST", f"repos/{OWNER}/{repo}/actions/workflows/{wf}/dispatches", "-f", "ref=main"]
+    if via:
+        cmd += ["-f", "inputs[via]=external"]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=60).returncode == 0
+
+
+def kick(now=None):
+    """빠진 정기 실행을 깨우고 한 줄씩 출력. 공개 저장소 Actions 만 건드림(무료)."""
+    now = now or datetime.now(timezone.utc)
+    for repo, wf, hm, days in KICKS:
+        runs = _gh(f"repos/{OWNER}/{repo}/actions/workflows/{wf}/runs?per_page=1")
+        if runs is None:
+            print(f"깨우기 확인 못 함: {repo}")
+            continue
+        last = _parse(((runs.get("workflow_runs") or [{}])[0]).get("created_at"))
+        if kick_due(now, last, hm, days):
+            print(f"깨우기 {repo}/{wf}: " + ("호출함" if _dispatch(repo, wf) else "호출 실패"))
+    runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?per_page=1")
+    last = _parse(((runs or {}).get("workflow_runs") or [{}])[0].get("created_at"))
+    if runs is not None and (not last or now - last > timedelta(minutes=PRECHECK_KICK_MIN)):
+        print("깨우기 사전 점검: " + ("호출함" if _dispatch(HQ_REPO, WORKFLOW, via=False) else "호출 실패"))
 
 
 STALE_DAYS = 4
@@ -292,13 +349,15 @@ def stale(force=False, now=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["count", "write", "gate", "stale"])
+    ap.add_argument("cmd", choices=["count", "write", "gate", "stale", "kick"])
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "count":
         print(json.dumps(count(), ensure_ascii=False))
     elif a.cmd == "write":
         write()
+    elif a.cmd == "kick":
+        kick()
     elif a.cmd == "stale":
         try:
             sys.exit(stale(a.force))
