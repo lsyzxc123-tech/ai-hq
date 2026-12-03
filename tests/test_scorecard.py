@@ -91,6 +91,19 @@ class Scorecard(unittest.TestCase):
         self.assertEqual(r["m1"]["ex"], 3.0)
         self.assertTrue(any("모델별 기록 없음" in g for g in d["gaps"]))  # 모델 기록 없는 부서는 빈 곳으로
 
+    def test_compare_from_engine_csv(self):
+        w(scorecard.ROOT / "rb/data/model_compare.csv", ["accession", "ticker", "model", "score", "confidence", "cost_usd", "excess%", "haiku_score", "haiku_cost_usd"],
+          [["a1", "X", "m1", 2, 3, 0.02, 5, 1, 0.002], ["a2", "Y", "m1", -1, 3, 0.02, -2, 2, 0.002], ["a3", "Z", "m1", 3, 3, 0.02, 4, -1, 0.002]])
+        d = scorecard.build(reg(), today=date(2026, 12, 3))
+        r = d["compare"][0]["rows"]
+        self.assertEqual(r[0]["n"], 3)
+        self.assertEqual(r[0]["picks"], 2)      # m1 점수>0 : a1, a3
+        self.assertEqual(r[0]["pick_ex"], 4.5)
+        self.assertEqual(r[0]["cost_per"], 0.02)
+        self.assertEqual(r[1]["picks"], 2)      # haiku 점수>0 : a1, a2
+        self.assertEqual(r[1]["pick_ex"], 1.5)
+        self.assertAlmostEqual(r[0]["rank_corr"], 0.5)
+
     def test_report_once_per_week(self):
         d = scorecard.build(reg(), today=date(2026, 12, 3))
         inbox = scorecard.ROOT / "inbox"

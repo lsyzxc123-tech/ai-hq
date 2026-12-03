@@ -270,6 +270,56 @@ def model_rows(units):
     return out, gaps
 
 
+# ---------- 같은 발표 모델 비교 시험 (엔진 model_compare.py 가 남기는 data/model_compare.csv) ----------
+def compare_rows(units):
+    """같은 발표를 두 모델로 채점한 시험: 점수↔20일 초과수익 순위상관, 점수>0 고른 것의 평균 초과·적중, 건당 비용."""
+    out = []
+    for u in units:
+        if u["scorecard"].get("source") != "earnings_eval":
+            continue
+        rs = rows(ROOT / core_repo(u) / "data" / "model_compare.csv")
+        if not rs:
+            continue
+        pairs = [(num(r.get("score")), num(r.get("haiku_score")), num(r.get("excess%")), num(r.get("cost_usd")), num(r.get("haiku_cost_usd"))) for r in rs]
+        pairs = [p for p in pairs if None not in p[:3]]
+        if not pairs:
+            continue
+
+        def stats(model, si, ci):
+            sc, ex = [p[si] for p in pairs], [p[2] for p in pairs]
+            pick = [e for s_, e in zip(sc, ex) if s_ > 0]
+            return {"model": model, "n": len(pairs), "rank_corr": _spearman(sc, ex), "picks": len(pick),
+                    "pick_ex": avg(pick), "pick_hit": pct(sum(1 for e in pick if e > 0), len(pick)),
+                    "cost_per": round(sum(p[ci] for p in pairs if p[ci] is not None) / len(pairs), 4)}
+        out.append({"id": u["id"], "name": u.get("name", u["id"]),
+                    "rows": [stats(rs[0].get("model") or "sonnet", 0, 3), stats("claude-haiku-5-5", 1, 4)]})
+    return out
+
+
+def _spearman(a, b):
+    n = len(a)
+    if n < 3:
+        return None
+
+    def rank(v):
+        order = sorted(range(n), key=lambda i: v[i])
+        r = [0.0] * n
+        i = 0
+        while i < n:
+            j = i
+            while j + 1 < n and v[order[j + 1]] == v[order[i]]:
+                j += 1
+            for k in range(i, j + 1):
+                r[order[k]] = (i + j) / 2 + 1
+            i = j + 1
+        return r
+    ra, rb = rank(a), rank(b)
+    ma, mb = sum(ra) / n, sum(rb) / n
+    num_ = sum((x - ma) * (y - mb) for x, y in zip(ra, rb))
+    den = (sum((x - ma) ** 2 for x in ra) * sum((y - mb) ** 2 for y in rb)) ** 0.5
+    return round(num_ / den, 3) if den else None
+
+
 # ---------- 조립 ----------
 def trading_units(reg):
     return [u for u in registry.units(reg) if isinstance(u.get("scorecard"), dict) and u.get("status") in registry.LIVE]
@@ -330,7 +380,10 @@ def build(reg=None, today=None):
             gaps.append(f"{r['name']}: 청산된 거래 {t['n']}건 — 표본 적음(30건 미만)")
     models, mgaps = model_rows(units)
     gaps += mgaps
-    return {"models": models, "built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"), "today": today.isoformat(),
+    compare = compare_rows(units)
+    if any(u["scorecard"].get("source") == "earnings_eval" for u in units) and not compare:
+        gaps.append("실적 발표: 같은 발표 모델 비교 시험 결과 아직 없음")
+    return {"compare": compare, "models": models, "built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"), "today": today.isoformat(),
             "min_n": MIN_N, "weeks": weeks, "cumulative": cum, "gaps": gaps,
             "notes": ["신호 후 초과수익 = 신호 다음 거래일부터 5·10거래일 뒤 수익률 − SPY (%p). 체결·비용·손절 반영 안 된 신호 품질 지표",
                       "거래 = 각 부서 장부에서 청산된 가상 거래만. 백테스트 구간은 뺌",
@@ -373,6 +426,10 @@ def report_md(data, w):
     for m in data.get("models") or []:
         lines += [f"## 모델별: {m['name']} ({m['note']})", "| 모델 | 채점 | 비용($) | 건당($) | 성과 건수 | 평균 초과 | 승률 |", "|---|---|---|---|---|---|---|"]
         lines += [f"| {r['model']} | {r['scored']} | {r['cost']:.2f} | {_f(r['cost_per'])} | {r['done']} | {_f(r['ex'], '', True)} | {_f(r['win'], '%')} |" for r in m["rows"]]
+        lines.append("")
+    for c in data.get("compare") or []:
+        lines += [f"## 같은 발표 모델 비교: {c['name']} (20일 완료분, 같은 기준·같은 발표문)", "| 모델 | 건수 | 순위상관 | 점수>0 고른 수 | 평균 초과 | 적중 | 건당($) |", "|---|---|---|---|---|---|---|"]
+        lines += [f"| {r['model']} | {r['n']} | {_f(r['rank_corr'])} | {r['picks']} | {_f(r['pick_ex'], '', True)} | {_f(r['pick_hit'], '%')} | {r['cost_per']:.4f} |" for r in c["rows"]]
         lines.append("")
     lines += ["## 빈 곳·주의"]
     lines += [f"- {g}" for g in data["gaps"]] or ["- 없음"]
