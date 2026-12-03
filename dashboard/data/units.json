@@ -69,7 +69,7 @@
   "threads": 0,
   "health": "좋음",
   "health_note": "",
-  "open_prs": 0
+  "open_prs": 1
  },
  {
   "id": "securities.earnings",
@@ -93,7 +93,7 @@
   "threads": 0,
   "health": "좋음",
   "health_note": "",
-  "open_prs": 0
+  "open_prs": 1
  },
  {
   "id": "securities.swing",
@@ -117,7 +117,7 @@
   "threads": 0,
   "health": "좋음",
   "health_note": "",
-  "open_prs": 0
+  "open_prs": 1
  },
  {
   "id": "momentum",

@@ -37,6 +37,12 @@
  },
  {
   "month": "2026-12",
+  "repo": "chart-ai",
+  "cost_usd": 0.0232,
+  "records": 1
+ },
+ {
+  "month": "2026-12",
   "repo": "earnings-ai",
   "cost_usd": 0.0073,
   "records": 4

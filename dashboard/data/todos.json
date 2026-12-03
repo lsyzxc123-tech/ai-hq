@@ -56,17 +56,9 @@
   "ref": "reports/게이트_재점검2_2026-11-28.md"
  },
  {
-  "when": "2026-12-02",
-  "rank": "12026-12-02",
-  "task": "#108 시세 신선도 검사 (수리 ④) — 할 일 없음: 채팅 승인(8e251d1) 끝, 오늘 일일 업무(09:15 현재 아직 안 돎) 정상이면 머지. 옛 예약(1afd997)은 무효",
-  "repo": "ai-securities",
-  "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/108",
-  "ref": ""
- },
- {
   "when": "2026-12-03",
   "rank": "12026-12-03",
-  "task": "#109 일일 업무 가드 (수리 ①, #108 뒤)",
+  "task": "#109 일일 업무 가드 — 예약 머지 막힘: 공개 엔진 전환 뒤 여기서 머지해도 효과 없음. 할 일: 채팅에 \"109 엔진으로\" (공개 엔진에 새 PR·여기 #109 닫기, 추천) 또는 \"109 그대로\" 라고 답하기, 12-07 전",
   "repo": "ai-securities",
   "link": "https://github.com/lsyzxc123-tech/ai-securities/pull/109",
   "ref": ""
