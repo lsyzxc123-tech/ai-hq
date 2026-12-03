@@ -103,6 +103,30 @@ class OrderQueue(unittest.TestCase):
         ]
         self.assertEqual([o["id"] for o in orders.visible(rows, now)], ["a", "b", "d"])
 
+    def test_import_claude_merges_into_inbox(self):
+        orders.add(OID, "사이트에서", self.p)
+        docs = [
+            {"id": OID2, "at": "2026-12-03T09:38:55.529Z", "text": "claude.ai 에서", "status": "대기", "answer": ""},
+            {"id": OID, "at": "2026-12-03T09:00:00.000Z", "text": "덮어쓰기 시도", "status": "대기"},       # 이미 있음 → 건드리지 않음
+            {"id": "evil", "at": "2026-12-03T09:00:00.000Z", "text": "x", "status": "대기"},               # 모양 틀림 → 무시
+            {"id": "o20261203100000zzzz", "at": "깨진", "text": "x", "status": "대기"},                    # 시각 틀림 → 무시
+        ]
+        self.assertEqual(orders.import_claude(docs, self.p), (1, 0))
+        c = self.cur()
+        self.assertEqual(c[OID2]["text"], "claude.ai 에서")
+        self.assertEqual(c[OID2]["at"], "2026-12-03T09:38:55Z")  # 처음 보낸 시각 유지
+        self.assertEqual(c[OID]["text"], "사이트에서")
+        self.assertEqual(len(c), 2)
+        # 두 번 돌려도 같은 결과
+        self.assertEqual(orders.import_claude(docs, self.p), (0, 0))
+        # claude.ai 에서 취소 → 보관함 대기가 취소로, 이미 처리 중이면 그대로
+        docs[0]["status"] = "취소"
+        orders.set_state(OID, "처리 중", "", self.p)
+        docs.append({"id": OID, "at": "2026-12-03T09:00:00Z", "text": "x", "status": "취소"})
+        self.assertEqual(orders.import_claude(docs, self.p), (0, 1))
+        self.assertEqual(self.cur()[OID2]["status"], "취소")
+        self.assertEqual(self.cur()[OID]["status"], "처리 중")
+
     def test_queue_not_in_public_repo(self):
         # ai-hq 는 공개 저장소 → 지시 큐는 보관함(비공개)에만
         self.assertFalse((HQ / "dashboard" / "orders.jsonl").exists())
