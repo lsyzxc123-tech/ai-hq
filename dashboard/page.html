@@ -131,13 +131,23 @@
 .hq-rsub tbody tr.you td:first-child{font-weight:var(--cds-font-weight-medium)}
 @media (prefers-reduced-motion:no-preference){.hq-st.cur .dot{animation:hq-pulse 2.4s ease-in-out infinite}@keyframes hq-pulse{50%{box-shadow:0 0 0 11px color-mix(in srgb,var(--c) 10%,transparent)}}}
 .hq-org{display:grid;gap:10px}
-.hq-org select{justify-self:start;font:inherit;padding:4px 8px;border-radius:var(--cds-radius);border:1px solid var(--color-border-line);background:var(--color-panel);color:var(--color-fg)}
-.hq-org ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.hq-org li{display:grid;gap:3px;padding:8px 12px;border-left:3px solid var(--color-border-line);background:var(--color-panel);border-radius:0 var(--cds-radius) var(--cds-radius) 0}
-.hq-org li.ok{border-left-color:var(--color-ok)}.hq-org li.warn{border-left-color:var(--color-warn)}.hq-org li.bad{border-left-color:var(--color-bad)}
-.hq-org li.idea{opacity:.6}
-.hq-org .row{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}
-.hq-org .row b{font-weight:var(--cds-font-weight-medium)}
+.hq-ft,.hq-ft ul{list-style:none;margin:0;padding:0}
+.hq-ft ul{margin-left:16px;padding-left:20px}
+.hq-ft li{position:relative;padding:3px 0}
+.hq-ft ul>li::before{content:'';position:absolute;left:-20px;top:19px;width:16px;border-top:1px solid var(--color-border-line)}
+.hq-ft ul>li::after{content:'';position:absolute;left:-20px;top:0;bottom:0;border-left:1px solid var(--color-border-line)}
+.hq-ft ul>li:last-child::after{bottom:auto;height:19px}
+.hq-fn{font:inherit;font-size:var(--cds-font-size-body);padding:4px 14px;min-height:34px;border-radius:999px;border:1px solid var(--color-border-line);background:var(--color-panel);color:var(--color-fg);cursor:pointer;text-align:left}
+.hq-fn.root{background:var(--color-fg);color:var(--color-bg);border-color:var(--color-fg);font-weight:var(--cds-font-weight-medium)}
+.hq-fn.dim{opacity:.55;border-style:dashed}
+.hq-fn:hover{border-color:var(--color-fg)}
+.hq-fn:focus-visible{outline:2px solid var(--color-fg);outline-offset:2px}
+.hq-odetail{display:grid;gap:6px}
+.hq-od{border-left:3px solid var(--color-border-line);background:var(--color-panel);border-radius:0 var(--cds-radius) var(--cds-radius) 0;padding:6px 12px}
+.hq-od.ok{border-left-color:var(--color-ok)}.hq-od.warn{border-left-color:var(--color-warn)}.hq-od.bad{border-left-color:var(--color-bad)}
+.hq-od.idea{opacity:.6}
+.hq-od>summary{font-weight:400;min-height:34px}
+.hq-obody{display:grid;gap:4px;padding:2px 0 8px 28px}
 /* ===== 모션 (가볍게. 움직임 줄이기 설정이면 애니메이션 전부 끔) ===== */
 @property --p{syntax:'<number>';inherits:false;initial-value:0}
 .hq .dash-skeleton,.hq-sk{background:var(--cds-chart-grid);border-radius:8px}
@@ -424,7 +434,7 @@
 
 <section class='hq-view' data-view='org'>
 <section class='hq-sec' id='org'>
-  <div class='hq-h'><h2>조직도</h2><p class='hq-small'>원본 ai-hq <code>registry/units.yaml</code> · 건강 = 저장소 상태·토큰 만료·공개 점검 중 가장 나쁜 것</p></div>
+  <div class='hq-h'><h2>조직도</h2><p class='hq-small'>원본 ai-hq <code>registry/units.yaml</code> · 위는 가계도(이름만), 아래는 상세 · 건강 = 저장소 상태·토큰 만료·공개 점검 중 가장 나쁜 것</p></div>
   <div class='hq-org' data-draw='orgTree' data-source='units'></div>
 </section>
 
@@ -1131,34 +1141,44 @@ hq('orgTree', (el) => {
   const d = dash.data('units');
   if (d.status !== 'ok') return failed(el, d, '조직도');
   if (!d.data.length) return el.replaceChildren(mk('p', 'hq-empty', '명부가 비어 있습니다.'));
-  const tops = d.data.filter((u) => u.depth === 1 && u.status !== 'idea');
-  const sel = mk('select'); sel.setAttribute('aria-label', '보는 범위');
-  sel.append(new Option('전체', ''), ...tops.map((u) => new Option(u.name, u.id)));
-  const list = mk('ul');
-  const inside = (u, root) => { for (let x = u; x; x = d.data.find((y) => y.id === x.parent)) if (x.id === root) return true; return false; };
-  const render = () => {
-    const root = F.unit;
-    const rows = d.data.filter((u) => !root || inside(u, root));
-    const base = root ? Math.min(...rows.map((u) => u.depth)) : 0;
-    list.replaceChildren(...rows.map((u) => {
-      const li = mk('li', (HEALTH[u.health] || '') + (u.status === 'idea' ? ' idea' : ''));
-      li.style.marginLeft = ((u.depth - base) * 22) + 'px';
-      const row = mk('div', 'row');
-      row.append(mk('b', null, String(u.name)), mk('span', 'hq-tag', String(u.type_ko)));
-      if (u.status !== 'active') row.append(mk('span', 'hq-tag' + (u.status === 'paused' ? ' warn' : ''), String(u.status_ko)));
-      if (u.health && u.health !== '—') row.append(mk('span', 'hq-tag ' + (HEALTH[u.health] || ''), String(u.health)));
-      if (u.monthly_limit != null) row.append(mk('span', 'hq-small', '월 한도 $' + u.monthly_limit));
-      if (u.open_prs > 0) row.append(mk('span', 'hq-small', '열린 PR ' + u.open_prs));
-      li.append(row);
-      if (u.status !== 'idea' && u.role) li.append(mk('div', 'hq-small', String(u.role)));
-      if (u.repos) li.append(mk('div', 'hq-small', '저장소: ' + u.repos));
-      if (u.health_note) li.append(mk('div', 'hq-small', '⚠ ' + u.health_note));
-      return li;
-    }));
+  const all = d.data, kids = (id) => all.filter((u) => u.parent === id);
+  const inside = (u, root) => { for (let x = u; x; x = all.find((y) => y.id === x.parent)) if (x.id === root) return true; return false; };
+  const wasOpen = new Set([...el.querySelectorAll('details[open]')].map((x) => x.dataset.k));
+  // 맨 위: 가계도 (이름만). 명부의 parent 로 자동으로 그려짐. 이름을 누르면 아래 상세가 펼쳐짐
+  const detail = mk('div', 'hq-odetail');
+  const node = (u) => {
+    const li = mk('li');
+    const b = mk('button', 'hq-fn' + (u.depth === 0 ? ' root' : '') + (u.status === 'idea' || u.status === 'paused' || u.status === 'archived' ? ' dim' : ''), String(u.name)); b.type = 'button';
+    b.onclick = () => { const t = detail.querySelector('details[data-k="' + u.id + '"]'); if (!t) return; t.open = true; t.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+    li.append(b);
+    const ks = kids(u.id);
+    if (ks.length) { const ul = mk('ul'); ul.append(...ks.map(node)); li.append(ul); }
+    return li;
   };
-  sel.onchange = render;
-  el.replaceChildren(list);
-  render();
+  const roots = all.filter((u) => !u.parent);
+  const tree = mk('ul', 'hq-ft'); tree.append(...roots.map(node)); tree.setAttribute('aria-label', '조직 가계도');
+  const note = mk('p', 'hq-fnote', '이름을 누르면 아래에서 상세가 펼쳐집니다. 흐린 이름 = 아이디어·중단.');
+  // 아래: 상세 (누르면 펼침)
+  const rows = all.filter((u) => !F.unit || inside(u, F.unit));
+  const base = F.unit ? Math.min(...rows.map((u) => u.depth)) : 0;
+  detail.append(...rows.map((u) => {
+    const det = mk('details', 'hq-od ' + (HEALTH[u.health] || '') + (u.status === 'idea' ? ' idea' : '')); det.dataset.k = u.id;
+    det.style.marginLeft = ((u.depth - base) * 14) + 'px'; det.open = wasOpen.has(u.id);
+    const sum = mk('summary'); sum.append(mk('b', null, String(u.name)), mk('span', 'hq-tag', String(u.type_ko)));
+    if (u.status !== 'active') sum.append(mk('span', 'hq-tag' + (u.status === 'paused' ? ' warn' : ''), String(u.status_ko)));
+    if (u.health && u.health !== '—') sum.append(mk('span', 'hq-tag ' + (HEALTH[u.health] || ''), String(u.health)));
+    const body = mk('div', 'hq-obody');
+    if (u.role) body.append(mk('div', null, String(u.role)));
+    if (u.repos) body.append(mk('div', 'hq-small', '저장소: ' + u.repos));
+    const meta = [];
+    if (u.monthly_limit != null) meta.push('월 한도 $' + u.monthly_limit);
+    if (u.open_prs > 0) meta.push('열린 PR ' + u.open_prs);
+    if (meta.length) body.append(mk('div', 'hq-small', meta.join(' · ')));
+    if (u.health_note) body.append(mk('div', 'hq-small', '⚠ ' + u.health_note));
+    if (!body.childNodes.length) body.append(mk('div', 'hq-small', '적힌 상세가 없습니다.'));
+    det.append(sum, body); return det;
+  }));
+  el.replaceChildren(tree, note, mk('h3', null, '상세'), detail);
 });
 
 hq('repoRows', (el) => {
