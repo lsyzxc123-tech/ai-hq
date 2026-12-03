@@ -59,7 +59,7 @@ def problems(repo, runs, now, private=False, default_branch="main"):
                 out.append({**base, "kind": "failed", "run_id": r["id"], "attempt": r.get("run_attempt") or 1,
                             "event": r.get("event"), "age_min": age, "new": age <= WINDOW_MIN})
         sched = [_t(r["created_at"]) for r in wf if r.get("event") == "schedule"][:7]
-        if len(sched) >= 3:
+        if len(sched) >= 3 and not private:  # 비공개는 무료 한도 때문에 예약을 일부러 끔 → 예약 없음은 경보 아님
             med = statistics.median([(a - b).total_seconds() / 3600 for a, b in zip(sched, sched[1:])])
             age_h = (now - sched[0]).total_seconds() / 3600
             thr = max(2.5 * med, 2)

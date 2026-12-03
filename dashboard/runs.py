@@ -57,7 +57,7 @@ def judge(runs, now=None, private=False):
         if wf[0].get("conclusion") in FAILED and (now - _t(wf[0]["created_at"])).days < 7:
             (blocked if private and _blocked(wf[0]) else failed).append(name)
         sched = [_t(r["created_at"]) for r in wf if r.get("event") == "schedule"][:7]
-        if len(sched) >= 3:
+        if len(sched) >= 3 and not private:  # 비공개는 Actions 를 일부러 끔 → 예약 없음은 경보 아님
             gaps = [(a - b).total_seconds() / 3600 for a, b in zip(sched, sched[1:])]
             med = statistics.median(gaps)
             age = (now - sched[0]).total_seconds() / 3600

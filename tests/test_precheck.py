@@ -258,6 +258,10 @@ class Heal(unittest.TestCase):
         self.assertEqual(len(self.round(sched(6, "other.yml", 61), repo="ai-hq")[1]), 1)
         self.assertEqual(self.round(sched(6, "other.yml", 200), repo="ai-hq")[1:], ([], []))
 
+    def test_private_repo_late_schedule_is_not_alert(self):  # 비공개 Actions 는 일부러 끔 → 예약 없음은 경보 아님
+        runs = [self.r(7, "screener.yml", "success", (61 + 24 * i) * 60, rid=20 + i) for i in range(4)]
+        self.assertEqual(self.round(runs, repo="swing-lab", private=["swing-lab"])[1:], ([], []))
+
     def test_allow_list_has_no_trading_or_publish(self):
         import heal
         repos = {r for r, _ in heal.ALLOW}
