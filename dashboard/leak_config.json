@@ -119,6 +119,35 @@
    "common.py"
   ]
  },
- "allow_num": [],
+ "allow_num": [
+  {
+   "repo": "ai-securities-engine",
+   "path": "tests/*",
+   "where": "지금 파일",
+   "kind": "설정 숫자(이름=값)",
+   "why": "시험용 가짜 입력 (사용자 2026-12-03 \"ㄱㄱ\" 결정). 장부 큰 숫자와 지난 커밋은 허용 안 함"
+  },
+  {
+   "repo": "price-tag-atlas-pipeline",
+   "path": "tests/*",
+   "where": "지금 파일",
+   "kind": "설정 숫자(이름=값)",
+   "why": "시험용 가짜 입력 (사용자 2026-12-03 \"ㄱㄱ\" 결정)"
+  },
+  {
+   "repo": "price-tag-atlas-pipeline",
+   "path": "ops.sample/config/*",
+   "where": "지금 파일",
+   "kind": "설정 숫자(이름=값)",
+   "why": "견본 설정, 간격·횟수 같은 일반 값 (사용자 2026-12-03 \"ㄱㄱ\" 결정)"
+  },
+  {
+   "repo": "momentum-bot",
+   "path": "*",
+   "where": "지금 파일",
+   "kind": "설정 숫자(이름=값)",
+   "why": "공개 프로젝트의 자기 설정 (사용자 2026-12-03 \"ㄱㄱ\" 결정)"
+  }
+ ],
  "_note_num": "allow_num: numleak.py 에서 공개해도 된다고 사용자가 정한 곳 [{repo, path(글로브), why}]. 값은 적지 않는다."
 }
