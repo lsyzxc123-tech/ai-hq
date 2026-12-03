@@ -118,5 +118,7 @@
    "docs/HANDOFF.md",
    "common.py"
   ]
- }
+ },
+ "allow_num": [],
+ "_note_num": "allow_num: numleak.py 에서 공개해도 된다고 사용자가 정한 곳 [{repo, path(글로브), why}]. 값은 적지 않는다."
 }

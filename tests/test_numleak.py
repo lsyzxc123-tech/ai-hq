@@ -1,0 +1,63 @@
+"""숫자 유출 점검 시험: python -m unittest discover -s tests   (네트워크 없음, 가짜 값만 씀)"""
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HQ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HQ / "dashboard"))
+
+import numleak as N  # noqa: E402
+
+FAKE_BIG = "987654.32"      # 가짜 잔고 모양
+FAKE_PAIR = ("fake_limit_pct", "7.7")
+
+
+def git(d, *a):
+    subprocess.run(["git", "-C", str(d), *a], check=True, capture_output=True)
+
+
+class NumLeak(unittest.TestCase):
+    def setUp(self):
+        self.pairs = {f"{FAKE_PAIR[0]}={N.canon(FAKE_PAIR[1])}": "money"}
+        self.bigs = {N.canon(FAKE_BIG): "money"}
+
+    def test_canon_and_sig(self):
+        self.assertEqual(N.canon("1,000.0"), "1000")
+        self.assertEqual(N.canon("0.50"), "0.5")
+        self.assertEqual(N.sig("96050.65"), 7)
+        self.assertEqual(N.sig("20000000"), 1)      # 둥근 수는 큰 숫자가 아님
+        self.assertFalse(N.is_big(N.canon("100000")))
+
+    def test_pair_needs_same_key_and_value(self):
+        self.assertTrue(N.hits_in_line('{"fake_limit_pct": 7.70}', self.pairs, self.bigs))
+        self.assertFalse(N.hits_in_line('{"fake_limit_pct": 7.5}', self.pairs, self.bigs))   # 값이 다름
+        self.assertFalse(N.hits_in_line('{"other_pct": 7.7}', self.pairs, self.bigs))        # 키가 다름
+
+    def test_big_number_anywhere_but_not_dates(self):
+        self.assertEqual(N.hits_in_line("equity = 987,654.32  # 메모", self.pairs, self.bigs), [("big", "money")])
+        self.assertFalse(N.hits_in_line("date 2026-12-03 20261203", self.pairs, self.bigs))
+
+    def test_tree_and_history_and_no_value_in_result(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            git(d, "init", "-q")
+            git(d, "config", "user.email", "t@example.invalid")
+            git(d, "config", "user.name", "t")
+            (d / "a.py").write_text(f"X = {FAKE_BIG}\n", encoding="utf-8")
+            git(d, "add", "-A")
+            git(d, "commit", "-qm", "c1")
+            (d / "a.py").write_text("X = 1\n", encoding="utf-8")       # 지금 파일에선 지움
+            git(d, "commit", "-qam", "c2")
+            now = N.scan_tree("r", d, self.pairs, self.bigs)
+            old = N.scan_history("r", d, self.pairs, self.bigs)
+            self.assertEqual(now, [])                                    # 지금은 깨끗
+            self.assertEqual(len(old), 1)                                # 기록에는 남음
+            self.assertEqual(old[0]["level"], "빨강")
+            self.assertNotIn(FAKE_BIG, repr(old))                        # 결과에 값이 없음
+            self.assertNotIn("ctx", old[0])                              # 줄 내용도 기본은 없음
+
+
+if __name__ == "__main__":
+    unittest.main()
