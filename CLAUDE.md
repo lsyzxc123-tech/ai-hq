@@ -18,6 +18,7 @@
 | `rules/approval.md` | 승인 규칙 |
 | `rules/cost.md` | 비용 원칙 |
 | `rules/report.md` | 작업 보고 형식 |
+| `rules/hq-charter.md` | 본사 헌장 영문 원문 (프로젝트 지침에는 한국어 요약만. 자세한 판단이 필요할 때 읽음) |
 | `rules/repos.md` | 저장소 구조 원칙 (핵심 비공개 · 실행 공개, 시험은 짧게, 토큰 만료일 분산) |
 | `registry/units.yaml` | **조직 명부 (단일 원본)** — 부서 id·상위·유형·저장소(핵심/실행 짝)·권한 상속·예산·토큰. 새 부서·저장소는 여기 한 항목만 넣으면 대시보드·로드맵·점검이 따라옴. 고치는 법 `registry/README.md`, 검사 `python dashboard/registry.py check` |
 | `projects.md` | 프로젝트 명단 (사람이 읽는 표. 저장소 칸은 명부와 같아야 함) |

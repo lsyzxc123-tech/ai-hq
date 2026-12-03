@@ -39,7 +39,9 @@ jobs:
           git add dashboard/decisions.csv
           git commit -q -m "대시보드 결정: $REPO #$NUM $DECISION"
           for i in 1 2 3; do git pull -q --rebase && git push -q && break; sleep $((i*5)); [ $i = 3 ] && exit 1; done
-      - name: 사이트 다시 만들기 (버튼 결과가 바로 보이게)
+      - name: 사이트 다시 만들기·사전 점검 (버튼 결과가 바로 보이게)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run hq-dashboard.yml --ref main -R "$GITHUB_REPOSITORY"
+        run: |
+          gh workflow run hq-dashboard.yml --ref main -R "$GITHUB_REPOSITORY"
+          gh workflow run hq-precheck.yml --ref main -R "$GITHUB_REPOSITORY"   # 예약 작업이 새 일을 바로 보게
