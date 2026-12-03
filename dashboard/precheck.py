@@ -16,6 +16,13 @@ claude.ai 대시보드 저장 칸은 Actions 가 못 읽으므로 예약 작업�
   python dashboard/precheck.py count            # 세 수 JSON 출력 (Actions)
   python dashboard/precheck.py write            # 보관함 precheck.json 에 씀, 바뀌었으면 "changed" 출력
   python dashboard/precheck.py gate             # 예약 작업 첫 단계
+  python dashboard/precheck.py stale            # 대기 알림: 4일 넘게 기다린 승인 대기 PR (하루 한 번, KST 09시대 회차만)
+
+대기 알림 (비용 0): 예약 작업이 gate 다음에 `stale` 을 돌려, 출력이 있으면 프로젝트 채팅에 올린다 (폰 푸시가 켜진 채팅).
+- 승인 대기 = 열린 PR 중 제목에 「승인」이 있는 것 (대시보드와 같은 기준). 초안·pr_notes.md 의 `숨김` PR 은 뺌
+- 이미 승인·보류 버튼을 누른 PR(decisions.csv 에 줄이 있는 것)도 뺌 — 사용자가 이미 답한 것
+- 하루 한 번: 상태 파일 없이 KST 09시대(09:13 회차)에만 출력한다. 다른 회차는 조용. `--force` 는 시각 무시
+- PR 제목은 비공개 저장소 것일 수 있어 공개 Actions 에서 돌리지 않는다 (예약 작업 안에서만)
 """
 import argparse
 import csv
@@ -135,14 +142,78 @@ def gate():
     return 0 if ok else 10
 
 
+STALE_DAYS = 4
+ALERT_HOURS = (9, 10, 11)  # KST. 09:13 회차 하나만 걸리게 (12시 이후 회차는 조용)
+
+
+def hidden_prs(path=HERE / "pr_notes.md"):
+    """pr_notes.md 의 버튼 칸이 `숨김` 인 (저장소, 번호)."""
+    out = set()
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            c = [x.strip() for x in line.strip().strip("|").split("|")]
+            if len(c) == 4 and c[1].isdigit() and c[3] == "숨김":
+                out.add((c[0], c[1]))
+    return out
+
+
+def decided_prs(path=DECISIONS):
+    """decisions.csv 에 줄이 있는 (저장소, 번호) — 사용자가 버튼으로 이미 답한 PR."""
+    out = set()
+    if path.exists():
+        with open(path, encoding="utf-8", newline="") as f:
+            for r in csv.DictReader(f):
+                out.add((r.get("repo"), str(r.get("number"))))
+    return out
+
+
+def stale_waiting(items, today, skip=frozenset(), days=STALE_DAYS):
+    """items = search/issues 항목. → [(기다린 날수, 저장소, 번호, 제목, 주소)] 오래된 순."""
+    t = datetime.strptime(today, "%Y-%m-%d").date()
+    rows = []
+    for i in items:
+        if "승인" not in i["title"] or i.get("draft"):
+            continue
+        repo = i["repository_url"].rsplit("/", 1)[-1]
+        if (repo, str(i["number"])) in skip:
+            continue
+        age = (t - datetime.strptime(i["created_at"][:10], "%Y-%m-%d").date()).days
+        if age >= days:
+            rows.append((age, repo, i["number"], i["title"], i["html_url"]))
+    return sorted(rows, key=lambda r: (-r[0], r[1], r[2]))
+
+
+def stale(force=False, now=None):
+    now = now or datetime.now(KST)
+    if not force and now.hour not in ALERT_HOURS:
+        return 0
+    data = _gh(f"search/issues?q=is:pr+is:open+user:{OWNER}&per_page=100")
+    if data is None:
+        print("대기 알림 확인 못 함 (GitHub 읽기 실패)")
+        return 10
+    rows = stale_waiting(data.get("items", []), now.strftime("%Y-%m-%d"), hidden_prs() | decided_prs())
+    if rows:
+        print(f"대기 알림: {STALE_DAYS}일 넘게 승인을 기다리는 PR {len(rows)}개")
+        for age, repo, num, title, url in rows:
+            print(f"- {age}일째 · {repo} #{num} · {title} · {url}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["count", "write", "gate"])
+    ap.add_argument("cmd", choices=["count", "write", "gate", "stale"])
+    ap.add_argument("--force", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "count":
         print(json.dumps(count(), ensure_ascii=False))
     elif a.cmd == "write":
         write()
+    elif a.cmd == "stale":
+        try:
+            sys.exit(stale(a.force))
+        except Exception as e:
+            print(f"대기 알림 확인 오류 ({type(e).__name__})")
+            sys.exit(10)
     else:
         try:
             code = gate()
