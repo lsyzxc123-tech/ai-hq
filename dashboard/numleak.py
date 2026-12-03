@@ -109,19 +109,20 @@ def private_prints():
         d = ROOT / repo
         if not (d / ".git").exists():
             continue
-        r = run("git", "-C", str(d), "ls-files", "-z")
+        refresh(d)
+        ref = default_ref(d)   # 작업 폴더가 아니라 기본 브랜치 최신 (예약 회차의 오래된 폴더 때문에 결과가 달라지지 않게)
+        r = run("git", "-C", str(d), "ls-tree", "-r", "--name-only", "-z", ref)
         names = [n for n in (r.stdout.split("\0") if r and r.returncode == 0 else []) if n]
         n_files = 0
         for n in names:
             if not any(fnmatch.fnmatch(n, g) for g in globs):
                 continue
-            p = d / n
-            try:
-                text = p.read_text(encoding="utf-8", errors="replace")
-            except Exception:
+            t = run("git", "-C", str(d), "show", f"{ref}:{n}")
+            if not t or t.returncode != 0:
                 continue
+            text = t.stdout
             n_files += 1
-            ext = p.suffix.lower()
+            ext = Path(n).suffix.lower()
             cat = "money" if f"{repo}:{n}".startswith(MONEY_SRC) else "cfg"
             leaves = []
             try:
@@ -172,6 +173,20 @@ def hits_in_line(line, pairs, bigs):
 
 def mask(line):
     return NUM.sub("#", line.strip())[:140]
+
+
+def refresh(d):
+    """옆 폴더가 오래됐을 수 있어 origin 을 먼저 받는다 (못 받아도 가진 것으로 계속, 로그엔 아무것도 안 찍음)."""
+    r = run("git", "-C", str(d), "fetch", "-q", "--no-tags", "origin", timeout=90)
+    ok = bool(r and r.returncode == 0)
+    if not ok:
+        LAST_STALE.add(d.name)
+    return ok
+
+
+def head_of(d):
+    r = run("git", "-C", str(d), "rev-parse", "--short", default_ref(d))
+    return r.stdout.strip() if r and r.returncode == 0 else ""
 
 
 def default_ref(d):
@@ -254,26 +269,33 @@ def collect(history=False):
     import registry
     rs = registry.repos(registry.load())
     public = [r["name"] for r in rs if r["visibility"] == "public"]
+    LAST_STALE.clear()
     pairs, bigs, used = private_prints()
     missing = [r for r in SOURCES if r not in {u for u, n in used if n}]
     if not pairs and not bigs:
         return None, 0, 0, [], missing, []
-    found, scanned = [], []
+    found, scanned, heads = [], [], {}
     for repo in public:
         d = ROOT / repo
         if not (d / ".git").exists():
             continue
+        refresh(d)
         scanned.append(repo)
+        heads[repo] = head_of(d)
         found += scan_tree(repo, d, pairs, bigs)
         if history:
             found += scan_history(repo, d, pairs, bigs)
     allow = load_allow()
     for f in found:
         f["allowed"] = allowed(allow, f)
+    LAST_HEADS.clear()
+    LAST_HEADS.update(heads)
     return found, len(pairs), len(bigs), [u for u, n in used if n], missing, scanned
 
 
 SEEN = HQ / "dashboard" / "numleak_seen.json"
+LAST_STALE = set()   # origin 을 못 받은 폴더 (오래된 내용을 봤을 수 있음)
+LAST_HEADS = {}   # 점검한 공개 저장소의 기본 브랜치 커밋 (회차끼리 결과가 다를 때 같은 커밋을 봤는지 비교용. 값 아님)
 
 
 def key_of(f):
@@ -294,8 +316,11 @@ def alert_lines():
     if found is None:
         return None
     seen = load_seen()
-    return [f"- {f['level']} · {f['repo']} · {f['path']} · {f['kind']} ×{f['count']}"
-            for f in found if not f["allowed"] and key_of(f) not in seen]
+    out = [f"- {f['level']} · {f['repo']} · {f['path']} · {f['kind']} ×{f['count']}"
+           for f in found if not f["allowed"] and key_of(f) not in seen]
+    if out and LAST_STALE:
+        out.append(f"(최신을 못 받은 폴더 {', '.join(sorted(LAST_STALE))} — 오래된 내용을 봤을 수 있음. 이미 고친 것이면 다음 회차에 사라짐)")
+    return out
 
 
 def accept():
@@ -332,7 +357,7 @@ def main():
     for f in found:
         f["new"] = (f["repo"], f["path"], f["kind"], f["where"]) not in prev
     result = {"checked_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"), "history": history,
-              "public": scanned, "private_sources": used, "private_missing": missing,
+              "public": scanned, "private_sources": used, "private_missing": missing, "heads": dict(LAST_HEADS), "stale": sorted(LAST_STALE),
               "n_pair": n_pair, "n_big": n_big, "found": [{k: v for k, v in f.items() if k != "ctx"} for f in found]}
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
