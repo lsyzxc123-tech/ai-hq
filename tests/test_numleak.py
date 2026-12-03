@@ -26,7 +26,7 @@ class NumLeak(unittest.TestCase):
     def test_canon_and_sig(self):
         self.assertEqual(N.canon("1,000.0"), "1000")
         self.assertEqual(N.canon("0.50"), "0.5")
-        self.assertEqual(N.sig("96050.65"), 7)
+        self.assertEqual(N.sig("12345.67"), 7)
         self.assertEqual(N.sig("20000000"), 1)      # 둥근 수는 큰 숫자가 아님
         self.assertFalse(N.is_big(N.canon("100000")))
 
