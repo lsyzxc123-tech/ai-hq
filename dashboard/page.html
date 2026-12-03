@@ -136,6 +136,58 @@
 .hq-org li.idea{opacity:.6}
 .hq-org .row{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}
 .hq-org .row b{font-weight:var(--cds-font-weight-medium)}
+/* ===== 모션 (가볍게. 움직임 줄이기 설정이면 애니메이션 전부 끔) ===== */
+@property --p{syntax:'<number>';inherits:false;initial-value:0}
+.hq .dash-skeleton,.hq-sk{background:var(--cds-chart-grid);border-radius:8px}
+.hq-sk{height:44px}
+.hq-todo:empty,.hq-road:empty,.hq-repos:empty,.hq-bars:empty,.hq-rchips:empty,.hq-rmine ol:empty,.hq-prs:empty{background:var(--cds-chart-grid);border-radius:8px;opacity:.6}
+.hq-ring{width:76px;height:76px;border-radius:50%;flex:none;background:conic-gradient(var(--color-fg) calc(var(--p,0)*1%),var(--cds-chart-grid) 0);-webkit-mask:radial-gradient(circle,transparent 27px,#000 28px);mask:radial-gradient(circle,transparent 27px,#000 28px)}
+.hq-rchips li{grid-template-columns:18px minmax(0,1fr) auto}
+.hq-rchips .sw{width:18px;height:18px;background:conic-gradient(var(--c) calc(var(--p,0)*1%),var(--cds-chart-grid) 0);-webkit-mask:radial-gradient(circle,transparent 4px,#000 5px);mask:radial-gradient(circle,transparent 4px,#000 5px)}
+.hq-btn{position:relative}
+.hq-btn.busy{color:transparent;pointer-events:none}
+.hq-btn.busy::after{content:'';position:absolute;inset:0;margin:auto;width:14px;height:14px;border:2px solid var(--color-bg);border-top-color:transparent;border-radius:50%}
+.hq-btn.ghost.busy::after{border-color:var(--color-fg);border-top-color:transparent}
+.hq-btn.done{pointer-events:none}
+.hq-btn svg{width:16px;height:16px;vertical-align:-3px}
+.hq-btn svg path{fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+#kpi-wait .v.warn::after{content:'';display:inline-block;width:9px;height:9px;margin-left:6px;vertical-align:top;border-radius:50%;background:var(--color-warn)}
+.hq-tag.newdot::before{content:'';display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:var(--color-bad);vertical-align:1px}
+.hq-flow{display:flex;gap:4px;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-flow .s{flex:1;padding-top:6px;position:relative;white-space:nowrap}
+.hq-flow .s::before{content:'';position:absolute;top:0;left:0;right:0;height:4px;border-radius:2px;background:var(--cds-chart-grid)}
+.hq-flow .s.done::before{background:var(--color-ok)}
+.hq-flow .s.cur::before{background:var(--color-warn)}
+.hq-flow .s.cur.last::before{background:var(--color-ok)}
+.hq-flow .s.bad::before{background:var(--color-bad)}
+.hq-flow .s.cur{color:var(--color-fg);font-weight:var(--cds-font-weight-medium)}
+.hq-toast{width:max-content;position:fixed;white-space:nowrap;left:50%;bottom:max(20px,env(safe-area-inset-bottom));z-index:50;display:flex;align-items:center;gap:14px;max-width:min(92vw,420px);padding:10px 14px 10px 18px;border-radius:999px;background:var(--color-fg);color:var(--color-bg);font-size:var(--cds-font-size-body);box-shadow:0 6px 24px rgba(0,0,0,.25);opacity:0;visibility:hidden;transform:translate(-50%,16px);pointer-events:none}
+.hq-toast.on{opacity:1;visibility:visible;transform:translate(-50%,0);pointer-events:auto}
+.hq-toast .hq-tbtn{font:inherit;font-weight:var(--cds-font-weight-medium);min-height:32px;padding:0 12px;border:0;border-radius:999px;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;flex:none;white-space:nowrap}
+.hq-ptr{position:fixed;top:0;left:50%;z-index:50;width:36px;height:36px;margin-left:-18px;border-radius:50%;background:var(--color-panel);border:1px solid var(--color-border-line);box-shadow:0 2px 10px rgba(0,0,0,.18);opacity:0;pointer-events:none;transform:translateY(calc(var(--d,0px) - 44px))}
+.hq-ptr::after{content:'';position:absolute;inset:8px;border:2px solid var(--color-fg);border-top-color:transparent;border-radius:50%}
+.hq-ptr.pull{opacity:1}
+.hq-ptr.ready::after{border-color:var(--color-ok);border-top-color:transparent}
+.hq-ptr.spin{opacity:1;transform:translateY(24px)}
+@media (prefers-reduced-motion:no-preference){
+@keyframes hq-spin{to{transform:rotate(360deg)}}
+@keyframes hq-grow{from{transform:scaleX(0)}}
+@keyframes hq-ringin{from{--p:0}}
+@keyframes hq-shimmer{to{background-position:-200% 0}}
+@keyframes hq-draw{to{stroke-dashoffset:0}}
+@keyframes hq-dot{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--color-warn) 55%,transparent)}100%{box-shadow:0 0 0 9px transparent}}
+@keyframes hq-pop{from{opacity:0;transform:translateY(6px)}}
+.hq .dash-skeleton,.hq-sk,.hq-todo:empty,.hq-road:empty,.hq-repos:empty,.hq-bars:empty,.hq-rchips:empty,.hq-rmine ol:empty,.hq-prs:empty{background:linear-gradient(90deg,var(--cds-chart-grid) 30%,color-mix(in srgb,var(--cds-chart-grid) 55%,var(--color-panel)) 50%,var(--cds-chart-grid) 70%) 0 0/200% 100%;animation:hq-shimmer 1.4s linear infinite}
+.hq-ring,.hq-rchips .sw{animation:hq-ringin .9s cubic-bezier(.2,.7,.2,1) both}
+.hq-bar .fill,.hq-rbar i,.hq-mini i,.hq-step i{transform-origin:left;animation:hq-grow .8s cubic-bezier(.2,.7,.2,1) both}
+.hq-btn.busy::after,.hq-ptr.spin::after{animation:hq-spin .7s linear infinite}
+.hq-btn.done svg path{stroke-dasharray:20;stroke-dashoffset:20;animation:hq-draw .4s .05s ease-out forwards}
+#kpi-wait .v.warn::after{animation:hq-dot 1.8s ease-out infinite}
+.hq-tag.newdot::before{animation:hq-dot 1.8s ease-out infinite}
+.hq-toast{transition:opacity .22s,transform .22s,visibility .22s}
+.hq-ptr:not(.pull):not(.spin){transition:opacity .2s,transform .2s}
+.hq-olist li{animation:hq-pop .3s ease-out both}
+}
 .hq-sec{display:grid;gap:var(--cds-gap-md)}
 .hq-repos{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:var(--cds-gap-md);min-height:120px}
 .hq-repo{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-gap-md);display:grid;gap:6px;align-content:start}
@@ -184,6 +236,8 @@
   <h1 class='hq-title' id='title'>AI 본사 상황판</h1>
   <p class='hq-small' id='built'><span data-draw='builtAt' data-source='built' data-field='built_kst' data-row='0'>—</span> KST 기준</p>
 </header>
+<div class='hq-toast' id='hqToast' role='status' aria-live='polite'></div>
+<div class='hq-ptr' id='hqPtr' aria-hidden='true'></div>
 
 <div class='hq-kpis' id='kpis'>
   <div class='hq-kpi' id='kpi-wait'><div class='v dash-skeleton' data-draw='kWait' data-source='pr_waiting'>—</div><div class='l'>승인 기다리는 PR</div></div>
@@ -206,6 +260,7 @@
   <div class='hq-rtop'>
     <div class='hq-rsum' id='roadmap-total'>
       <div class='hq-rnum'>
+        <div class='hq-ring' data-draw='rmRing' data-source='roadmap_total' aria-hidden='true'></div>
         <div class='hq-rbig dash-skeleton' data-draw='rmTotal' data-source='roadmap_total'>—</div>
         <div><div>프로젝트 <span data-draw='rmCount' data-source='roadmap_projects'>—</span>개 평균</div><div class='hq-small'>항목 <span data-draw='rmItems' data-source='roadmap_items'>—</span> 완료</div></div>
       </div>
@@ -305,6 +360,80 @@
 {
 const usd = (v) => v == null ? '—' : '$' + (+v).toFixed(2);
 
+// ---- 모션 도우미: 숫자 롤링 · 토스트 · 버튼 상태 · 당겨서 새로고침 ----
+const HQM = (() => {
+  const reduce = matchMedia('(prefers-reduced-motion:reduce)');
+  const rolled = new Map();
+  // 숫자 부분만 0 에서 올라가게 한다. 같은 값으로 다시 그릴 때는 건드리지 않는다
+  const roll = (el, key) => {
+    const txt = el.textContent, m = /-?\d[\d,]*\.?\d*/.exec(txt);
+    if (!m || rolled.get(key) === txt) return;
+    rolled.set(key, txt);
+    if (reduce.matches) return;
+    const to = parseFloat(m[0].replace(/,/g, ''));
+    if (!isFinite(to)) return;
+    const dec = (m[0].split('.')[1] || '').length, pre = txt.slice(0, m.index), suf = txt.slice(m.index + m[0].length);
+    const t0 = performance.now();
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / 700), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = k < 1 ? pre + (to * e).toFixed(dec) + suf : txt;
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+  let tt;
+  const toast = (msg, undo) => {
+    const t = document.getElementById('hqToast'); if (!t) return;
+    clearTimeout(tt);
+    const kids = [mk('span', null, msg)];
+    if (undo) { const b = mk('button', 'hq-tbtn', '취소'); b.type = 'button'; b.onclick = () => { t.classList.remove('on'); undo(); }; kids.push(b); }
+    t.replaceChildren(...kids);
+    t.classList.remove('on'); void t.offsetWidth; t.classList.add('on');
+    tt = setTimeout(() => t.classList.remove('on'), undo ? 6000 : 3000);
+  };
+  const busy = (b) => { b.disabled = true; b.classList.add('busy'); };
+  const done = (b) => { b.classList.remove('busy'); b.classList.add('done'); b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'; };
+  const idle = (b, label) => { b.disabled = false; b.classList.remove('busy'); b.textContent = label; };
+  // 지시 새 답 닷: 이 기기에서 이미 본 답은 저장해 둔다 (저장 못 하면 이번 방문 동안만)
+  let seen = new Set(); const KEY = 'hq-seen-orders';
+  try { seen = new Set(JSON.parse(localStorage.getItem(KEY) || '[]')); } catch (e) {}
+  const isNew = (o) => !!o.answer && !seen.has(String(o.id)) && Date.now() - new Date(o.updated || o.at).getTime() < 48 * 3600e3;
+  let timer = null, ids = [];
+  const watch = (root, list) => {
+    ids = list;
+    if (!list.length || watch.io) return;
+    watch.io = new IntersectionObserver((es) => {
+      clearTimeout(timer);
+      if (es.some((e) => e.isIntersecting)) timer = setTimeout(() => {
+        ids.forEach((i) => seen.add(i));
+        try { localStorage.setItem(KEY, JSON.stringify([...seen].slice(-200))); } catch (e) {}
+        document.querySelectorAll('.hq-tag.newdot').forEach((x) => x.classList.remove('newdot'));
+      }, 2500);
+    }, { threshold: 0.5 });
+    watch.io.observe(root);
+  };
+  // 당겨서 새로고침 (폰). 화면 안에서 스크롤이 없는 임베드에서는 끔
+  const ptr = document.getElementById('hqPtr');
+  if (ptr && 'ontouchstart' in window) {
+    let y0 = null, d = 0;
+    const top = () => (document.scrollingElement ? document.scrollingElement.scrollTop : 0) <= 0;
+    const ok = () => window.top === window || document.documentElement.scrollHeight > innerHeight + 4;
+    addEventListener('touchstart', (e) => { y0 = top() && ok() && e.touches.length === 1 ? e.touches[0].clientY : null; d = 0; }, { passive: true });
+    addEventListener('touchmove', (e) => {
+      if (y0 == null) return;
+      d = Math.max(0, e.touches[0].clientY - y0);
+      ptr.style.setProperty('--d', Math.min(d, 110) + 'px');
+      ptr.classList.toggle('pull', d > 6); ptr.classList.toggle('ready', d > 70);
+    }, { passive: true });
+    addEventListener('touchend', () => {
+      if (y0 == null) return;
+      const go = d > 70; y0 = null; ptr.classList.remove('pull', 'ready');
+      if (go) { ptr.classList.add('spin'); setTimeout(() => location.reload(), 350); }
+    }, { passive: true });
+  }
+  return { roll, toast, busy, done, idle, isNew, watch };
+})();
+
 dash.calc('cost_month', {
   title: '이번 달', description: '비용 기록 중 가장 최근 달',
   inputs: ['costs'],
@@ -362,6 +491,7 @@ const val = (id, el, fmt, alarm) => {
   el.classList.toggle('dash-skeleton', d.status === 'loading');
   el.textContent = d.status === 'ok' && d.data != null ? fmt(d.data) : (d.status === 'error' ? '못 읽음' : '—');
   if (alarm) { el.classList.remove('bad', 'warn'); if (d.status === 'ok' && d.data > 0) el.classList.add(alarm); }
+  if (d.status === 'ok' && d.data != null && id !== 'cost_month' && id !== 'pr_open' && id !== 'hq_linked') HQM.roll(el, id);
 };
 const count = (unit) => (v) => v + unit;
 dash.draw('month', (el) => val('cost_month', el, (v) => Number(String(v).slice(5)) + '월'));
@@ -371,10 +501,11 @@ dash.draw('kWait', (el) => val('pr_waiting', el, count('개'), 'warn'));
 dash.draw('kOpen', (el) => val('pr_open', el, count('개')));
 dash.draw('unlistedN', (el) => val('unlisted_count', el, count('개'), 'warn'));
 dash.draw('kLink', (el) => val('hq_linked', el, (v) => v));
+dash.draw('rmRing', (el) => { const d = dash.data('roadmap_total'); el.style.setProperty('--p', d.status === 'ok' && d.data != null ? d.data : 0); });
 dash.draw('builtAt', (el) => { const d = dash.data('built'); el.textContent = d.status === 'ok' && d.data[0] ? d.data[0].built_kst : '—'; });
 
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const failed = (el, d, what) => { el.replaceChildren(mk('p', 'hq-empty', d.status === 'error' ? what + ' 자료를 읽지 못했습니다.' : '불러오는 중…')); };
+const failed = (el, d, what) => { el.replaceChildren(...(d.status === 'error' ? [mk('p', 'hq-empty', what + ' 자료를 읽지 못했습니다.')] : [mk('div', 'hq-sk'), mk('div', 'hq-sk'), mk('div', 'hq-sk')])); };
 
 dash.draw('bars', (el) => {
   const d = dash.data('cost_by_project');
@@ -388,6 +519,7 @@ dash.draw('bars', (el) => {
     const amt = mk('span', 'amt');
     const v = mk('span', null, usd(r.cost_usd));
     v.dataset.source = 'cost_by_project'; v.dataset.field = 'cost_usd'; v.dataset.row = String(i);
+    HQM.roll(v, 'cb~' + r.project);
     amt.append(v, mk('span', 'hq-muted', ' / 한도 ' + usd(r.limit_usd)));
     top.append(name, amt);
     const track = mk('div', 'track');
@@ -522,7 +654,9 @@ dash.draw('rmChips', (el) => {
     const li = mk('li'); li.style.setProperty('--c', lineOf(i));
     const pc = mk('span', 'pc', p.pct + '%');
     pc.dataset.source = 'roadmap_projects'; pc.dataset.field = 'pct'; pc.dataset.row = String(i);
-    li.append(mk('span', 'sw'), mk('span', null, String(p.project)), pc,
+    HQM.roll(pc, 'pc~' + p.project);
+    const sw = mk('span', 'sw'); sw.style.setProperty('--p', p.pct);
+    li.append(sw, mk('span', null, String(p.project)), pc,
       mk('span', 'wh', (p.current ? '지금 ' + p.current : '모든 단계 완료') + (p.milestone ? ' · 고비 ' + p.milestone : '')));
     return li;
   }));
@@ -553,6 +687,7 @@ dash.draw('road', (el) => {
     const sum = mk('summary');
     const big = mk('span', 'big', p.pct + '%');
     big.dataset.source = 'roadmap_projects'; big.dataset.field = 'pct'; big.dataset.row = String(i);
+    HQM.roll(big, 'big~' + p.project);
     sum.append(mk('span', 'sw'), mk('span', 'nm', String(p.project)), big,
       mk('span', 'wh', (p.current ? '지금 ' + p.current : '모든 단계 완료') + ' · 항목 ' + p.done + '/' + p.total + (p.milestone ? ' · 다음 고비 ' + p.milestone : '')));
     const body = mk('div', 'hq-lbody');
@@ -611,7 +746,7 @@ const prOf = (url) => { const p = String(url).split('/'); const i = p.indexOf('p
 const fmtT = (iso) => { const t = new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString(); return t.slice(5, 10).replace('-', '/') + ' ' + t.slice(11, 16); };
 const saveDec = async (repo, num, title, decision) => {
   let ok = true;
-  if (window.HQ_SAVE) { ok = await window.HQ_SAVE(repo, num, title, decision); document.querySelectorAll('#unsaved').forEach((p) => { p.hidden = ok; }); return; }
+  if (window.HQ_SAVE) { ok = await window.HQ_SAVE(repo, num, title, decision); document.querySelectorAll('#unsaved').forEach((p) => { p.hidden = ok; }); return ok; }
   try {
     const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
     const ref = db.doc('data/users/' + (await user.id()) + '/hq/decisions/' + decId(repo, num));
@@ -619,6 +754,7 @@ const saveDec = async (repo, num, title, decision) => {
     else await ref.delete();
   } catch (e) { ok = false; }
   document.querySelectorAll('#unsaved').forEach((p) => { p.hidden = ok; });
+  return ok;
 };
 const prInfo = (repo, num) => { const d = dash.data('prs'); return d.status === 'ok' ? d.data.find((p) => p.repo === repo && Number(p.number) === Number(num)) : null; };
 const decUI = (repo, num, title) => {
@@ -634,13 +770,18 @@ const decUI = (repo, num, title) => {
     tag.dataset.source = 'decisions'; tag.dataset.field = 'status'; tag.dataset.where = 'id=' + encodeURIComponent(decId(repo, num));
     box.append(tag);
     if (r.note && st !== '예약') box.append(mk('span', 'hq-small', String(r.note)));
-    if (st === '처리 대기' || st === '예약') { const c = mk('button', 'hq-btn ghost', '취소'); c.type = 'button'; c.onclick = () => saveDec(repo, num, title, null); box.append(c); }
+    if (st === '처리 대기' || st === '예약') { const c = mk('button', 'hq-btn ghost', '취소'); c.type = 'button'; c.onclick = async () => { HQM.busy(c); const ok = await saveDec(repo, num, title, null); if (ok) { HQM.done(c); HQM.toast('#' + num + ' 취소했어요'); } else HQM.idle(c, '취소'); }; box.append(c); }
     return box;
   }
   const ask = (decision) => {
     const yes = mk('button', 'hq-btn', '예, ' + decision); yes.type = 'button';
     const no = mk('button', 'hq-btn ghost', '아니요'); no.type = 'button';
-    yes.onclick = () => { yes.disabled = true; saveDec(repo, num, title, decision); };
+    yes.onclick = async () => {
+      HQM.busy(yes);
+      const ok = await saveDec(repo, num, title, decision);
+      if (ok) { HQM.done(yes); HQM.toast('#' + num + ' ' + decision + ' 눌렀어요', () => saveDec(repo, num, title, null)); }
+      else HQM.idle(yes, '예, ' + decision);
+    };
     no.onclick = () => box.replaceChildren(...first());
     box.replaceChildren(mk('span', 'hq-small', '#' + num + ' 을(를) ' + decision + '할까요?'), yes, no);
   };
@@ -672,6 +813,14 @@ const sendOrder = async (action, id, text, prev) => {
     return true;
   } catch (e) { return false; }
 };
+const FLOW = ['대기', '처리 중', '완료'];
+const flowBar = (st) => {
+  if (st === '취소') return null;
+  const idx = st === '완료' ? 2 : st === '대기' ? 0 : 1, alarm = st === '승인 필요' || st === '막힘';
+  const w = mk('div', 'hq-flow'); w.setAttribute('role', 'img'); w.setAttribute('aria-label', '진행 단계: ' + (alarm ? st : FLOW[idx]));
+  FLOW.forEach((n, i) => w.append(mk('span', 's' + (i < idx ? ' done' : i === idx ? ' cur' : '') + (i === idx && alarm ? ' bad' : '') + (i === idx && i === 2 ? ' last' : ''), i === idx && alarm ? st : n)));
+  return w;
+};
 const drawOrders = (el) => {
   const d = dash.data('orders');
   if (window.DS) {
@@ -690,17 +839,21 @@ const drawOrders = (el) => {
     const top = mk('div', 'top');
     const tag = mk('span', 'hq-tag ' + (ORDER_TAG[st] ?? ''), st);
     tag.dataset.source = 'orders'; tag.dataset.field = 'status'; tag.dataset.where = 'id=' + encodeURIComponent(String(o.id));
+    if (HQM.isNew(o)) tag.classList.add('newdot');
     top.append(tag, mk('span', 'hq-small', fmtT(o.at) + ' 보냄' + (o.updated && st !== '대기' ? ' · ' + fmtT(o.updated) + ' ' + st : '')));
     if (st === '대기' && !o.note) {
       const c = mk('button', 'hq-btn ghost', '취소'); c.type = 'button';
-      c.onclick = async () => { c.disabled = true; if (!(await sendOrder('취소', String(o.id), '', o))) { c.disabled = false; c.textContent = '취소 실패, 다시'; } };
+      c.onclick = async () => { HQM.busy(c); if (await sendOrder('취소', String(o.id), '', o)) HQM.toast('지시를 취소했어요'); else HQM.idle(c, '취소 실패, 다시'); };
       top.append(c);
     }
-    li.append(top, mk('div', 'q', String(o.text || '')));
+    li.append(top);
+    const fb = flowBar(st); if (fb) li.append(fb);
+    li.append(mk('div', 'q', String(o.text || '')));
     if (o.note) li.append(mk('div', 'hq-small', String(o.note)));
     if (o.answer) li.append(mk('div', 'a', String(o.answer)));
     return li;
   }));
+  HQM.watch(el, rows.filter((o) => o.answer).map((o) => String(o.id)));
 };
 dash.draw('orderList', drawOrders);
 document.querySelectorAll('#ask').forEach((f) => f.addEventListener('submit', async (e) => {
@@ -708,11 +861,14 @@ document.querySelectorAll('#ask').forEach((f) => f.addEventListener('submit', as
   const ta = f.querySelector('#askText'), btn = f.querySelector('#askBtn'), msg = f.querySelector('#askMsg');
   const text = ta.value.trim();
   if (!text) { ta.focus(); return; }
-  btn.disabled = true; btn.textContent = '보내는 중…';
-  const ok = await sendOrder('보내기', newOrderId(), text);
-  btn.disabled = false; btn.textContent = '보내기';
-  if (ok) { ta.value = ''; msg.textContent = '받았습니다. 다음 처리 시각에 Claude 가 답합니다.'; }
-  else msg.textContent = '보내지 못했습니다. 잠시 뒤 다시 눌러 주세요.';
+  const oid = newOrderId();
+  HQM.busy(btn);
+  const ok = await sendOrder('보내기', oid, text);
+  if (ok) {
+    HQM.done(btn); setTimeout(() => HQM.idle(btn, '보내기'), 1100);
+    ta.value = ''; msg.textContent = '받았습니다. 다음 처리 시각에 Claude 가 답합니다.';
+    HQM.toast('지시를 보냈어요', () => sendOrder('취소', oid, '', { id: oid, at: new Date().toISOString(), text }));
+  } else { HQM.idle(btn, '보내기'); msg.textContent = '보내지 못했습니다. 잠시 뒤 다시 눌러 주세요.'; }
 }));
 
 dash.draw('todo', (el) => {
