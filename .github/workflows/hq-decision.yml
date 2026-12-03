@@ -8,6 +8,7 @@ on:
       repo: { description: "저장소 이름", required: true, type: string }
       number: { description: "PR 번호", required: true, type: string }
       decision: { description: "승인 / 보류 / 취소", required: true, type: string }
+      head: { description: "누를 때 화면에 보인 PR head SHA (승인이 이 버전에 묶임, 비우면 시간만 봄)", required: false, type: string }
 
 permissions:
   contents: write
@@ -28,12 +29,16 @@ jobs:
           REPO: ${{ inputs.repo }}
           NUM: ${{ inputs.number }}
           DECISION: ${{ inputs.decision }}
+          HEAD_SHA: ${{ inputs.head }}
         run: |
           case "$REPO" in ai-hq|ai-securities|ai-securities-dashboard|chart-ai|earnings-ai|swing-lab|momentum-bot|oci-auto-retry) ;; *) echo "모르는 저장소: $REPO"; exit 1;; esac
           [[ "$NUM" =~ ^[0-9]{1,6}$ ]] || { echo "PR 번호가 숫자가 아님"; exit 1; }
           case "$DECISION" in 승인|보류|취소) ;; *) echo "결정 값이 이상함"; exit 1;; esac
+          [ -z "$HEAD_SHA" ] || [[ "$HEAD_SHA" =~ ^[0-9a-f]{7,40}$ ]] || { echo "head 모양이 이상함"; exit 1; }
           STATUS="처리 대기"; [ "$DECISION" = "취소" ] && STATUS="취소됨"
-          echo "$(date -u +%Y-%m-%dT%H:%M:%SZ),$REPO,$NUM,$DECISION,$STATUS,,사이트" >> dashboard/decisions.csv
+          # 승인은 누른 뒤 72시간 안에만 유효, 누른 순간의 PR 버전(head)에 묶임 (dashboard/expiry.py). 취소·보류 줄엔 만료가 없음
+          EXPIRES=""; [ "$DECISION" = "승인" ] && EXPIRES="$(date -u -d '+72 hours' +%Y-%m-%dT%H:%M:%SZ)"
+          echo "$(date -u +%Y-%m-%dT%H:%M:%SZ),$REPO,$NUM,$DECISION,$STATUS,,사이트,$HEAD_SHA,$EXPIRES" >> dashboard/decisions.csv
           git config user.name hq-bot
           git config user.email hq-bot@users.noreply.github.com
           git add dashboard/decisions.csv

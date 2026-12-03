@@ -13,6 +13,7 @@ from collections import defaultdict
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
+import expiry
 import registry
 import roadmap as roadmap_md
 import usage as actions_usage
@@ -131,6 +132,7 @@ def open_prs():
     notes = pr_notes()
     return [{"repo": i["repository_url"].rsplit("/", 1)[-1], "number": i["number"],
              "title": i["title"], "url": i["html_url"], "opened": i["created_at"][:10],
+             "head": expiry.live_head(i["repository_url"].rsplit("/", 1)[-1], i["number"]) or "",  # 승인 버튼이 누른 순간의 버전에 묶는 값
              "waiting_approval": "승인" in i["title"], "draft": bool(i.get("draft")),
              **dict(zip(("note", "no_button", "due"), notes.get((i["repository_url"].rsplit("/", 1)[-1], str(i["number"])), ("", False, "급하지 않음"))))}
             for i in items]
@@ -280,14 +282,23 @@ def todos(prs, usage=None):
     return sorted(rows, key=lambda r: r["rank"])
 
 
-def decisions():
-    """dashboard/decisions.csv (사이트 버튼·처리 기록, 한 줄씩 덧붙임) → PR 마다 마지막 줄."""
-    p = HQ / "dashboard" / "decisions.csv"
-    last = {}
-    for r in csv.DictReader(open(p, encoding="utf-8")) if p.exists() else []:
-        last[f"{r['repo']}~{r['number']}"] = r
-    return [{"id": k, "repo": r["repo"], "number": int(r["number"]), "decision": r["decision"], "at": r["at"],
-             "status": r["status"], "note": r.get("note", "")} for k, r in last.items() if r["decision"] != "취소"]
+def decisions(prs=None):
+    """dashboard/decisions.csv (사이트 버튼·처리 기록, 한 줄씩 덧붙임) → PR 마다 마지막 줄. 처리 안 된 승인이 만료됐거나 PR 내용이 바뀌었으면
+    상태를 만료·대상 바뀜으로 바꿔 보여 준다 (expiry.py — 화면에 버튼이 다시 나옴). prs 가 없으면 시간만 본다."""
+    heads = {(p["repo"], int(p["number"])): p["head"] for p in (prs or []) if p.get("head")}
+    out = []
+    for (repo, num), (r, status, why) in expiry.effective_all(expiry.read(HQ / "dashboard" / "decisions.csv"), heads=heads).items():
+        if r["decision"] == "취소":
+            continue
+        out.append({"id": f"{repo}~{num}", "repo": repo, "number": int(num), "decision": r["decision"], "at": r["at"],
+                    "status": status, "note": why or r.get("note", "")})
+    return out
+
+
+def ledger_rows():
+    """비공개 보관함 ledger.jsonl → (최근 줄, 사슬 상태). 보관함이 없으면 빈 목록 (화면에 '아직 없음')."""
+    import ledger as ledger_q
+    return ledger_q.view()
 
 
 def orders_ready():
@@ -359,6 +370,7 @@ def main():
     proj = projects()
     listed = {x.strip().split("/")[-1] for p in proj for x in p["repo"].split(",") if "/" in x}
     prs = open_prs()
+    ledger_events, ledger_chain = ledger_rows()
     usage = actions_usage.measure()  # GitHub Actions 이번 달 사용량 추정 (읽기만)
     data = {
         "projects": proj,
@@ -368,8 +380,10 @@ def main():
         "prs": prs or [],
         "actions_usage": usage,
         "todos": todos(prs, usage),
-        "decisions": decisions(),
+        "decisions": decisions(prs),
         "orders": orders(),
+        "ledger": ledger_events,
+        "ledger_chain": ledger_chain,
         "roadmap": roadmap_md.rows(read(HQ / "roadmap.md")),
         "roadmap_dates": roadmap_md.dates(read(HQ / "roadmap.md")),
         "roadmap_metrics": roadmap_md.metrics(read(HQ / "roadmap.md")),

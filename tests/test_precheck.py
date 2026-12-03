@@ -83,6 +83,15 @@ class Decisions(unittest.TestCase):
                 "t,ai-securities,5,승인,예약,날짜 없음,사용자\n")
         self.assertEqual(self.due(body), 2)  # 오늘 처리일 + 날짜를 못 읽은 것
 
+    def test_expired_approval_not_due_and_asked_again(self):
+        body = ("2026-11-28T00:00:00Z,ai-hq,6,승인,처리 대기,,사이트\n"   # 72시간 지남 → 만료
+                "2026-12-02T23:00:00Z,ai-hq,7,승인,처리 대기,,사이트\n")  # 아직 유효
+        self.assertEqual(self.due(body), 1)
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "decisions.csv"
+            p.write_text(HEAD + body, encoding="utf-8")
+            self.assertEqual(precheck.decided_prs(p), {("ai-hq", "7")})  # 만료된 6번은 다시 알림에 잡힘
+
     def test_real_file_reads(self):
         self.assertIsInstance(precheck.decisions_due(), int)
 
@@ -175,3 +184,71 @@ class Blocked(unittest.TestCase):
         st, note, _ = runs.judge([self._run(3, 1), self._run(20, 2, "알림")], now, private=True)
         self.assertEqual(st, "노랑")
         self.assertIn("알림", note)
+
+class Heal(unittest.TestCase):
+    NOW = datetime(2026, 12, 3, 14, 13, tzinfo=timezone.utc)
+
+    def r(self, wf, path, concl, mins_ago, event="schedule", attempt=1, branch="main", rid=1):
+        t = self.NOW.timestamp() - mins_ago * 60
+        iso = datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"id": rid, "workflow_id": wf, "name": path, "path": f".github/workflows/{path}", "event": event,
+                "status": "completed", "conclusion": concl, "run_attempt": attempt, "head_branch": branch,
+                "created_at": iso, "updated_at": iso, "run_started_at": iso}
+
+    def round(self, runs, repo="swing-lab-engine", private=()):
+        calls = []
+        log, alerts = __import__("heal").run_round([repo], set(private), lambda p: {"workflow_runs": runs},
+                                                   lambda p: calls.append(p) or True, self.NOW)
+        return log, alerts, calls
+
+    def test_allowed_failure_is_rerun_once_no_alert(self):
+        log, alerts, calls = self.round([self.r(1, "screener.yml", "failure", 20, rid=77)])
+        self.assertEqual(calls, ["repos/lsyzxc123-tech/swing-lab-engine/actions/runs/77/rerun-failed-jobs"])
+        self.assertEqual(alerts, [])
+        self.assertIn("재실행", log[0])
+
+    def test_rerun_failed_again_alerts_without_third_try(self):
+        log, alerts, calls = self.round([self.r(1, "screener.yml", "failure", 10, attempt=2)])
+        self.assertEqual(calls, [])
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("재실행도 실패", alerts[0])
+
+    def test_old_alert_is_quiet_dedup(self):  # 창(65분) 밖의 오래된 실패는 아침 요약이 맡음
+        _, alerts, calls = self.round([self.r(1, "screener.yml", "failure", 300, attempt=2)])
+        self.assertEqual((alerts, calls), ([], []))
+
+    def test_not_allowed_or_private_never_acted(self):
+        _, alerts, calls = self.round([self.r(1, "score.yml", "failure", 20)], repo="ai-securities-engine")
+        self.assertEqual(calls, [])
+        self.assertEqual(len(alerts), 1)  # 기본 거부 = 알림만
+        slow = self.r(1, "screener.yml", "failure", 20)
+        slow["run_started_at"] = "2026-12-03T13:00:00Z"  # 몇 분 돈 실패 = 코드 오류 (한도 막힘 아님)
+        _, alerts, calls = self.round([slow], private=["swing-lab-engine"])
+        self.assertEqual(calls, [])  # 비공개는 Actions 안 돌림
+        self.assertEqual(len(alerts), 1)
+
+    def test_other_branch_pr_and_blocked_ignored(self):
+        runs = [self.r(1, "a.yml", "failure", 20, branch="claude/x", event="push"),
+                self.r(2, "b.yml", "failure", 20, event="pull_request")]
+        self.assertEqual(self.round(runs)[1:], ([], []))
+        blocked = self.r(3, "c.yml", "failure", 20)
+        blocked["run_started_at"] = blocked["updated_at"]  # 0초 = 한도 막힘
+        self.assertEqual(self.round([blocked], repo="ai-securities", private=["ai-securities"])[1:], ([], []))
+
+    def test_late_schedule_dispatch_or_alert(self):
+        def sched(wf, p, start_h_ago):
+            return [self.r(wf, p, "success", (start_h_ago + 24 * i) * 60, rid=10 + i) for i in range(4)]
+        # hq-dashboard: 허용·깨우기 대상 아님 → 처음 늦어진 회차에 깨움
+        log, alerts, calls = self.round(sched(5, "hq-dashboard.yml", 61), repo="ai-hq")
+        self.assertEqual(calls, ["repos/lsyzxc123-tech/ai-hq/actions/workflows/hq-dashboard.yml/dispatches?ref=main"])
+        self.assertEqual(alerts, [])
+        # 허용 밖은 알림만, 이미 오래 늦은 건 조용
+        self.assertEqual(len(self.round(sched(6, "other.yml", 61), repo="ai-hq")[1]), 1)
+        self.assertEqual(self.round(sched(6, "other.yml", 200), repo="ai-hq")[1:], ([], []))
+
+    def test_allow_list_has_no_trading_or_publish(self):
+        import heal
+        repos = {r for r, _ in heal.ALLOW}
+        self.assertTrue(repos <= {"swing-lab-engine", "chart-ai-engine", "earnings-ai-engine", "ai-hq"})
+        self.assertNotIn("ai-securities-engine", repos)
+        self.assertNotIn("price-tag-atlas-pipeline", repos)
