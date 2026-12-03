@@ -393,6 +393,8 @@ def main():
     data["units"] = units(data)
     data["runs"] = actions_runs.collect(sorted(REPOS))
     data["alerts"] = alert_rows(data)
+    from collections import Counter  # 공개 Actions 로그에는 개수만 (저장소 이름·내용 없음)
+    print("신호등 개수:", dict(Counter(r["state"] for r in data["runs"])))
     if REG_ERRORS:
         data["todos"] = [{"when": "지금", "rank": "0", "task": f"조직 명부 오류 {len(REG_ERRORS)}건: {REG_ERRORS[0]} — Claude 에게 '명부 고쳐줘'",
                           "repo": "ai-hq", "link": "", "ref": "registry/units.yaml"}] + data["todos"]
