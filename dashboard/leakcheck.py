@@ -76,8 +76,17 @@ WF_RED = [
      re.compile(r"(?:echo|printf|print\()[^\n|>]*\$\{\{\s*secrets\.", re.M), None),
     ("비밀값이 있는 채로 명령을 그대로 찍는 설정 (set -x · 디버그)",
      re.compile(r"^\s*set -[a-z]*x|ACTIONS_STEP_DEBUG|ACTIONS_RUNNER_DEBUG", re.M), re.compile(r"secrets\.(?!GITHUB_TOKEN)")),
+    # 공급망 규칙 (아이디어: ECC 공급망 대응 문서, 직접 다시 씀)
+    ("pull_request_target 이 남의 PR 코드를 받아 옴 (특권 권한으로 외부 코드 실행)",
+     re.compile(r"^\s*pull_request_target\s*:", re.M), re.compile(r"github\.event\.pull_request\.head\.(?:sha|ref)|github\.head_ref")),
+    ("pull_request_target 에서 패키지 설치·캐시를 씀 (캐시 오염 경로)",
+     re.compile(r"^\s*pull_request_target\s*:", re.M), re.compile(r"actions/cache|npm (?:ci|install)|pnpm install|yarn install|pip install")),
 ]
 WF_YELLOW = [
+    ("npm·pnpm·yarn 설치에 --ignore-scripts 가 없음 (설치 중 악성 스크립트 실행 가능)",
+     re.compile(r"^\s*(?:-\s*)?run:\s*(?:npm (?:ci|install)|pnpm install|yarn install)(?![^\n]*(?:--ignore-scripts|skip-build))", re.M), None),
+    ("id-token: write 와 캐시를 같이 씀 (캐시 오염으로 배포 토큰이 새는 경로)",
+     re.compile(r"id-token:\s*write"), re.compile(r"actions/cache|cache:\s*['\"]?(?:npm|pip|pnpm|yarn)")),
     ("비공개 저장소를 읽는 실행이 결과 파일을 공개로 올림 (upload-artifact)",
      re.compile(r"actions/upload-artifact"), re.compile(r"repository:[^\n]*\n(?:[^\n]*\n){0,3}?[^\n]*token:\s*\$\{\{\s*secrets\.")),
 ]
