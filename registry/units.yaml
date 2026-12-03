@@ -54,6 +54,7 @@ units:
     permissions: {real_trade: 금지}
     budget: {monthly_usd: 10}
     roadmap_section: AI 증권사
+    scorecard: {dept: analyst-desk, source: shadow_all}   # 주간 성적표: 신호 이름, 자체 거래 기록 읽는 법
     threads: []
     repos:
       - {name: ai-securities, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, pair: ai-securities-engine,
@@ -77,6 +78,7 @@ units:
     policies: [chart-ai/CLAUDE.md]
     permissions: {}
     budget: {monthly_usd: null}
+    scorecard: {dept: chart-rules, source: chart_live}
     threads: []
     repos:
       - {name: chart-ai, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, pair: chart-ai-engine}
@@ -96,6 +98,7 @@ units:
     policies: [earnings-ai/CLAUDE.md]
     permissions: {}
     budget: {monthly_usd: null}
+    scorecard: {dept: earnings-ai, source: earnings_eval}
     threads: []
     repos:
       - {name: earnings-ai, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, pair: earnings-ai-engine}
@@ -115,6 +118,7 @@ units:
     policies: [swing-lab/CLAUDE.md]
     permissions: {}
     budget: {monthly_usd: null}
+    scorecard: {dept: swing-lab, source: shadow_dept}
     threads: []
     repos:
       - {name: swing-lab, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, pair: swing-lab-engine}

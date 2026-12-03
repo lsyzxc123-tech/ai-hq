@@ -318,6 +318,7 @@
 .hq table{width:100%;border-collapse:collapse;font-size:var(--cds-font-size-body)}
 .hq th{text-align:left;font-weight:var(--cds-font-weight-medium);color:var(--color-fg-muted);font-size:var(--cds-font-size-caption);padding:6px 8px;border-bottom:1px solid var(--color-border-line);white-space:nowrap}
 .hq td{padding:8px;border-bottom:1px solid var(--color-border-line);vertical-align:top}
+.hq td.ok{color:var(--color-ok)}.hq td.bad{color:var(--color-bad)}
 .hq td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .hq td.d{white-space:nowrap;font-variant-numeric:tabular-nums}
 .hq-empty{color:var(--color-fg-muted);font-style:italic}
@@ -500,6 +501,19 @@
 </div>
 </section>
 
+<section class='hq-view' data-view='score'>
+<div class='hq-main'>
+  <section class='hq-card' id='scorecard' style='grid-column:1/-1'>
+    <div class='hq-h'><h2>매매 부서 성적표</h2><p class='hq-small'>부서 목록 = 조직 명부 · 가상(섀도) 거래만, 실매매 아님 · 표본 30건 미만은 참고용</p></div>
+    <div data-draw='scoreBoard' data-source='scorecard'></div>
+  </section>
+  <section class='hq-card' id='scoregaps' style='grid-column:1/-1'>
+    <div class='hq-h'><h2>빈 곳·주의</h2><p class='hq-small'>데이터가 모자란 곳을 숨기지 않고 적음</p></div>
+    <ul class='hq-limits' data-draw='scoreGaps' data-source='scorecard'></ul>
+  </section>
+</div>
+</section>
+
 <section class='hq-view' data-view='cost'>
 <div class='hq-main even'>
   <section class='hq-card' id='costs'>
@@ -534,6 +548,7 @@
   <button type='button' class='hq-tab' data-v='approve'><svg viewBox='0 0 24 24' aria-hidden='true'><circle cx='12' cy='12' r='9'/><path d='M8 12.5l3 3 5-6'/></svg><span>승인</span><span class='hq-tbadge' data-draw='navBadge' data-source='pr_waiting'></span></button>
   <button type='button' class='hq-tab' data-v='road'><svg viewBox='0 0 24 24' aria-hidden='true'><circle cx='6' cy='18' r='2'/><circle cx='18' cy='6' r='2'/><path d='M6 16V9a3 3 0 0 1 3-3h7'/></svg><span>로드맵</span></button>
   <button type='button' class='hq-tab' data-v='org'><svg viewBox='0 0 24 24' aria-hidden='true'><rect x='9' y='3' width='6' height='5' rx='1'/><rect x='3' y='16' width='6' height='5' rx='1'/><rect x='15' y='16' width='6' height='5' rx='1'/><path d='M12 8v4M6 16v-4h12v4'/></svg><span>조직도</span></button>
+  <button type='button' class='hq-tab' data-v='score'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M5 20V10M12 20V4M19 20v-7'/></svg><span>성적표</span></button>
   <button type='button' class='hq-tab' data-v='cost'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M3 20h18M5 16l4-5 4 3 6-8'/></svg><span>비용</span></button>
 </nav>
 </div>
@@ -1424,6 +1439,48 @@ hq('limitPanel', (el) => {
     ['Claude 사용량', '모름 — 이 화면이 읽을 수 있는 통로가 없음', '']];
   (tk.status === 'ok' && tk.data ? tk.data : []).forEach((t) => rows.push(['토큰 ' + t.name + ' (' + t.unit + ')', t.left == null ? '만료일 모름' : t.expires + ' · ' + (t.left < 0 ? Math.abs(t.left) + '일 지남' : t.left + '일 남음'), t.left == null ? '' : t.left < 0 ? 'bad' : t.left <= 30 ? 'warn' : 'ok']));
   el.replaceChildren(...rows.map(([l, v, c]) => { const li = mk('li'); li.append(mk('span', null, l), mk('span', 'v ' + c, v)); return li; }));
+});
+
+// ---- 매매 부서 성적표 (원본 dashboard/scorecard.py) ----
+const scFmt = (v, suf, plus) => v == null ? '—' : (plus && v > 0 ? '+' : '') + v + (suf || '');
+const scCls = (v) => v == null ? '' : v > 0 ? 'ok' : v < 0 ? 'bad' : '';
+const scTable = (rows, minN) => {
+  const t = mk('table', 'stack'), hd = mk('thead'), hr = mk('tr');
+  ['부서', '신호', '10일 초과(%p)', '적중', '거래', '승률', '평균 수익'].forEach((h) => hr.append(mk('th', null, h)));
+  hd.append(hr); t.append(hd);
+  const tb = mk('tbody');
+  rows.forEach((r) => {
+    const s = r.signal || {}, x = r.trades, tr = mk('tr');
+    const cell = (l, v, cls) => { const td = mk('td', 'n' + (cls ? ' ' + cls : ''), v); td.dataset.l = l; return td; };
+    const nm = mk('td', null, r.name); nm.style.whiteSpace = 'nowrap'; nm.dataset.l = '부서';
+    tr.append(nm, cell('신호', s.n == null ? '—' : String(s.n)), cell('10일 초과', scFmt(s.ex10, '', true), scCls(s.ex10)), cell('적중', scFmt(s.hit10, '%')),
+      cell('거래', x ? String(x.n) + (x.n > 0 && x.n < minN ? ' *' : '') : '—'), cell('승률', x ? scFmt(x.win, '%') : '—'), cell('평균 수익', x ? scFmt(x.ret, '%', true) : '—', x ? scCls(x.ret) : ''));
+    tb.append(tr);
+  });
+  t.append(tb);
+  const w = mk('div', 'hq-scroll'); w.append(t); return w;
+};
+hq('scoreBoard', (el) => {
+  const d = dash.data('scorecard');
+  if (d.status !== 'ok' || !d.data || !d.data[0]) return failed(el, d, '성적표');
+  const sc = d.data[0], kids = [];
+  const acct = (sc.cumulative.find((r) => r.account && r.account.total != null) || {}).account;
+  if (acct) {
+    const p = mk('p', 'hq-small', '본사 섀도 계좌 ' + scFmt(acct.total, '%', true) + ' · SPY ' + scFmt(acct.spy_total, '%', true) + ' · 최대 낙폭 ' + scFmt(acct.mdd, '%') + ' (SPY ' + scFmt(acct.spy_mdd, '%') + ') · ' + acct.days + '거래일');
+    kids.push(p);
+  }
+  const wk = (sc.weeks || []).find((w) => !w.partial);
+  const add = (title, rows, open) => { const dt = mk('details'); if (open) dt.open = true; dt.append(mk('summary', null, title), scTable(rows, sc.min_n)); kids.push(dt); };
+  (sc.weeks || []).forEach((w, i) => add((w.partial ? '이번 주(진행 중) ' : '') + w.start.slice(5) + ' ~ ' + w.end.slice(5), w.rows, i === 0 || w === wk));
+  add('처음부터 지금까지', sc.cumulative, true);
+  kids.push(mk('p', 'hq-small', '* = 표본 30건 미만, 참고용')); (sc.notes || []).forEach((n) => kids.push(mk('p', 'hq-small', n)));
+  el.replaceChildren(...kids);
+});
+hq('scoreGaps', (el) => {
+  const d = dash.data('scorecard');
+  if (d.status !== 'ok' || !d.data || !d.data[0]) return failed(el, d, '성적표');
+  const g = d.data[0].gaps || [];
+  el.replaceChildren(...(g.length ? g : ['빈 곳 없음']).map((t) => { const li = mk('li'); li.append(mk('span', null, t)); return li; }));
 });
 
 // ---- 지시 템플릿 버튼 (누르면 지시 칸에 채움, 자동으로 보내지 않음) ----
