@@ -13,6 +13,7 @@ ai-hq 는 공개 저장소라 지시·답 글을 여기에 두지 않는다. 보
   python dashboard/orders.py cancel <id>
   python dashboard/orders.py pending          # 대기 지시 수 (0 이면 예약 작업이 바로 끝냄)
   python dashboard/orders.py show             # 현재 상태 전부 (JSON)
+  python dashboard/orders.py import-claude < docs.json   # claude.ai 쪽 지시 목록([{id,at,text,status,answer}])을 보관함으로 합침 (없는 것 추가, 취소 반영)
   python dashboard/orders.py start|done|need|block <id> [--answer "..."]
 """
 import argparse
@@ -129,9 +130,32 @@ def set_state(oid, status, answer="", path=PATH, source="Claude"):
     _append({"id": oid, "at": now(), "status": status, "text": "", "answer": clean(answer, MAX_ANSWER), "source": source}, path)
 
 
+def import_claude(docs, path=PATH):
+    """claude.ai 대시보드 저장 칸의 지시를 보관함(원본)으로 합친다. 없는 id 는 처음 보낸 시각 그대로 추가,
+    claude.ai 에서 취소한 것(보관함엔 대기)은 취소로 덧붙임. 그 밖의 상태는 보관함이 원본이라 건드리지 않는다. → (추가 수, 취소 수)"""
+    added = cancelled = 0
+    for d in docs:
+        oid, text, status = d.get("id"), d.get("text", ""), d.get("status")
+        if not isinstance(oid, str) or not ID_RE.match(oid) or status not in STATES:
+            continue
+        cur = {o["id"]: o for o in current(path)}.get(oid)
+        if cur is None:
+            text = clean(text, MAX_TEXT)
+            at = str(d.get("at", ""))[:19] + "Z"
+            if not text or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", at):
+                continue
+            _append({"id": oid, "at": at, "status": "대기", "text": text, "answer": "", "source": "claude.ai"}, path)
+            added += 1
+            cur = {"status": "대기"}
+        if status == "취소" and cur["status"] == "대기":
+            _append({"id": oid, "at": now(), "status": "취소", "text": "", "answer": "사용자가 취소", "source": "claude.ai"}, path)
+            cancelled += 1
+    return added, cancelled
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["add", "cancel", "pending", "show", *CMD_STATE])
+    ap.add_argument("cmd", choices=["add", "cancel", "pending", "show", "import-claude", *CMD_STATE])
     ap.add_argument("id", nargs="?")
     ap.add_argument("--text-env", default="ORDER_TEXT", help="지시 내용을 읽을 환경 변수 (셸에 글을 넣지 않으려고)")
     ap.add_argument("--answer", default="")
@@ -143,6 +167,15 @@ def main(argv=None):
             set_state(a.id, "취소", "사용자가 취소", source="사이트")
         elif a.cmd == "pending":
             print(sum(o["status"] in OPEN for o in current()))
+        elif a.cmd == "import-claude":
+            try:
+                docs = json.load(sys.stdin)
+            except json.JSONDecodeError:
+                raise OrderError("입력이 JSON 이 아님")
+            if not isinstance(docs, list):
+                raise OrderError("입력이 목록이 아님")
+            added, cancelled = import_claude([d for d in docs if isinstance(d, dict)])
+            print(f"추가 {added} · 취소 반영 {cancelled}")
         elif a.cmd == "show":
             print(json.dumps(current(), ensure_ascii=False, indent=1))
         else:

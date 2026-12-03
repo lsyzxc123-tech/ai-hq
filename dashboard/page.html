@@ -1059,6 +1059,9 @@ const drawOrders = (el) => {
     if (off) { el.replaceChildren(mk('li', 'hq-small', '지시 칸이 꺼져 있습니다 (' + off + ').')); return; }
   }
   const rows = (d.status === 'ok' ? d.data : []).slice();
+  // claude.ai 화면: 자기 저장 칸(orders) + 보관함 쪽 목록(orders_inbox, 3시간 회차가 올림)을 합친다. 같은 id 는 보관함 쪽이 원본이라 그쪽이 이김
+  const ib = dash.data('orders_inbox');
+  if (ib.status === 'ok') for (const o of ib.data) { const i = rows.findIndex((r) => r.id === o.id); if (i >= 0) rows[i] = o; else rows.push(o); }
   for (const o of localOrders) if (!rows.some((r) => r.id === o.id)) rows.push(o);
   rows.sort((a, b) => String(b.at).localeCompare(String(a.at)));
   if (!rows.length) { el.replaceChildren(mk('li', 'hq-small', d.status === 'ok' || d.status === 'missing' ? '보낸 지시가 없습니다.' : '불러오는 중…')); return; }
