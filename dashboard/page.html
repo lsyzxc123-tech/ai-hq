@@ -402,6 +402,11 @@
   </form>
   <ul class='hq-olist' data-draw='orderList' data-source='orders'></ul>
 </section>
+<section class='hq-card' id='ledger'>
+  <div class='hq-h'><h2>작업 기록판</h2><p class='hq-small'>지시·승인의 상태 변화를 시각·근거와 함께 남긴 변경 불가 기록 (지우거나 고치면 사슬 확인이 깨짐)</p></div>
+  <p class='hq-small' data-draw='ledgerChain' data-source='ledger_chain'>—</p>
+  <ul class='hq-tl' data-draw='ledgerList' data-source='ledger'></ul>
+</section>
 </section>
 
 <section class='hq-view' data-view='approve'>
@@ -985,6 +990,7 @@ const saveDec = async (repo, num, title, decision) => {
   document.querySelectorAll('#unsaved').forEach((p) => { p.hidden = ok; });
   return ok;
 };
+const DEAD = new Set(['만료', '대상 바뀜']);
 const prInfo = (repo, num) => { const d = dash.data('prs'); return d.status === 'ok' ? d.data.find((p) => p.repo === repo && Number(p.number) === Number(num)) : null; };
 const decUI = (repo, num, title) => {
   const box = mk('div', 'hq-dec');
@@ -992,7 +998,14 @@ const decUI = (repo, num, title) => {
   if (ds.status !== 'ok') return box;
   const info = prInfo(repo, num);
   if (info && info.no_button === true) { box.append(mk('span', 'hq-tag', '아직 승인 단계 아님')); return box; }
-  const r = ds.data.find((x) => x.id === decId(repo, num));
+  const r0 = ds.data.find((x) => x.id === decId(repo, num));
+  const r = r0 && !DEAD.has(String(r0.status)) ? r0 : null;  // 만료·대상 바뀜 = 무효 → 승인·보류 버튼이 다시 나온다
+  if (r0 && !r) {
+    const dead = mk('span', 'hq-tag bad', '이전 승인 ' + String(r0.status));
+    dead.title = String(r0.note || '');
+    box.append(dead);
+    if (r0.note) box.append(mk('span', 'hq-small', String(r0.note)));
+  }
   if (r) {
     const st = String(r.status || '처리 대기');
     const tag = mk('span', 'hq-tag ' + (st === '처리됨' ? 'ok' : st === '막힘' ? 'bad' : 'warn'), st === '예약' ? '자동 ' + String(r.decision) + ' 예약' : String(r.decision) + ' 누름 · ' + fmtT(r.at) + ' · ' + st);
@@ -1350,7 +1363,7 @@ const prTable = (el, limit) => {
     if (p.note) c1.append(mk('div', 'hq-note', String(p.note)));
     c1.append(dueLine(p));
     const dsv = dash.data('decisions'), k = p.repo + '~' + p.number;
-    if (!limit && p.no_button !== true && dsv.status === 'ok' && !dsv.data.some((x) => x.id === decId(String(p.repo), p.number))) {
+    if (!limit && p.no_button !== true && dsv.status === 'ok' && !dsv.data.some((x) => x.id === decId(String(p.repo), p.number) && !DEAD.has(String(x.status)))) {
       const cb = mk('input', 'hq-cb'); cb.type = 'checkbox'; cb.checked = SEL.has(k); cb.setAttribute('aria-label', '#' + p.number + ' 선택');
       cb.onchange = () => { if (cb.checked) SEL.set(k, { repo: String(p.repo), num: Number(p.number), title: String(p.title) }); else SEL.delete(k); drawBulk(); };
       c1.prepend(cb);
@@ -1392,6 +1405,30 @@ hq('runLamps', (el) => {
     main.append(mk('b', null, String(r.repo) + (u ? ' · ' + u.name : '')), mk('div', 'hq-small', String(r.note) + (r.last_kst ? ' · 마지막 실행 ' + r.last_kst + ' (' + ago + ')' : '')));
     li.append(dot, main, mk('span', 'hq-tag ' + (LAMP[r.state] || ''), String(r.state)));
     return li;
+  }));
+});
+
+// ---- 작업 기록판 (비공개 보관함 ledger.jsonl, 사이트 화면에서만 보임) ----
+const LEDGER_CLS = { COMPLETED: 'ok', RUNNING: 'warn', RECEIVED: '', QUEUED: 'warn', AWAITING_APPROVAL: 'bad', BLOCKED: 'bad', FAILED: 'bad', CANCELLED: '' };
+hq('ledgerChain', (el) => {
+  const c = dash.data('ledger_chain');
+  if (c.status === 'loading') return;
+  const x = c.status === 'ok' && c.data && c.data[0];
+  if (!x || !x.exists) return el.replaceChildren(document.createTextNode('기록판이 아직 없거나 이 화면에서는 못 읽음 (사이트 화면에서 보임).'));
+  el.replaceChildren(document.createTextNode(x.ok ? '사슬 정상 · ' + x.events + '줄 · 끝 해시 ' + x.head : '⚠ 사슬 깨짐 — ' + x.broken_at + '번째 줄부터 믿지 말고 확인 필요 (Claude 에게 "기록판 확인해줘")'));
+  el.classList.toggle('bad', !x.ok);
+});
+hq('ledgerList', (el) => {
+  const l = dash.data('ledger');
+  if (l.status === 'loading') return;
+  const rows = (l.status === 'ok' && l.data ? l.data : []).filter((e) => e.kind === '지시' || repoOk(String(e.ref).split('#')[0])).slice(0, 40);
+  if (!rows.length) return el.replaceChildren(mk('li', 'hq-empty', '기록이 없습니다.'));
+  el.replaceChildren(...rows.map((e) => {
+    const li = mk('li'); const t = mk('span', 'hq-small t', fmtT(e.at)), tag = mk('span', 'hq-tag ' + (LEDGER_CLS[e.state] ?? ''), String(e.label || e.state));
+    const text = String(e.kind) + ' ' + String(e.ref) + (e.note ? ' · ' + String(e.note) : '') + ' · ' + String(e.state);
+    const body = String(e.evidence).startsWith('https://') ? mk('a', null, text) : mk('span', null, text);
+    if (body.tagName === 'A') { body.href = e.evidence; body.target = '_blank'; body.rel = 'noopener'; }
+    li.append(t, tag, body); return li;
   }));
 });
 
