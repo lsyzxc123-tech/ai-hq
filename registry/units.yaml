@@ -18,7 +18,7 @@ units:
     capabilities: [규칙 관리, 명단, 로드맵, 대시보드, 승인 처리, 지시 처리, 보고서 수집, 공개 저장소 점검, Actions 사용량 감시]
     status: active
     owner: lsyzxc123-tech
-    policies: [rules/approval.md, rules/cost.md, rules/report.md, rules/repos.md]
+    policies: [rules/approval.md, rules/cost.md, rules/report.md, rules/repos.md, rules/agent-security.md]
     permissions:
       merge: 승인 후
       deploy: 승인 후
