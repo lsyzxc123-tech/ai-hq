@@ -21,7 +21,7 @@ claude.ai 대시보드 저장 칸은 Actions 가 못 읽으므로 예약 작업�
 
 대기 알림 (비용 0): 예약 작업이 gate 다음에 `stale` 을 돌려, 출력이 있으면 프로젝트 채팅에 올린다 (폰 푸시가 켜진 채팅).
 - 승인 대기 = 열린 PR 중 제목에 「승인」이 있는 것 (대시보드와 같은 기준). 초안·pr_notes.md 의 `숨김` PR 은 뺌
-- 이미 승인·보류 버튼을 누른 PR(decisions.csv 에 줄이 있는 것)도 뺌 — 사용자가 이미 답한 것
+- 이미 승인·보류 버튼을 누른 PR(decisions.csv 에 줄이 있는 것)도 뺌 — 사용자가 이미 답한 것. 단 승인이 만료됐으면(expiry.py) 다시 알림에 잡힘
 - 마감 알림: pr_notes.md 마감 칸이 `M/D` 로 시작하는 PR 이 내일 마감이거나 이미 지났으면 같이 출력 (같은 방식, 하루 한 번)
 - 하루 한 번: 상태 파일 없이 KST 09시대(09:13 회차)에만 출력한다. 다른 회차는 조용. `--force` 는 시각 무시
 - PR 제목은 비공개 저장소 것일 수 있어 공개 Actions 에서 돌리지 않는다 (예약 작업 안에서만)
@@ -36,6 +36,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import expiry  # noqa: E402
 import orders  # noqa: E402
 import reports  # noqa: E402
 
@@ -50,15 +51,19 @@ KST = timezone(timedelta(hours=9))
 
 def decisions_due(path=DECISIONS, today=None):
     """PR 마다 마지막 줄이 처리 대기이거나, 처리일(note 의 '처리일 YYYY-MM-DD')이 오늘(KST) 이전인 예약."""
+    today_given = today is not None
     today = today or datetime.now(KST).strftime("%Y-%m-%d")
     last = {}
     if path.exists():
         with open(path, encoding="utf-8", newline="") as f:
             for r in csv.DictReader(f):
                 last[(r.get("repo"), r.get("number"))] = r
+    now = datetime.strptime(today, "%Y-%m-%d").replace(tzinfo=KST) if today_given else datetime.now(timezone.utc)
     n = 0
     for r in last.values():
         st = (r.get("status") or "").strip()
+        if expiry.effective(r, now)[0] in ("만료", "대상 바뀜"):
+            continue  # 만료된 승인은 처리하지 않음 (expiry.py) — 사용자가 다시 눌러야 함
         if st == "처리 대기":
             n += 1
         elif st == "예약":
@@ -293,10 +298,9 @@ def due_soon(items, today, dues, skip=frozenset()):
 def decided_prs(path=DECISIONS):
     """decisions.csv 에 줄이 있는 (저장소, 번호) — 사용자가 버튼으로 이미 답한 PR."""
     out = set()
-    if path.exists():
-        with open(path, encoding="utf-8", newline="") as f:
-            for r in csv.DictReader(f):
-                out.add((r.get("repo"), str(r.get("number"))))
+    for key, (r, st, _) in expiry.effective_all(expiry.read(path)).items():
+        if st not in ("만료", "대상 바뀜"):  # 만료된 승인은 다시 물어야 하므로 대기 알림에 다시 잡힘
+            out.add(key)
     return out
 
 

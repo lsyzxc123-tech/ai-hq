@@ -83,6 +83,15 @@ class Decisions(unittest.TestCase):
                 "t,ai-securities,5,승인,예약,날짜 없음,사용자\n")
         self.assertEqual(self.due(body), 2)  # 오늘 처리일 + 날짜를 못 읽은 것
 
+    def test_expired_approval_not_due_and_asked_again(self):
+        body = ("2026-11-28T00:00:00Z,ai-hq,6,승인,처리 대기,,사이트\n"   # 72시간 지남 → 만료
+                "2026-12-02T23:00:00Z,ai-hq,7,승인,처리 대기,,사이트\n")  # 아직 유효
+        self.assertEqual(self.due(body), 1)
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "decisions.csv"
+            p.write_text(HEAD + body, encoding="utf-8")
+            self.assertEqual(precheck.decided_prs(p), {("ai-hq", "7")})  # 만료된 6번은 다시 알림에 잡힘
+
     def test_real_file_reads(self):
         self.assertIsInstance(precheck.decisions_due(), int)
 
