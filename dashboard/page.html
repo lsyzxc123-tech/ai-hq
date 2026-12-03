@@ -76,6 +76,10 @@
 .hq-olist .top{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}
 .hq-olist .q{white-space:pre-wrap}
 .hq-olist .a{white-space:pre-wrap;border-left:2px solid var(--color-border-line);padding-left:10px}
+.hq-olist .a3{display:grid;gap:6px;border-left:2px solid var(--color-border-line);padding-left:10px}
+.hq-olist .ar{display:grid;grid-template-columns:3em minmax(0,1fr);gap:8px;align-items:baseline}
+.hq-olist .al{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-olist .av{white-space:pre-wrap}
 .hq-btn:focus-visible{outline:2px solid var(--color-fg);outline-offset:2px}
 .hq-bars{min-height:60px;display:grid;gap:var(--cds-gap-md);align-content:start}
 .hq-bar .top{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
@@ -1078,6 +1082,30 @@ const flowBar = (st) => {
   FLOW.forEach((n, i) => w.append(mk('span', 's' + (i < idx ? ' done' : i === idx ? ' cur' : '') + (i === idx && alarm ? ' bad' : '') + (i === idx && i === 2 ? ' last' : ''), i === idx && alarm ? st : n)));
   return w;
 };
+// 지시 답은 세 칸 고정(답 1~3줄 · 추천 1줄 · 변화 1~2줄 + 링크 선택). 라벨이 없는 옛 긴 답은 접어서 보여 준다
+const answerBox = (text) => {
+  const t = String(text);
+  const secs = []; let cur = null, ok = true;
+  for (const line of t.split('\n')) {
+    const m = /^(답|추천|변화|링크): ?(.*)$/.exec(line);
+    if (m) { cur = { k: m[1], v: m[2] }; secs.push(cur); } else if (cur) cur.v += '\n' + line; else { ok = false; break; }
+  }
+  if (!ok || !secs.length) {
+    if (t.length <= 160) return mk('div', 'a', t);
+    const d = mk('div', 'a'), short = t.slice(0, 120).replace(/\s+/g, ' ') + '…', txt = mk('span', null, short), btn = mk('button', 'hq-btn ghost', '펼치기');
+    btn.type = 'button'; let open = false;
+    btn.onclick = () => { open = !open; txt.textContent = open ? t : short; btn.textContent = open ? '접기' : '펼치기'; };
+    d.append(txt, document.createTextNode(' '), btn); return d;
+  }
+  const box = mk('div', 'a3');
+  for (const sec of secs) {
+    const row = mk('div', 'ar'); row.append(mk('span', 'al', sec.k));
+    const v = sec.v.trim(), val = mk('span', 'av');
+    if (sec.k === '링크' && /^https:\/\/\S+$/.test(v)) { const a = mk('a', null, v); a.href = v; a.target = '_blank'; a.rel = 'noopener noreferrer'; val.append(a); } else val.textContent = v;
+    row.append(val); box.append(row);
+  }
+  return box;
+};
 const drawOrders = (el) => {
   const d = dash.data('orders');
   if (window.DS) {
@@ -1110,7 +1138,7 @@ const drawOrders = (el) => {
     const fb = flowBar(st); if (fb) li.append(fb);
     li.append(mk('div', 'q', String(o.text || '')));
     if (o.note) li.append(mk('div', 'hq-small', String(o.note)));
-    if (o.answer) li.append(mk('div', 'a', String(o.answer)));
+    if (o.answer) li.append(answerBox(o.answer));
     return li;
   }));
   HQM.watch(el, rows.filter((o) => o.answer).map((o) => String(o.id)));

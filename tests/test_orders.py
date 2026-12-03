@@ -127,6 +127,35 @@ class OrderQueue(unittest.TestCase):
         self.assertEqual(self.cur()[OID2]["status"], "취소")
         self.assertEqual(self.cur()[OID]["status"], "처리 중")
 
+    def test_answer_format_fixed(self):
+        ok = orders.format_answer("점검 끝. 구멍 3개\n하나는 승인 필요", "숫자 유출 5곳 고치기 지시", "ai-hq #66 머지", "https://github.com/lsyzxc123-tech/ai-hq/pull/66")
+        self.assertEqual(ok.splitlines()[0], "답: 점검 끝. 구멍 3개")
+        self.assertEqual(ok.splitlines()[1], "하나는 승인 필요")
+        self.assertIn("\n추천: 숫자 유출 5곳 고치기 지시\n변화: ai-hq #66 머지\n링크: https://github.com/", ok)
+        bad = [
+            ("a\nb\nc\nd", "r", "c", ""),             # 답 4줄
+            ("가" * 241, "r", "c", ""),                  # 답 글자 초과
+            ("a", "r1\nr2", "c", ""),                   # 추천 2줄
+            ("a", "r", "c1\nc2\nc3", ""),              # 변화 3줄
+            ("a", "r", "", ""),                         # 변화 비었음
+            ("a", "r", "c", "http://x.com/y"),          # https 아님
+            ("a", "r", "c", "https://x.com/a b"),       # 공백
+            ("a\n추천: 끼워넣기", "r", "c", ""),        # 라벨 위조
+        ]
+        for args in bad:
+            with self.assertRaises(orders.OrderError, msg=str(args)):
+                orders.format_answer(*args)
+
+    def test_cli_done_requires_three_fields(self):
+        import os, subprocess
+        env = {**os.environ, "HQ_INBOX": self.tmp.name}
+        run = lambda *a: subprocess.run([sys.executable, str(HQ / "dashboard" / "orders.py"), *a], capture_output=True, text=True, env=env)
+        orders.add(OID, "a", self.p)
+        self.assertNotEqual(run("done", OID, "--answer", "옛 방식 긴 글").returncode, 0)  # 세 칸 없이는 끝낼 수 없음
+        r = run("done", OID, "--reply", "됐음", "--rec", "다음엔 X", "--change", "PR #1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.cur()[OID]["answer"], "답: 됐음\n추천: 다음엔 X\n변화: PR #1")
+
     def test_queue_not_in_public_repo(self):
         # ai-hq 는 공개 저장소 → 지시 큐는 보관함(비공개)에만
         self.assertFalse((HQ / "dashboard" / "orders.jsonl").exists())
