@@ -230,7 +230,7 @@ def costs(day=False):
     for r in csv.DictReader(open(ROOT / "chart-ai/results/api_usage.csv", encoding="utf-8")) \
             if (ROOT / "chart-ai/results/api_usage.csv").exists() else []:
         add("chart-ai", r["date"], float(r["cost_usd"] or 0))
-    for f in ["journal", "backfill_scores", "midcap_scores"]:
+    for f in ["journal", "shadow", "backfill_scores", "midcap_scores"]:
         p = ROOT / f"earnings-ai/data/{f}.csv"
         for r in csv.DictReader(open(p, encoding="utf-8")) if p.exists() else []:
             try:
