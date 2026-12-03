@@ -156,13 +156,15 @@ def gate():
 
 # GitHub 가 공개 저장소의 예약(cron)을 안 띄우는 문제 우회 (2026-12-03 조사): 예약 시각이 지났는데 그날 실행이 없으면
 # workflow_dispatch(via=external)로 깨운다. 엔진 쪽 gate 가 AUTORUN 꺼짐·같은 날 중복을 막으므로 여러 번 불러도 안전.
-# (저장소, 워크플로, UTC 예약 시각 HH:MM, 요일 0=월..6=일). 사전 점검 자신은 100분 넘게 안 돌았으면 깨운다.
+# (저장소, 워크플로, UTC 예약 시각 HH:MM, 요일 0=월..6=일). 사전 점검 자신은 50분 넘게 안 돌았으면 깨운다.
 KICKS = [
     ("swing-lab-engine", "screener.yml", "22:37", range(0, 5)),
     ("chart-ai-engine", "chart-ai.yml", "22:07", range(0, 5)),
     ("earnings-ai-engine", "daily.yml", "12:37", range(0, 5)),
 ]
 KICK_GRACE_MIN = 20
+# 사전 점검은 cron(매시 47분)이 떴으면 그대로 두고, 50분 넘게 안 돌았으면 이번 회차가 깨운다 → 다음 회차(1시간 뒤)가 100분 기준 안의 새 결과를 봄
+PRECHECK_KICK_MIN = 50
 
 
 def kick_due(now, last_run_at, hm, days, grace=KICK_GRACE_MIN):
@@ -200,7 +202,7 @@ def kick(now=None):
             print(f"깨우기 {repo}/{wf}: " + ("호출함" if _dispatch(repo, wf) else "호출 실패"))
     runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?per_page=1")
     last = _parse(((runs or {}).get("workflow_runs") or [{}])[0].get("created_at"))
-    if runs is not None and (not last or now - last > timedelta(minutes=MAX_AGE_MIN)):
+    if runs is not None and (not last or now - last > timedelta(minutes=PRECHECK_KICK_MIN)):
         print("깨우기 사전 점검: " + ("호출함" if _dispatch(HQ_REPO, WORKFLOW, via=False) else "호출 실패"))
 
 
