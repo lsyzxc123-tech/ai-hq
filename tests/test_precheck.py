@@ -63,6 +63,16 @@ class Gate(unittest.TestCase):
         self.assertFalse(precheck.decide({k: v for k, v in ZERO.items() if k != "unreadable"}, run(10), NOW)[0])
 
 
+class GateNoRuns(unittest.TestCase):
+    def test_no_success_run_yet(self):
+        orig = precheck._gh
+        precheck._gh = lambda path, raw=False: None if raw else {"total_count": 0, "workflow_runs": []}
+        try:
+            self.assertEqual(precheck.gate(), 10)
+        finally:
+            precheck._gh = orig
+
+
 class Workflow(unittest.TestCase):
     def test_runs_before_schedule_and_is_quiet(self):
         wf = (HQ / ".github/workflows/hq-precheck.yml").read_text(encoding="utf-8")

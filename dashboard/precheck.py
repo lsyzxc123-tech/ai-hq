@@ -122,7 +122,7 @@ def decide(flag, run, now=None):
 
 def gate():
     runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?status=success&per_page=1")
-    run = (runs or {}).get("workflow_runs", [None])[0] if runs else None
+    run = ((runs or {}).get("workflow_runs") or [None])[0]
     flag = None
     raw = _gh(f"repos/{OWNER}/{reports.INBOX_REPO}/contents/{FLAG}", raw=True)
     if raw:
@@ -144,7 +144,12 @@ def main(argv=None):
     elif a.cmd == "write":
         write()
     else:
-        sys.exit(gate())
+        try:
+            code = gate()
+        except Exception as e:  # 어떤 오류든 놓치지 않는 쪽 = 전체 확인
+            print(f"사전 점검 확인 오류 ({type(e).__name__}) → 전체 확인")
+            code = 10
+        sys.exit(code)
 
 
 if __name__ == "__main__":
