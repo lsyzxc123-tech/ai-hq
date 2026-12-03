@@ -128,6 +128,12 @@ def decide(flag, run, now=None):
 
 
 def gate():
+    try:  # 대기 알림도 여기서 같이 (예약 작업 프롬프트는 gate 한 줄만 돌리므로). 하루 한 번 KST 09시대 회차에만 출력
+        stale()
+        if _alerted():
+            print("(위 '대기 알림' 내용을 프로젝트 채팅에 올린 뒤 아래 결과를 따른다)")
+    except Exception:
+        pass
     runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?status=success&per_page=1")
     run = ((runs or {}).get("workflow_runs") or [None])[0]
     flag = None
@@ -194,6 +200,13 @@ def stale_waiting(items, today, skip=frozenset(), days=STALE_DAYS):
     return sorted(rows, key=lambda r: (-r[0], r[1], r[2]))
 
 
+_ALERTED = []
+
+
+def _alerted():
+    return bool(_ALERTED)
+
+
 def stale(force=False, now=None):
     now = now or datetime.now(KST)
     if not force and now.hour not in ALERT_HOURS:
@@ -204,6 +217,7 @@ def stale(force=False, now=None):
         return 10
     rows = stale_waiting(data.get("items", []), now.strftime("%Y-%m-%d"), hidden_prs() | decided_prs())
     if rows:
+        _ALERTED.append(1)
         print(f"대기 알림: {STALE_DAYS}일 넘게 승인을 기다리는 PR {len(rows)}개")
         dues = due_notes()
         for age, repo, num, title, url in rows:
