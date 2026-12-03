@@ -404,6 +404,12 @@ def main():
     except Exception as e:
         data["todos"] = [{"when": "지금", "rank": "0", "task": f"공개 저장소 점검이 실패함 ({type(e).__name__}) — Claude 에게 '공개 점검 고쳐줘'",
                           "repo": "ai-hq", "link": "", "ref": "dashboard/leakcheck.py"}] + data["todos"]
+    try:  # 매매 부서 주간 성적표 (읽기만). 실패해도 게시는 계속
+        import scorecard
+        data["scorecard"] = [scorecard.build(REG)]
+    except Exception as e:
+        data["scorecard"] = []
+        print("성적표 실패:", type(e).__name__)
     data["units"] = units(data)
     data["runs"] = actions_runs.collect(sorted(REPOS), {r["name"] for r in _REG_REPOS if r["visibility"] == "private"})
     data["alerts"] = alert_rows(data)

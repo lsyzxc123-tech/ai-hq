@@ -32,6 +32,7 @@
 | `roadmap_section` | `roadmap.md` 의 `## 칸 이름`. 비면 상위 것 |
 | `threads` | 이 부서 일을 한 Claude 대화 제목 |
 | `repos` | 소유 저장소. 한 저장소는 한 부서만. `kind`: 본사·핵심·실행·게시·사이트, `visibility`: public/private, `pair`: 핵심↔실행 짝 (실행은 공개, 짝인 핵심은 비공개 — `rules/repos.md`), `roadmap`: 로드맵 문서 경로 · `PR`(PR 목록으로) · `null`, `read: false` = 본사가 받아 읽지 않음 (게시 전용) |
+| `scorecard` | (매매 부서만) 주간 성적표에 올림. `dept` = 증권사 신호 기록(`ledger/scores.csv`)의 부서 이름, `source` = 자체 거래 기록 읽는 법 (`shadow_all`·`shadow_dept`·`chart_live`·`earnings_eval`·`none`). 설명 `dashboard/scorecard.py` |
 | `tokens` | 토큰 이름·넣는 저장소(`secret_in`)·쓰는 곳·만료일. 값은 적지 않음. 만료 14일 전부터 '내가 할 일' |
 
 ## 검사 (`python dashboard/registry.py check`)

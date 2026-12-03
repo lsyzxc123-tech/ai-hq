@@ -50,6 +50,19 @@ jobs:
           python dashboard/sync.py   # 로드맵 자동 연결 (읽기만, 이 실행 안에서만 반영)
           python dashboard/build.py
           python dashboard/publish.py
+      - name: 매매 부서 주간 성적표 보고서 (지난 완료 주 1건, 이미 있으면 건너뜀 — 비공개 보관함 reports/ 에만)
+        # 숫자는 공개 저장소·공개 로그에 남기지 않는다 (출력은 파일 이름 한 줄). 실패해도 사이트 게시는 계속
+        continue-on-error: true
+        working-directory: ai-hq
+        run: |
+          [ -d ../ai-hq-inbox/.git ] || { echo "보관함 없음 — 건너뜀"; exit 0; }
+          python dashboard/scorecard.py report --inbox ../ai-hq-inbox
+          cd ../ai-hq-inbox
+          git add reports
+          git diff --cached --quiet && exit 0
+          git -c user.name=hq-bot -c user.email=hq-bot@users.noreply.github.com commit -q -m "주간 성적표 보고서"
+          for i in 1 2 3; do git pull -q --rebase && git push -q && exit 0; sleep $((i*5)); done
+          exit 1
       - name: 사이트 게시 (ai-hq-dashboard main 덮어쓰기)
         working-directory: ai-hq/site
         env:

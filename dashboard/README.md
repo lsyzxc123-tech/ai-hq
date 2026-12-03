@@ -33,6 +33,7 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 | `build.py` | 자료 만드는 스크립트 (형제 폴더의 저장소를 읽음). 저장소 목록·부서·토큰은 명부에서 |
 | `registry.py` · `../registry/units.yaml` | 조직 명부 읽기·검사·파생 목록. `check`·`write`(tokens.md 표 다시 만듦)·`repos --read`(게시 워크플로가 받는 저장소)·`tree`. 설명 `../registry/README.md` |
 | `usage.py` · `usage_config.json` | GitHub Actions 이번 달 사용량 추정과 설정(무료 분·경고 비율. 세는 저장소는 명부). 공개 저장소는 무료라 건너뜀. 못 읽은 저장소는 지난 값을 씀. `moved_public_on` = 실행을 공개 저장소로 옮긴 날 — 그날부터 비공개 저장소가 쓴 분을 따로 세고, 0 이 아니면 '내가 할 일' 맨 위에 올림 (옮긴 뒤에는 무료 분 초과 자체는 안 올림). `build.py` 가 부름 |
+| `scorecard.py` | 매매 부서 주간 성적표: 명부에서 `scorecard:` 칸이 있는 부서를 읽어(하드코딩 없음) 각 핵심 저장소 장부로 신호 후 SPY 대비 초과수익·거래 승률·섀도 계좌를 주별·누적으로 계산. `build.py` 가 `data/scorecard.json`(사이트 '성적표' 칸)을 만들고, 게시 워크플로가 지난 완료 주 보고서를 보관함 `reports/YYYY-MM-DD-weekly-scorecard.md` 에 1건씩 남김(이미 있으면 건너뜀, 숫자는 공개 저장소에 안 남음). 새 매매 부서 = 명부에 `scorecard: {dept, source}` 한 줄 |
 | `sync.py` | 로드맵 자동 연결: 자동 구간을 저장소 로드맵 문서(ai-securities·chart-ai·earnings-ai·swing-lab·momentum-bot·oci-auto-retry 의 `docs/로드맵.md`, price-tag-atlas 의 `docs/ROADMAP.md`)에서 다시 만들고, `@저장소#번호` 항목을 PR 상태로 맞춤. 공개 실행 저장소(ai-securities-engine·chart-ai-engine·earnings-ai-engine·swing-lab-engine·price-tag-atlas-pipeline)는 문서 대신 PR 목록으로 단계 하나를 만듦 (`<!-- 자동 시작: 저장소 PR -->`). 사이트 게시 때마다 실행 |
 | `roadmap.py` | `../roadmap.md` 의 항목(`[x]` 완료·`[~]` 진행 중·`[ ]` 남음)을 세어 진행률 계산, 일정·지표 표 읽기. 직접 돌리면 roadmap.md 의 진행 줄·요약 표를 다시 씀 |
 | `data/*.json` | 마지막으로 만든 자료 |
