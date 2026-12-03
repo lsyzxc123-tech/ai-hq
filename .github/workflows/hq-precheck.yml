@@ -1,11 +1,11 @@
 name: 본사 예약 작업 사전 점검
 
-# 3시간 예약 작업(Claude, KST 00·03…21시 13분)보다 먼저 돌아 처리할 것(지시·새 보고서·승인 버튼)이 있는지 센다.
+# 1시간 예약 작업(Claude, 매시 13분)보다 먼저 돌아 처리할 것(지시·새 보고서·승인 버튼)이 있는지 센다.
 # 숫자만 비공개 보관함 ai-hq-inbox 의 precheck.json 에 쓴다 (바뀔 때만 커밋). 예약 작업은 `dashboard/precheck.py gate` 하나로
 # 0 이면 바로 끝낸다 (dashboard/precheck.py). 공개 저장소라 Actions 무료. 출력은 공개 로그에 남기지 않는다.
 on:
   schedule:
-    - cron: "47 2-23/3 * * *"   # KST 11:47·14:47…08:47 = 예약 작업 26분 전
+    - cron: "47 * * * *"   # 매시 47분(KST·UTC 같음) = 예약 작업 26분 전. 공개 저장소라 Actions 무료
   workflow_dispatch:   # 지시·승인 버튼이 기록된 뒤 hq-order.yml·hq-decision.yml 이 부름
 
 permissions:

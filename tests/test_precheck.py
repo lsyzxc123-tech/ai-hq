@@ -120,7 +120,7 @@ class GateNoRuns(unittest.TestCase):
 class Workflow(unittest.TestCase):
     def test_runs_before_schedule_and_is_quiet(self):
         wf = (HQ / ".github/workflows/hq-precheck.yml").read_text(encoding="utf-8")
-        self.assertIn('cron: "47 2-23/3 * * *"', wf)  # UTC 2·5…23시 47분 = KST 예약 작업(3시간마다 13분) 26분 전
+        self.assertIn('cron: "47 * * * *"', wf)  # 매시 47분 = 예약 작업(매시 13분) 26분 전
         self.assertIn("contents: read", wf)
         self.assertNotIn("pull_request_target", wf)
         self.assertNotIn("GITHUB_STEP_SUMMARY", wf)
