@@ -130,10 +130,14 @@ def decide(flag, run, now=None):
 
 
 def gate():
+    try:  # 신호등 빨강·노랑 자동 복구 (heal.py). 실패해도 아래 점검은 계속
+        heal_round()
+    except Exception as e:
+        print(f"복구 확인 오류 ({type(e).__name__})")
     try:  # 대기 알림도 여기서 같이 (예약 작업 프롬프트는 gate 한 줄만 돌리므로). 하루 한 번 KST 09시대 회차에만 출력
         stale()
         if _alerted():
-            print("(위 '대기 알림' 내용을 프로젝트 채팅에 올린 뒤 아래 결과를 따른다)")
+            print("(위 '복구 알림'·'대기 알림' 내용을 프로젝트 채팅에 올린 뒤 아래 결과를 따른다)")
     except Exception:
         pass
     try:  # 예약이 안 뜨는 공개 저장소 실행 깨우기 (실패해도 아래 점검은 계속)
@@ -205,6 +209,27 @@ def kick(now=None):
     last = _parse(((runs or {}).get("workflow_runs") or [{}])[0].get("created_at"))
     if runs is not None and (not last or now - last > timedelta(minutes=PRECHECK_KICK_MIN)):
         print("깨우기 사전 점검: " + ("호출함" if _dispatch(HQ_REPO, WORKFLOW, via=False) else "호출 실패"))
+
+
+def _post(path):
+    cmd = ["gh", "api", "-X", "POST", path.split("?")[0]]
+    for kv in path.split("?")[1:]:
+        cmd += ["-f", kv]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=60).returncode == 0
+
+
+def heal_round(now=None):
+    """빨강·노랑 자동 복구 (heal.py). 로그 줄은 그대로 출력, 알림은 '복구 알림' 아래에 (채팅에 올릴 것)."""
+    import build_names
+    import heal
+    log, alerts = heal.run_round(build_names.read_repos() + [HQ_REPO], build_names.private_repos(), lambda p: _gh(p), _post, now)
+    for line in log:
+        print(line)
+    if alerts:
+        _ALERTED.append(1)
+        print(f"복구 알림: 자동으로 못 고친 신호등 문제 {len(alerts)}개")
+        print("\n".join(alerts))
+    return log, alerts
 
 
 STALE_DAYS = 4
