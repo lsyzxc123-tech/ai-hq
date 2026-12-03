@@ -91,6 +91,18 @@ class OrderQueue(unittest.TestCase):
         ]) + "\n", encoding="utf-8")
         self.assertEqual([o["id"] for o in orders.current(self.p)], [OID2, OID])
 
+    def test_visible_keeps_24h(self):
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 4, 12, 0, 0, tzinfo=timezone.utc)
+        rows = [
+            {"id": "a", "status": "대기", "at": "2026-12-01T00:00:00Z"},                                   # 대기는 오래돼도 보임
+            {"id": "b", "status": "완료", "at": "2026-12-03T01:00:00Z", "updated": "2026-12-04T03:00:00Z"},  # 9시간 전 → 보임
+            {"id": "c", "status": "완료", "at": "2026-12-03T01:00:00Z", "updated": "2026-12-03T11:59:59Z"},  # 24시간 넘음 → 빠짐
+            {"id": "d", "status": "취소", "at": "2026-12-03T12:00:00Z"},                                   # 정확히 24시간 → 보임
+            {"id": "e", "status": "막힘", "at": "깨진 시각"},                                              # 시각을 못 읽으면 빠짐
+        ]
+        self.assertEqual([o["id"] for o in orders.visible(rows, now)], ["a", "b", "d"])
+
     def test_queue_not_in_public_repo(self):
         # ai-hq 는 공개 저장소 → 지시 큐는 보관함(비공개)에만
         self.assertFalse((HQ / "dashboard" / "orders.jsonl").exists())
