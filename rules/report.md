@@ -27,6 +27,23 @@
 - 명부: <새 저장소·토큰·부서, 없으면 없음>
 ```
 
+## 한 줄 보고 (모든 Claude 프로젝트, 작업 끝날 때마다 — 대시보드 '프로젝트별 최근 보고')
+작은 일이든 큰 일이든 끝날 때 **한 줄**을 덧붙인다. 본사 대시보드가 하루 2번 모아 부서마다 최근 활동·막힌 점을 보여 주고, 막힌 점이 있으면 비서 프로젝트 채팅에 알린다.
+- 모양 (칸 순서·이름 고정, 칸 사이는 ` | `):
+  `YYYY-MM-DD HH:MM KST | <부서 id> | 한 일: … | 남은 일: … | 막힌 점: 없음 | 비용: $0.00`
+- 부서 id = `registry/units.yaml` 의 `id` (예: hq, securities, securities.chart, pta, bidbrief, oci, momentum, blog). 막힌 점이 없으면 꼭 `없음`.
+- 어디에: 비공개 보관함 `lsyzxc123-tech/ai-hq-inbox` 의 `status/<부서 id>.log` 맨 끝 (main 에 바로 커밋, push 전 `git pull --rebase`).
+  보관함이 세션에 없으면 그 부서 **비공개** 핵심 저장소 `reports/status.log` 끝에. 공개 저장소에는 쓰지 않는다.
+- 한 칸 160자 이내. 시각·비용은 방금 확인한 값, 모르면 `모름`. 비밀값·장부 숫자·프롬프트는 적지 않는다.
+- 확인: `python dashboard/status.py check "<줄>"` → 맞음. 긴 보고서(위 '보고서 파일')는 큰 일에만 그대로 남긴다.
+
+### 각 프로젝트 지침에 붙여 넣을 글
+```
+[본사 한 줄 보고] 작업이 끝날 때마다 lsyzxc123-tech/ai-hq-inbox 의 status/<부서 id>.log 끝에 한 줄을 덧붙여 main 에 커밋한다 (보관함이 없으면 이 부서 비공개 저장소 reports/status.log).
+모양: YYYY-MM-DD HH:MM KST | <부서 id> | 한 일: … | 남은 일: … | 막힌 점: 없음 | 비용: $0.00
+부서 id 는 ai-hq registry/units.yaml 의 id. 막힌 점이 없으면 '없음'. 칸마다 160자 이내, 시각·비용은 확인한 값만, 비밀값·장부 숫자는 쓰지 않는다.
+```
+
 ## 스레드를 닫기 전 인계 보고 (자동 저장)
 스레드·코디네이터를 닫거나 갈아타기 전에는 위 보고서 틀에 아래 인계 칸을 더해 **본사·여러 부서 일은 `lsyzxc123-tech/ai-hq-inbox` 의 `reports/`** (한 부서 일은 그 부서 비공개 저장소)에 남긴다. 이름 `YYYY-MM-DD-handoff-주제.md` — 기존 수집 규칙(`YYYY-MM-DD-주제.md`)에 그대로 걸려 본사가 자동으로 읽는다. 작은 일(한두 줄 답)은 생략.
 ```markdown

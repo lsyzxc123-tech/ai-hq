@@ -330,6 +330,18 @@ def alert_rows(data):
     return rows
 
 
+def project_status(data):
+    """프로젝트별 최근 보고 (status.py 한 줄 보고). 한 줄이 없으면 자기 저장소 마지막 커밋을 '최근 활동' 으로 붙인다."""
+    import status
+    last = {r["repo"]: r["last_commit"] for r in data.get("repos", []) if r.get("last_commit")}
+    names = {u["id"]: [r["name"] for r in u.get("repos") or []] for u in REG.get("units", [])}
+    rows = status.rows(REG)
+    for r in rows:
+        dates = [last[n] for n in names.get(r["unit"], []) if n in last]
+        r["last_commit"] = max(dates) if dates else ""
+    return rows
+
+
 def merged_prs():
     """최근 머지된 PR 30개 (활동 타임라인용). 못 읽으면 빈 목록."""
     try:
@@ -413,6 +425,16 @@ def main():
     data["units"] = units(data)
     data["runs"] = actions_runs.collect(sorted(REPOS), {r["name"] for r in _REG_REPOS if r["visibility"] == "private"})
     data["alerts"] = alert_rows(data)
+    try:  # 프로젝트별 한 줄 보고 (읽기만). 실패해도 게시는 계속
+        data["project_status"] = project_status(data)
+    except Exception as e:
+        data["project_status"] = []
+        print("한 줄 보고 실패:", type(e).__name__)
+    unknown = [r["name"] for r in data["project_status"] if r["claude_project"] == registry.UNKNOWN]
+    if unknown:
+        data["todos"].append({"when": "날짜 없음", "rank": "9",
+                              "task": f"담당 Claude 프로젝트 이름 채우기: {', '.join(unknown)} — Claude 에게 '<부서>는 <프로젝트 이름> 프로젝트'",
+                              "repo": "ai-hq", "link": "", "ref": "registry/units.yaml"})
     from collections import Counter  # 공개 Actions 로그에는 개수만 (저장소 이름·내용 없음)
     print("신호등 개수:", dict(Counter(r["state"] for r in data["runs"])))
     if REG_ERRORS:

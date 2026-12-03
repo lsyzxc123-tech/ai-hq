@@ -31,6 +31,7 @@
 | `budget.monthly_usd` | 월 한도 (USD). 비면 상위 한도를 같이 씀. 하위 한도 합은 자기 한도를 넘을 수 없다 |
 | `roadmap_section` | `roadmap.md` 의 `## 칸 이름`. 비면 상위 것 |
 | `threads` | 이 부서 일을 한 Claude 대화 제목 |
+| `claude_project` | 이 부서를 맡은 Claude 프로젝트 = 맨 위 `claude_projects` 의 `key`. 모르면 `모름` (운영 중이면 경고 + 대시보드 할 일). `claude_projects` 항목은 `key`·`id`(프로젝트 주소 끝 `chan_…`)·`name`(모르면 null, 지어내지 않음)·`evidence`. 상위 것을 물려받지 않음 |
 | `repos` | 소유 저장소. 한 저장소는 한 부서만. `kind`: 본사·핵심·실행·게시·사이트, `visibility`: public/private, `pair`: 핵심↔실행 짝 (실행은 공개, 짝인 핵심은 비공개 — `rules/repos.md`), `roadmap`: 로드맵 문서 경로 · `PR`(PR 목록으로) · `null`, `read: false` = 본사가 받아 읽지 않음 (게시 전용) |
 | `scorecard` | (매매 부서만) 주간 성적표에 올림. `dept` = 증권사 신호 기록(`ledger/scores.csv`)의 부서 이름, `source` = 자체 거래 기록 읽는 법 (`shadow_all`·`shadow_dept`·`chart_live`·`earnings_eval`·`none`). 설명 `dashboard/scorecard.py` |
 | `tokens` | 토큰 이름·넣는 저장소(`secret_in`)·쓰는 곳·만료일. 값은 적지 않음. 만료 14일 전부터 '내가 할 일' |
