@@ -33,6 +33,17 @@ class Stale(unittest.TestCase):
         rows = precheck.stale_waiting(items, "2026-12-03")
         self.assertEqual([(r[0], r[1], r[2]) for r in rows], [(5, "a", 1), (4, "c", 5)])  # 4일 이상, 오래된 순
 
+    def test_due_column_optional(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "n.md"
+            f.write_text("| 저장소 | PR | 승인하면 | 버튼 | 마감 |\n|---|---|---|---|---|\n"
+                         "| a | 1 | x |  | 12/4 크레딧 뒤 |\n| a | 2 | y |  |  |\n| a | 3 | z | 숨김 |\n", encoding="utf-8")
+            due = precheck.due_notes(f)
+            self.assertEqual(due[("a", "1")], "12/4 크레딧 뒤")
+            self.assertEqual(due[("a", "2")], "급하지 않음")
+            self.assertEqual(due[("a", "3")], "급하지 않음")
+            self.assertEqual(precheck.hidden_prs(f), {("a", "3")})
+
     def test_skip_decided(self):
         items = [pr("a", 1, "승인 A", "2026-11-20")]
         self.assertEqual(precheck.stale_waiting(items, "2026-12-03", {("a", "1")}), [])

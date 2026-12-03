@@ -152,8 +152,19 @@ def hidden_prs(path=HERE / "pr_notes.md"):
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
             c = [x.strip() for x in line.strip().strip("|").split("|")]
-            if len(c) == 4 and c[1].isdigit() and c[3] == "숨김":
+            if len(c) in (4, 5) and c[1].isdigit() and c[3] == "숨김":
                 out.add((c[0], c[1]))
+    return out
+
+
+def due_notes(path=HERE / "pr_notes.md"):
+    """pr_notes.md 의 마감 칸 → {(저장소, 번호): 문구}. 비면 '급하지 않음'."""
+    out = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            c = [x.strip() for x in line.strip().strip("|").split("|")]
+            if len(c) in (4, 5) and c[1].isdigit():
+                out[(c[0], c[1])] = (c[4] if len(c) == 5 else "") or "급하지 않음"
     return out
 
 
@@ -194,8 +205,9 @@ def stale(force=False, now=None):
     rows = stale_waiting(data.get("items", []), now.strftime("%Y-%m-%d"), hidden_prs() | decided_prs())
     if rows:
         print(f"대기 알림: {STALE_DAYS}일 넘게 승인을 기다리는 PR {len(rows)}개")
+        dues = due_notes()
         for age, repo, num, title, url in rows:
-            print(f"- {age}일째 · {repo} #{num} · {title} · {url}")
+            print(f"- {age}일째 · {repo} #{num} · {title} · 언제까지: {dues.get((repo, str(num)), '급하지 않음')} · {url}")
     return 0
 
 
