@@ -111,10 +111,14 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 va
     const tok = window.DS && window.DS.decision_token;
     if (!tok) return false;
     try {
+      // 누른 순간 화면에 보인 PR 버전(head)을 같이 보내 승인이 그 버전에 묶이게 한다 (바뀌면 자동 무효, dashboard/expiry.py)
+      const pr = ((window.DS.prs || []).find((p) => p.repo === repo && Number(p.number) === Number(num))) || {};
+      const inputs = { repo: String(repo), number: String(num), decision: decision || '취소' };
+      if (decision && /^[0-9a-f]{7,40}$/.test(pr.head || '')) inputs.head = pr.head;
       const r = await fetch('https://api.github.com/repos/lsyzxc123-tech/ai-hq/actions/workflows/hq-decision.yml/dispatches', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json' },
-        body: JSON.stringify({ ref: 'main', inputs: { repo: String(repo), number: String(num), decision: decision || '취소' } }),
+        body: JSON.stringify({ ref: 'main', inputs }),
       });
       if (r.status !== 204) return false;
     } catch (x) { return false; }

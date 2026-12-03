@@ -21,7 +21,7 @@ claude.ai 대시보드 저장 칸은 Actions 가 못 읽으므로 예약 작업�
 
 대기 알림 (비용 0): 예약 작업이 gate 다음에 `stale` 을 돌려, 출력이 있으면 프로젝트 채팅에 올린다 (폰 푸시가 켜진 채팅).
 - 승인 대기 = 열린 PR 중 제목에 「승인」이 있는 것 (대시보드와 같은 기준). 초안·pr_notes.md 의 `숨김` PR 은 뺌
-- 이미 승인·보류 버튼을 누른 PR(decisions.csv 에 줄이 있는 것)도 뺌 — 사용자가 이미 답한 것
+- 이미 승인·보류 버튼을 누른 PR(decisions.csv 에 줄이 있는 것)도 뺌 — 사용자가 이미 답한 것. 단 승인이 만료됐으면(expiry.py) 다시 알림에 잡힘
 - 마감 알림: pr_notes.md 마감 칸이 `M/D` 로 시작하는 PR 이 내일 마감이거나 이미 지났으면 같이 출력 (같은 방식, 하루 한 번)
 - 하루 한 번: 상태 파일 없이 KST 09시대(09:13 회차)에만 출력한다. 다른 회차는 조용. `--force` 는 시각 무시
 - PR 제목은 비공개 저장소 것일 수 있어 공개 Actions 에서 돌리지 않는다 (예약 작업 안에서만)
@@ -36,6 +36,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import expiry  # noqa: E402
 import orders  # noqa: E402
 import reports  # noqa: E402
 
@@ -50,15 +51,19 @@ KST = timezone(timedelta(hours=9))
 
 def decisions_due(path=DECISIONS, today=None):
     """PR 마다 마지막 줄이 처리 대기이거나, 처리일(note 의 '처리일 YYYY-MM-DD')이 오늘(KST) 이전인 예약."""
+    today_given = today is not None
     today = today or datetime.now(KST).strftime("%Y-%m-%d")
     last = {}
     if path.exists():
         with open(path, encoding="utf-8", newline="") as f:
             for r in csv.DictReader(f):
                 last[(r.get("repo"), r.get("number"))] = r
+    now = datetime.strptime(today, "%Y-%m-%d").replace(tzinfo=KST) if today_given else datetime.now(timezone.utc)
     n = 0
     for r in last.values():
         st = (r.get("status") or "").strip()
+        if expiry.effective(r, now)[0] in ("만료", "대상 바뀜"):
+            continue  # 만료된 승인은 처리하지 않음 (expiry.py) — 사용자가 다시 눌러야 함
         if st == "처리 대기":
             n += 1
         elif st == "예약":
@@ -130,10 +135,14 @@ def decide(flag, run, now=None):
 
 
 def gate():
+    try:  # 신호등 빨강·노랑 자동 복구 (heal.py). 실패해도 아래 점검은 계속
+        heal_round()
+    except Exception as e:
+        print(f"복구 확인 오류 ({type(e).__name__})")
     try:  # 대기 알림도 여기서 같이 (예약 작업 프롬프트는 gate 한 줄만 돌리므로). 하루 한 번 KST 09시대 회차에만 출력
         stale()
         if _alerted():
-            print("(위 '대기 알림' 내용을 프로젝트 채팅에 올린 뒤 아래 결과를 따른다)")
+            print("(위 '복구 알림'·'대기 알림' 내용을 프로젝트 채팅에 올린 뒤 아래 결과를 따른다)")
     except Exception:
         pass
     try:  # 예약이 안 뜨는 공개 저장소 실행 깨우기 (실패해도 아래 점검은 계속)
@@ -207,6 +216,27 @@ def kick(now=None):
         print("깨우기 사전 점검: " + ("호출함" if _dispatch(HQ_REPO, WORKFLOW, via=False) else "호출 실패"))
 
 
+def _post(path):
+    cmd = ["gh", "api", "-X", "POST", path.split("?")[0]]
+    for kv in path.split("?")[1:]:
+        cmd += ["-f", kv]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=60).returncode == 0
+
+
+def heal_round(now=None):
+    """빨강·노랑 자동 복구 (heal.py). 로그 줄은 그대로 출력, 알림은 '복구 알림' 아래에 (채팅에 올릴 것)."""
+    import build_names
+    import heal
+    log, alerts = heal.run_round(build_names.read_repos() + [HQ_REPO], build_names.private_repos(), lambda p: _gh(p), _post, now)
+    for line in log:
+        print(line)
+    if alerts:
+        _ALERTED.append(1)
+        print(f"복구 알림: 자동으로 못 고친 신호등 문제 {len(alerts)}개")
+        print("\n".join(alerts))
+    return log, alerts
+
+
 STALE_DAYS = 4
 ALERT_HOURS = (9, 10, 11)  # KST. 09:13 회차 하나만 걸리게 (12시 이후 회차는 조용)
 
@@ -268,10 +298,9 @@ def due_soon(items, today, dues, skip=frozenset()):
 def decided_prs(path=DECISIONS):
     """decisions.csv 에 줄이 있는 (저장소, 번호) — 사용자가 버튼으로 이미 답한 PR."""
     out = set()
-    if path.exists():
-        with open(path, encoding="utf-8", newline="") as f:
-            for r in csv.DictReader(f):
-                out.add((r.get("repo"), str(r.get("number"))))
+    for key, (r, st, _) in expiry.effective_all(expiry.read(path)).items():
+        if st not in ("만료", "대상 바뀜"):  # 만료된 승인은 다시 물어야 하므로 대기 알림에 다시 잡힘
+            out.add(key)
     return out
 
 
