@@ -156,6 +156,7 @@ def tree_rows(reg):
             "monthly_limit": lim, "token_count": len(toks), "next_token_expiry": nxt,
             "permissions": " · ".join(f"{k} {v}" for k, v in effective_permissions(reg, uid).items()),
             "threads": len(u.get("threads") or []),
+            "roadmap_section": section(reg, uid) or "",
         })
         for c in children(reg, uid):
             walk(c["id"], d + 1)

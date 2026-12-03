@@ -78,14 +78,14 @@ def repo_usage(repo, first, since=None):
     """→ ('public'|'private'|'unreadable', 분, 실행 수, since 날짜부터 쓴 분)."""
     info = api(f"repos/{OWNER}/{repo}")
     if info is None:
-        return "unreadable", 0, 0, 0
+        return "unreadable", 0, 0, 0, {}
     if not info.get("private"):
-        return "public", 0, 0, 0
+        return "public", 0, 0, 0, {}
     runs = []
     for page in range(1, MAX_PAGES + 1):
         got = api(f"repos/{OWNER}/{repo}/actions/runs", "per_page=100", f"page={page}", f"created=>={first}")
         if got is None:
-            return "unreadable", 0, 0, 0
+            return "unreadable", 0, 0, 0, {}
         runs += got.get("workflow_runs", [])
         if len(got.get("workflow_runs", [])) < 100:
             break
@@ -93,7 +93,20 @@ def repo_usage(repo, first, since=None):
         got = list(pool.map(lambda r: run_minutes(repo, r), runs))
     mins = sum(m for _, m in got)
     after = sum(m for r, m in got if since and str(r.get("created_at", ""))[:10] >= since)
-    return "private", mins, len(runs), after
+    daily = {}
+    for r, m in got:  # 날마다 쓴 분 (UTC 날짜) — 선 그래프용
+        d = str(r.get("created_at", ""))[:10]
+        if d and m:
+            daily[d] = daily.get(d, 0) + m
+    return "private", mins, len(runs), after, daily
+
+
+def _sum_daily(rows):
+    out = {}
+    for r in rows:
+        for d, m in (r.get("daily") or {}).items():
+            out[d] = out.get(d, 0) + m
+    return out
 
 
 def state_of(used, included, warn_ratio):
@@ -116,11 +129,11 @@ def measure(now=None):
         import registry
         cfg["repos"] = [r["name"] for r in registry.repos(registry.load())]
     for repo in cfg["repos"]:
-        kind, mins, n, after = repo_usage(repo, first, since)
+        kind, mins, n, after, daily = repo_usage(repo, first, since)
         if kind == "public":
             public.append(repo)
         elif kind == "private":
-            rows.append({"repo": repo, "minutes": mins, "minutes_since": after, "runs": n, "measured_kst": stamp, "stale": False})
+            rows.append({"repo": repo, "minutes": mins, "minutes_since": after, "runs": n, "measured_kst": stamp, "stale": False, "daily": daily})
         elif repo in old_repos:  # 이번엔 못 읽음 → 지난 값
             rows.append({**old_repos[repo], "stale": True})
         else:  # 못 읽었고 지난 값도 없음 (공개 저장소는 어떤 토큰으로도 읽히므로 비공개일 가능성이 큼)
@@ -144,6 +157,8 @@ def measure(now=None):
         "moved_public_on": since, "used_since": sum(r.get("minutes_since", 0) for r in rows) if since else None,
         "stale": any(r["stale"] for r in rows),
         "measured_kst": stamp,
+        # 날마다 쓴 분 합계 (읽은 저장소만, 지난 값은 날짜별 값이 없으면 빠짐)
+        "daily": [{"date": d, "minutes": m} for d, m in sorted(_sum_daily(rows).items())],
     }]
 
 
