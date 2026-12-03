@@ -31,6 +31,7 @@
 .hq-note{font-size:var(--cds-font-size-caption);margin-top:2px}
 .hq-due{font-size:var(--cds-font-size-caption);margin-top:2px;color:var(--color-fg-muted)}
 .hq-due.warn{color:var(--color-warn);font-weight:var(--cds-font-weight-medium)}
+.hq-due.bad{color:var(--color-bad);font-weight:var(--cds-font-weight-medium)}
 .hq-more{border-top:1px solid var(--color-border-line);padding-top:12px}
 .hq-more .hq-day:first-of-type{border-top:0}
 .hq summary{cursor:pointer;font-weight:var(--cds-font-weight-medium);min-height:32px;display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;list-style:none}
@@ -924,7 +925,13 @@ const rmTable = (id, cols, what) => (el) => {
 dash.draw('rmDates', rmTable('roadmap_dates', [['날짜', 'date', 'd'], ['프로젝트', 'project'], ['일', 'what'], ['누가', 'who']], '일정을'));
 dash.draw('rmMetrics', rmTable('roadmap_metrics', [['프로젝트', 'project'], ['항목', 'item'], ['값', 'value'], ['목표·기준', 'target'], ['출처', 'source']], '지표를'));
 
-const dueLine = (p) => { const t = String(p.due || '급하지 않음'); return mk('div', 'hq-due' + (t.startsWith('급하지 않음') ? '' : ' warn'), '언제까지: ' + t); };
+const dueLine = (p) => {
+  const t = String(p.due || '급하지 않음');
+  const m = /^\s*(\d{1,2})\/(\d{1,2})/.exec(t);
+  let cls = t.startsWith('급하지 않음') ? '' : ' warn', mark = '';
+  if (m) { const now = todayKST(); let d = new Date(Date.UTC(+now.slice(0, 4), +m[1] - 1, +m[2])); if (Date.parse(now) - d > 180 * 864e5) d = new Date(Date.UTC(+now.slice(0, 4) + 1, +m[1] - 1, +m[2])); if (d < Date.parse(now)) { cls = ' bad'; mark = ' (마감 지남)'; } }
+  return mk('div', 'hq-due' + cls, '언제까지: ' + t + mark);
+};
 const decId = (repo, num) => repo + '~' + num;
 const prOf = (url) => { const p = String(url).split('/'); const i = p.indexOf('pull'); return i > 1 && /^[0-9]+$/.test(p[i + 1] || '') ? { repo: p[i - 1], num: Number(p[i + 1]) } : null; };
 const fmtT = (iso) => { const t = new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString(); return t.slice(5, 10).replace('-', '/') + ' ' + t.slice(11, 16); };

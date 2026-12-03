@@ -44,6 +44,16 @@ class Stale(unittest.TestCase):
             self.assertEqual(due[("a", "3")], "급하지 않음")
             self.assertEqual(precheck.hidden_prs(f), {("a", "3")})
 
+    def test_due_soon(self):
+        items = [pr("a", 1, "x", "2026-11-20"), pr("a", 2, "y", "2026-11-20"), pr("a", 3, "z", "2026-11-20"), pr("a", 4, "w", "2026-11-20")]
+        dues = {("a", "1"): "12/2 크레딧", ("a", "2"): "12/4 크레딧", ("a", "3"): "12/5 뒤", ("a", "4"): "급하지 않음"}
+        rows = precheck.due_soon(items, "2026-12-03", dues)
+        self.assertEqual([(r[0], r[2]) for r in rows], [(-1, 1), (1, 2)])  # 지남, 내일. 12/5·날짜 없음은 제외
+
+    def test_due_year_rollover(self):
+        from datetime import date
+        self.assertEqual(precheck.due_date("1/3 무렵", "2026-12-30"), date(2027, 1, 3))
+
     def test_skip_decided(self):
         items = [pr("a", 1, "승인 A", "2026-11-20")]
         self.assertEqual(precheck.stale_waiting(items, "2026-12-03", {("a", "1")}), [])
