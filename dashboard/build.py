@@ -213,12 +213,14 @@ def units(data):
 
 
 # ---------- 기록된 AI 비용 (월·저장소별) ----------
-def costs():
+def costs(day=False):
+    """월·저장소별 (day=True 면 날·저장소별 — 대시보드 선 그래프용)."""
+    n = 10 if day else 7
     s = defaultdict(lambda: [0.0, 0])
 
     def add(repo, when, usd):
         if when and usd:
-            k = (when[:7], repo)
+            k = (when[:n], repo)
             s[k][0] += usd
             s[k][1] += 1
 
@@ -239,7 +241,7 @@ def costs():
     p = ROOT / "ai-securities/ledger/autoloop_cost.csv"
     for r in csv.DictReader(open(p, encoding="utf-8")) if p.exists() else []:
         add("ai-securities", r["timestamp_utc"], float(r["cost_usd"] or 0))
-    return [{"month": m, "repo": repo, "cost_usd": round(v[0], 4), "records": v[1]}
+    return [{("date" if day else "month"): m, "repo": repo, "cost_usd": round(v[0], 4), "records": v[1]}
             for (m, repo), v in sorted(s.items())]
 
 
@@ -309,6 +311,7 @@ def main():
         "projects": proj,
         "repos": repos(prs, listed),
         "costs": costs(),
+        "costs_daily": costs(day=True),
         "prs": prs or [],
         "actions_usage": usage,
         "todos": todos(prs, usage),
