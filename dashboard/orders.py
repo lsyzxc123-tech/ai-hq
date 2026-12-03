@@ -24,6 +24,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hiddenscan  # noqa: E402
+
 INBOX = Path(os.environ.get("HQ_INBOX") or Path(__file__).resolve().parent.parent.parent / "ai-hq-inbox")
 PATH = INBOX / "orders.jsonl"
 ID_RE = re.compile(r"^o[0-9]{14}[a-z0-9]{4}$")  # o + YYYYMMDDHHMMSS(UTC) + 임의 4자
@@ -44,6 +47,8 @@ def now():
 
 def clean(text, limit):
     """줄바꿈·탭만 남기고 제어 문자 제거, 길이 제한."""
+    if hiddenscan.invisible_only(text):
+        raise OrderError("보이지 않는 글자(제로폭·방향 제어·태그 문자)가 들어 있음")
     text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", str(text or "")).replace("\r\n", "\n").strip()
     if len(text) > limit:
         raise OrderError(f"글자 수 {len(text)} > {limit}")

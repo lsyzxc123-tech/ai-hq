@@ -58,6 +58,25 @@ class NumLeak(unittest.TestCase):
             self.assertNotIn(FAKE_BIG, repr(old))                        # 결과에 값이 없음
             self.assertNotIn("ctx", old[0])                              # 줄 내용도 기본은 없음
 
+    def test_alert_lines_hide_values_and_respect_seen(self):
+        found = [{"repo": "r", "path": "a.py", "kind": N.KIND["big"], "where": "지금 파일", "count": 2,
+                  "level": "빨강", "allowed": ""},
+                 {"repo": "r", "path": "b.py", "kind": N.KIND["pair"], "where": "지금 파일", "count": 1,
+                  "level": "노랑", "allowed": "허용"}]
+        orig = (N.collect, N.load_seen)
+        try:
+            N.collect = lambda history=False: (found, 1, 1, ["x"], [], ["r"])
+            N.load_seen = lambda: set()
+            lines = N.alert_lines()
+            self.assertEqual(len(lines), 1)               # 허용된 건 빠짐
+            self.assertIn("a.py", lines[0])
+            N.load_seen = lambda: {N.key_of(found[0])}
+            self.assertEqual(N.alert_lines(), [])         # 알고 있음 목록에 있으면 조용
+            N.collect = lambda history=False: (None, 0, 0, [], ["x"], [])
+            self.assertIsNone(N.alert_lines())            # 비공개를 못 읽으면 None
+        finally:
+            N.collect, N.load_seen = orig
+
 
 if __name__ == "__main__":
     unittest.main()

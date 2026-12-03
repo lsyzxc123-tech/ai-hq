@@ -249,16 +249,15 @@ def allowed(allow, f):
     return ""
 
 
-def main():
+def collect(history=False):
+    """→ (found, pairs 수, bigs 수, 읽은 비공개 저장소, 못 읽은 비공개 저장소, 확인한 공개 저장소). 비공개를 하나도 못 읽으면 found=None."""
     import registry
-    history = "--history" in sys.argv
     rs = registry.repos(registry.load())
     public = [r["name"] for r in rs if r["visibility"] == "public"]
     pairs, bigs, used = private_prints()
     missing = [r for r in SOURCES if r not in {u for u, n in used if n}]
     if not pairs and not bigs:
-        print("비공개 저장소를 옆 폴더에서 못 읽음 → 점검 못 함 (비공개 값이 필요해 공개 Actions 에서는 못 돈다)")
-        return 2
+        return None, 0, 0, [], missing, []
     found, scanned = [], []
     for repo in public:
         d = ROOT / repo
@@ -271,6 +270,60 @@ def main():
     allow = load_allow()
     for f in found:
         f["allowed"] = allowed(allow, f)
+    return found, len(pairs), len(bigs), [u for u, n in used if n], missing, scanned
+
+
+SEEN = HQ / "dashboard" / "numleak_seen.json"
+
+
+def key_of(f):
+    return "|".join([f["repo"], f["path"], f["kind"], f["where"]])
+
+
+def load_seen():
+    try:
+        return set(json.loads(SEEN.read_text(encoding="utf-8")))
+    except Exception:
+        return set()
+
+
+def alert_lines():
+    """예약 회차용: 허용도 아니고 '알고 있음' 목록(numleak_seen.json)에도 없는 새 곳만. 값·키 이름은 안 적는다.
+    비공개 저장소를 못 읽으면 None (점검 못 함)."""
+    found, *_ = collect()
+    if found is None:
+        return None
+    seen = load_seen()
+    return [f"- {f['level']} · {f['repo']} · {f['path']} · {f['kind']} ×{f['count']}"
+            for f in found if not f["allowed"] and key_of(f) not in seen]
+
+
+def accept():
+    """지금 걸린 곳을 '알고 있음' 으로 적는다 (사람이 보고 두기로 한 것만 돌릴 것). 값은 안 들어간다."""
+    found, *_ = collect()
+    if found is None:
+        print("비공개 저장소를 못 읽음")
+        return 2
+    keys = sorted({key_of(f) for f in found if not f["allowed"]})
+    SEEN.write_text(json.dumps(keys, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print(f"알고 있음 목록 {len(keys)}곳")
+    return 0
+
+
+def main():
+    if "--accept" in sys.argv:
+        return accept()
+    if "--alert" in sys.argv:
+        lines = alert_lines()
+        if lines:
+            print(f"숫자 유출 새로 {len(lines)}곳")
+            print("\n".join(lines))
+        return 10 if lines else 0
+    history = "--history" in sys.argv
+    found, n_pair, n_big, used, missing, scanned = collect(history)
+    if found is None:
+        print("비공개 저장소를 옆 폴더에서 못 읽음 → 점검 못 함 (비공개 값이 필요해 공개 Actions 에서는 못 돈다)")
+        return 2
     out_path = OUT.with_name("numleaks_history.json") if history else OUT
     try:
         prev = {(x["repo"], x["path"], x["kind"], x["where"]) for x in json.loads(out_path.read_text(encoding="utf-8"))["found"]}
@@ -279,13 +332,13 @@ def main():
     for f in found:
         f["new"] = (f["repo"], f["path"], f["kind"], f["where"]) not in prev
     result = {"checked_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"), "history": history,
-              "public": scanned, "private_sources": [u for u, n in used if n], "private_missing": missing,
-              "n_pair": len(pairs), "n_big": len(bigs), "found": [{k: v for k, v in f.items() if k != "ctx"} for f in found]}
+              "public": scanned, "private_sources": used, "private_missing": missing,
+              "n_pair": n_pair, "n_big": n_big, "found": [{k: v for k, v in f.items() if k != "ctx"} for f in found]}
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     live = [f for f in found if not f["allowed"]]
     print(f"숫자 유출 점검 {result['checked_at']} · 범위 {'지금+지난 커밋' if history else '지금 파일'}")
-    print(f"비공개 지문: 설정 숫자 {len(pairs)}개 · 큰 숫자 {len(bigs)}개 / 공개 저장소 {len(scanned)}개 확인"
+    print(f"비공개 지문: 설정 숫자 {n_pair}개 · 큰 숫자 {n_big}개 / 공개 저장소 {len(scanned)}개 확인"
           + (f" / 비공개 폴더 없음: {', '.join(missing)}" if missing else ""))
     print(f"걸린 곳 {len(live)}군데 (빨강 {sum(f['level'] == '빨강' for f in live)} · 노랑 {sum(f['level'] == '노랑' for f in live)} · "
           f"새로 생김 {sum(f['new'] for f in live)} · 허용 {len(found) - len(live)})")

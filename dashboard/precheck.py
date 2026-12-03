@@ -142,7 +142,11 @@ def gate():
     try:  # 대기 알림도 여기서 같이 (예약 작업 프롬프트는 gate 한 줄만 돌리므로). 하루 한 번 KST 09시대 회차에만 출력
         stale()
         if _alerted():
-            print("(위 '복구 알림'·'대기 알림' 내용을 프로젝트 채팅에 올린 뒤 아래 결과를 따른다)")
+            print("(위 '복구 알림'·'대기 알림'·'숫자 유출 경보' 내용을 프로젝트 채팅에 올린 뒤 아래 결과를 따른다)")
+    except Exception:
+        pass
+    try:  # 숫자 유출 점검 (비공개 값 대조, 무료). 새로 생긴 곳이 있을 때만 출력. 비공개 폴더를 못 읽으면 '못 돌았음' 경보(하루 한 번)
+        numleak_round()
     except Exception:
         pass
     try:  # 예약이 안 뜨는 공개 저장소 실행 깨우기 (실패해도 아래 점검은 계속)
@@ -235,6 +239,29 @@ def heal_round(now=None):
         print(f"복구 알림: 자동으로 못 고친 신호등 문제 {len(alerts)}개")
         print("\n".join(alerts))
     return log, alerts
+
+
+def numleak_blind_lines(lines, now):
+    """비공개 폴더를 못 읽어 점검이 못 돌았으면(lines 가 None) 경보 한 줄. 하루 한 번(KST 09시대 회차)만 — 조용히 건너뛰면 점검이 꺼진 걸 모른다."""
+    if lines is None and now.hour in ALERT_HOURS:
+        return ["숫자 점검 못 돌았음: 비공개 저장소를 옆 폴더에서 못 읽음 → 공개 저장소 숫자 유출을 이번에 못 봄 (이 예약 작업의 읽기 범위 확인)"]
+    return []
+
+
+def numleak_round():
+    """공개 저장소에 비공개 장부·한도·설정 숫자가 새로 생겼는지 (numleak.py --alert 와 같음). 값은 출력하지 않는다.
+    허용 목록·알고 있음 목록(leak_config.json allow_num · numleak_seen.json)에 없는 곳만 경보."""
+    import numleak
+    lines = numleak.alert_lines()
+    out = numleak_blind_lines(lines, datetime.now(KST))
+    if out:
+        _ALERTED.append(1)
+        print("\n".join(out))
+    if lines:
+        _ALERTED.append(1)
+        print(f"숫자 유출 경보: 공개 저장소에 비공개 숫자와 같은 값이 새로 {len(lines)}곳 (값은 안 적음)")
+        print("\n".join(lines))
+        print("(고치거나, 일반 값이면 leak_config.json allow_num 에 이유와 함께 올린다. 허용은 점검을 끄는 변경이라 사용자 확인 뒤)")
 
 
 STALE_DAYS = 4
