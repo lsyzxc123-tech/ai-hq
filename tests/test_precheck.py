@@ -148,6 +148,18 @@ class KickDue(unittest.TestCase):
         self.assertTrue(precheck.kick_due(D(13, 0), D(3, 0), "12:37", range(0, 5)))  # 어제·새벽 실행은 오늘 몫 아님
 
 
+class NumleakBlind(unittest.TestCase):
+    def test_blind_alert_once_a_day_at_morning_round(self):
+        from datetime import timedelta
+        kst = timezone(timedelta(hours=9))
+        morning = datetime(2026, 12, 3, 9, 13, tzinfo=kst)
+        noon = datetime(2026, 12, 3, 12, 13, tzinfo=kst)
+        self.assertEqual(len(precheck.numleak_blind_lines(None, morning)), 1)   # 못 읽음 → 경보
+        self.assertEqual(precheck.numleak_blind_lines(None, noon), [])          # 같은 날 다른 회차는 조용
+        self.assertEqual(precheck.numleak_blind_lines([], morning), [])         # 읽었고 새 곳 없음
+        self.assertEqual(precheck.numleak_blind_lines(["- x"], morning), [])    # 새 곳은 다른 경보로
+
+
 if __name__ == "__main__":
     unittest.main()
 
