@@ -21,6 +21,7 @@ claude.ai 대시보드 저장 칸은 Actions 가 못 읽으므로 예약 작업�
 대기 알림 (비용 0): 예약 작업이 gate 다음에 `stale` 을 돌려, 출력이 있으면 프로젝트 채팅에 올린다 (폰 푸시가 켜진 채팅).
 - 승인 대기 = 열린 PR 중 제목에 「승인」이 있는 것 (대시보드와 같은 기준). 초안·pr_notes.md 의 `숨김` PR 은 뺌
 - 이미 승인·보류 버튼을 누른 PR(decisions.csv 에 줄이 있는 것)도 뺌 — 사용자가 이미 답한 것
+- 마감 알림: pr_notes.md 마감 칸이 `M/D` 로 시작하는 PR 이 내일 마감이거나 이미 지났으면 같이 출력 (같은 방식, 하루 한 번)
 - 하루 한 번: 상태 파일 없이 KST 09시대(09:13 회차)에만 출력한다. 다른 회차는 조용. `--force` 는 시각 무시
 - PR 제목은 비공개 저장소 것일 수 있어 공개 Actions 에서 돌리지 않는다 (예약 작업 안에서만)
 """
@@ -174,6 +175,38 @@ def due_notes(path=HERE / "pr_notes.md"):
     return out
 
 
+def due_date(text, today):
+    """마감 문구 맨 앞의 `M/D` 를 날짜로. 없으면 None. 연도는 today 기준 (6개월 넘게 지난 날짜면 내년으로 봄)."""
+    import re
+    m = re.match(r"\s*(\d{1,2})/(\d{1,2})", text or "")
+    if not m:
+        return None
+    t = datetime.strptime(today, "%Y-%m-%d").date()
+    try:
+        d = t.replace(month=int(m.group(1)), day=int(m.group(2)))
+    except ValueError:
+        return None
+    if (t - d).days > 180:
+        d = d.replace(year=d.year + 1)
+    return d
+
+
+def due_soon(items, today, dues, skip=frozenset()):
+    """열린 PR 중 마감이 오늘·내일이거나 이미 지난 것. → [(남은 날수(음수=지남), 저장소, 번호, 제목, 마감 문구, 주소)]"""
+    t = datetime.strptime(today, "%Y-%m-%d").date()
+    rows = []
+    for i in items:
+        repo = i["repository_url"].rsplit("/", 1)[-1]
+        key = (repo, str(i["number"]))
+        if key in skip or i.get("draft"):
+            continue
+        text = dues.get(key, "")
+        d = due_date(text, today)
+        if d is not None and (d - t).days <= 1:
+            rows.append(((d - t).days, repo, i["number"], i["title"], text, i["html_url"]))
+    return sorted(rows)
+
+
 def decided_prs(path=DECISIONS):
     """decisions.csv 에 줄이 있는 (저장소, 번호) — 사용자가 버튼으로 이미 답한 PR."""
     out = set()
@@ -222,6 +255,13 @@ def stale(force=False, now=None):
         dues = due_notes()
         for age, repo, num, title, url in rows:
             print(f"- {age}일째 · {repo} #{num} · {title} · 언제까지: {dues.get((repo, str(num)), '급하지 않음')} · {url}")
+    soon = due_soon(data.get("items", []), now.strftime("%Y-%m-%d"), due_notes(), hidden_prs() | decided_prs())
+    if soon:
+        _ALERTED.append(1)
+        print(f"마감 알림: 마감이 내일이거나 지난 PR {len(soon)}개")
+        for left, repo, num, title, text, url in soon:
+            when = "마감 지남" if left < 0 else "오늘 마감" if left == 0 else "내일 마감"
+            print(f"- {when} · {repo} #{num} · {title} · 언제까지: {text} · {url}")
     return 0
 
 
