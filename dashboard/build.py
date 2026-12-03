@@ -16,6 +16,7 @@ from pathlib import Path
 import registry
 import roadmap as roadmap_md
 import usage as actions_usage
+import runs as actions_runs
 
 HQ = Path(__file__).resolve().parent.parent
 ROOT = HQ.parent
@@ -301,6 +302,41 @@ def orders():
     return orders_q.current()[:30]
 
 
+def merged_prs():
+    """최근 머지된 PR 30개 (활동 타임라인용). 못 읽으면 빈 목록."""
+    try:
+        out = subprocess.run(["gh", "api", "-X", "GET", "search/issues", "-f", f"q=is:pr is:merged user:{OWNER}", "-f", "sort=updated",
+                              "-f", "per_page=30"], capture_output=True, text=True, timeout=60)
+        items = json.loads(out.stdout)["items"]
+    except Exception:
+        return []
+    return [{"repo": i["repository_url"].rsplit("/", 1)[-1], "number": i["number"], "title": i["title"], "url": i["html_url"],
+             "at": i["closed_at"]} for i in items if i.get("closed_at")]
+
+
+def token_rows():
+    """토큰 만료일 목록 (명부 기반). 날짜를 못 읽으면 left=None."""
+    today = datetime.now(KST).date()
+    names = {u["id"]: u["name"] for u in REG.get("units", [])}
+    rows = []
+    for t in registry.tokens(REG):
+        ok = re.fullmatch(r"\d{4}-\d\d-\d\d", t["expires"])
+        left = (datetime.strptime(t["expires"], "%Y-%m-%d").date() - today).days if ok else None
+        rows.append({"name": t["name"], "unit": names.get(t["unit"], t["unit"]), "secret_in": t["secret_in"],
+                     "expires": t["expires"], "left": left})
+    return sorted(rows, key=lambda r: (r["left"] is None, r["left"] if r["left"] is not None else 0))
+
+
+def order_templates():
+    """dashboard/지시템플릿.md 표 → 지시 칸 버튼 (이름 | 지시 문장)."""
+    rows = []
+    for line in read(HQ / "dashboard" / "지시템플릿.md").splitlines():
+        c = [x.strip() for x in line.strip().strip("|").split("|")]
+        if len(c) == 2 and c[0] not in ("버튼", "") and not set(c[0]) <= set("-"):
+            rows.append({"label": c[0], "text": c[1]})
+    return rows
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     proj = projects()
@@ -320,6 +356,9 @@ def main():
         "roadmap": roadmap_md.rows(read(HQ / "roadmap.md")),
         "roadmap_dates": roadmap_md.dates(read(HQ / "roadmap.md")),
         "roadmap_metrics": roadmap_md.metrics(read(HQ / "roadmap.md")),
+        "merged": merged_prs(),
+        "tokens": token_rows(),
+        "templates": order_templates(),
         "built": [{"built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
                    "hq_commit": git("ai-hq", "rev-parse", "--short", "HEAD"),
                    "prs_known": prs is not None,
@@ -335,6 +374,7 @@ def main():
         data["todos"] = [{"when": "지금", "rank": "0", "task": f"공개 저장소 점검이 실패함 ({type(e).__name__}) — Claude 에게 '공개 점검 고쳐줘'",
                           "repo": "ai-hq", "link": "", "ref": "dashboard/leakcheck.py"}] + data["todos"]
     data["units"] = units(data)
+    data["runs"] = actions_runs.collect(sorted(REPOS))
     if REG_ERRORS:
         data["todos"] = [{"when": "지금", "rank": "0", "task": f"조직 명부 오류 {len(REG_ERRORS)}건: {REG_ERRORS[0]} — Claude 에게 '명부 고쳐줘'",
                           "repo": "ai-hq", "link": "", "ref": "registry/units.yaml"}] + data["todos"]
