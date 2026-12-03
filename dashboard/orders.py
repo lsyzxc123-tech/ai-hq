@@ -14,7 +14,8 @@ ai-hq 는 공개 저장소라 지시·답 글을 여기에 두지 않는다. 보
   python dashboard/orders.py pending          # 대기 지시 수 (0 이면 예약 작업이 바로 끝냄)
   python dashboard/orders.py show             # 현재 상태 전부 (JSON)
   python dashboard/orders.py import-claude < docs.json   # claude.ai 쪽 지시 목록([{id,at,text,status,answer}])을 보관함으로 합침 (없는 것 추가, 취소 반영)
-  python dashboard/orders.py start|done|need|block <id> [--answer "..."]
+  python dashboard/orders.py start <id>
+  python dashboard/orders.py done|need|block <id> --reply "답(1~3줄)" --rec "추천(1줄)" --change "변한 것(1~2줄)" [--link https://...]
 """
 import argparse
 import json
@@ -32,6 +33,9 @@ PATH = INBOX / "orders.jsonl"
 ID_RE = re.compile(r"^o[0-9]{14}[a-z0-9]{4}$")  # o + YYYYMMDDHHMMSS(UTC) + 임의 4자
 MAX_TEXT = 2000
 MAX_ANSWER = 4000
+# 지시 답은 세 칸으로 고정 (화면에 그대로 세 줄로 보임): 답 1~3줄 · 추천 1줄 · 변한 것 1~2줄 + 링크 하나(선택). 긴 근거는 쓰지 않고 PR·문서 링크로
+LIMITS = {"reply": (3, 240), "rec": (1, 120), "change": (2, 200)}  # (최대 줄 수, 최대 글자 수)
+LABELS = {"reply": "답", "rec": "추천", "change": "변화", "link": "링크"}
 STATES = {"대기", "처리 중", "완료", "승인 필요", "막힘", "취소"}
 OPEN = {"대기", "처리 중"}
 CMD_STATE = {"start": "처리 중", "done": "완료", "need": "승인 필요", "block": "막힘"}
@@ -106,6 +110,28 @@ def visible(rows, now=None, hours=KEEP_HOURS):
     return out
 
 
+def format_answer(reply, rec, change, link=""):
+    """세 칸 답 → 저장용 글 ("답: …\n추천: …\n변화: …\n링크: …"). 칸마다 줄·글자 제한을 넘으면 거부 (줄여서 다시)."""
+    out = []
+    for key, val in (("reply", reply), ("rec", rec), ("change", change)):
+        val = clean(val, 10_000).strip()
+        lines = [l for l in val.split("\n") if l.strip()]
+        max_lines, max_chars = LIMITS[key]
+        if not lines:
+            raise OrderError(f"{LABELS[key]} 칸이 비었음")
+        if len(lines) > max_lines or len(val) > max_chars:
+            raise OrderError(f"{LABELS[key]} 칸은 {max_lines}줄·{max_chars}자 이내 (지금 {len(lines)}줄·{len(val)}자)")
+        if any(re.match(r"^(답|추천|변화|링크):", l.strip()) for l in lines):
+            raise OrderError("칸 안 줄이 라벨(답:·추천:·변화:·링크:)로 시작하면 안 됨")
+        out.append(f"{LABELS[key]}: " + "\n".join(l.strip() for l in lines))
+    link = (link or "").strip()
+    if link:
+        if not re.fullmatch(r"https://[^\s<>\"']{4,200}", link):
+            raise OrderError("링크는 https:// 주소 하나, 200자 이내")
+        out.append(f"{LABELS['link']}: {link}")
+    return "\n".join(out)
+
+
 def _append(row, path=PATH):
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -163,7 +189,11 @@ def main(argv=None):
     ap.add_argument("cmd", choices=["add", "cancel", "pending", "show", "import-claude", *CMD_STATE])
     ap.add_argument("id", nargs="?")
     ap.add_argument("--text-env", default="ORDER_TEXT", help="지시 내용을 읽을 환경 변수 (셸에 글을 넣지 않으려고)")
-    ap.add_argument("--answer", default="")
+    ap.add_argument("--answer", default="", help="(옛 방식, 시작·취소 같은 짧은 글만) 끝낼 때는 --reply --rec --change")
+    ap.add_argument("--reply", default="")
+    ap.add_argument("--rec", default="")
+    ap.add_argument("--change", default="")
+    ap.add_argument("--link", default="")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "add":
@@ -183,8 +213,10 @@ def main(argv=None):
             print(f"추가 {added} · 취소 반영 {cancelled}")
         elif a.cmd == "show":
             print(json.dumps(current(), ensure_ascii=False, indent=1))
+        elif a.cmd == "start":
+            set_state(a.id, "처리 중", a.answer)
         else:
-            set_state(a.id, CMD_STATE[a.cmd], a.answer)
+            set_state(a.id, CMD_STATE[a.cmd], format_answer(a.reply, a.rec, a.change, a.link))
     except OrderError as e:
         sys.exit(f"지시 처리 거부: {e}")
 
