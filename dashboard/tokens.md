@@ -16,6 +16,7 @@
 | HQ_INBOX_TOKEN | AI 본사 | 사이트 지시 칸 — ai-hq-inbox 읽고 쓰기 | 2027-03-16 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | STATE_REPO_TOKEN | AI 증권사 | ai-securities-engine 이 ai-securities(비공개)를 읽고 씀 | 2027-03-02 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | DASHBOARD_TOKEN | AI 증권사 | ai-securities-engine 이 증권사 사이트(ai-securities-dashboard)를 올림 | 2027-03-02 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| CORE_PR_TOKEN | AI 증권사 | ai-securities-engine 이 ai-securities PR 을 읽고 시험 결과(커밋 상태)만 씀 — PR 읽기·커밋 상태 쓰기만 | 2027-02-13 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | CORE_REPO_TOKEN (chart-ai-engine) | 차트 분석 | chart-ai-engine 이 chart-ai(비공개)를 읽고 씀 | 2027-03-02 | chart-ai-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | CORE_REPO_TOKEN (earnings-ai-engine) | 실적 발표 | earnings-ai-engine 이 earnings-ai(비공개)를 읽고 씀 | 2027-03-02 | earnings-ai-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | CORE_REPO_TOKEN (swing-lab-engine) | 규칙 스크리너 | swing-lab-engine 이 swing-lab(비공개)를 읽고 씀 | 2027-03-02 | swing-lab-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |

@@ -63,6 +63,7 @@ units:
     tokens:
       - {name: STATE_REPO_TOKEN, secret_in: ai-securities-engine, use: ai-securities-engine 이 ai-securities(비공개)를 읽고 씀, expires: "2027-03-02"}
       - {name: DASHBOARD_TOKEN, secret_in: ai-securities-engine, use: ai-securities-engine 이 증권사 사이트(ai-securities-dashboard)를 올림, expires: "2027-03-02"}
+      - {name: CORE_PR_TOKEN, secret_in: ai-securities-engine, use: ai-securities-engine 이 ai-securities PR 을 읽고 시험 결과(커밋 상태)만 씀 — PR 읽기·커밋 상태 쓰기만, expires: "2027-02-13"}
 
   - id: securities.chart
     name: 차트 분석
