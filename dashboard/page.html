@@ -29,6 +29,8 @@
 .hq-day li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
 .hq-day .repo{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
 .hq-note{font-size:var(--cds-font-size-caption);margin-top:2px}
+.hq-due{font-size:var(--cds-font-size-caption);margin-top:2px;color:var(--color-fg-muted)}
+.hq-due.warn{color:var(--color-warn);font-weight:var(--cds-font-weight-medium)}
 .hq-more{border-top:1px solid var(--color-border-line);padding-top:12px}
 .hq-more .hq-day:first-of-type{border-top:0}
 .hq summary{cursor:pointer;font-weight:var(--cds-font-weight-medium);min-height:32px;display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;list-style:none}
@@ -912,6 +914,7 @@ const rmTable = (id, cols, what) => (el) => {
 dash.draw('rmDates', rmTable('roadmap_dates', [['날짜', 'date', 'd'], ['프로젝트', 'project'], ['일', 'what'], ['누가', 'who']], '일정을'));
 dash.draw('rmMetrics', rmTable('roadmap_metrics', [['프로젝트', 'project'], ['항목', 'item'], ['값', 'value'], ['목표·기준', 'target'], ['출처', 'source']], '지표를'));
 
+const dueLine = (p) => { const t = String(p.due || '급하지 않음'); return mk('div', 'hq-due' + (t.startsWith('급하지 않음') ? '' : ' warn'), '언제까지: ' + t); };
 const decId = (repo, num) => repo + '~' + num;
 const prOf = (url) => { const p = String(url).split('/'); const i = p.indexOf('pull'); return i > 1 && /^[0-9]+$/.test(p[i + 1] || '') ? { repo: p[i - 1], num: Number(p[i + 1]) } : null; };
 const fmtT = (iso) => { const t = new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString(); return t.slice(5, 10).replace('-', '/') + ' ' + t.slice(11, 16); };
@@ -1076,6 +1079,7 @@ hq('todo', (el) => {
       const pr = prOf(r.link);
       const info = pr ? prInfo(pr.repo, pr.num) : null;
       if (info && info.note) txt.append(mk('div', 'hq-note', String(info.note)));
+      if (info && info.waiting_approval) txt.append(dueLine(info));
       if (pr) li.append(decUI(pr.repo, pr.num, r.task));
       return li;
     }));
@@ -1113,6 +1117,7 @@ hq('prlist', (el) => {
     meta.append(String(p.repo) + ' #' + p.number + ' · ' + p.opened + ' 열림');
     const txt = mk('div'); txt.append(head, meta);
     if (p.note) txt.append(mk('div', 'hq-note', String(p.note)));
+    if (p.waiting_approval === true) txt.append(dueLine(p));
     li.append(txt, decUI(String(p.repo), Number(p.number), String(p.title)));
     return li;
   }));
@@ -1253,6 +1258,7 @@ const prTable = (el, limit) => {
     if (t.tagName === 'A') { t.href = p.url; t.target = '_blank'; t.rel = 'noopener'; }
     const c1 = mk('td'); c1.dataset.l = 'PR'; c1.append(t, mk('div', 'hq-small', p.repo + ' #' + p.number + ' · ' + p.opened + ' 열림'));
     if (p.note) c1.append(mk('div', 'hq-note', String(p.note)));
+    c1.append(dueLine(p));
     const u = unitOfRepo(p.repo); const c2 = cell('부서', u ? u.name : '');
     const c3 = mk('td'); c3.dataset.l = '대기'; c3.append(waitTag(ageDays(p.opened)));
     const c4 = mk('td'); c4.dataset.l = '결정'; c4.append(decUI(String(p.repo), Number(p.number), String(p.title)));

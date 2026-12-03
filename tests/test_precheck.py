@@ -20,6 +20,40 @@ def run(minutes_ago):
     return {"updated_at": datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
+def pr(repo, n, title, created, draft=False):
+    return {"repository_url": "https://api.github.com/repos/o/" + repo, "number": n, "title": title,
+            "created_at": created + "T01:00:00Z", "html_url": f"https://github.com/o/{repo}/pull/{n}", "draft": draft}
+
+
+class Stale(unittest.TestCase):
+    def test_only_old_waiting(self):
+        items = [pr("a", 1, "승인 대기 A", "2026-11-28"), pr("a", 2, "승인 B", "2026-12-01"),
+                 pr("b", 3, "그냥 PR", "2026-11-20"), pr("b", 4, "승인 초안", "2026-11-20", draft=True),
+                 pr("c", 5, "승인 C", "2026-11-29")]
+        rows = precheck.stale_waiting(items, "2026-12-03")
+        self.assertEqual([(r[0], r[1], r[2]) for r in rows], [(5, "a", 1), (4, "c", 5)])  # 4일 이상, 오래된 순
+
+    def test_due_column_optional(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "n.md"
+            f.write_text("| 저장소 | PR | 승인하면 | 버튼 | 마감 |\n|---|---|---|---|---|\n"
+                         "| a | 1 | x |  | 12/4 크레딧 뒤 |\n| a | 2 | y |  |  |\n| a | 3 | z | 숨김 |\n", encoding="utf-8")
+            due = precheck.due_notes(f)
+            self.assertEqual(due[("a", "1")], "12/4 크레딧 뒤")
+            self.assertEqual(due[("a", "2")], "급하지 않음")
+            self.assertEqual(due[("a", "3")], "급하지 않음")
+            self.assertEqual(precheck.hidden_prs(f), {("a", "3")})
+
+    def test_skip_decided(self):
+        items = [pr("a", 1, "승인 A", "2026-11-20")]
+        self.assertEqual(precheck.stale_waiting(items, "2026-12-03", {("a", "1")}), [])
+
+    def test_once_a_day_by_hour(self):
+        from datetime import timedelta
+        kst = timezone(timedelta(hours=9))
+        self.assertEqual(precheck.stale(now=datetime(2026, 12, 3, 12, 13, tzinfo=kst)), 0)  # 조용(호출 없이 끝)
+
+
 class Decisions(unittest.TestCase):
     def due(self, body, today="2026-12-03"):
         with tempfile.TemporaryDirectory() as d:
