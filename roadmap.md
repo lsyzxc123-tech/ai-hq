@@ -539,7 +539,7 @@
 - [x] 저장소 8개 CLAUDE.md 머리말 1줄을 자동 머지 규칙으로 (12-03 01:20 KST 머지: chart-ai #13 · earnings-ai #4 · swing-lab #9 · momentum-bot #4 · oci-auto-retry #6 · price-tag-atlas #53 · price-tag-atlas-site #2 · bid-brief #6, 사용자 카드 "9개 다 바꾸기") @chart-ai#13 @earnings-ai#4 @swing-lab#9 @momentum-bot#4 @oci-auto-retry#6 @price-tag-atlas#53 @price-tag-atlas-site#2 @bid-brief#6
 - [x] ai-securities 머리말 1줄 (PR #120, 12-03 01:21 KST 사용자 "승인 120" → 머지 `0499c80`) @ai-securities#120
 - [x] ai-securities #120 "승인" 여부 답하기 (너) @ai-securities#120
-- [x] 본사 헌장 영문 전문을 `rules/hq-charter.md` 에 보관 + 프로젝트 지침용 한국어 요약 작성 (토큰 절약, 12-03) @ai-hq#21
+- [x] 본사 헌장 영문 전문을 비공개 보관함 `ai-hq-inbox/rules/hq-charter.md` 에 보관 + 프로젝트 지침용 한국어 요약 작성 (토큰 절약, 12-03) @ai-hq#21
 - [ ] 프로젝트 지침을 한국어 요약으로 교체 (코디네이터)
 
 ### 2. 대시보드
