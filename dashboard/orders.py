@@ -14,6 +14,7 @@ ai-hq 는 공개 저장소라 지시·답 글을 여기에 두지 않는다. 보
   python dashboard/orders.py pending          # 대기 지시 수 (0 이면 예약 작업이 바로 끝냄)
   python dashboard/orders.py show             # 현재 상태 전부 (JSON)
   python dashboard/orders.py import-claude < docs.json   # claude.ai 쪽 지시 목록([{id,at,text,status,answer}])을 보관함으로 합침 (없는 것 추가, 취소 반영)
+  python dashboard/orders.py reap             # 처리 중이 30분 넘은 지시를 대기로 되돌림 (2번 되돌린 뒤에도 멈추면 막힘). 회차 맨 처음에 돌림
   python dashboard/orders.py start <id>
   python dashboard/orders.py done|need|block <id> --reply "답(1~3줄)" --rec "추천(1줄)" --change "변한 것(1~2줄)" [--link https://...]
 """
@@ -184,9 +185,43 @@ def import_claude(docs, path=PATH):
     return added, cancelled
 
 
+STALE_MIN = 30   # 처리 중이 이만큼 넘으면 죽은 회차로 본다
+MAX_REAP = 2     # 되돌리는 건 두 번까지, 그 뒤에도 멈추면 막힘
+
+
+def reap(path=PATH, now_dt=None, minutes=STALE_MIN):
+    """멈춘 '처리 중' 지시 정리. 마지막 줄 시각이 minutes 분 넘었으면 → 대기로 되돌림(다음 회차가 다시 집음).
+    이미 MAX_REAP 번 되돌렸으면 막힘으로 끝냄. 되돌림 줄은 answer 가 '[되돌림 n] …'. → (되돌림 수, 막힘 수)"""
+    now_dt = now_dt or datetime.now(timezone.utc)
+    counts = {}
+    for r in read(path):
+        if r.get("source") == "reap" and isinstance(r.get("id"), str):
+            counts[r["id"]] = counts.get(r["id"], 0) + 1
+    back = blocked = 0
+    for o in current(path):
+        if o["status"] != "처리 중":
+            continue
+        try:
+            t = datetime.strptime(o["updated"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if (now_dt - t).total_seconds() <= minutes * 60:
+            continue
+        n = counts.get(o["id"], 0)
+        if n >= MAX_REAP:
+            _append({"id": o["id"], "at": now(), "status": "막힘", "text": "",
+                     "answer": f"답: 처리가 {MAX_REAP + 1}번 멈춰 끝내지 못함\n추천: 지시를 더 잘게 나눠 다시 보내기\n변화: 없음", "source": "reap"}, path)
+            blocked += 1
+        else:
+            _append({"id": o["id"], "at": now(), "status": "대기", "text": "",
+                     "answer": f"[되돌림 {n + 1}] 처리 중이 {minutes}분 넘게 멈춰 다시 대기로 돌림", "source": "reap"}, path)
+            back += 1
+    return back, blocked
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["add", "cancel", "pending", "show", "import-claude", *CMD_STATE])
+    ap.add_argument("cmd", choices=["add", "cancel", "pending", "show", "import-claude", "reap", *CMD_STATE])
     ap.add_argument("id", nargs="?")
     ap.add_argument("--text-env", default="ORDER_TEXT", help="지시 내용을 읽을 환경 변수 (셸에 글을 넣지 않으려고)")
     ap.add_argument("--answer", default="", help="(옛 방식, 시작·취소 같은 짧은 글만) 끝낼 때는 --reply --rec --change")
@@ -211,6 +246,9 @@ def main(argv=None):
                 raise OrderError("입력이 목록이 아님")
             added, cancelled = import_claude([d for d in docs if isinstance(d, dict)])
             print(f"추가 {added} · 취소 반영 {cancelled}")
+        elif a.cmd == "reap":
+            back, blocked = reap()
+            print(f"되돌림 {back} · 막힘 {blocked}")
         elif a.cmd == "show":
             print(json.dumps(current(), ensure_ascii=False, indent=1))
         elif a.cmd == "start":

@@ -37,6 +37,26 @@ class OrderQueue(unittest.TestCase):
         # 줄은 덧붙이기만
         self.assertEqual(len(self.p.read_text(encoding="utf-8").splitlines()), 3)
 
+    def test_reap_stale_processing(self):
+        from datetime import datetime, timezone, timedelta
+        orders.add(OID, "x", self.p)
+        orders.set_state(OID, "처리 중", "", self.p)
+        later = datetime.now(timezone.utc) + timedelta(minutes=31)
+        self.assertEqual(orders.reap(self.p, now_dt=datetime.now(timezone.utc) + timedelta(minutes=10)), (0, 0))  # 아직 정상
+        self.assertEqual(orders.reap(self.p, now_dt=later), (1, 0))
+        o = self.cur()[OID]
+        self.assertEqual(o["status"], "대기")
+        self.assertEqual(o["text"], "x")
+        self.assertEqual(orders.reap(self.p, now_dt=later), (0, 0))  # 대기는 건드리지 않음 (중복 없음)
+        for _ in range(1):  # 다시 집었다가 또 멈춤
+            orders.set_state(OID, "처리 중", "", self.p)
+            later += timedelta(minutes=31)
+            orders.reap(self.p, now_dt=later)
+        self.assertEqual(self.cur()[OID]["status"], "대기")  # 2번째 되돌림까지
+        orders.set_state(OID, "처리 중", "", self.p)
+        self.assertEqual(orders.reap(self.p, now_dt=later + timedelta(minutes=31)), (0, 1))
+        self.assertEqual(self.cur()[OID]["status"], "막힘")
+
     def test_closed_order_cannot_change(self):
         orders.add(OID, "a", self.p)
         orders.set_state(OID, "완료", "끝", self.p)
