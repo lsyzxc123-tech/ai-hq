@@ -193,8 +193,11 @@ def units(data):
                 left = (datetime.strptime(t["expires"], "%Y-%m-%d").date() - today).days
                 if left < 0:
                     bad.append(f"{t['name']} 만료")
-                elif left <= 14:
+                elif left <= 30:
                     warn.append(f"{t['name']} 만료 {left}일 전")
+        for e in (data.get("envcheck") or [{}])[0].get("repos", []):
+            if e["repo"] in row["repo_names"] and e["level"] != "초록":
+                (bad if e["level"] == "빨강" else warn).append(f"시크릿 환경 {e['level']} ({e['repo']})")
         for f in leaks:
             if f["repo"] in row["repo_names"] and not f.get("allowed"):
                 (bad if f["level"] == "빨강" else warn).append(f"공개 점검 {f['kind']} ({f['repo']})")
@@ -267,7 +270,7 @@ def todos(prs, usage=None):
         if not re.fullmatch(r"\d{4}-\d\d-\d\d", t["expires"]):
             continue
         left = (datetime.strptime(t["expires"], "%Y-%m-%d").date() - today).days
-        if left > 14:
+        if left > 30:
             continue
         when = t["expires"] if left >= 0 else "지금"
         state = f"만료 {left}일 전" if left > 0 else ("오늘 만료" if left == 0 else f"만료 {-left}일 지남")
@@ -416,6 +419,13 @@ def main():
     except Exception as e:
         data["todos"] = [{"when": "지금", "rank": "0", "task": f"공개 저장소 점검이 실패함 ({type(e).__name__}) — Claude 에게 '공개 점검 고쳐줘'",
                           "repo": "ai-hq", "link": "", "ref": "dashboard/leakcheck.py"}] + data["todos"]
+    try:  # 시크릿 이전 점검 (envcheck.py): 시크릿 이름·워크플로만 읽는다. 실패해도 게시는 계속
+        import envcheck
+        data["envcheck"] = envcheck.scan()
+        data["todos"] = envcheck.todo(data["envcheck"]) + data["todos"]
+    except Exception as e:
+        data["envcheck"] = []
+        print("시크릿 이전 점검 실패:", type(e).__name__)
     try:  # 매매 부서 주간 성적표 (읽기만). 실패해도 게시는 계속
         import scorecard
         data["scorecard"] = [scorecard.build(REG)]

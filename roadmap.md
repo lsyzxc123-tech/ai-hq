@@ -696,6 +696,12 @@
 - [x] 명부 토큰 항목에 GitHub 토큰 이름 칸 추가, `DASHBOARD_TOKEN` 실제 만료일 2027-01-01 로 정정 (ai-hq 12-04)
 - [x] 공개 엔진 PR 시험에서 쓰기 권한 토큰(`STATE_REPO_TOKEN`) 빼기 — 읽기 전용 `STATE_READ_TOKEN` 으로 교체, preflight 는 수동만 (ai-securities-engine #14, 12-04 머지) @ai-securities-engine#14
 - [x] `STATE_READ_TOKEN` 만들기 — ai-securities 한 곳, Contents 읽기만, 엔진 시크릿에 등록 (12-04, 만료일은 안내한 2027-02-13 로 적음 — 실제와 다르면 명부 수정)
+- [x] 시크릿 쓰는 작업에 `environment: main-only` 지정 — 엔진 3곳·파이프라인 머지 (chart #6 · earnings #7 · swing-lab #6 · pipeline #23, 12-04), 증권사 엔진 #15 머지 (4단계 승인)
+- [~] 환경 지정이 빠진 guard 작업 3개 보강 — 시크릿 이전 점검이 찾음 (ai-securities-engine #16) @ai-securities-engine#16
+- [x] 토큰 만료 알림을 30일 전으로 (대시보드 '내가 할 일'·조직도 신호등) — `ais-engine-dashboard` 2027-01-01 만료가 바로 걸림
+- [x] 시크릿 이전 자동 점검 `dashboard/envcheck.py` — 워크플로·명부만 읽음(시크릿 값·목록 API 안 씀), 초록·노랑·빨강 신호등, 시험 6개
+- [ ] 각 저장소 Settings → Environments 에서 `main-only` 브랜치 제한 + 시크릿 옮기고 Claude 에게 '시크릿 옮김 <저장소>' (너)
+- [ ] 안 쓴 토큰 7개 삭제 목록 확정 — `security/토큰_정리목록_2026-12-04.md` 근거로 (너, 삭제는 사용자 계정에서만)
 
 ### 6. 핵심 비공개 · 실행 공개 전환
 > 진행: `█████░░░░░` 53% (9/17) · 남음 8
