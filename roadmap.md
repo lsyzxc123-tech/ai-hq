@@ -28,9 +28,9 @@
 | 모멘텀 봇 | `███░░░░░░░` 32% (11/28) | 2단계 v2 설계·합격 기준 (62%) | PR #1 승인 대기 (12-04 뒤) | PR #1 "승인" 여부 답하기 (너) | 12-04 API 크레딧 → PR #1 승인 |
 | OCI 무료 서버 확보 | `██████░░░░` 63% (14/24) | 3단계 AMD Micro 서버 방식 (PR #3 초안) (70%) | 20분 간격으로 되돌리기 (비활성화 → 갱신 → 활성화) | 20분 복귀 뒤 429 비율 다시 재기 | A1 자리 날 때 (날짜 없음) |
 | AI 블로그 | `██░░░░░░░░` 18% (7/22) | 1단계 블로그 MVP (50%) | Blogger 계정 개설일(12-16) 대기 | Blogger 계정 만들기 (12-16 뒤) (너) | 12-16 Blogger 계정 → 12-18 첫 글 |
-| Price Tag Atlas (유튜브) | `██████░░░░` 57% (51/61) | 1단계 보조 MVP (93%) |  | 직업·지역 쇼츠 2편: BLS·HUD 호스트가 열린 환경에서 pta fetch oews_metro_median hud_rent50 후 제작. 2026-11-30 이 작업 환경에서는 직접 호출·웹 읽… | 12-09 뒤 첫 지표 판정 → 12-16 14일 MVP Go/Stop |
+| Price Tag Atlas (유튜브) | `██████░░░░` 56% (52/63) | 1단계 보조 MVP (93%) |  | 직업·지역 쇼츠 2편: BLS·HUD 호스트가 열린 환경에서 pta fetch oews_metro_median hud_rent50 후 제작. 2026-11-30 이 작업 환경에서는 직접 호출·웹 읽… | 12-09 뒤 첫 지표 판정 → 12-16 14일 MVP Go/Stop |
 | 공고브리프 | `███░░░░░░░` 28% (4/8) | 1단계 베타 신청 페이지 (57%) | 방문 집계 추가 (GoatCounter, 쿠키 없음, PR #4) | GoatCounter 에 사이트 코드 `bidbrief` 로 가입 (PR #4 머지 전 조건) (너) | 12-03 신청 중간 집계 |
-| AI 본사 | `████████░░` 80% (126/155) | 2단계 대시보드 (84%) | 예약 작업을 매시 13분(1시간)으로 — 사전 점검도 매시 47분, 빈 회차는 채팅에 아무것도 안 올리고 스레드 정리 (12-03 사용자 승인) | 사전 점검 첫 회차 확인 — HQ_INBOX_TOKEN 등록 뒤 precheck.json 이 생기고 빈 회차가 "처리할 것 없음" 으로 끝나는지 | 12-03 공개 실행 첫 정기 실행 확인 · 12-03 09:07 게시에서 조직도 칸 확인 |
+| AI 본사 | `████████░░` 81% (128/155) | 2단계 대시보드 (84%) | 예약 작업을 매시 13분(1시간)으로 — 사전 점검도 매시 47분, 빈 회차는 채팅에 아무것도 안 올리고 스레드 정리 (12-03 사용자 승인) | 사전 점검 첫 회차 확인 — HQ_INBOX_TOKEN 등록 뒤 precheck.json 이 생기고 빈 회차가 "처리할 것 없음" 으로 끝나는지 | 12-03 공개 실행 첫 정기 실행 확인 · 12-03 09:07 게시에서 조직도 칸 확인 |
 
 **AI 증권사** · ✅ 1. 부서와 섀도 매매 기반 100% → ✅ 2. 게이트 1·2차 점검 (모두 보류로 끝남) 100% → 🔄 3. 안전장치 기반 71% → ▶ 4. 수리 PR 60% → 🔄 5. 23시간 거래 대비 (첫 세션 12-06 ET) 75% → ✅ 6. 승인정책·사용량 감시 100% → 🔄 7. 3차 재점검 기준 고정 (보완 8) 86% → ⬜ 8. 3차 재점검 운영 (미국 12-07 ~ 12-18) 0% → ⬜ 9. 12-19 판정 0% → 🔄 10. 연구 R-020·R-021 83% → 🔄 11. 코인 섀도 R-C1 40% → ⬜ 12. 중기 (12-11 ~ 2027-01) 0% → 🔄 13. 장기 로드맵 (docs/할일.md '로드맵', 순서대로 · 앞 단계 끝 + 승인 뒤 시작) 0% → 🔄 14. 부서: 차트 분석 (chart-ai) 90% → 🔄 15. 부서: 실적 발표 (earnings-ai) 86% → 🔄 16. 부서: 규칙 스크리너 (swing-lab) 75% → ✅ 17. 실행 저장소 PR (ai-securities-engine, 공개) 100% → ✅ 18. 실행 저장소 PR (chart-ai-engine, 공개) 100% → ✅ 19. 실행 저장소 PR (earnings-ai-engine, 공개) 100% → ✅ 20. 실행 저장소 PR (swing-lab-engine, 공개) 100%
 
@@ -40,11 +40,11 @@
 
 **AI 블로그** · ▶ 1. 블로그 MVP 50% → ⬜ 2. 유입·첫 수익 0% → 🔄 3. 자동화 40% → ⬜ 4. 수익 최적화 0% → ⬜ 5. 2호 블로그·확장 0%
 
-**Price Tag Atlas (유튜브)** · ✅ 0. 설계 100% → ▶ 1. 보조 MVP 93% → 🔄 2. 제작·검수 0% → 🔄 3. 예약 게시 78% → 🔄 4. 분석·피드백 83% → ⬜ 5. 수익화 0% → ⬜ 6. 확장 0% → ✅ 7. 실행 저장소 PR (price-tag-atlas-pipeline, 공개) 100%
+**Price Tag Atlas (유튜브)** · ✅ 0. 설계 100% → ▶ 1. 보조 MVP 93% → 🔄 2. 제작·검수 0% → 🔄 3. 예약 게시 78% → 🔄 4. 분석·피드백 81% → ⬜ 5. 수익화 0% → ⬜ 6. 확장 0% → ✅ 7. 실행 저장소 PR (price-tag-atlas-pipeline, 공개) 100%
 
 **공고브리프** · ▶ 1. 베타 신청 페이지 57% → ⬜ 2. 서비스 본체 (공고 수집 → 자격 거르기 → 아침 메일) 0%
 
-**AI 본사** · 🔄 1. 규칙과 명단 92% → ▶ 2. 대시보드 84% → 🔄 3. 전체 개발 로드맵 86% → ✅ 4. 모든 저장소에 본사 규칙 연결 100% → 🔄 5. 공개 저장소 점검 77% → 🔄 6. 핵심 비공개 · 실행 공개 전환 53% → 🔄 7. 조직 명부 (부서 등록·상속·자동 연결) 69%
+**AI 본사** · 🔄 1. 규칙과 명단 92% → ▶ 2. 대시보드 84% → 🔄 3. 전체 개발 로드맵 86% → ✅ 4. 모든 저장소에 본사 규칙 연결 100% → 🔄 5. 공개 저장소 점검 84% → 🔄 6. 핵심 비공개 · 실행 공개 전환 53% → 🔄 7. 조직 명부 (부서 등록·상속·자동 연결) 69%
 <!-- 요약 끝 -->
 
 ## AI 증권사
@@ -229,7 +229,8 @@
 <!-- 자동 시작: ai-securities-engine PR -->
 ### 17. 실행 저장소 PR (ai-securities-engine, 공개)
 > 진행: `██████████` 100% (10/10) · 완료
-> 메모: 이 저장소의 PR 목록을 자동으로 읽음 (열림 → 진행 중, 머지 → 완료). 머지된 것은 최근 10개만 남김 (전체 13개)
+> 메모: 이 저장소의 PR 목록을 자동으로 읽음 (열림 → 진행 중, 머지 → 완료). 머지된 것은 최근 10개만 남김 (전체 14개)
+- [x] PR #14 PR 시험에서 쓰기 권한 토큰 빼고 읽기 전용으로 교체 (12-04 머지) @ai-securities-engine#14
 - [x] PR #10 연구 도구: 코인 신호 백테스트, 수동 실행 (4단계 — 비공개 PR 에서 옮김) (12-03 머지) @ai-securities-engine#10
 - [x] PR #13 평가 기준 숫자를 코드에서 빼고 비공개 값에서 읽기 (4단계) (12-03 머지) @ai-securities-engine#13
 - [x] PR #12 시험: 실제 기록과 같은 시세 값을 가짜 값으로 교체 (승인) (12-03 머지) @ai-securities-engine#12
@@ -239,7 +240,6 @@
 - [x] PR #6 일일 업무 가드: 자산 기록이 늦으면 늦은 예약을 건너뛰지 않음 (4단계 — 비공개 PR 에서 옮김) (12-03 머지) @ai-securities-engine#6
 - [x] PR #11 시험 자료의 실제 값처럼 보이는 숫자 가짜 값으로 (4단계 — 보안) (12-03 머지) @ai-securities-engine#11
 - [x] PR #3 비공개 저장소 PR 시험을 공개 엔진에서 돌리기 (4단계 — 사용자 승인 뒤 머지) (12-03 머지) @ai-securities-engine#3
-- [x] PR #5 외부 예약 호출용 via 입력 추가 (보고·개선 회의) (12-03 머지) @ai-securities-engine#5
 <!-- 자동 끝 -->
 
 <!-- 자동 시작: chart-ai-engine PR -->
@@ -453,7 +453,7 @@
 
 ### 2. 제작·검수
 > 진행: `░░░░░░░░░░` 0% (0/1) · 진행 중 1
-> 메모: 원본 문서 표시 60% · 검수 v7(31항목) + 렌더 전 편집자 글 읽기, 탈락 시 1회 자동 수정 재제작. 미통과 시 업로드 안 함. 자막 싱크 반복 탈락 원인 수정 + 자막을 단어 시작 시각에 맞춤(12-02, 프리셋 v7)
+> 메모: 원본 문서 표시 60% · 검수 v8(34항목) + 렌더 전 편집자 글 읽기, 탈락 시 1회 자동 수정 재제작. 미통과 시 업로드 안 함. 자막 싱크 반복 탈락 원인 수정 + 자막을 단어 시작 시각에 맞춤(12-02, 프리셋 v7)
 - [~] Reviewer 전체 검사(유사도·비전 프레임 검사·LUFS), 텔레그램 승인 봇(인증·만료·재사용 방지), 쇼츠 독립 제작
 
 ### 3. 예약 게시
@@ -471,8 +471,8 @@
 - [ ] 오너: 채널 전화번호 인증(맞춤 썸네일 허용 조건). 안 돼 있으면 썸네일만 실패로 기록된다
 
 ### 4. 분석·피드백
-> 진행: `████████░░` 83% (20/24) · 남음 4
-> 메모: 원본 문서 표시 55% · 지표 수집, 주간 경쟁 벤치마킹, 실험 7건 사전 등록(1건 대기), 지속 학습 루프, 지표 목표 판정 → 미달 가설 → 한 번에 한 가지 보완 → 채택/되돌림(2026-12-02). 주간 리포트·실험 판정 자동화는 미구현
+> 진행: `████████░░` 81% (21/26) · 남음 5
+> 메모: 원본 문서 표시 62% · 지표 수집, 주간 경쟁 벤치마킹, 경쟁 채널 데이터 연구소 1단계(일일 패널 수집기, 2026-12-04), 실험 7건 사전 등록(1건 대기), 지속 학습 루프, 지표 목표 판정 → 미달 가설 → 한 번에 한 가지 보완 → 채택/되돌림(2026-12-02). 첫 지표…
 - [x] 주간 경쟁 벤치마킹(pta benchmark, 일일 실행 안에서 7일마다): 검색어 5개 x 상위 10편의 제목·조회수·길이 → 집계 + Claude API 패턴 요약 → 기획 참조. 주 501유닛…
 - [x] 복제 방지: 요약에서 남의 제목·채널명 줄 삭제, 수집 제목과 0.85 이상 비슷한 제목은 기획 단계에서 탈락
 - [x] 실험 exp002-long-thumbnail 사전 등록(썸네일 A/B 교대, 롱폼 8편)
@@ -481,6 +481,8 @@
 - [x] 실험 exp008-long-topic-slot 사전 등록·시작(2026-12-03, 오너 승인): 롱폼을 T·B·B·T 순서로 배정, T는 config/trend_topics.json의 상승 주제(…
 - [x] exp008 주제 보강(2026-12-04): 의류·가구·신차 CPI 데이터 추가, 상승 주제 4개(전기 3 + 품목 1). BLS 조회는 키가 있으면 키 사용(하루 500회). pipeline P…
 - [ ] ACA 보험료 주제: CMS 데이터가 작업 환경 네트워크에서 막혀(2026-12-04) 보류. 수집 경로 확인 후 추가
+- [x] 경쟁 채널 데이터 연구소 1단계(2026-12-04, docs/DATA_LAB.md, pipeline PR #13): 오너 10개 지표 1차 조사(18채널·약 800편: 중앙값·상위 10% 의존도…
+- [ ] 데이터 연구소 2단계: 수집 4주 뒤(2027-01 초) 첫 30일 분포·등급별 비교·성과 확률표, 12주 뒤 90일 곡선. 실서버 첫 실행(쿼터·발견 결과) 확인
 - [x] 니치 경쟁·수익성 빈칸 조사(2026-12-03, docs/NICHE_GAPS.md): 경쟁 18개 조회 1,000당 구독(설명형 롱폼 8~12, 쇼츠 위주 1~3), 신규 채널은 롱폼 대박으로 계…
 - [x] 고정 시리즈 1개 허용(오너 승인 2026-12-01): Paycheck vs Rent: 틀만 제목 구조 반복 가능, 7일 2편 상한, 같은 핵심 숫자 금지. 검수 v4
 - [x] 실험 exp003-fixed-series 사전 등록(2026-12-01): 시리즈 쇼츠 8편 vs 같은 주 다른 쇼츠 8편, 7일 조회수와 조회 1,000당 구독
@@ -512,17 +514,17 @@
 <!-- 자동 시작: price-tag-atlas-pipeline PR -->
 ### 7. 실행 저장소 PR (price-tag-atlas-pipeline, 공개)
 > 진행: `██████████` 100% (10/10) · 완료
-> 메모: 이 저장소의 PR 목록을 자동으로 읽음 (열림 → 진행 중, 머지 → 완료). 머지된 것은 최근 10개만 남김 (전체 11개)
-- [x] PR #12 BLS CPI item datasets; BLS key on GET sources (12-03 머지) @price-tag-atlas-pipeline#12
-- [x] PR #11 Long-form topic slot experiment and electricity datasets (12-03 머지) @price-tag-atlas-pipeline#11
-- [x] PR #10 Stand-in run when the 06:17 production schedule does not start (12-03 머지) @price-tag-atlas-pipeline#10
-- [x] PR #9 Publish checks start at 35 past the hour (12-02 머지) @price-tag-atlas-pipeline#9
-- [x] PR #8 Date an upload row by the run clock (12-02 머지) @price-tag-atlas-pipeline#8
-- [x] PR #7 Manual run can stand in for a missed scheduled production (12-02 머지) @price-tag-atlas-pipeline#7
-- [x] PR #6 Note how to check that scheduled runs started (12-02 머지) @price-tag-atlas-pipeline#6
-- [x] PR #3 [승인 대기] CLAUDE.md: AI 본사 규칙 머리말 추가 (문서만) (12-02 머지) @price-tag-atlas-pipeline#3
-- [x] PR #4 Shorts can carry a fixed title band (exp007) (12-02 머지) @price-tag-atlas-pipeline#4
-- [x] PR #2 Daily summary carries dated reminders (12-02 머지) @price-tag-atlas-pipeline#2
+> 메모: 이 저장소의 PR 목록을 자동으로 읽음 (열림 → 진행 중, 머지 → 완료). 머지된 것은 최근 10개만 남김 (전체 21개)
+- [x] PR #22 Weekly tally of failed review checks (12-04 머지) @price-tag-atlas-pipeline#22
+- [x] PR #20 Preflight: counter, data-period and text checks before render (12-04 머지) @price-tag-atlas-pipeline#20
+- [x] PR #21 First-metrics verdict report (12-04 머지) @price-tag-atlas-pipeline#21
+- [x] PR #19 Render look v9: depth and badge polish (12-04 머지) @price-tag-atlas-pipeline#19
+- [x] PR #18 Safe-topic remake step picks a listed plain question (12-03 머지) @price-tag-atlas-pipeline#18
+- [x] PR #17 Keep the production day open until a passed video is uploaded (12-03 머지) @price-tag-atlas-pipeline#17
+- [x] PR #16 Remake a video that fails review instead of holding (12-03 머지) @price-tag-atlas-pipeline#16
+- [x] PR #15 Plans may not call a series with a missing month unbroken (12-03 머지) @price-tag-atlas-pipeline#15
+- [x] PR #14 A day whose production made no video gets one more try (12-03 머지) @price-tag-atlas-pipeline#14
+- [x] PR #13 Add competitor tracker: daily public channel and video snapshots (12-03 머지) @price-tag-atlas-pipeline#13
 <!-- 자동 끝 -->
 
 ## 공고브리프
@@ -661,7 +663,7 @@
 - [x] 릴스 스킬 10개 분석 — 수용 5(캐묻기·인계 문서·군더더기 줄이기·AI 티 빼기·화면 작업 아이디어)·버림 4(find-skills·agent-browser·n8n·real-sfx)·보류 1(remotion), 외부 설치 없이 `rules/skills-intake.md` 로 다시 씀 (12-03)
 
 ### 5. 공개 저장소 점검
-> 진행: `████████░░` 77% (24/31) · 진행 중 1 · 남음 6
+> 진행: `████████░░` 84% (26/31) · 남음 5
 > 메모: 12-02 사용자 지시 "공개 점검 ㄱ". 증권사·AI SNS 를 '핵심 비공개 · 실행 공개'로 나누기 전에, 공개 쪽에 새는 게 없는지 본사가 계속 본다.
 - [x] 저장소 공개 여부 확인 — 공개 12개 · 비공개 2개 (ai-securities · price-tag-atlas) (12-02)
 - [x] 분리 뒤 다시 확인 — 공개 12개 · 비공개 5개 (ai-securities · price-tag-atlas · chart-ai · earnings-ai · swing-lab) (12-03 00:27 KST, GitHub 에서 읽음)
@@ -692,8 +694,8 @@
 - [x] 엔진 pr-tests 구조 검토 — 같은 작업 안에서 PR 코드와 토큰이 함께 도는 한 스크립트 교체만으론 못 막음(GITHUB_ENV·PATH 로 우회). 쓰기 권한자만 가능 + 외부 포크는 비밀값 없음이라 구조는 유지, 대신 Settings 의 외부 기여자 승인·포크 비밀값 꺼짐 확인으로 막음 (너)
 - [x] 토큰 사용처 점검 (12-04) — never used 토큰은 코드상 모두 어딘가에서 쓰임(지울 근거 없음), `cron-dispatch`·`ai-securities-dashboard-trigger` 는 외부 예약·갱신 버튼용이라 유지, ais-engine-state 의 Contents·Issues·PR 권한은 모두 실제 사용(줄일 것 없음)
 - [x] 명부 토큰 항목에 GitHub 토큰 이름 칸 추가, `DASHBOARD_TOKEN` 실제 만료일 2027-01-01 로 정정 (ai-hq 12-04)
-- [~] 공개 엔진 PR 시험에서 쓰기 권한 토큰(`STATE_REPO_TOKEN`) 빼기 — 읽기 전용 `STATE_READ_TOKEN` 으로 교체, preflight 는 수동만 (ai-securities-engine #14, 토큰 만들기 대기) @ai-securities-engine#14
-- [ ] `STATE_READ_TOKEN` 만들기 — ai-securities 한 곳, Contents 읽기만, 엔진 시크릿에 등록 (너)
+- [x] 공개 엔진 PR 시험에서 쓰기 권한 토큰(`STATE_REPO_TOKEN`) 빼기 — 읽기 전용 `STATE_READ_TOKEN` 으로 교체, preflight 는 수동만 (ai-securities-engine #14, 12-04 머지) @ai-securities-engine#14
+- [x] `STATE_READ_TOKEN` 만들기 — ai-securities 한 곳, Contents 읽기만, 엔진 시크릿에 등록 (12-04, 만료일은 안내한 2027-02-13 로 적음 — 실제와 다르면 명부 수정)
 
 ### 6. 핵심 비공개 · 실행 공개 전환
 > 진행: `█████░░░░░` 53% (9/17) · 남음 8
