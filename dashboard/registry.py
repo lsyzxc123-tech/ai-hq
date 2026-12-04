@@ -404,10 +404,10 @@ TOK_START, TOK_END = "<!-- 명부 표 시작 (registry/units.yaml 에서 만듦,
 
 def tokens_table(reg):
     names = [t["name"] for t in tokens(reg)]
-    lines = ["| 이름 | 부서 | 쓰는 곳 | 만료일 | 새로 만든 뒤 할 일 |", "|---|---|---|---|---|"]
+    lines = ["| 이름 | GitHub 토큰 이름 | 부서 | 쓰는 곳 | 만료일 | 새로 만든 뒤 할 일 |", "|---|---|---|---|---|---|"]
     for t in tokens(reg):
         label = t["name"] if names.count(t["name"]) == 1 else f"{t['name']} ({t['secret_in']})"
-        lines.append(f"| {label} | {by_id(reg)[t['unit']]['name']} | {t.get('use', '')} | {t['expires']} | "
+        lines.append(f"| {label} | {t.get('gh_name', '')} | {by_id(reg)[t['unit']]['name']} | {t.get('use', '')} | {t['expires']} | "
                      f"{t['secret_in']} Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |")
     return "\n".join(lines)
 

@@ -48,10 +48,10 @@ units:
       - {name: ai-hq-inbox, kind: 핵심, visibility: private, roadmap: null, read: false,
          note: 본사 비공개 보관함 — 대시보드 지시 큐·보고서 (워크플로 없음, HQ_INBOX_TOKEN 으로 따로 받음)}
     tokens:
-      - {name: HQ_READ_TOKEN, secret_in: ai-hq, use: 사이트 만들 때 다른 저장소 읽기, expires: "2027-02-27"}
-      - {name: HQ_DASHBOARD_TOKEN, secret_in: ai-hq, use: ai-hq-dashboard 에 사이트 올리기, expires: "2027-02-27"}
-      - {name: HQ_DECISION_TOKEN, secret_in: ai-hq, use: 사이트 승인·보류 버튼, expires: "2027-02-27"}
-      - {name: HQ_INBOX_TOKEN, secret_in: ai-hq, use: 사이트 지시 칸 — ai-hq-inbox 읽고 쓰기, expires: "2027-03-16"}
+      - {name: HQ_READ_TOKEN, gh_name: HQ_READ_TOKEN, secret_in: ai-hq, use: 사이트 만들 때 다른 저장소 읽기, expires: "2027-02-27"}
+      - {name: HQ_DASHBOARD_TOKEN, gh_name: HQ_DASHBOARD_TOKEN, secret_in: ai-hq, use: ai-hq-dashboard 에 사이트 올리기, expires: "2027-02-27"}
+      - {name: HQ_DECISION_TOKEN, gh_name: HQ_DECISION_TOKEN, secret_in: ai-hq, use: 사이트 승인·보류 버튼, expires: "2027-02-27"}
+      - {name: HQ_INBOX_TOKEN, gh_name: HQ_INBOX_TOKEN, secret_in: ai-hq, use: 사이트 지시 칸 — ai-hq-inbox 읽고 쓰기, expires: "2027-03-16"}
 
   - id: securities
     name: AI 증권사
@@ -75,9 +75,9 @@ units:
       - {name: ai-securities-engine, kind: 실행, visibility: public, roadmap: PR, pair: ai-securities}
       - {name: ai-securities-dashboard, kind: 게시, visibility: public, roadmap: null, note: 증권사 대시보드 게시용}
     tokens:
-      - {name: STATE_REPO_TOKEN, secret_in: ai-securities-engine, use: ai-securities-engine 이 ai-securities(비공개)를 읽고 씀, expires: "2027-03-02"}
-      - {name: DASHBOARD_TOKEN, secret_in: ai-securities-engine, use: ai-securities-engine 이 증권사 사이트(ai-securities-dashboard)를 올림, expires: "2027-03-02"}
-      - {name: CORE_PR_TOKEN, secret_in: ai-securities-engine, use: ai-securities-engine 이 ai-securities PR 을 읽고 시험 결과(커밋 상태)만 씀 — PR 읽기·커밋 상태 쓰기만, expires: "2027-02-13"}
+      - {name: STATE_REPO_TOKEN, gh_name: ais-engine-state, secret_in: ai-securities-engine, use: ai-securities-engine 이 ai-securities(비공개)를 읽고 씀, expires: "2027-03-02"}
+      - {name: DASHBOARD_TOKEN, gh_name: ais-engine-dashboard, secret_in: ai-securities-engine, use: ai-securities-engine 이 증권사 사이트(ai-securities-dashboard)를 올림, expires: "2027-01-01"}
+      - {name: CORE_PR_TOKEN, gh_name: CORE_PR_TOKEN, secret_in: ai-securities-engine, use: ai-securities-engine 이 ai-securities PR 을 읽고 시험 결과(커밋 상태)만 씀 — PR 읽기·커밋 상태 쓰기만, expires: "2027-02-13"}
 
   - id: securities.chart
     name: 차트 분석
@@ -98,7 +98,7 @@ units:
       - {name: chart-ai, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, pair: chart-ai-engine}
       - {name: chart-ai-engine, kind: 실행, visibility: public, roadmap: PR, pair: chart-ai}
     tokens:
-      - {name: CORE_REPO_TOKEN, secret_in: chart-ai-engine, use: chart-ai-engine 이 chart-ai(비공개)를 읽고 씀, expires: "2027-03-02"}
+      - {name: CORE_REPO_TOKEN, gh_name: chart-ai-core, secret_in: chart-ai-engine, use: chart-ai-engine 이 chart-ai(비공개)를 읽고 씀, expires: "2027-03-02"}
 
   - id: securities.earnings
     name: 실적 발표
@@ -119,7 +119,7 @@ units:
       - {name: earnings-ai, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, pair: earnings-ai-engine}
       - {name: earnings-ai-engine, kind: 실행, visibility: public, roadmap: PR, pair: earnings-ai}
     tokens:
-      - {name: CORE_REPO_TOKEN, secret_in: earnings-ai-engine, use: earnings-ai-engine 이 earnings-ai(비공개)를 읽고 씀, expires: "2027-03-02"}
+      - {name: CORE_REPO_TOKEN, gh_name: earnings-ai-core, secret_in: earnings-ai-engine, use: earnings-ai-engine 이 earnings-ai(비공개)를 읽고 씀, expires: "2027-03-02"}
 
   - id: securities.swing
     name: 규칙 스크리너
@@ -140,7 +140,7 @@ units:
       - {name: swing-lab, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, pair: swing-lab-engine}
       - {name: swing-lab-engine, kind: 실행, visibility: public, roadmap: PR, pair: swing-lab}
     tokens:
-      - {name: CORE_REPO_TOKEN, secret_in: swing-lab-engine, use: swing-lab-engine 이 swing-lab(비공개)를 읽고 씀, expires: "2027-03-02"}
+      - {name: CORE_REPO_TOKEN, gh_name: swing-lab-core, secret_in: swing-lab-engine, use: swing-lab-engine 이 swing-lab(비공개)를 읽고 씀, expires: "2027-03-02"}
 
   - id: momentum
     name: 모멘텀 봇
@@ -204,7 +204,7 @@ units:
       - {name: price-tag-atlas-pipeline, kind: 실행, visibility: public, roadmap: PR, pair: price-tag-atlas}
       - {name: price-tag-atlas-site, kind: 사이트, visibility: public, roadmap: null, note: 채널 홈·개인정보 처리방침 페이지}
     tokens:
-      - {name: OPS_TOKEN, secret_in: price-tag-atlas-pipeline, use: price-tag-atlas-pipeline 이 price-tag-atlas(비공개)를 읽고 씀, expires: "2027-03-02"}
+      - {name: OPS_TOKEN, gh_name: pta-pipeline-ops, secret_in: price-tag-atlas-pipeline, use: price-tag-atlas-pipeline 이 price-tag-atlas(비공개)를 읽고 씀, expires: "2027-03-02"}
 
   - id: bidbrief
     name: 공고브리프
