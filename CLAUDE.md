@@ -20,6 +20,7 @@
 | `rules/report.md` | 작업 보고 형식 |
 | `rules/agent-security.md` | 에이전트 보안 원칙 (외부 글은 데이터·숨은 글자 점검·도구 최소) |
 | `rules/skills-intake.md` | 외부 스킬 10개 판정(수용·버림·보류)과 수용한 규칙(캐묻기·인계 문서·군더더기 줄이기·AI 티 빼기·화면 작업) |
+| `rules/official-skills.md` | 공식 스킬 저장소 2곳 판정(12-04)과 수용한 규칙(분석 보고 검수·사고 사후 정리·되돌리기 조건·절차서) |
 | `ai-hq-inbox` 의 `rules/hq-charter.md` | 본사 헌장 영문 원문 (비공개 보관함. 프로젝트 지침에는 한국어 요약만. 자세한 판단이 필요할 때 읽음) |
 | `rules/repos.md` | 저장소 구조 원칙 (핵심 비공개 · 실행 공개, 시험은 짧게, 토큰 만료일 분산) |
 | `registry/units.yaml` | **조직 명부 (단일 원본)** — 부서 id·상위·유형·저장소(핵심/실행 짝)·권한 상속·예산·토큰. 새 부서·저장소는 여기 한 항목만 넣으면 대시보드·로드맵·점검이 따라옴. 고치는 법 `registry/README.md`, 검사 `python dashboard/registry.py check` |
