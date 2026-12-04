@@ -202,7 +202,8 @@ units:
     threads: []
     repos:
       - {name: price-tag-atlas, kind: 핵심, visibility: private, roadmap: docs/ROADMAP.md, pair: price-tag-atlas-pipeline,
-         note: 유튜브 영상 제작·게시 운영 자료}
+         note: 유튜브 영상 제작·게시 운영 자료,
+         cost_ledger: {branch: pta-state, path: data/app.sqlite}}
       - {name: price-tag-atlas-pipeline, kind: 실행, visibility: public, roadmap: PR, pair: price-tag-atlas}
       - {name: price-tag-atlas-site, kind: 사이트, visibility: public, roadmap: null, note: 채널 홈·개인정보 처리방침 페이지}
     tokens:

@@ -207,3 +207,17 @@ class NewUnitFollows(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CostLedgerTest(unittest.TestCase):
+    def test_pta_ledger_declared_and_read_from_registry(self):
+        import registry as R
+        reg = R.load()
+        ledgers = [r for r in R.repos(reg) if r.get("cost_ledger")]
+        self.assertTrue(ledgers)
+        for r in ledgers:
+            self.assertTrue(r["cost_ledger"]["branch"] and r["cost_ledger"]["path"])
+
+    def test_sqlite_ledger_missing_is_empty(self):
+        import build
+        self.assertEqual(build.sqlite_ledger("/nonexistent", "b", "p"), [])

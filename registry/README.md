@@ -14,6 +14,7 @@
 5. `python -m unittest discover -s tests` 통과 → PR.
 
 그러면 다음 게시부터 저장소 칸·조직도·공개 점검·사용량·토큰 알림·로드맵이 자동으로 따라온다.
+저장소에 비용 장부(SQLite)가 따로 있으면 `cost_ledger: {branch, path}` 를 저장소 항목에 넣는다 (예: pta). 워크플로가 그 브랜치를 받아 `cost_ledger(ts, usd)` 를 월·일별 비용에 합친다.
 사이트가 비공개 저장소를 읽으려면 `HQ_READ_TOKEN` 에 그 저장소 읽기 권한을 더해야 한다 (사용자 할 일).
 
 ## 칸

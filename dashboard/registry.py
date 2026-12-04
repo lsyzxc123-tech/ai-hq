@@ -106,6 +106,7 @@ def repos(reg):
             out.append({"name": r["name"], "unit": u["id"], "unit_name": u["name"], "project": top(reg, u["id"])["name"],
                         "kind": r.get("kind", ""), "visibility": r.get("visibility", ""), "roadmap": r.get("roadmap"),
                         "pair": r.get("pair"), "read": r.get("read", True), "note": r.get("note", ""),
+                        "cost_ledger": r.get("cost_ledger"),
                         "status": u.get("status")})
     return out
 
@@ -277,6 +278,9 @@ def validate(reg, hq=HQ):
             rm = r.get("roadmap")
             if rm == "PR" and r.get("visibility") != "public":
                 warn.append(f"저장소 {n}: 비공개인데 로드맵을 PR 목록으로 읽음")
+            cl = r.get("cost_ledger")
+            if cl is not None and not (isinstance(cl, dict) and cl.get("branch") and cl.get("path")):
+                err.append(f"저장소 {n}: cost_ledger 는 branch·path 둘 다 필요")
             pair = r.get("pair")
             if pair:
                 if pair not in all_repos:
@@ -451,6 +455,10 @@ def main(argv):
     elif cmd == "repos":
         rs = [r for r in repos(reg) if not ("--read" in argv and not r["read"])]
         print("\n".join(r["name"] for r in rs))
+    elif cmd == "cost-ledgers":  # 비용 장부(SQLite)가 따로 있는 저장소: "저장소 브랜치" (워크플로가 그 브랜치를 받는다)
+        for r in repos(reg):
+            if r["read"] and r.get("cost_ledger"):
+                print(r["name"], r["cost_ledger"]["branch"])
     elif cmd == "tree":
         for r in tree_rows(reg):
             print("  " * r["depth"] + f"- {r['name']} [{r['id']} · {r['type_ko']} · {r['status_ko']}] {r['repos']}")
