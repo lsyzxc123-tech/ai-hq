@@ -5,20 +5,22 @@
 - 만료일 칸이 비어 있으면 알림이 없다.
 - 맨 위 3개의 만료일은 "2026-11-29 에 90일로 만들었다"고 보고 적은 값이다. 실제 만료일이 다르면 고친다.
 - 실행 저장소 토큰 6개는 2026-12-02 밤 ~ 12-03 새벽에 90일로 만들었다 (사용자 보고서 "2027-03-02경"). 실제 만료일이 다르면 고친다.
+- GitHub 토큰 이름 칸은 https://github.com/settings/personal-access-tokens 목록의 이름이다 (시크릿 이름과 다름). 값이 아니라 이름만. 비어 있으면 아직 안 맞춰 본 것.
+- 2026-12-04 점검: `ais-engine-dashboard`(DASHBOARD_TOKEN) 실제 만료일은 2027-01-01 (명부에 맞춤). 아래 두 토큰은 명부 밖(외부 예약·갱신 버튼)에서 쓰이므로 지우지 않는다: `cron-dispatch`(외부 예약 서비스가 워크플로 실행), `ai-securities-dashboard-trigger`(DASHBOARD_TRIGGER_TOKEN, 증권사 사이트 '지금 갱신' 버튼). 둘 다 최근 사용됨.
 - **만료일 나누기 (`rules/repos.md` 3)**: 지금은 9개가 02-27 ~ 03-02 에 몰려 있다. 다시 만들 때 한꺼번에 하지 말고 2주 넘게 떨어지게 나눈다 (예: 본사 3개는 02-13, 증권사·부서는 02-27, 유튜브는 03-13 만료가 되게 날짜를 다르게).
 
 <!-- 명부 표 시작 (registry/units.yaml 에서 만듦, 손으로 고치지 않음) -->
-| 이름 | 부서 | 쓰는 곳 | 만료일 | 새로 만든 뒤 할 일 |
-|---|---|---|---|---|
-| HQ_READ_TOKEN | AI 본사 | 사이트 만들 때 다른 저장소 읽기 | 2027-02-27 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| HQ_DASHBOARD_TOKEN | AI 본사 | ai-hq-dashboard 에 사이트 올리기 | 2027-02-27 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| HQ_DECISION_TOKEN | AI 본사 | 사이트 승인·보류 버튼 | 2027-02-27 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| HQ_INBOX_TOKEN | AI 본사 | 사이트 지시 칸 — ai-hq-inbox 읽고 쓰기 | 2027-03-16 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| STATE_REPO_TOKEN | AI 증권사 | ai-securities-engine 이 ai-securities(비공개)를 읽고 씀 | 2027-03-02 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| DASHBOARD_TOKEN | AI 증권사 | ai-securities-engine 이 증권사 사이트(ai-securities-dashboard)를 올림 | 2027-03-02 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| CORE_PR_TOKEN | AI 증권사 | ai-securities-engine 이 ai-securities PR 을 읽고 시험 결과(커밋 상태)만 씀 — PR 읽기·커밋 상태 쓰기만 | 2027-02-13 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| CORE_REPO_TOKEN (chart-ai-engine) | 차트 분석 | chart-ai-engine 이 chart-ai(비공개)를 읽고 씀 | 2027-03-02 | chart-ai-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| CORE_REPO_TOKEN (earnings-ai-engine) | 실적 발표 | earnings-ai-engine 이 earnings-ai(비공개)를 읽고 씀 | 2027-03-02 | earnings-ai-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| CORE_REPO_TOKEN (swing-lab-engine) | 규칙 스크리너 | swing-lab-engine 이 swing-lab(비공개)를 읽고 씀 | 2027-03-02 | swing-lab-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| OPS_TOKEN | Price Tag Atlas (유튜브) | price-tag-atlas-pipeline 이 price-tag-atlas(비공개)를 읽고 씀 | 2027-03-02 | price-tag-atlas-pipeline Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| 이름 | GitHub 토큰 이름 | 부서 | 쓰는 곳 | 만료일 | 새로 만든 뒤 할 일 |
+|---|---|---|---|---|---|
+| HQ_READ_TOKEN | HQ_READ_TOKEN | AI 본사 | 사이트 만들 때 다른 저장소 읽기 | 2027-02-27 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| HQ_DASHBOARD_TOKEN | HQ_DASHBOARD_TOKEN | AI 본사 | ai-hq-dashboard 에 사이트 올리기 | 2027-02-27 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| HQ_DECISION_TOKEN | HQ_DECISION_TOKEN | AI 본사 | 사이트 승인·보류 버튼 | 2027-02-27 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| HQ_INBOX_TOKEN | HQ_INBOX_TOKEN | AI 본사 | 사이트 지시 칸 — ai-hq-inbox 읽고 쓰기 | 2027-03-16 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| STATE_REPO_TOKEN | ais-engine-state | AI 증권사 | ai-securities-engine 이 ai-securities(비공개)를 읽고 씀 | 2027-03-02 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| DASHBOARD_TOKEN | ais-engine-dashboard | AI 증권사 | ai-securities-engine 이 증권사 사이트(ai-securities-dashboard)를 올림 | 2027-01-01 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| CORE_PR_TOKEN | CORE_PR_TOKEN | AI 증권사 | ai-securities-engine 이 ai-securities PR 을 읽고 시험 결과(커밋 상태)만 씀 — PR 읽기·커밋 상태 쓰기만 | 2027-02-13 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| CORE_REPO_TOKEN (chart-ai-engine) | chart-ai-core | 차트 분석 | chart-ai-engine 이 chart-ai(비공개)를 읽고 씀 | 2027-03-02 | chart-ai-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| CORE_REPO_TOKEN (earnings-ai-engine) | earnings-ai-core | 실적 발표 | earnings-ai-engine 이 earnings-ai(비공개)를 읽고 씀 | 2027-03-02 | earnings-ai-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| CORE_REPO_TOKEN (swing-lab-engine) | swing-lab-core | 규칙 스크리너 | swing-lab-engine 이 swing-lab(비공개)를 읽고 씀 | 2027-03-02 | swing-lab-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| OPS_TOKEN | pta-pipeline-ops | Price Tag Atlas (유튜브) | price-tag-atlas-pipeline 이 price-tag-atlas(비공개)를 읽고 씀 | 2027-03-02 | price-tag-atlas-pipeline Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 <!-- 명부 표 끝 -->
