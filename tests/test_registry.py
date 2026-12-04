@@ -216,8 +216,36 @@ class CostLedgerTest(unittest.TestCase):
         ledgers = [r for r in R.repos(reg) if r.get("cost_ledger")]
         self.assertTrue(ledgers)
         for r in ledgers:
-            self.assertTrue(r["cost_ledger"]["branch"] and r["cost_ledger"]["path"])
+            for c in registry.cost_sources(r):
+                self.assertTrue(c["path"])
 
     def test_sqlite_ledger_missing_is_empty(self):
         import build
         self.assertEqual(build.sqlite_ledger("/nonexistent", "b", "p"), [])
+
+
+class CostSourcesTest(unittest.TestCase):
+    def test_csv_and_tokens_sources(self):
+        import tempfile
+        import build
+        with tempfile.TemporaryDirectory() as d:
+            c = Path(d) / "a.csv"
+            c.write_text("date,cost_usd\n2026-11-01,0.5\n2026-11-02,bad\n2026-11-03,\n", encoding="utf-8")
+            self.assertEqual(list(build.csv_ledger(c, {"kind": "csv", "when": "date", "usd": "cost_usd"})),
+                             [("2026-11-01", 0.5), ("2026-11-03", 0.0)])
+            t = Path(d) / "t.csv"
+            t.write_text("timestamp_utc,model,input_tokens,output_tokens\n2026-11-01T00:00,claude-haiku-5-5,1000000,1000000\n", encoding="utf-8")
+            self.assertEqual(list(build.csv_ledger(t, {"kind": "tokens", "when": "timestamp_utc"})),
+                             [("2026-11-01T00:00", 0.1 + 0.5)])
+            self.assertEqual(list(build.csv_ledger(Path(d) / "none.csv", {"kind": "csv", "when": "a", "usd": "b"})), [])
+
+    def test_sources_normalized_and_validated(self):
+        import copy
+        reg = copy.deepcopy(registry.load())
+        self.assertTrue(all(registry.cost_sources(r) for r in registry.repos(reg) if r["name"] in ("chart-ai", "earnings-ai", "ai-securities", "price-tag-atlas")))
+        for u in registry.units(reg):
+            for r in u.get("repos") or []:
+                if r["name"] == "chart-ai":
+                    r["cost_ledger"] = {"kind": "csv", "path": "../x.csv", "when": "d", "usd": "u"}
+        err, _ = registry.validate(reg)
+        self.assertTrue(any("cost_ledger" in e for e in err))

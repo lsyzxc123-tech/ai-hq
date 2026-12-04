@@ -71,6 +71,7 @@ units:
     threads: []
     repos:
       - {name: ai-securities, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, pair: ai-securities-engine,
+         cost_ledger: [{kind: tokens, path: ledger/api_usage.csv, when: timestamp_utc}, {kind: csv, path: ledger/autoloop_cost.csv, when: timestamp_utc, usd: cost_usd}],
          note: 섀도 매매 본부 (게이트·장부·부서 점수)}
       - {name: ai-securities-engine, kind: 실행, visibility: public, roadmap: PR, pair: ai-securities}
       - {name: ai-securities-dashboard, kind: 게시, visibility: public, roadmap: null, note: 증권사 대시보드 게시용}
@@ -97,7 +98,8 @@ units:
     scorecard: {dept: chart-rules, source: chart_live}
     threads: []
     repos:
-      - {name: chart-ai, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, pair: chart-ai-engine}
+      - {name: chart-ai, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, pair: chart-ai-engine,
+         cost_ledger: {kind: csv, path: results/api_usage.csv, when: date, usd: cost_usd}}
       - {name: chart-ai-engine, kind: 실행, visibility: public, roadmap: PR, pair: chart-ai}
     tokens:
       - {name: CORE_REPO_TOKEN, gh_name: chart-ai-core, secret_in: chart-ai-engine, use: chart-ai-engine 이 chart-ai(비공개)를 읽고 씀, expires: "2027-03-02"}
@@ -118,7 +120,8 @@ units:
     scorecard: {dept: earnings-ai, source: earnings_eval}
     threads: []
     repos:
-      - {name: earnings-ai, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, pair: earnings-ai-engine}
+      - {name: earnings-ai, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, pair: earnings-ai-engine,
+         cost_ledger: [{kind: csv, path: data/journal.csv, when: scored_kst, usd: cost_usd}, {kind: csv, path: data/shadow.csv, when: scored_kst, usd: cost_usd}, {kind: csv, path: data/backfill_scores.csv, when: scored_kst, usd: cost_usd}, {kind: csv, path: data/midcap_scores.csv, when: scored_kst, usd: cost_usd}]}
       - {name: earnings-ai-engine, kind: 실행, visibility: public, roadmap: PR, pair: earnings-ai}
     tokens:
       - {name: CORE_REPO_TOKEN, gh_name: earnings-ai-core, secret_in: earnings-ai-engine, use: earnings-ai-engine 이 earnings-ai(비공개)를 읽고 씀, expires: "2027-03-02"}
