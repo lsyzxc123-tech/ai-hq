@@ -25,11 +25,6 @@ OUT = HQ / "dashboard" / "data"
 OWNER = "lsyzxc123-tech"
 KST = timezone(timedelta(hours=9))
 
-# 1M 토큰당 USD. 값은 저장소 기록에서 맞춘 것:
-# haiku = chart-ai api_usage.csv 행(76247 in / 32981 out → $0.0241), ai-securities 배치가(0.05/0.25)의 2배
-# sonnet = chart-ai review 행(10651 in / 1277 out → $0.0341)
-PRICE = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0)}
-
 # 조직 명부 (registry/units.yaml) — 저장소·부서·토큰 목록의 단일 원본. 새 부서는 명부에만 넣으면 여기도 따라온다.
 try:
     REG = registry.load()
@@ -37,6 +32,7 @@ try:
 except Exception as e:  # 명부 파일이 깨짐 → 빈 명부로 계속 (할 일 맨 위에 오류)
     REG, REG_ERRORS, REG_WARNINGS = {"units": []}, [f"명부를 못 읽음 ({type(e).__name__})"], []
 _REG_REPOS = registry.repos(REG)
+PRICE = registry.model_prices(REG)  # 모델별 단가 (1M 토큰당 USD) — 명부 model_prices 칸
 # 저장소 → (명단의 프로젝트, 한 줄 역할). 본사가 읽지 않는 게시 전용 저장소(read: false)는 뺀다.
 REPOS = {r["name"]: (r["project"], registry.repo_role(r)) for r in _REG_REPOS if r["read"]}
 PAUSED = {r["name"] for r in _REG_REPOS if r["status"] in ("paused", "suspended", "archived")}

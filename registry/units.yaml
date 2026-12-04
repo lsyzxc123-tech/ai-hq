@@ -8,6 +8,12 @@ owner: lsyzxc123-tech
 # 권한 단계 (왼쪽이 더 엄격). 하위 부서는 상위보다 느슨해질 수 없다. 느슨하게 하려면 exceptions 에 오너 승인 근거를 적는다.
 levels: [금지, 승인 후, 시험 통과 후 자동, 자동]
 
+# 모델별 단가 (1M 토큰당 USD, 입력·출력). 토큰 수만 적힌 비용 장부(cost_ledger kind: tokens)를 달러로 바꿀 때 쓴다. 단가가 바뀌면 여기만 고친다.
+# 값은 저장소 기록에서 맞춘 것: haiku = chart-ai 사용 기록 행, sonnet = chart-ai 검토 행.
+model_prices:
+  claude-haiku-5-5: {input: 0.10, output: 0.50}
+  claude-sonnet-5-5: {input: 2.0, output: 10.0}
+
 # 담당 Claude 프로젝트 (claude.ai 프로젝트). 부서마다 `claude_project: <key>` 로 가리킨다. 모르면 `모름` (대시보드 '내가 할 일'에 채우라고 뜸).
 # id = 프로젝트 주소 claude.ai/code/project/<id> 의 끝. name 이 null 이면 이름을 아직 모름 — 사용자가 채운다 (지어내지 않음).
 # 근거(evidence) = 그 프로젝트에서 만든 PR 본문의 프로젝트 링크를 센 것 (2026-12-03, 최근 PR 300개).

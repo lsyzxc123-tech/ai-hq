@@ -249,3 +249,16 @@ class CostSourcesTest(unittest.TestCase):
                     r["cost_ledger"] = {"kind": "csv", "path": "../x.csv", "when": "d", "usd": "u"}
         err, _ = registry.validate(reg)
         self.assertTrue(any("cost_ledger" in e for e in err))
+
+
+class ModelPricesTest(unittest.TestCase):
+    def test_prices_from_registry_match_previous_values(self):
+        import build
+        self.assertEqual(build.PRICE, {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0)})
+
+    def test_bad_price_is_error(self):
+        import copy
+        reg = copy.deepcopy(registry.load())
+        reg["model_prices"]["claude-haiku-5-5"] = {"input": -1, "output": "x"}
+        err, _ = registry.validate(reg)
+        self.assertTrue(any("model_prices" in e for e in err))
