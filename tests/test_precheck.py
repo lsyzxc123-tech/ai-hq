@@ -197,6 +197,38 @@ class Blocked(unittest.TestCase):
         self.assertEqual(st, "노랑")
         self.assertIn("알림", note)
 
+class IntendedFailure(unittest.TestCase):
+    RUN = {"id": 7, "event": "pull_request", "head_branch": "b", "head_repository": {"full_name": "lsyzxc123-tech/r"},
+           "status": "completed", "conclusion": "failure", "workflow_id": 1, "name": "PR 시험", "created_at": "2026-12-03T14:00:00Z"}
+
+    def _api(self, pr_state="closed", failed=("auto-merge-ok",)):
+        def api(path):
+            if "/pulls?" in path:
+                return [{"state": pr_state}]
+            return {"jobs": [{"name": n, "conclusion": "failure"} for n in failed] + [{"name": "smoke", "conclusion": "success"}]}
+        return api
+
+    def test_closed_pr_gate_failure_is_intended(self):
+        import runs
+        self.assertTrue(runs.intended_failure("r", self.RUN, self._api()))
+
+    def test_open_pr_main_other_job_or_unreadable_stay_yellow(self):
+        import runs
+        self.assertFalse(runs.intended_failure("r", self.RUN, self._api(pr_state="open")))
+        self.assertFalse(runs.intended_failure("r", self.RUN, self._api(failed=("auto-merge-ok", "smoke"))))
+        self.assertFalse(runs.intended_failure("r", self.RUN, self._api(failed=("smoke",))))
+        self.assertFalse(runs.intended_failure("r", dict(self.RUN, event="push"), self._api()))
+        self.assertFalse(runs.intended_failure("r", dict(self.RUN, head_repository={"full_name": "x/y"}), self._api()))
+        self.assertFalse(runs.intended_failure("r", self.RUN, lambda p: None))
+
+    def test_judge_green_only_when_intended(self):
+        import runs
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 4, tzinfo=timezone.utc)
+        self.assertEqual(runs.judge([self.RUN], now, False, lambda r: True)[0], "초록")
+        self.assertEqual(runs.judge([self.RUN], now, False, lambda r: False)[0], "노랑")
+
+
 class Heal(unittest.TestCase):
     NOW = datetime(2026, 12, 3, 14, 13, tzinfo=timezone.utc)
 
