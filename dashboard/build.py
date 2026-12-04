@@ -219,6 +219,30 @@ def units(data):
 
 
 # ---------- 기록된 AI 비용 (월·저장소별) ----------
+def n_len(day):
+    return 10 if day else 7
+
+
+def sqlite_ledger(repo_dir, branch, path):
+    """그 저장소의 branch:path SQLite 에서 (날짜, 합계 usd, 건수) 를 날짜별로. 없거나 못 읽으면 빈 목록 (그 칸만 비움)."""
+    import sqlite3
+    import tempfile
+    try:
+        blob = subprocess.run(["git", "-C", str(repo_dir), "show", f"FETCH_HEAD:{path}"], capture_output=True, timeout=60, check=True).stdout
+        branch_ok = subprocess.run(["git", "-C", str(repo_dir), "rev-parse", "--verify", "-q", "FETCH_HEAD"], capture_output=True).returncode == 0
+        if not blob or not branch_ok:
+            return []
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "l.sqlite"
+            f.write_bytes(blob)
+            con = sqlite3.connect(f"file:{f}?mode=ro", uri=True)
+            rows = con.execute("SELECT substr(ts,1,10), SUM(usd), COUNT(*) FROM cost_ledger WHERE usd>0 GROUP BY 1").fetchall()
+            con.close()
+        return [(w, float(u or 0), int(n)) for w, u, n in rows if w and u]
+    except Exception:
+        return []
+
+
 def costs(day=False):
     """월·저장소별 (day=True 면 날·저장소별 — 대시보드 선 그래프용)."""
     n = 10 if day else 7
@@ -247,6 +271,12 @@ def costs(day=False):
     p = ROOT / "ai-securities/ledger/autoloop_cost.csv"
     for r in csv.DictReader(open(p, encoding="utf-8")) if p.exists() else []:
         add("ai-securities", r["timestamp_utc"], float(r["cost_usd"] or 0))
+    for r in _REG_REPOS:  # 비용 장부(SQLite)가 있는 저장소 — 명부 cost_ledger 칸. cost_ledger(ts, usd) 표를 읽는다
+        cl = r.get("cost_ledger")
+        if cl and r["read"]:
+            for when, usd, n in sqlite_ledger(ROOT / r["name"], cl["branch"], cl["path"]):
+                s[(when[:n_len(day)], r["name"])][0] += usd
+                s[(when[:n_len(day)], r["name"])][1] += n
     return [{("date" if day else "month"): m, "repo": repo, "cost_usd": round(v[0], 4), "records": v[1]}
             for (m, repo), v in sorted(s.items())]
 

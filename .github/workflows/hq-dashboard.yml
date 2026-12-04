@@ -32,6 +32,14 @@ jobs:
             [ "$r" = ai-hq ] && continue
             gh repo clone "lsyzxc123-tech/$r" "$r" -- -q --depth 1 || echo "::warning::$r 못 받음 (HQ_READ_TOKEN 권한 확인)"
           done
+      - name: 비용 장부 브랜치 받기 (명부 cost_ledger 칸 — 읽기만)
+        env:
+          GH_TOKEN: ${{ secrets.HQ_READ_TOKEN }}
+        run: |
+          python ai-hq/dashboard/registry.py cost-ledgers | while read -r r b; do
+            [ -d "$r/.git" ] || continue
+            git -C "$r" fetch -q --depth 1 origin "$b" || echo "::warning::$r $b 못 받음"
+          done
       - name: 비공개 보관함 받기 (지시 큐·보고서 — 이 공개 저장소에 커밋하지 않고 암호문 안에만)
         env:
           HQ_INBOX_TOKEN: ${{ secrets.HQ_INBOX_TOKEN }}
