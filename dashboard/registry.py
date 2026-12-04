@@ -127,6 +127,11 @@ def cost_sources(r):
     return out
 
 
+def model_prices(reg):
+    """모델 → (입력 단가, 출력 단가) 1M 토큰당 USD. 명부 model_prices 칸."""
+    return {m: (float(v["input"]), float(v["output"])) for m, v in (reg.get("model_prices") or {}).items()}
+
+
 def repo_role(r):
     if r["note"]:
         return r["note"]
@@ -209,6 +214,9 @@ def validate(reg, hq=HQ):
     err, warn = [], []
     if not isinstance(reg, dict) or not isinstance(reg.get("units"), list):
         return ["명부 맨 위에 units 목록이 없음"], []
+    for m, v in (reg.get("model_prices") or {}).items():
+        if not (isinstance(v, dict) and all(isinstance(v.get(k), (int, float)) and not isinstance(v.get(k), bool) and v[k] >= 0 for k in ("input", "output"))):
+            err.append(f"model_prices {m}: input·output 단가(0 이상 숫자)가 필요")
     if not isinstance(reg.get("version"), int):
         err.append("version 이 숫자가 아님")
     levels = reg.get("levels") or []
