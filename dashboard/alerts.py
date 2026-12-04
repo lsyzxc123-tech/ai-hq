@@ -9,7 +9,8 @@
   - 프로젝트 막힘: 한 줄 보고의 '막힌 점' 이 '없음' 이 아님 (보고가 새로 올 때마다)
   - 토큰 만료 14일 안
   - 조직 명부 오류
-  - 성적표 표본 수: 매매 부서 성적의 건수가 30건 미만이거나 0건 (scorecard.py 의 sample_warn) → 결론 아님 표시. 오래 가므로 SAMPLE_REPEAT_DAYS(7일)마다
+  - 성적 정의 바뀜: 성적 기록 종류·읽는 법·건수 기준이 지난번과 다름 (보관함 scorecard_defs.json 과 비교, 처음엔 알림 없이 기록만)
+  - 성적 점검(표본·쏠림·합): 매매 부서 성적의 건수가 30건 미만이거나 0건 (scorecard.py 의 sample_warn) → 결론 아님 표시. 오래 가므로 SAMPLE_REPEAT_DAYS(7일)마다
 같은 key 는 처음 1번 보내고, 계속 남아 있으면 REPEAT_DAYS 마다 한 번 더. 풀린 key 는 기록에서 지운다.
 보낸 기록 = 비공개 보관함 ai-hq-inbox `alerts_sent.json` (공개 ai-hq 에는 안 씀).
 
@@ -25,6 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
 STATE = HERE.parent.parent / "ai-hq-inbox" / "alerts_sent.json"
+DEFS = HERE.parent.parent / "ai-hq-inbox" / "scorecard_defs.json"  # 마지막으로 본 성적 정의 지문
 KST = timezone(timedelta(hours=9))
 WAIT_DAYS = 4
 TOKEN_DAYS = 14
@@ -75,6 +77,11 @@ def find(data, today):
     sc = (data.get("scorecard") or [{}])[0] or {}
     for w in sc.get("sample_warn") or []:
         out.append((f"sample:{w['key']}", f"📉 성적 점검 경고 — {w['text']}. 결론 내리지 말 것"))
+    prev = data.get("defs_prev")  # 지난번에 본 정의 지문 (없으면 처음이라 알림 없음)
+    for k, v in (sc.get("defs") or {}).items():
+        if prev and k in prev and prev[k] != v:
+            name = "성적 기준(건수·주·설명)" if k == "_global" else k
+            out.append((f"defs:{k}:{v}", f"🔀 성적 정의 바뀜 — {name}. 바뀌기 전 성적과 직접 비교하지 말 것 (기간·기준을 중간에 바꾸면 비교가 틀어짐)"))
     return out
 
 
@@ -113,6 +120,10 @@ def main(argv=None):
         sent = json.loads(STATE.read_text(encoding="utf-8"))
     except Exception:
         sent = {}
+    try:
+        data["defs_prev"] = json.loads(DEFS.read_text(encoding="utf-8"))
+    except Exception:
+        data["defs_prev"] = None
     found = find(data, now.date())
     send = due(found, sent, now)
     for _, line in send:
@@ -120,6 +131,9 @@ def main(argv=None):
     if "--commit" in argv:
         if not STATE.parent.exists():
             sys.exit("보관함(ai-hq-inbox)이 옆 폴더에 없음 — 기록 못 함")
+        cur = ((data.get("scorecard") or [{}])[0] or {}).get("defs")
+        if cur:
+            DEFS.write_text(json.dumps(cur, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
         STATE.write_text(json.dumps(next_state(found, sent, send, now), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 

@@ -110,6 +110,25 @@ class Scorecard(unittest.TestCase):
             scorecard.signal_stats = orig
         self.assertIn("sum-신호:a", {x["key"] for x in d["sample_warn"]})
 
+    def test_defs_change_alert(self):
+        import alerts
+        d = scorecard.build(reg(), today=date(2026, 12, 3))
+        self.assertEqual(set(d["defs"]), {"_global", "a", "b", "c"})
+        self.assertEqual(d["defs"], scorecard.build(reg(), today=date(2026, 12, 4))["defs"])  # 날짜가 바뀌어도 지문 같음
+        self.assertEqual([k for k, _ in alerts.find({"scorecard": [d]}, date(2026, 12, 3)) if k.startswith("defs:")], [])  # 처음엔 알림 없음
+        prev = dict(d["defs"])
+        r = reg()
+        r["units"][2]["scorecard"] = {"dept": "db", "source": "none"}  # 기록 종류를 바꿈
+        d2 = scorecard.build(r, today=date(2026, 12, 3))
+        got = [k for k, _ in alerts.find({"scorecard": [d2], "defs_prev": prev}, date(2026, 12, 3)) if k.startswith("defs:")]
+        self.assertEqual(len(got), 1)
+        self.assertTrue(got[0].startswith("defs:b:"))
+        self.assertEqual([k for k, _ in alerts.find({"scorecard": [d], "defs_prev": prev}, date(2026, 12, 3)) if k.startswith("defs:")], [])
+
+    def test_partial_week_never_reported(self):
+        d = scorecard.build(reg(), today=date(2026, 12, 3))
+        self.assertFalse(scorecard.last_complete_week(d)["partial"])  # 진행 중인 주는 보고서에 안 씀
+
     def test_report_marks_small_counts(self):
         d = scorecard.build(reg(), today=date(2026, 12, 3))
         md = scorecard.report_md(d, d["weeks"][1])

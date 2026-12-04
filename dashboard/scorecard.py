@@ -18,6 +18,7 @@
 """
 import argparse
 import csv
+import hashlib
 import json
 import statistics
 import sys
@@ -344,6 +345,19 @@ def trading_units(reg):
     return [u for u in registry.units(reg) if isinstance(u.get("scorecard"), dict) and u.get("status") in registry.LIVE]
 
 
+def definitions(units, notes):
+    """성적을 어떻게 재는지(정의) 지문. 부서별 = 기록 종류·이름·읽는 법 설명, _global = 건수 기준·주 수·설명 글.
+    지문이 바뀌면 alerts.py 가 '정의 바뀜' 으로 알린다 (바뀐 뒤 성적을 바뀌기 전과 직접 비교하지 않도록, 검수 항목 3)."""
+    def sig(x):
+        return hashlib.sha1(json.dumps(x, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:8]
+    out = {"_global": sig([MIN_N, SKEW_GAP, MIN_SKEW_N, WEEKS, notes])}
+    for u in units:
+        s = u["scorecard"]
+        spec = ADAPTERS.get(s.get("source"))
+        out[u["id"]] = sig([s.get("source"), s.get("dept"), s.get("key"), spec[2] if spec else None])
+    return out
+
+
 def build(reg=None, today=None):
     reg = reg or registry.load()
     today = today or datetime.now(KST).date()
@@ -416,11 +430,12 @@ def build(reg=None, today=None):
     compare = compare_rows(units)
     if any(u["scorecard"].get("source") == "earnings_eval" for u in units) and not compare:
         gaps.append("실적 발표: 같은 발표 모델 비교 시험 결과 아직 없음")
-    return {"compare": compare, "models": models, "built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"), "today": today.isoformat(),
+    notes = ["신호 후 초과수익 = 신호 다음 거래일부터 5·10거래일 뒤 수익률 − SPY (%p). 체결·비용·손절 반영 안 된 신호 품질 지표",
+             "거래 = 각 부서 장부에서 청산된 가상 거래만. 백테스트 구간은 뺌",
+             "주 = 월~일 (KST 날짜, 신호일·청산일 기준). 이번 주는 진행 중"]
+    return {"defs": definitions(units, notes), "compare": compare, "models": models, "built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"), "today": today.isoformat(),
             "min_n": MIN_N, "weeks": weeks, "cumulative": cum, "gaps": gaps, "sample_warn": sample,
-            "notes": ["신호 후 초과수익 = 신호 다음 거래일부터 5·10거래일 뒤 수익률 − SPY (%p). 체결·비용·손절 반영 안 된 신호 품질 지표",
-                      "거래 = 각 부서 장부에서 청산된 가상 거래만. 백테스트 구간은 뺌",
-                      "주 = 월~일 (KST 날짜, 신호일·청산일 기준). 이번 주는 진행 중"]}
+            "notes": notes}
 
 
 # ---------- 글 ----------
