@@ -73,6 +73,27 @@ class Scorecard(unittest.TestCase):
         self.assertIn("표본 적음", text)
         self.assertIn("자체 거래(페이퍼) 기록 없음", text)  # source none 인 부서
 
+    def test_sample_warn_structured_and_alert(self):
+        import alerts
+        d = scorecard.build(reg(), today=date(2026, 12, 3))
+        keys = {x["key"] for x in d["sample_warn"]}
+        self.assertIn("trade:a", keys)
+        self.assertTrue(all(x["text"] in d["gaps"] for x in d["sample_warn"]))
+        found = alerts.find({"scorecard": [d]}, date(2026, 12, 3))
+        self.assertTrue(any(k == "sample:trade:a" and "표본 적음" in line for k, line in found))
+        from datetime import datetime, timedelta
+        now = datetime(2026, 12, 10, 9, 0)
+        sent = {"sample:trade:a": (now - timedelta(days=5)).isoformat()}
+        self.assertEqual([k for k, _ in alerts.due(found, sent, now) if k == "sample:trade:a"], [])  # 7일 안엔 다시 안 알림
+        sent = {"sample:trade:a": (now - timedelta(days=8)).isoformat()}
+        self.assertEqual([k for k, _ in alerts.due(found, sent, now) if k == "sample:trade:a"], ["sample:trade:a"])
+
+    def test_report_marks_small_counts(self):
+        d = scorecard.build(reg(), today=date(2026, 12, 3))
+        md = scorecard.report_md(d, d["weeks"][1])
+        self.assertIn("표본 경고:", md)
+        self.assertIn("1*", md)  # 거래 1건은 * 표시
+
     def test_missing_data_does_not_crash(self):
         (scorecard.ROOT / "rb/data/evaluation.csv").unlink()
         d = scorecard.build(reg(), today=date(2026, 12, 3))

@@ -9,6 +9,7 @@
   - 프로젝트 막힘: 한 줄 보고의 '막힌 점' 이 '없음' 이 아님 (보고가 새로 올 때마다)
   - 토큰 만료 14일 안
   - 조직 명부 오류
+  - 성적표 표본 수: 매매 부서 성적의 건수가 30건 미만이거나 0건 (scorecard.py 의 sample_warn) → 결론 아님 표시. 오래 가므로 SAMPLE_REPEAT_DAYS(7일)마다
 같은 key 는 처음 1번 보내고, 계속 남아 있으면 REPEAT_DAYS 마다 한 번 더. 풀린 key 는 기록에서 지운다.
 보낸 기록 = 비공개 보관함 ai-hq-inbox `alerts_sent.json` (공개 ai-hq 에는 안 씀).
 
@@ -28,6 +29,7 @@ KST = timezone(timedelta(hours=9))
 WAIT_DAYS = 4
 TOKEN_DAYS = 14
 REPEAT_DAYS = 3
+SAMPLE_REPEAT_DAYS = 7  # 표본 경고는 건수가 쌓일 때까지 오래 가므로 일주일에 한 번
 
 
 def _load(name, data_dir=DATA):
@@ -70,6 +72,9 @@ def find(data, today):
     for td in data.get("todos") or []:
         if td.get("ref") == "registry/units.yaml" and td.get("task", "").startswith("조직 명부 오류"):
             out.append(("registry", f"📋 {td['task']}"))
+    sc = (data.get("scorecard") or [{}])[0] or {}
+    for w in sc.get("sample_warn") or []:
+        out.append((f"sample:{w['key']}", f"📉 성적 표본 경고 — {w['text']}. 결론 내리지 말 것"))
     return out
 
 
@@ -86,7 +91,8 @@ def due(found, sent, now, repeat_days=REPEAT_DAYS):
         except ValueError:
             out.append((key, line))
             continue
-        if now - then >= timedelta(days=repeat_days):
+        days = SAMPLE_REPEAT_DAYS if key.startswith("sample:") else repeat_days
+        if now - then >= timedelta(days=days):
             out.append((key, line + " (계속)"))
     return out
 
@@ -102,7 +108,7 @@ def next_state(found, sent, sent_now, now):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     now = datetime.now(KST)
-    data = {n: _load(n) for n in ("actions_usage", "decisions", "prs", "project_status", "tokens", "todos")}
+    data = {n: _load(n) for n in ("actions_usage", "decisions", "prs", "project_status", "tokens", "todos", "scorecard")}
     try:
         sent = json.loads(STATE.read_text(encoding="utf-8"))
     except Exception:
