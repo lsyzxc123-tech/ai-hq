@@ -20,6 +20,7 @@
 | DASHBOARD_TOKEN | ais-engine-dashboard | AI 증권사 | ai-securities-engine 이 증권사 사이트(ai-securities-dashboard)를 올림 | 2027-01-01 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | STATE_READ_TOKEN | ais-engine-read | AI 증권사 | 엔진 PR 시험이 ai-securities(비공개)를 읽기만 함 — Contents 읽기 전용 | 2027-02-13 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | CORE_PR_TOKEN | CORE_PR_TOKEN | AI 증권사 | ai-securities-engine 이 ai-securities PR 을 읽고 시험 결과(커밋 상태)만 씀 — PR 읽기·커밋 상태 쓰기만 | 2027-02-13 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| DEPT_READ_TOKEN | ais-engine-usage-read | AI 증권사 | 사용 시간 감시가 earnings-ai·chart-ai·swing-lab·momentum-bot 의 Actions 기록을 읽기만 함 — Actions 읽기 전용 | 2027-03-04 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | CORE_REPO_TOKEN (chart-ai-engine) | chart-ai-core | 차트 분석 | chart-ai-engine 이 chart-ai(비공개)를 읽고 씀 | 2027-03-02 | chart-ai-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | CORE_REPO_TOKEN (earnings-ai-engine) | earnings-ai-core | 실적 발표 | earnings-ai-engine 이 earnings-ai(비공개)를 읽고 씀 | 2027-03-02 | earnings-ai-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | CORE_REPO_TOKEN (swing-lab-engine) | swing-lab-core | 규칙 스크리너 | swing-lab-engine 이 swing-lab(비공개)를 읽고 씀 | 2027-03-02 | swing-lab-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
