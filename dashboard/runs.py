@@ -40,8 +40,9 @@ def _blocked(r):
         return False
 
 
-def judge(runs, now=None, private=False):
-    """runs = workflow_runs 목록(최신순). → (상태, 한 줄 설명, 마지막 실행 시각 또는 None)."""
+def judge(runs, now=None, private=False, intended=None):
+    """runs = workflow_runs 목록(최신순). → (상태, 한 줄 설명, 마지막 실행 시각 또는 None).
+    intended(run) 이 True 면 '의도된 실패'(닫히거나 머지된 PR 의 auto-merge-ok 실패)라서 노랑에서 뺀다."""
     now = now or datetime.now(timezone.utc)
     runs = [r for r in runs if r.get("status") == "completed" or r.get("conclusion")]
     if not runs:
@@ -54,7 +55,7 @@ def judge(runs, now=None, private=False):
     for wf in by.values():
         wf.sort(key=lambda r: r["created_at"], reverse=True)
         name = wf[0].get("name") or "?"
-        if wf[0].get("conclusion") in FAILED and (now - _t(wf[0]["created_at"])).days < 7:
+        if wf[0].get("conclusion") in FAILED and (now - _t(wf[0]["created_at"])).days < 7 and not (intended and intended(wf[0])):
             (blocked if private and _blocked(wf[0]) else failed).append(name)
         sched = [_t(r["created_at"]) for r in wf if r.get("event") == "schedule"][:7]
         if len(sched) >= 3 and not private:  # 비공개는 Actions 를 일부러 끔 → 예약 없음은 경보 아님
@@ -72,6 +73,26 @@ def judge(runs, now=None, private=False):
     return "초록", "최근 실행 정상", last
 
 
+def intended_failure(repo, run, api=None):
+    """4단계 PR 은 자동 머지를 막으려고 PR 시험의 auto-merge-ok 가 일부러 실패한다. 그 PR 이 이미 닫히거나 머지됐으면 의도된 실패.
+    좁게만 본다: pull_request 실행 + 같은 저장소 브랜치 + 그 브랜치의 PR 이 전부 닫힘 + 실패한 작업이 auto-merge-ok 뿐.
+    열린 PR·main·다른 작업 실패·확인 못 한 경우는 전부 False (노랑 유지)."""
+    api = api or _api
+    try:
+        if run.get("event") != "pull_request" or not run.get("head_branch"):
+            return False
+        if (run.get("head_repository") or {}).get("full_name") != f"{OWNER}/{repo}":
+            return False
+        prs = api(f"repos/{OWNER}/{repo}/pulls?state=all&per_page=100&head={OWNER}:{run['head_branch']}")
+        if not prs or any(p.get("state") != "closed" for p in prs):
+            return False
+        jobs = api(f"repos/{OWNER}/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
+        failed = [j.get("name") for j in (jobs or {}).get("jobs", []) if j.get("conclusion") in FAILED]
+        return bool(failed) and set(failed) == {"auto-merge-ok"}
+    except Exception:
+        return False
+
+
 def collect(repo_names, private=frozenset()):
     now = datetime.now(timezone.utc)
     rows = []
@@ -80,7 +101,7 @@ def collect(repo_names, private=frozenset()):
         if d is None:
             rows.append({"repo": name, "state": "모름", "note": "읽지 못함 (토큰 범위 밖이거나 오류)", "last_kst": "", "hours_ago": None})
             continue
-        state, note, last = judge(d.get("workflow_runs") or [], now, name in private)
+        state, note, last = judge(d.get("workflow_runs") or [], now, name in private, lambda r, n=name: intended_failure(n, r))
         rows.append({"repo": name, "state": state, "note": note,
                      "last_kst": last.astimezone(KST).strftime("%m-%d %H:%M") if last else "",
                      "hours_ago": round((now - last).total_seconds() / 3600, 1) if last else None})
