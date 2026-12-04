@@ -241,6 +241,7 @@ MODEL_ADAPTERS = {"earnings_eval": (_models_earnings, "채점 1건당 비용, 20
 def model_rows(units):
     """모델 기록이 있는 부서만: 모델별 채점 수·비용·성과. 모델 기록이 없는 부서는 gaps 로."""
     out, gaps = [], []
+    sample = model_rows.sample = []
     for u in units:
         src = u["scorecard"].get("source")
         ad = MODEL_ADAPTERS.get(src)
@@ -263,7 +264,9 @@ def model_rows(units):
                        "first": b["first"], "last": b["last"]})
         for r in rs:
             if r["done"] < MIN_N:
-                gaps.append(f"{u.get('name', u['id'])} {r['model']}: 성과가 나온 건 {r['done']}건 — 표본 적음(30건 미만)")
+                t = f"{u.get('name', u['id'])} {r['model']}: 성과가 나온 건 {r['done']}건 — 표본 적음({MIN_N}건 미만)"
+                gaps.append(t)
+                sample.append({"key": f"model:{u['id']}:{r['model']}", "text": t})
         if len(rs) > 1 and any(r["scored"] < MIN_N for r in rs):
             gaps.append(f"{u.get('name', u['id'])}: 모델별 채점 수 차이가 커서 직접 비교는 참고용")
         out.append({"id": u["id"], "name": u.get("name", u["id"]), "note": ad[1], "rows": rs})
@@ -341,6 +344,7 @@ def build(reg=None, today=None):
     cum_lo, cum_hi = date(2000, 1, 1), today
     cum = []
     gaps = []
+    sample = []  # 표본 수 경고 (key = 같은 문제를 다시 알리지 않으려는 이름). 알림은 alerts.py 가 읽음
     loaded = {}
     for u in units:
         s = u["scorecard"]
@@ -371,20 +375,22 @@ def build(reg=None, today=None):
     for r in cum:
         t, sg = r["trades"], r["signal"]
         if sg and 0 < sg["n_done10"] < MIN_N:
-            gaps.append(f"{r['name']}: 10일 뒤 성적이 나온 신호 {sg['n_done10']}건 — 표본 적음(30건 미만)")
+            sample.append({"key": f"signal:{r['id']}", "text": f"{r['name']}: 10일 뒤 성적이 나온 신호 {sg['n_done10']}건 — 표본 적음({MIN_N}건 미만)"})
         if sg and sg["n"] and not sg["n_done10"]:
-            gaps.append(f"{r['name']}: 신호는 {sg['n']}건이지만 10일이 지난 것이 없음")
+            sample.append({"key": f"signal0:{r['id']}", "text": f"{r['name']}: 신호는 {sg['n']}건이지만 10일이 지난 것이 없음 — 표본 0건"})
         if r["trades"] is None:
             gaps.append(f"{r['name']}: 자체 거래(페이퍼) 기록 없음")
         elif t["n"] < MIN_N:
-            gaps.append(f"{r['name']}: 청산된 거래 {t['n']}건 — 표본 적음(30건 미만)")
+            sample.append({"key": f"trade:{r['id']}", "text": f"{r['name']}: 청산된 거래 {t['n']}건 — 표본 적음({MIN_N}건 미만)"})
     models, mgaps = model_rows(units)
     gaps += mgaps
+    sample += model_rows.sample
+    gaps = [x["text"] for x in sample if x["text"] not in gaps] + gaps
     compare = compare_rows(units)
     if any(u["scorecard"].get("source") == "earnings_eval" for u in units) and not compare:
         gaps.append("실적 발표: 같은 발표 모델 비교 시험 결과 아직 없음")
     return {"compare": compare, "models": models, "built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"), "today": today.isoformat(),
-            "min_n": MIN_N, "weeks": weeks, "cumulative": cum, "gaps": gaps,
+            "min_n": MIN_N, "weeks": weeks, "cumulative": cum, "gaps": gaps, "sample_warn": sample,
             "notes": ["신호 후 초과수익 = 신호 다음 거래일부터 5·10거래일 뒤 수익률 − SPY (%p). 체결·비용·손절 반영 안 된 신호 품질 지표",
                       "거래 = 각 부서 장부에서 청산된 가상 거래만. 백테스트 구간은 뺌",
                       "주 = 월~일 (KST 날짜, 신호일·청산일 기준). 이번 주는 진행 중"]}
@@ -397,13 +403,18 @@ def _f(v, suf="", plus=False):
     return (f"{v:+.2f}" if plus else f"{v:.1f}") + suf
 
 
+def _small(n):
+    """건수 옆에 * (표본 MIN_N 미만 = 참고용)."""
+    return f"{n}*" if n < MIN_N else str(n)
+
+
 def week_table(w):
     out = ["| 부서 | 신호 | 10일 초과(%p) | 적중 | 거래 | 승률 | 평균 수익 |", "|---|---|---|---|---|---|---|"]
     for r in w["rows"]:
         s, t = r["signal"] or {}, r["trades"]
         out.append("| {} | {} | {} | {} | {} | {} | {} |".format(
             r["name"], s.get("n", "—"), _f(s.get("ex10"), plus=True), _f(s.get("hit10"), "%"),
-            "—" if t is None else t["n"], "—" if t is None else _f(t["win"], "%"), "—" if t is None else _f(t["ret"], "%", True)))
+            "—" if t is None else _small(t["n"]), "—" if t is None else _f(t["win"], "%"), "—" if t is None else _f(t["ret"], "%", True)))
     return "\n".join(out)
 
 
@@ -414,6 +425,7 @@ def report_md(data, w):
              f"- 한 일: 주간 성적표 자동 생성 ({len(w['rows'])}개 부서)",
              "- 남은 일: 없음 (표본 부족·빈 칸은 아래)",
              "- 막힌 점: " + ("; ".join(data["gaps"][:6]) if data["gaps"] else "없음"),
+             f"- 표본 경고: {len(data.get('sample_warn') or [])}건 (건수 {data['min_n']} 미만은 결론 아님, 아래 '빈 곳·주의')",
              "- 대략 쓴 비용: $0 (AI 호출 없음, 무료 Actions)",
              "- 사용자 할 일: 없음", "- 승인 필요: 없음", "- 로드맵: AI 본사 매매 부서 주간 성적표 → 완료", "- 명부: 없음", "",
              "## 이번 주", week_table(w), ""]
@@ -433,7 +445,7 @@ def report_md(data, w):
         lines.append("")
     lines += ["## 빈 곳·주의"]
     lines += [f"- {g}" for g in data["gaps"]] or ["- 없음"]
-    lines += [""] + [f"- {n}" for n in data["notes"]]
+    lines += [""] + [f"- {n}" for n in data["notes"]] + [f"- * = 건수 {data['min_n']} 미만, 결론 아님(참고용)"]
     return "\n".join(lines) + "\n"
 
 
