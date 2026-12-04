@@ -243,40 +243,43 @@ def sqlite_ledger(repo_dir, branch, path):
         return []
 
 
+def csv_ledger(path, src):
+    """CSV 장부 → (시각, usd). csv: usd 칸을 그대로 / tokens: 모델별 단가표(PRICE)로 계산. 읽을 수 없는 줄은 건너뜀."""
+    if not path.exists():
+        return
+    for r in csv.DictReader(open(path, encoding="utf-8")):
+        try:
+            if src["kind"] == "tokens":
+                pi, po = PRICE.get(r[src.get("model", "model")], (0, 0))
+                usd = int(r[src.get("input", "input_tokens")]) * pi / 1e6 + int(r[src.get("output", "output_tokens")]) * po / 1e6
+            else:
+                usd = float(r[src["usd"]] or 0)
+        except (ValueError, KeyError, TypeError):
+            continue
+        yield r.get(src["when"]), usd
+
+
 def costs(day=False):
-    """월·저장소별 (day=True 면 날·저장소별 — 대시보드 선 그래프용)."""
-    n = 10 if day else 7
+    """월·저장소별 (day=True 면 날·저장소별 — 대시보드 선 그래프용). 장부 목록은 명부 cost_ledger 칸."""
+    n = n_len(day)
     s = defaultdict(lambda: [0.0, 0])
 
-    def add(repo, when, usd):
+    def add(repo, when, usd, cnt=1):
         if when and usd:
             k = (when[:n], repo)
             s[k][0] += usd
-            s[k][1] += 1
+            s[k][1] += cnt
 
-    for r in csv.DictReader(open(ROOT / "chart-ai/results/api_usage.csv", encoding="utf-8")) \
-            if (ROOT / "chart-ai/results/api_usage.csv").exists() else []:
-        add("chart-ai", r["date"], float(r["cost_usd"] or 0))
-    for f in ["journal", "shadow", "backfill_scores", "midcap_scores"]:
-        p = ROOT / f"earnings-ai/data/{f}.csv"
-        for r in csv.DictReader(open(p, encoding="utf-8")) if p.exists() else []:
-            try:
-                add("earnings-ai", r["scored_kst"], float(r["cost_usd"] or 0))
-            except ValueError:
-                pass
-    p = ROOT / "ai-securities/ledger/api_usage.csv"
-    for r in csv.DictReader(open(p, encoding="utf-8")) if p.exists() else []:
-        pi, po = PRICE.get(r["model"], (0, 0))
-        add("ai-securities", r["timestamp_utc"], int(r["input_tokens"]) * pi / 1e6 + int(r["output_tokens"]) * po / 1e6)
-    p = ROOT / "ai-securities/ledger/autoloop_cost.csv"
-    for r in csv.DictReader(open(p, encoding="utf-8")) if p.exists() else []:
-        add("ai-securities", r["timestamp_utc"], float(r["cost_usd"] or 0))
-    for r in _REG_REPOS:  # 비용 장부(SQLite)가 있는 저장소 — 명부 cost_ledger 칸. cost_ledger(ts, usd) 표를 읽는다
-        cl = r.get("cost_ledger")
-        if cl and r["read"]:
-            for when, usd, n in sqlite_ledger(ROOT / r["name"], cl["branch"], cl["path"]):
-                s[(when[:n_len(day)], r["name"])][0] += usd
-                s[(when[:n_len(day)], r["name"])][1] += n
+    for r in _REG_REPOS:
+        if not r["read"]:
+            continue
+        for src in registry.cost_sources(r):
+            if src["kind"] == "sqlite":
+                for when, usd, cnt in sqlite_ledger(ROOT / r["name"], src["branch"], src["path"]):
+                    add(r["name"], when, usd, cnt)
+            else:
+                for when, usd in csv_ledger(ROOT / r["name"] / src["path"], src):
+                    add(r["name"], when, usd)
     return [{("date" if day else "month"): m, "repo": repo, "cost_usd": round(v[0], 4), "records": v[1]}
             for (m, repo), v in sorted(s.items())]
 

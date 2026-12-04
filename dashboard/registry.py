@@ -111,6 +111,22 @@ def repos(reg):
     return out
 
 
+COST_KINDS = ("sqlite", "csv", "tokens")
+
+
+def cost_sources(r):
+    """저장소의 비용 장부 목록. 칸은 하나(dict) 또는 여럿(list). kind 생략 시 branch 가 있으면 sqlite, 없으면 csv.
+    sqlite: branch·path (cost_ledger(ts, usd) 표) / csv: path·when·usd (칸 이름) / tokens: path·when (+model·input·output, 단가표로 계산)."""
+    cl = r.get("cost_ledger")
+    out = []
+    for c in ([cl] if isinstance(cl, dict) else cl or []):
+        if isinstance(c, dict):
+            c = dict(c)
+            c.setdefault("kind", "sqlite" if c.get("branch") else "csv")
+        out.append(c)
+    return out
+
+
 def repo_role(r):
     if r["note"]:
         return r["note"]
@@ -278,9 +294,12 @@ def validate(reg, hq=HQ):
             rm = r.get("roadmap")
             if rm == "PR" and r.get("visibility") != "public":
                 warn.append(f"저장소 {n}: 비공개인데 로드맵을 PR 목록으로 읽음")
-            cl = r.get("cost_ledger")
-            if cl is not None and not (isinstance(cl, dict) and cl.get("branch") and cl.get("path")):
-                err.append(f"저장소 {n}: cost_ledger 는 branch·path 둘 다 필요")
+            for c in cost_sources(r):
+                need = {"sqlite": ("branch", "path"), "csv": ("path", "when", "usd"), "tokens": ("path", "when")}.get(c.get("kind"))
+                if need is None or not all(isinstance(c.get(k), str) and c.get(k) for k in need):
+                    err.append(f"저장소 {n}: cost_ledger 칸 {c} 는 kind({', '.join(COST_KINDS)})에 맞는 칸이 필요 {need or ''}")
+                elif ".." in c["path"] or c["path"].startswith("/"):
+                    err.append(f"저장소 {n}: cost_ledger path 는 저장소 안 상대 경로만")
             pair = r.get("pair")
             if pair:
                 if pair not in all_repos:
@@ -457,8 +476,9 @@ def main(argv):
         print("\n".join(r["name"] for r in rs))
     elif cmd == "cost-ledgers":  # 비용 장부(SQLite)가 따로 있는 저장소: "저장소 브랜치" (워크플로가 그 브랜치를 받는다)
         for r in repos(reg):
-            if r["read"] and r.get("cost_ledger"):
-                print(r["name"], r["cost_ledger"]["branch"])
+            for c in cost_sources(r):
+                if r["read"] and c["kind"] == "sqlite":
+                    print(r["name"], c["branch"])
     elif cmd == "tree":
         for r in tree_rows(reg):
             print("  " * r["depth"] + f"- {r['name']} [{r['id']} · {r['type_ko']} · {r['status_ko']}] {r['repos']}")
