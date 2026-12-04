@@ -19,6 +19,7 @@
 import argparse
 import csv
 import json
+import statistics
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -31,6 +32,8 @@ HQ = HERE.parent
 ROOT = HQ.parent
 KST = timezone(timedelta(hours=9))
 WEEKS = 4            # 화면에 보이는 주 수
+SKEW_GAP = 2.0       # 평균과 중앙값이 이 %p 이상 다르면 쏠림
+MIN_SKEW_N = 3       # 쏠림 검사는 이 건수부터
 MIN_N = 30           # 이보다 적으면 '표본 적음'
 START_EQUITY_FALLBACK = 100000.0
 
@@ -68,6 +71,18 @@ def avg(xs):
     return round(sum(xs) / len(xs), 2) if xs else None
 
 
+def med(xs):
+    xs = [x for x in xs if x is not None]
+    return round(statistics.median(xs), 2) if xs else None
+
+
+def skewed(mean, median, n):
+    """평균과 중앙값이 크게 다르거나 부호가 반대면 True (한두 건에 쏠림)."""
+    if mean is None or median is None or n < MIN_SKEW_N:
+        return False
+    return abs(mean - median) >= SKEW_GAP or (abs(mean) >= 0.5 and abs(median) >= 0.5 and mean * median < 0)
+
+
 def pct(a, b):
     return round(100 * a / b, 1) if b else None
 
@@ -93,7 +108,7 @@ def signal_stats(score_rows, dept, lo, hi):
     e5 = [num(r.get("ex_5")) for r in sel]
     e10 = [num(r.get("ex_10")) for r in sel]
     m10 = [x for x in e10 if x is not None]
-    return {"n": len(sel), "n_done10": len(m10), "ex5": avg(e5), "ex10": avg(e10),
+    return {"n": len(sel), "n_done10": len(m10), "ex5": avg(e5), "ex10": avg(e10), "ex10_med": med(m10),
             "hit10": pct(sum(1 for x in m10 if x > 0), len(m10))}
 
 
@@ -104,7 +119,8 @@ def _trade_stats(items, ret_key=None, ex_key=None, pnl_key=None):
     rets = [i.get(ret_key) for i in items] if ret_key else []
     wins = sum(1 for x in (rets if ret_key else [i.get(pnl_key) for i in items]) if x is not None and x > 0)
     out = {"n": n, "win": pct(wins, n), "ret": avg(rets) if ret_key else None,
-           "ex": avg([i.get(ex_key) for i in items]) if ex_key else None}
+           "ex": avg([i.get(ex_key) for i in items]) if ex_key else None,
+           "ret_med": med(rets) if ret_key else None}
     if pnl_key:
         v = [i.get(pnl_key) for i in items if i.get(pnl_key) is not None]
         out["pnl"] = round(sum(v), 2) if v else None
@@ -382,6 +398,17 @@ def build(reg=None, today=None):
             gaps.append(f"{r['name']}: 자체 거래(페이퍼) 기록 없음")
         elif t["n"] < MIN_N:
             sample.append({"key": f"trade:{r['id']}", "text": f"{r['name']}: 청산된 거래 {t['n']}건 — 표본 적음({MIN_N}건 미만)"})
+    for r in cum:  # 평균·중앙값 쏠림, 주별 합 검산 (검수 항목 4·5)
+        sg, t = r["signal"], r["trades"]
+        if sg and skewed(sg["ex10"], sg["ex10_med"], sg["n_done10"]):
+            sample.append({"key": f"skew-signal:{r['id']}", "text": f"{r['name']}: 신호 10일 초과 평균 {sg['ex10']:+.2f}%p 와 중앙값 {sg['ex10_med']:+.2f}%p 가 크게 다름 — 한쪽으로 쏠림, 평균만 믿지 말 것"})
+        if t and t["n"] and skewed(t["ret"], t["ret_med"], t["n"]):
+            sample.append({"key": f"skew-trade:{r['id']}", "text": f"{r['name']}: 거래 평균 수익 {t['ret']:+.2f}% 와 중앙값 {t['ret_med']:+.2f}% 가 크게 다름 — 한쪽으로 쏠림, 평균만 믿지 말 것"})
+        for label, get in (("신호", lambda x: (x["signal"] or {}).get("n")), ("거래", lambda x: (x["trades"] or {}).get("n"))):
+            ws = sum(get(next(c for c in w["rows"] if c["id"] == r["id"])) or 0 for w in weeks)
+            total = get(r) or 0
+            if ws > total:
+                sample.append({"key": f"sum-{label}:{r['id']}", "text": f"{r['name']}: 최근 {WEEKS}주 {label} 건수 합 {ws} 이 누적 {total} 보다 큼 — 합 안 맞음, 자료 확인"})
     models, mgaps = model_rows(units)
     gaps += mgaps
     sample += model_rows.sample

@@ -88,6 +88,28 @@ class Scorecard(unittest.TestCase):
         sent = {"sample:trade:a": (now - timedelta(days=8)).isoformat()}
         self.assertEqual([k for k, _ in alerts.due(found, sent, now) if k == "sample:trade:a"], ["sample:trade:a"])
 
+    def test_skew_and_sum_check(self):
+        self.assertTrue(scorecard.skewed(5.0, 1.0, 10))
+        self.assertTrue(scorecard.skewed(1.0, -1.0, 10))   # 부호 반대
+        self.assertFalse(scorecard.skewed(1.0, 0.8, 10))
+        self.assertFalse(scorecard.skewed(5.0, 0.0, 2))    # 3건 미만은 검사 안 함
+        self.assertEqual(scorecard.med([1, 3, None, 100]), 3)
+        rows = [["2026-11-%d" % (24 + i), "dd", "T", 1, "", "", "", v, "", ""] for i, v in zip(range(1, 6), ["30", "1", "1", "1", "1"])]
+        w(scorecard.ROOT / "ra/ledger/scores.csv", ["date", "dept", "ticker", "score", "ret_5", "ex_5", "ret_10", "ex_10", "ret_20", "ex_20"], rows)
+        r = reg()
+        r["units"][1]["scorecard"] = {"dept": "dd", "source": "shadow_all"}
+        d = scorecard.build(r, today=date(2026, 12, 3))
+        keys = {x["key"] for x in d["sample_warn"]}
+        self.assertIn("skew-signal:a", keys)               # 평균 6.8 vs 중앙값 1
+        self.assertFalse(any(k.startswith("sum-") for k in keys))  # 정상 자료는 합 검산 통과
+        orig = scorecard.signal_stats  # 주별 건수만 부풀려 합이 누적보다 커지게
+        scorecard.signal_stats = lambda sc, dept, lo, hi: {**orig(sc, dept, lo, hi), "n": orig(sc, dept, lo, hi)["n"] + (5 if lo.year > 2000 else 0)}
+        try:
+            d = scorecard.build(r, today=date(2026, 12, 3))
+        finally:
+            scorecard.signal_stats = orig
+        self.assertIn("sum-신호:a", {x["key"] for x in d["sample_warn"]})
+
     def test_report_marks_small_counts(self):
         d = scorecard.build(reg(), today=date(2026, 12, 3))
         md = scorecard.report_md(d, d["weeks"][1])

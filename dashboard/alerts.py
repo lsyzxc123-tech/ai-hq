@@ -74,7 +74,7 @@ def find(data, today):
             out.append(("registry", f"📋 {td['task']}"))
     sc = (data.get("scorecard") or [{}])[0] or {}
     for w in sc.get("sample_warn") or []:
-        out.append((f"sample:{w['key']}", f"📉 성적 표본 경고 — {w['text']}. 결론 내리지 말 것"))
+        out.append((f"sample:{w['key']}", f"📉 성적 점검 경고 — {w['text']}. 결론 내리지 말 것"))
     return out
 
 
