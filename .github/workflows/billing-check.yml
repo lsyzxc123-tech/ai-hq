@@ -1,0 +1,64 @@
+name: 월 비용 대조 (장부 vs 청구)
+
+# 매월 2일 10:23 KST: 지난달 장부 합계와 Anthropic 청구를 비교한다. 읽기 호출 하나(cost_report)뿐.
+# 관리자 키는 GitHub Environment 'billing-check' 의 비밀값에만 둔다 (main 에서 도는 실행만 읽게 제한).
+# 공개 저장소라 Actions 는 무료. 로그에는 금액을 찍지 않고, 금액이 든 보고서는 비공개 보관함 reports/ 에만 올린다.
+on:
+  schedule:
+    - cron: "23 1 2 * *"
+  workflow_dispatch:
+    inputs:
+      month: { description: "대조할 달 (예: 2026-12). 비우면 지난달", required: false, type: string }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: billing-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: billing-check
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with: { path: ai-hq }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with: { python-version: "3.12" }
+      - name: 장부가 있는 저장소 받기 (목록 = 명부)
+        env:
+          GH_TOKEN: ${{ secrets.HQ_READ_TOKEN }}
+        run: |
+          pip install -q pyyaml==6.0.2 cryptography==43.0.3
+          for r in $(python ai-hq/dashboard/registry.py repos --read); do
+            [ "$r" = ai-hq ] && continue
+            gh repo clone "lsyzxc123-tech/$r" "$r" -- -q --depth 1 || echo "::warning::$r 못 받음"
+          done
+          python ai-hq/dashboard/registry.py cost-ledgers | while read -r r b; do
+            [ -d "$r/.git" ] || continue
+            git -C "$r" fetch -q --depth 1 origin "$b" || echo "::warning::$r $b 못 받음"
+          done
+      - name: 비공개 보관함 받기
+        env:
+          HQ_INBOX_TOKEN: ${{ secrets.HQ_INBOX_TOKEN }}
+        run: |
+          [ -n "$HQ_INBOX_TOKEN" ] || { echo "::error::HQ_INBOX_TOKEN 없음"; exit 1; }
+          git clone -q --depth 1 "https://x-access-token:${HQ_INBOX_TOKEN}@github.com/lsyzxc123-tech/ai-hq-inbox.git" ai-hq-inbox >/dev/null 2>&1 || { echo "::error::보관함 못 받음"; exit 1; }
+      - name: 대조 (관리자 키는 이 단계에서만 읽음)
+        working-directory: ai-hq
+        env:
+          ANTHROPIC_ADMIN_KEY: ${{ secrets.ANTHROPIC_ADMIN_KEY }}
+          MONTH: ${{ inputs.month }}
+        run: |
+          if [ -n "$MONTH" ]; then python dashboard/billing_check.py --month "$MONTH" --inbox ../ai-hq-inbox
+          else python dashboard/billing_check.py --inbox ../ai-hq-inbox; fi
+      - name: 보고서를 비공개 보관함에 올리기
+        run: |
+          cd ai-hq-inbox
+          git add reports
+          git diff --cached --quiet && exit 0
+          git -c user.name=hq-bot -c user.email=hq-bot@users.noreply.github.com commit -q -m "월 비용 대조 보고서"
+          for i in 1 2 3; do git pull -q --rebase && git push -q && exit 0; sleep $((i*5)); done
+          exit 1
