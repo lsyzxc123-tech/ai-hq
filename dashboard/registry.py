@@ -127,6 +127,12 @@ def cost_sources(r):
     return out
 
 
+def cache_multipliers(reg):
+    """모델 → (캐시 쓰기 배수, 캐시 읽기 배수). 명부 model_prices 의 cache_write_x·cache_read_x, 없으면 1.25·0.1."""
+    return {m: (float(v.get("cache_write_x", 1.25)), float(v.get("cache_read_x", 0.1)))
+            for m, v in (reg.get("model_prices") or {}).items()}
+
+
 def model_prices(reg):
     """모델 → (입력 단가, 출력 단가) 1M 토큰당 USD. 명부 model_prices 칸."""
     return {m: (float(v["input"]), float(v["output"])) for m, v in (reg.get("model_prices") or {}).items()}
@@ -217,6 +223,8 @@ def validate(reg, hq=HQ):
     for m, v in (reg.get("model_prices") or {}).items():
         if not (isinstance(v, dict) and all(isinstance(v.get(k), (int, float)) and not isinstance(v.get(k), bool) and v[k] >= 0 for k in ("input", "output"))):
             err.append(f"model_prices {m}: input·output 단가(0 이상 숫자)가 필요")
+        elif any(k in v and not (isinstance(v[k], (int, float)) and not isinstance(v[k], bool) and v[k] >= 0) for k in ("cache_write_x", "cache_read_x")):
+            err.append(f"model_prices {m}: cache_write_x·cache_read_x 는 0 이상 숫자")
     if not isinstance(reg.get("version"), int):
         err.append("version 이 숫자가 아님")
     levels = reg.get("levels") or []
