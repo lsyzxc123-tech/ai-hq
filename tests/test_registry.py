@@ -254,7 +254,19 @@ class CostSourcesTest(unittest.TestCase):
 class ModelPricesTest(unittest.TestCase):
     def test_prices_from_registry_match_previous_values(self):
         import build
-        self.assertEqual(build.PRICE, {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0)})
+        self.assertEqual(build.PRICE, {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0),
+                                       "claude-opus-5-5": (4.0, 20.0)})
+
+    def test_cache_columns_priced_by_multipliers(self):
+        import build, tempfile, pathlib
+        f = pathlib.Path(tempfile.mkdtemp()) / "l.csv"
+        f.write_text("ts,model,input_tokens,output_tokens,cw,cr\n"
+                     "2026-12-05,claude-opus-5-5,1000,0,2000,10000\n"
+                     "2026-12-05,claude-haiku-5-5,1000,0,2000,10000\n")
+        src = {"kind": "tokens", "when": "ts", "cache_write": "cw", "cache_read": "cr"}
+        a, b = [u for _, u in build.csv_ledger(f, src)]
+        self.assertAlmostEqual(a, (1000 + 2500 + 500) * 4.0 / 1e6)
+        self.assertAlmostEqual(b, (1000 + 2500 + 1000) * 0.10 / 1e6)
 
     def test_bad_price_is_error(self):
         import copy

@@ -32,6 +32,7 @@ try:
 except Exception as e:  # 명부 파일이 깨짐 → 빈 명부로 계속 (할 일 맨 위에 오류)
     REG, REG_ERRORS, REG_WARNINGS = {"units": []}, [f"명부를 못 읽음 ({type(e).__name__})"], []
 _REG_REPOS = registry.repos(REG)
+CACHE_X = registry.cache_multipliers(REG)  # 모델별 (캐시 쓰기 배수, 읽기 배수)
 PRICE = registry.model_prices(REG)  # 모델별 단가 (1M 토큰당 USD) — 명부 model_prices 칸
 # 저장소 → (명단의 프로젝트, 한 줄 역할). 본사가 읽지 않는 게시 전용 저장소(read: false)는 뺀다.
 REPOS = {r["name"]: (r["project"], registry.repo_role(r)) for r in _REG_REPOS if r["read"]}
@@ -246,8 +247,14 @@ def csv_ledger(path, src):
     for r in csv.DictReader(open(path, encoding="utf-8")):
         try:
             if src["kind"] == "tokens":
-                pi, po = PRICE.get(r[src.get("model", "model")], (0, 0))
+                model = r[src.get("model", "model")]
+                pi, po = PRICE.get(model, (0, 0))
                 usd = int(r[src.get("input", "input_tokens")]) * pi / 1e6 + int(r[src.get("output", "output_tokens")]) * po / 1e6
+                if src.get("cache_write") or src.get("cache_read"):  # 캐시 토큰 칸이 있는 장부만: 쓰기·읽기는 입력 단가의 배수
+                    wx, rx = CACHE_X.get(model, (1.25, 0.1))
+                    cw = int(r.get(src.get("cache_write", ""), 0) or 0)
+                    cr = int(r.get(src.get("cache_read", ""), 0) or 0)
+                    usd += (cw * wx + cr * rx) * pi / 1e6
             else:
                 usd = float(r[src["usd"]] or 0)
         except (ValueError, KeyError, TypeError):

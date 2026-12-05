@@ -9,10 +9,12 @@ owner: lsyzxc123-tech
 levels: [금지, 승인 후, 시험 통과 후 자동, 자동]
 
 # 모델별 단가 (1M 토큰당 USD, 입력·출력). 토큰 수만 적힌 비용 장부(cost_ledger kind: tokens)를 달러로 바꿀 때 쓴다. 단가가 바뀌면 여기만 고친다.
+# 캐시: cache_read_x = 캐시 읽기 단가 배수(입력 단가 대비), cache_write_x = 5분 캐시 쓰기 배수. 없으면 읽기 0.1·쓰기 1.25. 장부에 캐시 토큰 칸(cost_ledger 의 cache_write·cache_read)이 있을 때만 쓴다.
 # 값은 저장소 기록에서 맞춘 것: haiku = chart-ai 사용 기록 행, sonnet = chart-ai 검토 행.
 model_prices:
   claude-haiku-5-5: {input: 0.10, output: 0.50}
-  claude-sonnet-5-5: {input: 2.0, output: 10.0}
+  claude-sonnet-5-5: {input: 2.0, output: 10.0, cache_read_x: 0.05}
+  claude-opus-5-5: {input: 4.0, output: 20.0, cache_read_x: 0.05}
 
 # 담당 Claude 프로젝트 (claude.ai 프로젝트). 부서마다 `claude_project: <key>` 로 가리킨다. 모르면 `모름` (대시보드 '내가 할 일'에 채우라고 뜸).
 # id = 프로젝트 주소 claude.ai/code/project/<id> 의 끝. name 이 null 이면 이름을 아직 모름 — 사용자가 채운다 (지어내지 않음).
