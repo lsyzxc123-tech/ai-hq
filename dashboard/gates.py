@@ -57,7 +57,8 @@ METHOD = re.compile(r"(tests/test_[a-z0-9_]+\.py)(?::([A-Za-z0-9_]+)(?:\.([A-Za-
 
 # result kind (tools/c2_host.py) -> checks the result must contain, all PASS: what was really verified (scope)
 RESULT_SCOPE = {
-    "preflight": ("data_dir", "protect", "network", "credentials", "account", "limits", "disk", "stop", "integrity"),
+    "preflight": ("data_dir", "protect", "network", "credentials", "separation", "account", "limits", "disk", "stop",
+                  "integrity"),
     "keys": ("key_unreadable", "key_owner", "control_db_readonly", "signing_env_absent"),
     "drill": ("stop", "jobs", "halt", "snapshot", "claims_halted", "protect"),
     "restore": ("restored_integrity", "restored_halted", "resumed", "running_not_rerun", "approval_revoked", "protect"),
@@ -117,7 +118,8 @@ def verify_artifact(path, digest, record=None, accepts=None):
                 return False
         # anyone who can write to the inbox can write such a file: it counts only when the user signed this exact
         # file (approval ledger line what = "evidence:<sha256>") after running the tool on the host
-        if ATTEST_CHECK is None or ATTEST_CHECK(digest) is not True:
+        if ATTEST_CHECK is None or ATTEST_CHECK(digest, ENV.fullmatch(record["env"]).group(1),
+                                                record["commit"]) is not True:
             return False
         return kind
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
@@ -144,10 +146,39 @@ APPROVER_KEY = ROOT / "registry" / "approver.pub"        # the user's Ed25519 pu
 APPROVALS = INBOX / "approvals" / "signed.jsonl"         # signed approvals, one JSON line each, append-only
 
 
-def approval_message(seq, what, at, ref):
-    """The exact bytes the user signs: one approval number, one decision (gate or step id), date, chat message."""
-    return json.dumps({"seq": seq, "what": what, "at": at, "ref": ref}, sort_keys=True,
-                      separators=(",", ":"), ensure_ascii=False).encode()
+ENV_NAME = re.compile(r"[a-z0-9][a-z0-9-]{1,40}")
+VERSION = re.compile(r"[0-9a-f]{16}|[0-9a-f]{40}")
+MAX_DAYS = 90          # a signed approval or attestation lasts at most this long
+
+
+def approval_message(seq, what, at, ref, scope, version, until):
+    """The exact bytes the user signs (v2): one number, one decision (`what`: step, gate or evidence:<sha>), the
+    environment it is limited to (`scope`, or "-" when no host is involved), the exact version of what is approved
+    (`version`: the definition's digest, or the result's commit), the last day it is valid, date, chat message."""
+    return json.dumps({"v": 2, "seq": seq, "what": what, "scope": scope, "version": version, "until": until,
+                       "at": at, "ref": ref}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def definition_version(item, plan=None):
+    """16-hex digest of what is being approved: the register entry without its moving parts (evidence, status,
+    state, approval) plus the files it names (a step's plan, a gate's doc). Any change needs a new approval."""
+    body = {k: v for k, v in item.items() if k not in ("evidence", "status", "state", "approval")}
+    h = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode())
+    for ref in (plan, item.get("doc")):
+        if not isinstance(ref, str) or not ref:
+            continue
+        m = METHOD.fullmatch(ref)
+        path = next((x for x in (m.group(1), m.group(4), m.group(5), m.group(6)) if x), None) if m else ref
+        try:
+            h.update((ROOT / path).read_bytes().replace(b"\r\n", b"\n"))
+        except OSError:
+            h.update(b"missing:" + ref.encode())      # an unreadable named file still changes nothing silently
+    return h.hexdigest()[:16]
+
+
+def _today():
+    import datetime
+    return datetime.datetime.now(datetime.timezone.utc).date().isoformat()
 
 
 def approver_key(key_path=None):
@@ -177,8 +208,8 @@ def _ledger(key_path, ledger):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     raw, ref = approver_key(key_path)
     pin = os.environ.get("HQ_APPROVER_FP", "").strip()
-    if pin and pin != hashlib.sha256(raw).hexdigest()[:16]:
-        raise ValueError("approver key differs from the pinned fingerprint")
+    if pin != hashlib.sha256(raw).hexdigest()[:16]:      # not pinned by the user, or a different key: nothing counts
+        raise ValueError("approver key not pinned (HQ_APPROVER_FP) or differs from the pin")
     pub = Ed25519PublicKey.from_public_bytes(raw)
     good, bad = [], 0
     for line in Path(ledger).read_text(encoding="utf-8").splitlines():
@@ -209,22 +240,29 @@ def ledger_problems(key_path=None, ledger=None):
 def _verified(pub, x):
     from cryptography.exceptions import InvalidSignature
     import base64
+    import datetime
     n = x.get("seq")
-    if type(n) is not int or not isinstance(x.get("what"), str) \
-            or not (isinstance(x.get("at"), str) and DATE.fullmatch(x["at"])) \
-            or not (isinstance(x.get("ref"), str) and CMSG.fullmatch(x["ref"])) or not isinstance(x.get("sig"), str):
+    s = lambda k: isinstance(x.get(k), str)   # noqa: E731
+    if type(n) is not int or not s("what") or not (s("at") and DATE.fullmatch(x["at"])) \
+            or not (s("ref") and CMSG.fullmatch(x["ref"])) or not s("sig") \
+            or not (s("scope") and (x["scope"] == "-" or ENV_NAME.fullmatch(x["scope"]))) \
+            or not (s("version") and VERSION.fullmatch(x["version"])) or not (s("until") and DATE.fullmatch(x["until"])):
         return False
     try:
-        pub.verify(base64.b64decode(x["sig"], validate=True), approval_message(n, x["what"], x["at"], x["ref"]))
+        at, until = datetime.date.fromisoformat(x["at"]), datetime.date.fromisoformat(x["until"])
+        if not at <= until <= at + datetime.timedelta(days=MAX_DAYS):
+            return False
+        pub.verify(base64.b64decode(x["sig"], validate=True),
+                   approval_message(n, x["what"], x["at"], x["ref"], x["scope"], x["version"], x["until"]))
         return True
     except (InvalidSignature, ValueError, TypeError):
         return False
 
 
-def ledger_check(n, what, key_path=None, ledger=None, at=None, ref=None):
-    """Signed approval number n approves exactly `what` (and, when given, on date `at` citing chat `ref`): a ledger
-    line verifies under the user's public key. The AI never holds the private key, so it cannot make such a line
-    (unlike the HMAC audit keys today). Any malformed line makes the whole ledger untrusted (fails closed)."""
+def ledger_check(n, what, *, scope, version, at=None, ref=None, today=None, key_path=None, ledger=None):
+    """Signed approval number n approves exactly `what`, for environment `scope`, at version `version`, still valid
+    today (and, when given, on date `at` citing chat `ref`). Only lines that verify under the user's pinned public
+    key count; the AI never holds the private key (unlike the HMAC audit keys)."""
     try:
         seen, _ = _ledger(key_path or APPROVER_KEY, ledger or APPROVALS)
     except (ImportError, OSError, ValueError, TypeError):
@@ -233,18 +271,24 @@ def ledger_check(n, what, key_path=None, ledger=None, at=None, ref=None):
     if len(lines) != 1:
         return False                                   # missing, or the user signed this number twice
     x = lines[0]
-    return x["what"] == what and (at is None or x["at"] == at) and (ref is None or x["ref"] == ref)
+    today = today or _today()
+    return x["what"] == what and x["scope"] == scope and x["version"] == version and \
+        x["at"] <= today <= x["until"] and (at is None or x["at"] == at) and (ref is None or x["ref"] == ref)
 
 
-def attest_check(digest, key_path=None, ledger=None):
-    """The user signed exactly one ledger line for this result file (what = "evidence:<sha256>")."""
+def attest_check(digest, env, commit, today=None, key_path=None, ledger=None):
+    """The user signed exactly one ledger line for this result file (what = "evidence:<sha256>"), for the environment
+    it ran in and the commit it tested, not expired."""
     try:
         seen, _ = _ledger(key_path or APPROVER_KEY, ledger or APPROVALS)
     except (ImportError, OSError, ValueError, TypeError):
         return False
-    lines = [x for x in seen if x["what"] == "evidence:" + digest]
+    today = today or _today()
     nums = [x["seq"] for x in seen]
-    return len(lines) == 1 and nums.count(lines[0]["seq"]) == 1
+    # any one unambiguous, user-signed line for this file, environment and commit that is valid today (a later
+    # line renews an expired one; a line for another environment or commit never counts)
+    return any(x["what"] == "evidence:" + digest and nums.count(x["seq"]) == 1 and x["scope"] == env
+               and x["version"] == commit and x["at"] <= today <= x["until"] for x in seen)
 
 
 # (approval number, what it approves) -> bool. Only when the user's public key is registered; else unverifiable.
@@ -383,7 +427,8 @@ def effective(records, verified=lambda r: True):
         if ok[i] and r["result"] == "PASS" and r["replaces"] is not None and r["replaces"] < i and verified(r):
             j = r["replaces"]
             if ok[j] and records[j]["result"] == "FAIL" and records[j]["level"] == r["level"] \
-                    and set(records[j]["covers"]) <= set(r["covers"]):   # the fix re-tests what failed
+                    and set(records[j]["covers"]) <= set(r["covers"]) \
+                    and (r["level"] != "real" or records[j]["env"] == r["env"]):   # re-tests what failed, same host
                 replaced.add(j)
     return [r for i, r in enumerate(records) if ok[i] and i not in replaced]
 
@@ -410,7 +455,8 @@ def record_status(r, changed=changed_since, envs=None, g=None):
         if stale(r, changed):
             return "RECHECK"
     if r["level"] == "approval" and r["method"].startswith("audit:"):
-        ok = SIGNED_CHECK is not None and SIGNED_CHECK(int(r["method"][6:]), (g or {}).get("id")) is True
+        ok = SIGNED_CHECK is not None and SIGNED_CHECK(int(r["method"][6:]), (g or {}).get("id"), scope="-",
+                                                       version=definition_version(g or {})) is True
         return "SIGNED" if ok else "UNVERIFIED"
     return "PASS"
 
@@ -432,24 +478,31 @@ def gate_view(g, changed=changed_since, envs=None):
          "real": level_status(ev, "real", changed, envs, g), "approval": level_status(ev, "approval", changed, envs, g),
          "history": sum(1 for r in valid(g.get("evidence", [])) if r["result"] == "FAIL")}
     failing = "FAIL" in (v["synthetic"], v["real"], v["approval"])
-    real_cov = {c for r in ev if r["level"] == "real" and record_status(r, changed, envs, g) == "PASS" for c in r["covers"]}
-    covers_all = set(v["checks"]) <= real_cov
     req = (g or {}).get("require", [])
     need_kinds = set(req) if isinstance(req, list) and all(isinstance(k, str) for k in req) else {None}
-    if need_kinds:
-        have, digests = set(), {}
-        for r in ev:
-            if r["level"] == "real" and record_status(r, changed, envs, g) == "PASS":
+    passing = [r for r in ev if r["level"] == "real" and record_status(r, changed, envs, g) == "PASS"]
+    real_envs = []
+    # evidence from different environments is never combined: one environment must cover every check and kind
+    for name in sorted({ENV.fullmatch(r["env"]).group(1) for r in passing}):
+        rs = [r for r in passing if ENV.fullmatch(r["env"]).group(1) == name]
+        ok = set(v["checks"]) <= {c for r in rs for c in r["covers"]}
+        if need_kinds:
+            have, digests = set(), {}
+            for r in rs:
                 path, digest = ARTIFACT.fullmatch(r["basis"]).groups()
                 k = ARTIFACT_CHECK(path, digest, r, accepts_of(g))
                 if isinstance(k, str):
                     have.add(k)
                     digests.setdefault(k, set()).add((path, digest))
-        if "reboot" in need_kinds and "soak" in need_kinds:    # the reboot must follow one of these soak results
-            soaks = {d for _, d in digests.get("soak", ())}
-            if not any(RESULT_FIELD(p, "previous_sha256") in soaks for p, _ in digests.get("reboot", ())):
-                have.discard("reboot")
-        covers_all = covers_all and need_kinds <= have      # every required kind of result is there
+            if "reboot" in need_kinds and "soak" in need_kinds:    # the reboot must follow one of these soak results
+                soaks = {d for _, d in digests.get("soak", ())}
+                if not any(RESULT_FIELD(p, "previous_sha256") in soaks for p, _ in digests.get("reboot", ())):
+                    have.discard("reboot")
+            ok = ok and need_kinds <= have                      # every required kind of result is there
+        if ok:
+            real_envs.append(name)
+    v["real_envs"] = real_envs
+    covers_all = bool(real_envs)
     approved = v["approval"] in ("PASS", "SIGNED")
     v["met"] = {
         "synthetic": not failing and v["synthetic"] == "PASS",
@@ -463,16 +516,19 @@ def gate_view(g, changed=changed_since, envs=None):
     return v
 
 
-def approval_ok(a, signed=False, what=None):
-    """A step/activation approval: {by: user, at: YYYY-MM-DD, ref: cmsg_…} (+ audit: <id> verified when signed)."""
-    keys = {"by", "at", "ref"} | ({"audit"} if isinstance(a, dict) and "audit" in a else set())
+def approval_ok(a, signed=False, what=None, version=None):
+    """A step approval: {by: user, at: YYYY-MM-DD, ref: cmsg_…[, env: <environment>][, audit: <n>]}. Signed: the
+    ledger line is this approval (date, message), for this environment and this exact version of the step."""
+    keys = {"by", "at", "ref"} | ({k for k in ("audit", "env") if k in a} if isinstance(a, dict) else set())
     if not (isinstance(a, dict) and set(a) == keys and a["by"] == "user" and isinstance(a["at"], str)
-            and DATE.fullmatch(a["at"]) and isinstance(a["ref"], str) and CMSG.fullmatch(a["ref"])):
+            and DATE.fullmatch(a["at"]) and isinstance(a["ref"], str) and CMSG.fullmatch(a["ref"])
+            and ("env" not in a or (isinstance(a["env"], str) and ENV_NAME.fullmatch(a["env"])))):
         return False
     if not signed:
         return True
-    return type(a.get("audit")) is int and SIGNED_CHECK is not None and \
-        SIGNED_CHECK(a["audit"], what, at=a["at"], ref=a["ref"]) is True      # the signed line is this approval
+    return type(a.get("audit")) is int and SIGNED_CHECK is not None and isinstance(a.get("env"), str) and \
+        version is not None and SIGNED_CHECK(a["audit"], what, scope=a["env"], version=version,
+                                             at=a["at"], ref=a["ref"]) is True
 
 
 def _targets(d):
@@ -591,7 +647,7 @@ def errors(d=None, changed=changed_since):
             out.append("%s plan must be an existing procedure doc or tool" % step["id"])
     for item in d["cutover"]:
         if item.get("approval") is not None and not approval_ok(item["approval"]):
-            out.append("%s approval must be {by: user, at: YYYY-MM-DD, ref: cmsg_…[, audit]} or null" % item["id"])
+            out.append("%s approval must be {by: user, at: YYYY-MM-DD, ref: cmsg_…[, env][, audit]} or null" % item["id"])
     for step in d["cutover"]:
         if step.get("state") not in ("todo", "active", "done"):
             out.append("%s state must be todo/active/done" % step["id"])
@@ -626,9 +682,28 @@ def _approval_gates(views, act):
     return [v["id"] for v in views if v["kind"] == "approval" and act + "/signed" in v["required_for"]]
 
 
-def _unmet(views, at):
-    return [v["id"] for v in views for req in v["required_for"] if _parse(req)[0] == at
-            and not v["met"].get(_parse(req)[1], False)]
+def _unmet(views, at, env=None):
+    """Gates still needed at `at`. With env: real-level gates count only with evidence from that environment."""
+    out = []
+    for v in views:
+        for req in v["required_for"]:
+            point, need = _parse(req)
+            if point != at:
+                continue
+            ok = v["met"].get(need, False)
+            if ok and need in ("real", "signed") and v["kind"] != "approval" and env is not None:
+                ok = env in v.get("real_envs", [])
+            if not ok:
+                out.append(v["id"])
+    return out
+
+
+def _env_split(views, at):
+    """Real-level gates at `at` that are met, but in no single common environment (evidence mixed across hosts)."""
+    sets = [set(v.get("real_envs", [])) for v in views for req in v["required_for"]
+            if _parse(req)[0] == at and _parse(req)[1] in ("real", "signed") and v["kind"] != "approval"
+            and v["met"].get(_parse(req)[1], False)]
+    return bool(sets) and not set.intersection(*sets)
 
 
 def readiness(d=None, changed=changed_since, check=True):
@@ -646,15 +721,20 @@ def readiness(d=None, changed=changed_since, check=True):
     steps, prev_done = [], True
     for n, step in enumerate(d["cutover"]):
         sid = step["id"]
-        blocking = ([] if prev_done else [ids[n - 1] + " 미완료"]) + _unmet(views, sid + ".entry") + orphan
+        appr = step.get("approval")
+        env = appr.get("env") if isinstance(appr, dict) else None
+        blocking = ([] if prev_done else [ids[n - 1] + " 미완료"]) + _unmet(views, sid + ".entry", env if n else None) \
+            + orphan
         if "plan" in step and not method_exists(step["plan"]):
             blocking.append(sid + " 시험 계획 없음")
-        if n and not approval_ok(step.get("approval"), signed=n >= 2, what=sid):
+        if n and not approval_ok(appr, signed=n >= 2, what=sid, version=definition_version(step, step.get("plan"))):
             blocking.append(sid + (" 서명 승인 없음" if n >= 2 else " 사용자 승인 없음"))
+        elif n and not (isinstance(envs, dict) and env in envs):
+            blocking.append(sid + " 승인 환경 미지정·미등록")   # a real step is approved for one registered host
         if broken:
             blocking.append("명부 오류 %d건" % len(broken))
-        first = _unmet(views, sid + ".first_run")
-        gaps = _unmet(views, sid + ".exit") + (synthetic_gaps(d, changed) if n == 0 else [])
+        first = _unmet(views, sid + ".first_run", env if n else None)
+        gaps = _unmet(views, sid + ".exit", env if n else None) + (synthetic_gaps(d, changed) if n == 0 else [])
         steps.append({"step": sid, "name": step["name"], "state": step.get("state", "todo"), "may_start": not blocking,
                       "blocking": blocking, "may_run": not blocking and not first, "first_run_blocking": first,
                       "exit_gaps": gaps})
@@ -665,6 +745,8 @@ def readiness(d=None, changed=changed_since, check=True):
                                               if next((b for b in d["activations"] if b["id"] == x), {}).get("state") != "on"]
         if not _approval_gates(views, a["id"]):
             blocking.append(a["id"] + " 승인 관문 없음")   # every switch-on needs a signed user approval gate
+        if _env_split(views, a["id"]):
+            blocking.append(a["id"] + " 실제 증거 환경이 서로 다름")
         if broken:
             blocking.append("명부 오류 %d건" % len(broken))
         acts.append({"id": a["id"], "name": a["name"], "state": a.get("state", "off"), "may_activate": not blocking,

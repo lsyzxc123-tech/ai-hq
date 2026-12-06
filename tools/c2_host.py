@@ -45,7 +45,8 @@ CRED_FILES = (".git-credentials", ".config/gh/hosts.yml", ".netrc", ".pgpass", "
               "AppData/Roaming/gh", "AppData/Roaming/gcloud")
 DEFAULTS = {"max_mem_mb": 2048, "max_pids": 256, "min_free_mb": 1024, "drill_jobs": 20}
 WALK_CAP = 20000
-PREFLIGHT_CHECKS = ("data_dir", "protect", "network", "credentials", "account", "limits", "disk", "stop", "integrity")
+PREFLIGHT_CHECKS = ("data_dir", "protect", "network", "credentials", "separation", "account", "limits", "disk", "stop",
+                    "integrity")
 SCOPE = {   # result kind -> checks it must contain, all PASS (dashboard/gates.py RESULT_SCOPE is the same, by test)
     "preflight": PREFLIGHT_CHECKS,
     "keys": ("key_unreadable", "key_owner", "control_db_readonly", "signing_env_absent"),
@@ -97,6 +98,41 @@ def _limits():
 CONNECT = _connect
 LIMITS = _limits
 HOME = Path.home
+
+
+OPERATING_DIRS = (".claude", ".config/claude", "AppData/Roaming/Claude", ".anthropic")
+
+
+def _operating_traces():
+    """Signs that this account is (or shares) the operating setup: the private inbox checked out anywhere two levels
+    under the home, a git checkout whose remote is the inbox, or the operating AI's session config. Names only."""
+    found = set()
+    for h in _homes():
+        found |= {d for d in OPERATING_DIRS if (h / d).exists()}
+        try:
+            level1 = [x for x in h.iterdir() if x.is_dir() and not x.is_symlink()]
+        except OSError:
+            continue
+        for d in level1 + [y for x in level1 for y in _subdirs(x)]:      # hidden folders too
+            if d.resolve() == ROOT:
+                continue
+            inbox_remote = False
+            for cfg in (d / ".git" / "config", d / "config", d / ".git"):  # normal, bare/mirror, worktree pointer
+                try:
+                    if cfg.is_file() and "ai-hq-inbox" in cfg.read_text(encoding="utf-8", errors="replace")[:100000]:
+                        inbox_remote = True
+                except OSError:
+                    pass
+            if "ai-hq-inbox" in d.name or inbox_remote:
+                found.add(str(d.relative_to(h)))
+    return sorted(found)
+
+
+def _subdirs(d):
+    try:
+        return [y for y in d.iterdir() if y.is_dir() and not y.is_symlink()]
+    except OSError:
+        return []
 
 
 def _homes():
@@ -219,6 +255,10 @@ def preflight(data, protect, commit, expect, cfg=None):
     out.append(_check("credentials", not names and not files,
                       "운영 비밀값 없음 (시험 키는 도구가 매번 새로 만듦)" if not names and not files else
                       "있음: " + ", ".join(names + files)))
+    # 4b separate from the existing operating system: no private inbox checkout, no operating AI session config
+    traces = _operating_traces()
+    out.append(_check("separation", not traces, "기존 운영과 분리 (보관함·운영 AI 설정 없음)" if not traces else
+                      "운영 흔적: " + ", ".join(traces)))
     admin = IS_ADMIN()
     out.append(_check("account", admin is False, "일반 계정" if admin is False else
                       "관리자·root 계정 (한도·경로 제한을 무시할 수 있음)" if admin else "계정 권한 확인 못 함"))
