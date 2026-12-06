@@ -29,6 +29,7 @@ from .queue import Queue, identifier
 
 REQUEST_KINDS = ("ai", "service", "human")
 MAX_APPROVAL_MS = 7 * 86_400_000  # an approval lives at most a week of queue time
+HQ_TOTAL = "_all"  # budget row for the whole HQ (all units together) per period
 HQ_ONLY = ("policy", "budget", "reconcile", "release_kill", "resume_clock")  # HQ humans only
 
 
@@ -50,6 +51,8 @@ def _period(now_ms):
 
 class Controller(Queue):
     controlled = True
+    admin_ops = ("principal", "grant", "policy", "budget", "reconcile", "release_kill", "revoke", "resume_clock")
+    hq_only = HQ_ONLY
     _report_cost = None
     _last_now = 0
 
@@ -121,7 +124,7 @@ class Controller(Queue):
             try:
                 self._last_now = now
                 who = self._verify(now, signer, op, args, nonce, signature)
-                if op in HQ_ONLY and who["unit"] != "hq":
+                if op in self.hq_only and who["unit"] != "hq":
                     self._audit(now, who["id"], op, None, "deny", {"reason": "HQ only"})
                     raise PermissionError("only HQ may do this")
                 return now, who, getattr(self, "_op_" + op)(now, who, **args)
@@ -150,8 +153,7 @@ class Controller(Queue):
 
     # ---------- signed administration ----------
     def admin(self, signer, op, args, nonce, signature):
-        if op not in ("principal", "grant", "policy", "budget", "reconcile", "release_kill", "revoke",
-                      "resume_clock"):
+        if op not in self.admin_ops:
             raise ValueError("unknown operation")
         return self._signed(signer, op, args, nonce, signature)[2]
 
@@ -269,7 +271,8 @@ class Controller(Queue):
         # Only jobs held by a budget check: a job blocked for any other reason (an unconfirmed external
         # effect, a lost lease, a legacy hold) is never released by a budget or reconcile operation.
         rows = self.db.execute("""SELECT j.* FROM jobs j JOIN authorizations a ON a.job=j.id
-            WHERE a.unit=? AND a.state='authorized' AND a.held='budget' AND j.state='blocked'""", (unit,)).fetchall()
+            WHERE (a.unit=? OR ?=?) AND a.state='authorized' AND a.held='budget' AND j.state='blocked'""",
+                               (unit, unit, HQ_TOTAL)).fetchall()
         for row in rows:
             self.db.execute("UPDATE authorizations SET held=NULL WHERE job=?", (row["id"],))
             self._release(row, "queued", now, "requeued")
@@ -330,10 +333,21 @@ class Controller(Queue):
         st = self.db.execute("SELECT policy,policy_version FROM control_state WHERE id=1").fetchone()
         return json.loads(st["policy"]), st["policy_version"]
 
-    @staticmethod
-    def _digest(unit, action, cost, payload):
-        return hashlib.sha256(canonical({"unit": unit, "action": action, "cost": cost,
-                                          "payload": payload}).encode()).hexdigest()
+    def _digest(self, unit, action, cost, payload, job=None):
+        doc = {"unit": unit, "action": action, "cost": cost, "payload": payload}
+        bound = self._bound(job) if job is not None else None
+        if bound:
+            doc["bound"] = bound  # e.g. the routed model resource (Phase 3): switching it changes the digest
+        return hashlib.sha256(canonical(doc).encode()).hexdigest()
+
+    # ---------- extension hooks (Phase 3 router) ----------
+    def _bound(self, job):
+        """Extra facts bound into the job's authorization digest."""
+        return None
+
+    def _extra_needs(self, job):
+        """True when this job needs a human approval regardless of the policy thresholds."""
+        return False
 
     def _approver_ok(self, approver, unit, cost):
         p = self.db.execute("SELECT * FROM principals WHERE id=? AND active=1 AND kind='human'", (approver,)).fetchone()
@@ -365,33 +379,54 @@ class Controller(Queue):
         """Submit work on behalf of a principal, who proves its identity by signing request_args() with
         its own key (any kind; keys are configured by the trusted host). Returns (job, 'authorized'|
         'pending') or raises PermissionError."""
-        identifier(unit), identifier(action), identifier(requester), identifier(key)
         if type(cost) is not int or cost < 0:
             raise ValueError("cost must be a non-negative integer (smallest currency unit)")
-        denial = None
+        args = self.request_args(key, payload, unit, action, cost, **options)
+        return self._admit(key, payload, requester, unit, action, options, "request", args, nonce, signature,
+                           lambda now: cost)
+
+    def _plan_bind(self, now, job):
+        """Hook, inside the authorization transaction before the digest is computed."""
+
+    def _admit(self, key, payload, requester, unit, action, options, op, args, nonce, signature, plan):
+        identifier(unit), identifier(action), identifier(requester), identifier(key)
+        if unit.startswith("_"):
+            raise ValueError("reserved unit name")
+        denial = cost = None
         with self.transaction():
             now = self._now()
+            if self._uncontrolled():
+                raise PermissionError("this DB needs a Router connection")
             try:
-                self._verify(now, requester, "request", self.request_args(key, payload, unit, action, cost, **options),
-                             nonce, signature, kinds=REQUEST_KINDS)
+                self._verify(now, requester, op, args, nonce, signature, kinds=REQUEST_KINDS)
             except PermissionError as error:
                 denial = str(error)
             if denial:
                 pass
             elif self._killed():
                 denial = "emergency stop engaged"
-            elif not self._grant_ok(requester, unit, action, cost):
+            else:
+                try:
+                    cost = plan(now)  # the declared cost, or the router's estimate for the chosen resource
+                except PermissionError as error:
+                    denial = str(error)
+            if denial is None and not self._grant_ok(requester, unit, action, cost):
                 denial = "no grant for unit/action/cost"
             if denial and denial not in ("signature rejected", "nonce already used"):  # those are audited
                 self._audit(now, requester, "request", None, "deny", {"unit": unit, "action": action,
                                                                       "cost": cost, "reason": denial})
         if denial:
             raise PermissionError(denial)
-        job = self.submit(key, payload, **options)
+        self._admitting = True
+        try:
+            job = self.submit(key, payload, **options)
+        finally:
+            self._admitting = False
         with self.transaction():
             now = self._now()
             policy, version = self._policy()
-            digest = self._digest(unit, action, cost, payload)
+            self._plan_bind(now, job)
+            digest = self._digest(unit, action, cost, payload, job)
             old = self.db.execute("SELECT * FROM authorizations WHERE job=?", (job,)).fetchone()
             if old is not None:
                 if (old["requester"], old["unit"], old["action"], old["cost"], old["digest"]) != (
@@ -399,7 +434,7 @@ class Controller(Queue):
                     raise ValueError("idempotency key conflict")
                 return job, old["state"]
             row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
-            needs = action in policy["approval_actions"] or cost > policy["auto_limit"]
+            needs = action in policy["approval_actions"] or cost > policy["auto_limit"] or self._extra_needs(job)
             if row["attempt"] > 0 and row["state"] not in ("succeeded", "failed", "cancelled"):
                 # A job that already ran before enforcement has an unconfirmed external effect:
                 # only a human approval may let it run again.
@@ -467,7 +502,7 @@ class Controller(Queue):
     def _still_auto(self, a):
         policy, _ = self._policy()
         return a["approver"] is None and not (a["action"] in policy["approval_actions"]
-                                              or a["cost"] > policy["auto_limit"])
+                                              or a["cost"] > policy["auto_limit"] or self._extra_needs(a["job"]))
 
     def _authorize_claim(self, row, worker, now):
         if self._killed():
@@ -488,7 +523,7 @@ class Controller(Queue):
                 self.db.execute("UPDATE authorizations SET policy_version=?,expires=NULL,approver=NULL WHERE job=?",
                                 (version, row["id"]))
                 return self._deny_claim(row, now, "policy changed", "pending")
-        if self._digest(a["unit"], a["action"], a["cost"], payload) != a["digest"]:
+        if self._digest(a["unit"], a["action"], a["cost"], payload, row["id"]) != a["digest"]:
             return self._deny_claim(row, now, "target changed", "denied")
         if a["expires"] is not None and a["expires"] <= now:
             return self._deny_claim(row, now, "approval expired", "pending")
@@ -508,6 +543,12 @@ class Controller(Queue):
             return self._deny_claim(row, now, "budget frozen: " + b["frozen"])
         if b is not None and b["reserved"] + b["spent"] + a["cost"] > b["cap"]:
             return self._deny_claim(row, now, "budget exceeded")
+        total = self.db.execute("SELECT cap FROM unit_budgets WHERE unit=? AND period=?", (HQ_TOTAL, period)).fetchone()
+        if total is not None and a["cost"] > 0:
+            used = self.db.execute("""SELECT coalesce(sum(reserved+spent),0) FROM unit_budgets
+                WHERE period=? AND unit!=?""", (period, HQ_TOTAL)).fetchone()[0]
+            if used + a["cost"] > total["cap"]:
+                return self._deny_claim(row, now, "budget exceeded (HQ total)")
         if b is not None:
             self.db.execute("UPDATE unit_budgets SET reserved=reserved+? WHERE unit=? AND period=?",
                             (a["cost"], a["unit"], period))
@@ -543,7 +584,9 @@ class Controller(Queue):
                 self._freeze(unit, _period(now), "unreserved cost")
                 self._audit(now, "engine", "settle", row["id"], "hold", {"actual": cost, "frozen": "unreserved cost"})
             return
-        if state == "succeeded":
+        if state == "succeeded" or (state in ("retry_wait", "failed") and self._report_cost is not None):
+            # A worker that reports the actual cost of a failed attempt settles it like a success;
+            # an overrun still freezes the unit (see _settle).
             self._settle(row, r, now)
             return
         # Lost lease, clock reconcile, failure or cancel before a confirmed cost: the money may be spent.

@@ -145,7 +145,8 @@ os._exit(73)
     def test_isolated_demo(self):
         root = Path(__file__).resolve().parents[1]
         allowed = {"ctypes","os","json","re","sqlite3","time","contextlib","pathlib","tempfile","queue",
-                   "hashlib","hmac"}  # Phase 2 서명·감사 사슬 (표준 라이브러리, 네트워크 없음)
+                   "hashlib","hmac",  # Phase 2 서명·감사 사슬 (표준 라이브러리, 네트워크 없음)
+                   "policy"}  # Phase 3 라우터가 Phase 2 통제를 이어받음 (내부 모듈)
         for path in (root/"hq_core").glob("*.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf8"))):
                 if isinstance(node,ast.Import):
