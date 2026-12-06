@@ -171,7 +171,7 @@ units:
     roadmap_section: 모멘텀 봇
     threads: [모멘텀 봇 진화 방향 제안]
     repos:
-      - {name: momentum-bot, kind: 핵심, visibility: public, roadmap: docs/로드맵.md, note: 모멘텀 봇 (v1 종료, v2 설계)}
+      - {name: momentum-bot, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, note: 모멘텀 봇 (v1 종료, v2 설계) — 비공개 (GitHub 확인 2026-12-06)}
     tokens: []
 
   - id: oci
