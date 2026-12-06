@@ -199,7 +199,7 @@ class OrderWorkflow(unittest.TestCase):
         tpl = (HQ / "dashboard" / "site_template.html").read_text(encoding="utf-8")
         page = (HQ / "dashboard" / "page.html").read_text(encoding="utf-8")
         pub = (HQ / "dashboard" / "publish.py").read_text(encoding="utf-8")
-        self.assertIn("hq-order.yml/dispatches", tpl)
+        self.assertNotIn("dispatches", tpl)  # 사이트는 보기 전용 (2026-12-06) — 지시는 claude.ai 대시보드에서
         self.assertIn("data-draw='orderList'", page)
         self.assertIn('"orders"', pub)
         # 화면은 글을 textContent 로만 넣는다

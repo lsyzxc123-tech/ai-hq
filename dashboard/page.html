@@ -1114,7 +1114,7 @@ const drawOrders = (el) => {
   const d = dash.data('orders');
   if (window.DS) {
     const b = window.DS.built && window.DS.built[0];
-    const off = window.DS.orders_off ? '사이트 버튼 토큰 없음' : (b && b.orders_ready === false ? '비공개 보관함 토큰(HQ_INBOX_TOKEN) 없음' : '');
+    const off = window.DS.orders_off ? '이 사이트는 보기 전용 — 지시는 claude.ai 대시보드에서' : (b && b.orders_ready === false ? '비공개 보관함 토큰(HQ_INBOX_TOKEN) 없음' : '');
     document.querySelectorAll('#ask').forEach((f) => { f.hidden = !!off; });
     if (off) { el.replaceChildren(mk('li', 'hq-small', '지시 칸이 꺼져 있습니다 (' + off + ').')); return; }
   }
