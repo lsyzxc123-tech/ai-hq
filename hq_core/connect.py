@@ -152,6 +152,8 @@ class Hub(Router):
             if step["unit"] in seen or step["unit"] == "hq" or step["unit"].startswith("_"):
                 raise ValueError("invalid plan unit")
             seen.add(step["unit"])
+            if step["from"] != self.links().get(step["unit"]) or step["to"] == step["from"]:
+                raise ValueError("plan step does not start from the current link state")
             if step["to"] not in ("connected", "paused", "disconnected"):
                 raise ValueError("a plan cannot quarantine or lift quarantine")
             if self.links().get(step["unit"]) == "quarantined" and step["to"] != "disconnected":
@@ -160,7 +162,7 @@ class Hub(Router):
             to, reason = step["to"], "registry"
             if to != "disconnected" and self._faults_open(step["unit"]):
                 # Disconnected out of quarantine and listed again: back to quarantine, not to work.
-                to, reason = "quarantined", "faults pending reconnect"
+                to, reason = "quarantined", "faults pending reconnect; registry " + to
             self._set_link(now, who["id"], step["unit"], to, registry_version, reason)
         self._audit(now, who["id"], "link_plan", None, "allow", {"registry_version": registry_version,
                                                                  "changes": len(plan)})
@@ -173,10 +175,16 @@ class Hub(Router):
             raise ValueError("unit is not quarantined")
         faults = self.db.execute("SELECT consecutive,total,last_reason FROM unit_faults WHERE unit=?", (unit,)).fetchone()
         self.db.execute("UPDATE unit_faults SET consecutive=0 WHERE unit=?", (unit,))
-        self._set_link(now, who["id"], unit, "connected", registry_version, "reconnect")
+        back = self._after_quarantine(unit)
+        self._set_link(now, who["id"], unit, back, registry_version, "reconnect")
         self._audit(now, who["id"], "reconnect", None, "allow", {
             "unit": unit, "registry_version": registry_version,
-            "faults_reset": faults["consecutive"] if faults else 0, "last_reason": faults["last_reason"] if faults else None})
+            "to": back, "faults_reset": faults["consecutive"] if faults else 0, "last_reason": faults["last_reason"] if faults else None})
+
+    def _after_quarantine(self, unit):
+        """The registry-derived state a quarantine was entered from (paused stays paused after reconnect)."""
+        row = self.db.execute("SELECT reason FROM unit_links WHERE unit=?", (unit,)).fetchone()
+        return "paused" if row and (row[0] or "").endswith("; registry paused") else "connected"
 
     def _faults_open(self, unit):
         row = self.db.execute("SELECT consecutive FROM unit_faults WHERE unit=?", (unit,)).fetchone()
@@ -198,8 +206,22 @@ class Hub(Router):
         rows = self.db.execute("""SELECT j.* FROM jobs j JOIN authorizations a ON a.job=j.id
             WHERE a.unit=? AND j.state IN ('queued','retry_wait','blocked') ORDER BY j.id""", (unit,)).fetchall()
         for row in rows:
+            row = self.db.execute("SELECT * FROM jobs WHERE id=?", (row["id"],)).fetchone()
+            if row["state"] not in ("queued", "retry_wait", "blocked"):
+                continue  # already cancelled by a parent's cascade in this loop
             self.db.execute("UPDATE authorizations SET state='revoked' WHERE job=?", (row["id"],))
             self._release(row, "cancelled", now, "unit " + state)
+
+    def _admit_denial(self, unit, options):
+        why = self._unit_closed(unit)
+        if why:
+            return why
+        for parent in (options or {}).get("depends_on", ()):
+            # A dependency across units would let one unit's quarantine or disconnect cancel another unit's
+            # work through the queue's cascade (no audit, no isolation). Units depend only on their own work.
+            if isinstance(parent, int) and self._job_unit(parent) != unit:
+                return "dependency on another unit's job"
+        return None
 
     def _unit_closed(self, unit):
         if self.db.execute("SELECT 1 FROM unit_links LIMIT 1").fetchone() is None:
@@ -239,7 +261,8 @@ class Hub(Router):
             return False
         if action == "renew":
             unit = self._job_unit(row["id"])
-            return unit is None or self._unit_closed(unit) is None
+            # paused stops new work only; a running lease may finish (no lost lease, no frozen budget)
+            return unit is None or self._unit_closed(unit) in (None, "unit paused")
         return True
 
     def _released(self, row, state, now, reason):
@@ -268,7 +291,7 @@ class Hub(Router):
         link = self.links().get(unit)
         if n >= FAULT_LIMIT and link in ("connected", "paused"):
             version = self.db.execute("SELECT registry_version FROM unit_links WHERE unit=?", (unit,)).fetchone()[0]
-            self._set_link(now, "hub", unit, "quarantined", version, "faults: " + reason[:80])
+            self._set_link(now, "hub", unit, "quarantined", version, "faults: " + reason[:80] + "; registry " + link)
 
     # ---------- reports (common data contract) ----------
     def report(self, principal, body, nonce, signature):
