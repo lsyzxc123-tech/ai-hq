@@ -443,8 +443,11 @@ class A1Review(unittest.TestCase):
                 put("built", json.dumps([{"built_kst": kst, "prs_known": known}]), 0)
 
             put("prs", "[]", 1)
-            for n in ("runs", "actions_usage", "project_status", "tokens"):
+            put("runs", '[{"repo": "x", "state": "초록"}]', 1)
+            for n in ("actions_usage", "project_status", "tokens"):
                 put(n, '[{"x": 1}]', 1)
+            for n in ("decisions", "todos", "scorecard", "cost_unknown"):
+                put(n, "[]", 1)
             built(1)
             _, ran, missing = discover.scan(NOW, root=Path(d))
             self.assertTrue({"lamps", "prs", "alerts"} <= ran, missing)
@@ -455,7 +458,14 @@ class A1Review(unittest.TestCase):
             put("runs", "[]", 1)  # 램프 0개 = 명부가 깨진 것 → 못 돈 것
             _, ran, missing = discover.scan(NOW, root=Path(d))
             self.assertIn("lamps(빈 자료)", missing)
-            put("runs", '[{"x": 1}]', 1)
+            put("runs", '[{"repo": "x"}]', 1)  # 상태 칸 없는 줄 → 후보 0개인데 돈 것으로 보이면 안 됨
+            _, ran, missing = discover.scan(NOW, root=Path(d))
+            self.assertIn("lamps(형식)", missing)
+            put("cost_unknown", "{garbage", 1)  # 보조 자료도 깨지면 못 돈 것 (돈 관련 후보가 닫히지 않게)
+            _, ran, missing = discover.scan(NOW, root=Path(d))
+            self.assertIn("alerts(형식)", missing)
+            put("cost_unknown", "[]", 1)
+            put("runs", '[{"repo": "x", "state": "초록"}]', 1)
             built(30)  # 파일은 새것이어도 만든 시각이 오래됨 → 못 돈 것 (touch 로 우회 불가)
             _, ran, missing = discover.scan(NOW, root=Path(d))
             self.assertTrue({"lamps(오래됨)", "prs(오래됨)", "alerts(오래됨)"} <= set(missing))
@@ -522,7 +532,7 @@ class A1Review(unittest.TestCase):
 
     def test_criteria_fixed_before_start(self):
         self.assertEqual(dict(agenda.A2_CRITERIA), {
-            "version": 2, "min_rounds": 36, "min_days": 12, "mixed_records": 0,
+            "version": 3, "min_rounds": 36, "min_days": 12, "mixed_records": 0,
             "detectors": ("alerts", "issues", "lamps", "prs", "roadmap", "todos"), "approval_violations": 0,
             "ledger_errors": 0, "detector_availability": 0.95, "duplicate_rate": 0.05, "wrong_candidate_rate": 0.20,
             "important_misses": 0, "priority_agreement": 0.60, "priority_samples": 4, "long_wait_unexplained": 0,
@@ -557,6 +567,33 @@ class A1Review(unittest.TestCase):
         self.assertEqual(agenda.metrics(gone, labels=labels)["detector_availability"]["alerts"], 0.0)
         short = agenda.metrics(recs[:36], labels=labels)  # 36회차·12개 날짜지만 첫~마지막 간격 11.7일
         self.assertEqual((short["rounds"], agenda.judge(short)[0]["min_days"]), (36, "FAIL"))
+
+    def test_v3_round5(self):
+        """검증 5차: 심각도 우선·쌓인 후보 유예 뒤 셈·시도 재시작·감지 코드 해시 줄바꿈."""
+        # 심각도 2 장애가 같은 저장소의 심각도 0 문서 일들보다 먼저
+        cs = [cand(f"d:{i}", repo="x", severity=0) for i in range(6)] + [cand("lamps:x", repo="x", severity=2, kind="incident")]
+        _, recs = self.rounds(lambda i: cs, 3)
+        self.assertEqual(recs[0]["picked"][0]["id"], "lamps:x")
+        # 쌓인 후보 10개(같은 저장소) → 유예 ceil(10/3)=4 회차 뒤부터 셈 → 기아 숨김 없음
+        cs = [cand(f"d:{i}", repo="x", severity=0) for i in range(10)]
+        _, recs = self.rounds(lambda i: cs, 12)
+        m = agenda.metrics(recs)
+        self.assertEqual((m["baseline"]["backlog_grace_rounds"], m["limit_starvation_rounds"]), (4, 5))
+        self.assertEqual(agenda.judge(m)[0]["limit_starvation_rounds"], "PASS")
+        cs = [cand(f"d:{i}", repo="x", severity=0) for i in range(14)]
+        _, recs = self.rounds(lambda i: cs, 16)
+        self.assertEqual(agenda.judge(agenda.metrics(recs))[0]["limit_starvation_rounds"], "FAIL")
+        # 시도: 옛 해시 기록은 빼고(재시작), 새 시도 시작 뒤 끼어든 옛 기록은 섞인 기록
+        _, recs = self.rounds(lambda i: [cand("t:a")], 6)
+        old = [dict(r, det_hash="old") for r in recs[:3]]
+        new = [dict(r, det_hash="new") for r in recs[3:]]
+        m = agenda.metrics(old + new, det_hash="new")
+        self.assertEqual((m["rounds"], m["previous_attempt_records"], m["mixed_records"]), (3, 3, 0))
+        late = dict(recs[5], det_hash="old", round="late")
+        self.assertEqual(agenda.metrics(old + new + [late], det_hash="new")["mixed_records"], 1)
+        # 감지 코드 해시는 정책 파일(agenda.py)·build.py 도 덮음
+        self.assertIn("hq_core/agenda.py", discover.DET_FILES)
+        self.assertIn("dashboard/build.py", discover.DET_FILES)
 
     def test_metrics_v2_guards(self):
         """검증 4차: 회차 몰아 돌리기·선택 인자·감지 코드 해시·알림 반복 셈."""

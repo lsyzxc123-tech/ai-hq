@@ -293,6 +293,9 @@ def scan(now=None, root=HQ):
                 if name == "lamps" and not rows:  # 명부가 깨져도 build 는 빈 목록을 씀 → 램프가 하나도 없으면 못 본 것
                     missing.append("lamps(빈 자료)")
                     continue
+                if name == "lamps" and any(not isinstance(r, dict) or not isinstance(r.get("repo"), str)
+                                           or not isinstance(r.get("state"), str) for r in rows):
+                    raise ValueError("lamps 줄 모양")
                 cands += fn(rows, now)
                 ran.add(name)
             except (ValueError, TypeError, AttributeError):
@@ -302,7 +305,8 @@ def scan(now=None, root=HQ):
         try:
             import alerts as alerts_mod
             data_dir = root / "dashboard" / "data"
-            need = ("actions_usage", "prs", "project_status", "tokens")  # 없거나 깨지거나 비면 경고가 '없음'으로 보임 → 못 돈 것
+            # 8개 전부: 없거나 깨지거나 목록이 아니면 경고가 '없음'으로 보임 → 못 돈 것 (alerts._load 는 깨진 파일을 [] 로 바꿈)
+            need = ("actions_usage", "prs", "project_status", "tokens", "decisions", "todos", "scorecard", "cost_unknown")
             if built.get("prs_known") is not True:
                 raise ValueError("alerts 자료 빠짐")
             for n in need:  # alerts._load 는 깨진 파일을 [] 로 바꾸므로 여기서 먼저 확인 (검증 4차)
@@ -356,11 +360,15 @@ def _read_jsonl(p):
     return out
 
 
+DET_FILES = ("dashboard/discover.py", "dashboard/alerts.py", "dashboard/build.py", "hq_core/agenda.py")
+
+
 def det_hash():
-    """감지 코드 해시 (이 파일 + alerts.py). A2 도중 감지 코드가 바뀌면 그 뒤 기록은 섞인 기록 → A2 다시 잼."""
+    """감지·정책 코드 해시 (DET_FILES, 줄바꿈 LF 로 맞춤 → Windows 체크아웃에서도 같음).
+    바뀌면 새 시도(attempt): 그 전 기록은 판정에서 빼고, 새 시도 시작 뒤에 옛 해시 기록이 끼면 섞인 기록."""
     h = hashlib.sha256()
-    for f in (Path(__file__).resolve(), HERE / "alerts.py"):
-        h.update(f.read_bytes())
+    for rel in DET_FILES:
+        h.update(rel.encode("utf-8") + b"\0" + (HQ / rel).read_bytes().replace(b"\r\n", b"\n") + b"\0")
     return h.hexdigest()[:16]
 
 
@@ -388,10 +396,12 @@ def shadow(inbox, now, cands, ran, missing, round_id=None):
     if any(r.get("round") == round_id for r in prev):
         print(f"그림자 {round_id}: 이미 기록됨 (건너뜀)")
         return 0
-    served = {x["effect"] for r in prev if r.get("mode") == "shadow" for x in r.get("picked", []) if "effect" in x}
+    cur = det_hash()
+    served = {x["effect"] for r in prev if r.get("mode") == "shadow" and r.get("det_hash") == cur
+              and r.get("cfg_hash") == agenda.cfg_hash() for x in r.get("picked", []) if "effect" in x}  # 이번 시도 것만
     new, rec = agenda.shadow_round(_read_jsonl(led), cands, now, ran=ran, missing=missing, round_id=round_id,
                                    served=served)
-    rec["det_hash"] = det_hash()
+    rec["det_hash"] = cur
     for p, rows in ((led, new), (shp, [rec])):
         if rows:
             with p.open("a", encoding="utf-8", newline="\n") as f:

@@ -209,3 +209,5 @@ A1 코드: `hq_core/agenda.py`(순수 함수), `dashboard/discover.py`(어댑터
 | inbox | 연결 안 됨 (precheck 는 GitHub·보관함 읽기) | A2 |
 | approvals | 연결 안 됨 (`expiry list` 는 GitHub 읽기) | A2 |
 | security | 연결 안 됨 (leakcheck 등은 저장소 받기 필요) | A2 |
+
+> 12-07 정책 `CONFIG` v2: 점수의 영향에 심각도를 더함 (독립 검증 5차가 실제 자료 모의에서 심각도 2 장애가 같은 저장소 심각도 0 일에 4일 밀리는 것을 찾음). 가중치 조정이 아니라 빠진 항목 보충. A2 기준 v3 은 [AUTONOMY_A2_BASELINE](AUTONOMY_A2_BASELINE.md).

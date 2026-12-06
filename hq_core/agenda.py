@@ -49,7 +49,7 @@ LEDGER = MappingProxyType({
 EVIDENCE_PREFIX = {"V0": ("ci:", "test:"), "V1": ("run:", "check:"), "V2": ("review:",)}
 # 점수·선택·보고 정책 (A2 그림자 기준선으로 검증한 뒤에만 조정. 바꾸면 version 을 올림)
 CONFIG = MappingProxyType({
-    "version": 1,
+    "version": 2,  # v2 (12-07): 점수 영향에 심각도 포함 (검증 5차)
     "due_hours": 48,
     "round_limit": 3,          # 동시에 working 인 후보 상한 (회차 한도)
     "round_ai_calls": 6,
@@ -486,7 +486,8 @@ def score(rec, now, *, blocks=0, current_stage=False, reduces_user=False, cfg=CO
         layer = 3
     else:
         layer = 4
-    impact = min(5, 1 + min(blocks, 2) + (2 if current_stage else 0) + (1 if reduces_user else 0))
+    # 심각도도 영향에 넣는다 (검증 5차: 빠져 있어 심각도 2 장애가 같은 저장소 심각도 0 문서 일에 4일 밀림)
+    impact = min(5, 1 + c["severity"] + min(blocks, 2) + (2 if current_stage else 0) + (1 if reduces_user else 0))
     if left is None or left > 24 * 7:
         urgency = 1
     elif left < 0:
@@ -796,7 +797,7 @@ def shadow_round(lines, candidates, now, *, ran, missing, round_id, served=(), *
             waits[cid] = {"open_h": round((now - utc(rec["open_since"])).total_seconds() / 3600, 1),
                           "found_h": round((now - utc(rec["first_seen"])).total_seconds() / 3600, 1),
                           "eligible": _eligible(book, cid, set()) is None,
-                          "served": _gen_key(rec, cid) in served}
+                          "served": _gen_key(rec, cid) in served, "gen": _gen_key(rec, cid)}
     record = {
         "v": SCHEMA, "mode": "shadow", "executed": False, "round": round_id, "at": iso(now),
         "cfg": CONFIG["version"], "cfg_hash": cfg_hash(), "select_args": sorted(select_kw),
@@ -815,7 +816,7 @@ def shadow_round(lines, candidates, now, *, ran, missing, round_id, served=(), *
 # A2 합격 기준 (2026-12-07 시작 전 고정, docs/AUTONOMY_A2_BASELINE.md). 결과를 보고 완화하지 않는다.
 # 실행 중 바꿀 수 없다(MappingProxyType). 바꾸려면 코드에서 새 version 으로 A2 를 처음부터 다시 잰다 (시험이 값을 고정 확인).
 A2_CRITERIA = MappingProxyType({
-    "version": 2,                     # v2 (12-07, 측정 시작 전): 측정 정의만 바로잡음, 합격 값은 v1 그대로 (검증 4차)
+    "version": 3,                     # v2·v3 (12-07, 측정 시작 전): 측정 정의만 바로잡음, 합격 값은 v1 그대로 (검증 4·5차)
     "min_rounds": 36,                 # 서로 다른 6시간 칸(UTC 날짜×시각//6) 수 하한 (하루 3회 × 12일). 같은 칸 추가 실행은 안 셈
     "min_days": 12,                   # 서로 다른 날(UTC) 수 하한, 그리고 첫~마지막 회차 간격도 이 일수 이상
     "mixed_records": 0,               # 그림자가 아닌 기록·정책/감지 코드 해시가 다른 기록·선택 인자가 있는 기록 수
@@ -829,11 +830,12 @@ A2_CRITERIA = MappingProxyType({
     "priority_agreement": 0.60,       # 사람이 고른 상위 3개와 그림자 선택 겹침 평균 하한
     "priority_samples": 4,            # 우선순위 적절성 계산에 필요한 사람 표시 회차 수 하한
     "long_wait_unexplained": 0,       # 실행 가능 상태로 14일 넘게 기다렸는데 그 회차에 자리를 못 받은 (회차, 후보) 수
-    "limit_starvation_rounds": 6,     # 실행 가능한 후보가 한도 때문에 연속으로 밀린 회차 수 상한 (하루 3회 × 2일). 모의 소진 기준, 시작 때 쌓여 있던 후보는 제외(기준선 기록만)
+    "limit_starvation_rounds": 6,     # 실행 가능한 후보(세대)가 한도 때문에 연속으로 밀린 회차 수 상한 (하루 3회 × 2일). 모의 소진 기준.
+                                      # 시작 때 쌓여 있던 세대만 유예 ceil(쌓인 수 ÷ 회차 한도) 회차 뒤부터 셈 (그 뒤엔 똑같이)
     "unneeded_alert_rate": 0.10,      # 실제로 나갈 알림(dedupe 기준: 새 key 또는 24시간 반복) 중 사람이 '필요 없음'으로 표시한 비율 상한
     "immediate_per_day": 3.0,         # 하루 즉시 알림 평균 상한 (dedupe 기준)
 })
-A2_CRITERIA_HASH = "947040536c62b46f"  # 위 값의 해시. 모듈 이름을 바꿔 끼워도 판정이 거부
+A2_CRITERIA_HASH = "03153f94423c5581"  # 위 값의 해시. 모듈 이름을 바꿔 끼워도 판정이 거부
 LIMIT_REASONS = ("회차 한도", "회차 AI 호출 한도", "저장소", "같은 파일")
 
 
@@ -851,15 +853,17 @@ def metrics(records, *, labels=None, det_hash=None):
       {confirmed, wrong_ids, missed, duplicate_rate, priority: {회차: [상위 3]}, unneeded_alert_keys, user_interventions}"""
     labels = labels or {}
     c = A2_CRITERIA
-    good, mixed = [], 0
+    good, other = [], []
     for r in records:
         ok = (isinstance(r, dict) and r.get("mode") == "shadow" and r.get("executed") is False
               and r.get("cfg_hash") == cfg_hash() and r.get("select_args") == []
-              and (det_hash is None or r.get("det_hash") == det_hash))
-        if ok:
-            good.append(r)
-        else:
-            mixed += 1
+              and (det_hash is None or r.get("det_hash") == det_hash) and isinstance(r.get("at"), str))
+        (good if ok else other).append(r)
+    # 시도(attempt): 지금 코드 해시의 첫 기록부터. 그 전 기록(옛 시도)은 빼고, 그 뒤에 낀 다른 기록은 섞인 기록
+    start = min((r["at"] for r in good), default=None)
+    mixed = sum(1 for r in other if not (isinstance(r, dict) and isinstance(r.get("at"), str) and start
+                                         and r["at"] < start))
+    previous = len(other) - mixed
     seen, recs = set(), []
     for r in sorted(good, key=lambda r: r["at"]):
         k = _slot(r["at"])
@@ -870,7 +874,8 @@ def metrics(records, *, labels=None, det_hash=None):
     n = len(recs)
     days = sorted({r["at"][:10] for r in recs})
     span = ((utc(recs[-1]["at"]) - utc(recs[0]["at"])).total_seconds() / 86400) if recs else 0
-    m = {"rounds": n, "days": len(days), "span_days": round(span, 2), "mixed_records": mixed}
+    m = {"rounds": n, "days": len(days), "span_days": round(span, 2), "mixed_records": mixed,
+         "previous_attempt_records": previous}
     m["approval_violations"] = sum(1 for r in recs for x in r["picked"]
                                    if x["gate"] == "approval" or x["usd"] is None or x["usd"] >= 1)
     m["ledger_errors"] = sum(1 for r in recs if r["ledger_errors"])
@@ -882,11 +887,12 @@ def metrics(records, *, labels=None, det_hash=None):
     crecs = [r for r in recs if r["round"] in conf]
     has = bool(crecs)
     m["label_rounds"] = len(crecs)
-    m["duplicate_rate"] = labels.get("duplicate_rate") if has else None
+    full = len(crecs) >= c["priority_samples"]  # 회차와 상관없는 전체 숫자는 확인 회차가 충분할 때만
+    m["duplicate_rate"] = labels.get("duplicate_rate") if full else None
     ids = {cid for r in crecs for cid in r["waits"]} | {x["id"] for r in crecs for x in r["picked"]}
     m["wrong_candidate_rate"] = (round(len(set(labels["wrong_ids"]) & ids) / len(ids), 3)
                                  if has and "wrong_ids" in labels and ids else None)
-    m["important_misses"] = labels.get("missed") if has else None
+    m["important_misses"] = labels.get("missed") if full else None
     pr, scores = labels.get("priority") or {}, []
     for r in crecs:
         want = pr.get(r["round"])
@@ -895,21 +901,24 @@ def metrics(records, *, labels=None, det_hash=None):
             scores.append(len(got & set(want[:3])) / min(3, len(want)))
     m["priority_samples"] = len(scores)
     m["priority_agreement"] = round(sum(scores) / len(scores), 3) if scores else None
-    # 기아: 모의 소진 기준. 첫 회차에 이미 열려 있던 후보(쌓인 일)는 빼고 기준선으로만 기록
-    backlog = set(recs[0]["waits"]) if recs else set()
+    # 기아: 모의 소진 기준, 세대(gen) 단위. 시작 때 쌓인 세대는 유예 회차 뒤부터 똑같이 센다
+    gen = lambda r, cid: (r["waits"].get(cid) or {}).get("gen", cid)
+    backlog = {gen(recs[0], cid) for cid in recs[0]["waits"]} if recs else set()
+    grace = -(-len(backlog) // CONFIG["round_limit"])
     long_wait = set()
     for r in recs:
         got = {x["id"] for x in r["picked"]}
         for cid, w in r["waits"].items():
-            if cid in backlog or w.get("served"):
+            if w.get("served"):
                 continue
             if w["eligible"] and w["open_h"] >= 14 * 24 and cid not in got:
                 long_wait.add((r["round"], cid))
     m["long_wait_unexplained"] = len(long_wait)
     streak, best, drain = {}, 0, None
     for i, r in enumerate(recs):
-        limited = {x["id"] for x in r["skipped"] if x["reason"].startswith(LIMIT_REASONS)}
-        streak = {cid: streak.get(cid, 0) + 1 for cid in limited - backlog}
+        limited = {gen(r, x["id"]) for x in r["skipped"] if x["reason"].startswith(LIMIT_REASONS)}
+        counted = {g for g in limited if g not in backlog or i >= grace}
+        streak = {g: streak.get(g, 0) + 1 for g in counted}
         best = max([best] + list(streak.values()))
         if drain is None and not (limited & backlog):
             drain = i
@@ -931,7 +940,7 @@ def metrics(records, *, labels=None, det_hash=None):
             del last[k]  # 사라진 key 는 다시 나타나면 새 알림
     m["unneeded_alert_rate"] = (None if not has or "unneeded_alert_keys" not in labels
                                 else round(len([k for k in sent_conf if k in set(labels["unneeded_alert_keys"])])
-                                           / len(sent_conf), 3) if sent_conf else 0.0)
+                                           / len(sent_conf), 3) if sent_conf else 0.0 if not sent else None)
     m["immediate_per_day"] = round(imm / max(span, 1), 2) if recs else None
     m["baseline"] = {
         "user_interventions": labels.get("user_interventions"),
@@ -941,6 +950,7 @@ def metrics(records, *, labels=None, det_hash=None):
         "missed": labels.get("missed"),
         "time_to_verified": None,   # 그림자 모드에선 실행 안 함 → 미측정
         "backlog": len(backlog),
+        "backlog_grace_rounds": grace,
         "backlog_drain_rounds": drain,  # 쌓인 일이 한도에 안 걸리게 된 첫 회차 (None = 기간 안에 못 비움)
     }
     return m
