@@ -33,6 +33,7 @@ jobs:
           findmnt -T /tmp -o FSTYPE,SOURCE -n || true   # 시험 임시 폴더의 볼륨 종류를 기록
           python -m unittest discover -s tests -v
           python -m hq_core.synthetic
+          python -m hq_core.router
 
   windows:
     runs-on: windows-latest
@@ -49,4 +50,6 @@ jobs:
           python -m unittest discover -s tests -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m hq_core.synthetic
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m hq_core.router
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

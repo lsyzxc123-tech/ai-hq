@@ -1,0 +1,427 @@
+"""Phase 3 model router for the synthetic executor (Claude, 2026-12-06).
+
+A Router is a Phase 2 Controller that, for each request, picks the execution resource (deterministic
+code, a subscription model path or a metered API model) that fits the task, and binds that choice into
+the job's authorization. Everything is decided in SQLite transactions, with a recorded reason.
+
+- Resources (`resources`) and task kinds (`task_kinds`) are registered only by signed HQ operations.
+  A resource that is not approved is never selected or run. Model names are data, not code, so a new
+  model is one registry row (future models stay possible without code changes).
+- A task declares kind, difficulty (1-5), risk (1-3), required quality (1-5) and data sensitivity
+  (0 public, 1 internal, 2 secret). HQ sets a sensitivity floor per (unit, action); with no floor the
+  task is treated as secret (fail closed). A resource only receives data up to its `data_max`.
+- Selection: eligible = approved, capabilities cover the kind, quality and risk high enough, data
+  allowed. If the kind can run as deterministic code and such a resource is eligible, only those are
+  considered (no model for work that needs no inference). Then: available first (circuit closed and
+  window not exhausted), lowest expected cost (estimate / smoothed success rate), higher success rate,
+  id. The whole candidate list with each exclusion reason is stored with the route.
+- The route (resource, its version, calls, task) is part of the Phase 2 digest: switching the model
+  after approval, or a changed resource row, invalidates the authorization. Rerouting is a signed act of
+  the requester, limited to MAX_REROUTES, and is judged again by policy (and human approval if needed).
+- Usage windows and a circuit breaker defer a job (its due time moves to when the resource is usable);
+  deferral never consumes an attempt and never runs anything, and the queue's attempt budget still
+  bounds real retries. Outcomes update per resource and kind statistics used for the next choice.
+"""
+import json
+
+from .policy import Controller, canonical, _period  # noqa: F401  (_period re-exported for tools)
+from .queue import identifier
+
+SENSITIVITY = {0: "public", 1: "internal", 2: "secret"}
+FAILURES_TO_OPEN = 3       # consecutive failures that open a resource's circuit
+COOLDOWN_MS = 60_000       # how long an open circuit stays open
+MAX_REROUTES = 3           # per job
+TASK_KEYS = {"kind", "difficulty", "risk", "quality", "sensitivity"}
+
+
+def _int_in(value, low, high):
+    return type(value) is int and low <= value <= high
+
+
+def check_task(task):
+    if not isinstance(task, dict) or set(task) != TASK_KEYS:
+        raise ValueError("task must have exactly kind, difficulty, risk, quality, sensitivity")
+    identifier(task["kind"])
+    if not (_int_in(task["difficulty"], 1, 5) and _int_in(task["risk"], 1, 3) and _int_in(task["quality"], 1, 5)
+            and _int_in(task["sensitivity"], 0, 2)):
+        raise ValueError("task fields out of range")
+    return dict(task)
+
+
+def _caps(values):
+    if not isinstance(values, list) or not values:
+        raise ValueError("capabilities must be a non-empty list")
+    for value in values:
+        identifier(value)
+    return canonical(sorted(set(values)))
+
+
+class Router(Controller):
+    admin_ops = Controller.admin_ops + ("resource", "task_kind", "data_floor")
+    hq_only = Controller.hq_only + ("resource", "task_kind", "data_floor")
+    _pending_route = None
+
+    # ---------- signed HQ registry ----------
+    def _op_resource(self, now, who, id, kind, provider, model, capabilities, quality, max_risk, data_max,
+                     cost_per_call, window_ms, calls_per_window, needs_approval, approved):
+        identifier(id), identifier(provider)
+        if not isinstance(model, str) or not 0 < len(model) <= 128 or not model.isprintable():
+            raise ValueError("invalid model name")
+        if kind not in ("deterministic", "subscription", "api"):
+            raise ValueError("invalid resource kind")
+        caps = _caps(capabilities)
+        if not (_int_in(quality, 1, 5) and _int_in(max_risk, 1, 3) and _int_in(data_max, 0, 2)
+                and _int_in(cost_per_call, 0, 10**9) and _int_in(window_ms, 1, 31 * 86_400_000)
+                and _int_in(calls_per_window, 1, 10**6) and type(needs_approval) is bool and type(approved) is bool):
+            raise ValueError("invalid resource")
+        old = self.db.execute("SELECT version FROM resources WHERE id=?", (id,)).fetchone()
+        version = 1 if old is None else old[0] + 1
+        self.db.execute("""INSERT INTO resources VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            kind=excluded.kind,provider=excluded.provider,model=excluded.model,capabilities=excluded.capabilities,
+            quality=excluded.quality,max_risk=excluded.max_risk,data_max=excluded.data_max,
+            cost_per_call=excluded.cost_per_call,window_ms=excluded.window_ms,calls_per_window=excluded.calls_per_window,
+            needs_approval=excluded.needs_approval,approved=excluded.approved,version=excluded.version""",
+                        (id, kind, provider, model, caps, quality, max_risk, data_max, cost_per_call, window_ms,
+                         calls_per_window, int(needs_approval), int(approved), version))
+        self._audit(now, who["id"], "resource", None, "allow", {"id": id, "kind": kind, "model": model,
+                                                                "approved": approved, "version": version})
+
+    def _op_task_kind(self, now, who, kind, capabilities, deterministic_ok, base_calls):
+        identifier(kind)
+        caps = _caps(capabilities)
+        if type(deterministic_ok) is not bool or not _int_in(base_calls, 1, 100):
+            raise ValueError("invalid task kind")
+        self.db.execute("""INSERT INTO task_kinds VALUES(?,?,?,?) ON CONFLICT(kind) DO UPDATE SET
+            capabilities=excluded.capabilities,deterministic_ok=excluded.deterministic_ok,base_calls=excluded.base_calls""",
+                        (kind, caps, int(deterministic_ok), base_calls))
+        self._audit(now, who["id"], "task_kind", None, "allow", {"kind": kind})
+
+    def _op_data_floor(self, now, who, unit, action, sensitivity):
+        identifier(unit), identifier(action)
+        if not _int_in(sensitivity, 0, 2):
+            raise ValueError("invalid sensitivity")
+        self.db.execute("""INSERT INTO data_floor VALUES(?,?,?) ON CONFLICT(unit,action) DO UPDATE
+            SET sensitivity=excluded.sensitivity""", (unit, action, sensitivity))
+        self._audit(now, who["id"], "data_floor", None, "allow", {"unit": unit, "action": action,
+                                                                  "sensitivity": sensitivity})
+
+    # ---------- selection ----------
+    def _effective(self, unit, action, task):
+        floor = self.db.execute("SELECT sensitivity FROM data_floor WHERE unit=? AND action=?",
+                                (unit, action)).fetchone()
+        task = dict(task)
+        task["sensitivity"] = max(task["sensitivity"], 2 if floor is None else floor[0])
+        return task
+
+    def _available(self, res, calls, now):
+        health = self.db.execute("SELECT open_until FROM resource_health WHERE resource=?", (res["id"],)).fetchone()
+        if health is not None and health[0] > now:
+            return False, health[0], "circuit open"
+        start = now - now % res["window_ms"]
+        used = self.db.execute("SELECT calls FROM resource_usage WHERE resource=? AND window_start=?",
+                               (res["id"], start)).fetchone()
+        if (used[0] if used else 0) + calls > res["calls_per_window"]:
+            return False, start + res["window_ms"], "window exhausted"
+        return True, now, None
+
+    def select(self, now, task):
+        """Return (resource row, calls, estimate, trace) or raise PermissionError (no eligible resource)."""
+        kind = self.db.execute("SELECT * FROM task_kinds WHERE kind=?", (task["kind"],)).fetchone()
+        if kind is None:
+            raise PermissionError("unknown task kind")
+        need = set(json.loads(kind["capabilities"]))
+        calls = kind["base_calls"] * task["difficulty"]
+        trace, eligible = [], []
+        for res in self.db.execute("SELECT * FROM resources ORDER BY id"):
+            why = None
+            if not res["approved"]:
+                why = "not approved"
+            elif not need <= set(json.loads(res["capabilities"])):
+                why = "missing capability"
+            elif res["quality"] < task["quality"]:
+                why = "quality too low"
+            elif res["max_risk"] < task["risk"]:
+                why = "risk too high"
+            elif res["data_max"] < task["sensitivity"]:
+                why = "data too sensitive"
+            elif calls > res["calls_per_window"]:
+                why = "task larger than window"
+            if why:
+                trace.append({"id": res["id"], "excluded": why})
+            else:
+                eligible.append(res)
+        if kind["deterministic_ok"] and any(r["kind"] == "deterministic" for r in eligible):
+            for res in eligible:
+                if res["kind"] != "deterministic":
+                    trace.append({"id": res["id"], "excluded": "deterministic code preferred"})
+            eligible = [r for r in eligible if r["kind"] == "deterministic"]
+        if not eligible:
+            raise PermissionError("no eligible resource")
+        ranked = []
+        for res in eligible:
+            stats = self.db.execute("SELECT runs,successes FROM resource_stats WHERE resource=? AND kind=?",
+                                    (res["id"], task["kind"])).fetchone()
+            runs, wins = (stats["runs"], stats["successes"]) if stats else (0, 0)
+            rate = (wins + 1) * 1000 // (runs + 2)  # smoothed success rate, per mille
+            estimate = res["cost_per_call"] * calls
+            ok, _, why = self._available(res, calls, now)
+            ranked.append(((0 if ok else 1, estimate * 1000 // rate, -rate, res["id"]), res, estimate,
+                           {"id": res["id"], "estimate": estimate, "success_pm": rate, "available": ok,
+                            **({"unavailable": why} if why else {})}))
+        ranked.sort(key=lambda item: item[0])
+        _, best, estimate, _ = ranked[0]
+        trace.extend(item[3] for item in ranked)
+        return best, calls, estimate, {"chosen": best["id"], "candidates": trace}
+
+    # ---------- requests ----------
+    @staticmethod
+    def route_args(key, payload, unit, action, task, max_cost, **options):
+        """What a requester signs (op 'route'): the task and the most it accepts to pay."""
+        if "depends_on" in options:
+            options["depends_on"] = sorted(options["depends_on"])
+        return {"key": key, "payload": payload, "unit": unit, "action": action, "task": task,
+                "max_cost": max_cost, "options": options}
+
+    def request_model(self, key, payload, *, requester, unit, action, task, max_cost, nonce, signature, **options):
+        """Route and submit work. Returns (job, 'authorized'|'pending') or raises PermissionError."""
+        task = check_task(task)
+        if type(max_cost) is not int or max_cost < 0:
+            raise ValueError("max_cost must be a non-negative integer")
+        args = self.route_args(key, payload, unit, action, task, max_cost, **options)
+
+        def plan(now):
+            self._pending_route = None
+            old = self.db.execute("""SELECT r.estimate FROM routes r JOIN jobs j ON j.id=r.job
+                WHERE j.request_key=?""", (key,)).fetchone()
+            if old is not None:
+                return old[0]  # idempotent: the first route stands
+            res, calls, estimate, trace = self.select(now, self._effective(unit, action, task))
+            if estimate > max_cost:
+                raise PermissionError("estimate above max_cost")
+            self._pending_route = (res, self._effective(unit, action, task), calls, estimate, trace)
+            return estimate
+
+        try:
+            return self._admit(key, payload, requester, unit, action, options, "route", args, nonce, signature, plan)
+        finally:
+            self._pending_route = None
+
+    def _plan_bind(self, now, job):
+        if self._pending_route is None:
+            return
+        res, task, calls, estimate, trace = self._pending_route
+        self._pending_route = None
+        if self.db.execute("SELECT 1 FROM routes WHERE job=?", (job,)).fetchone():
+            return
+        self.db.execute("INSERT INTO routes(job,resource,resource_version,task,calls,estimate,reasons) VALUES(?,?,?,?,?,?,?)",
+                        (job, res["id"], res["version"], canonical(task), calls, estimate, canonical(trace)))
+        self._audit(now, "router", "route", job, "allow", {"resource": res["id"], "version": res["version"],
+                                                          "estimate": estimate, "chosen_from": len(trace["candidates"])})
+
+    def _route(self, job):
+        return self.db.execute("SELECT * FROM routes WHERE job=?", (job,)).fetchone()
+
+    def _bound(self, job):
+        r = self._route(job)
+        if r is None:
+            return None
+        return {"resource": r["resource"], "version": r["resource_version"], "calls": r["calls"],
+                "task": json.loads(r["task"])}
+
+    def _extra_needs(self, job):
+        r = self._route(job)
+        if r is None:
+            return False
+        res = self.db.execute("SELECT needs_approval FROM resources WHERE id=?", (r["resource"],)).fetchone()
+        return res is None or res[0] == 1 or json.loads(r["task"])["risk"] == 3
+
+    def explain(self, job):
+        """The stored route and the reasons for it (trace of every candidate)."""
+        r = self._route(job)
+        return None if r is None else {"resource": r["resource"], "version": r["resource_version"],
+                                       "estimate": r["estimate"], "calls": r["calls"], "reroutes": r["reroutes"],
+                                       "task": json.loads(r["task"]), "reasons": json.loads(r["reasons"])}
+
+    def reroute(self, job, *, requester, nonce, signature):
+        """Requester-signed re-selection for a job that is not running (e.g. its resource is down or was
+        withdrawn). The new route is judged by policy again; a human approval does not carry over."""
+        denial = None
+        with self.transaction():
+            now = self._now()
+            try:
+                self._verify(now, requester, "reroute", {"job": job}, nonce, signature,
+                             kinds=("ai", "service", "human"))
+            except PermissionError as error:
+                denial = str(error)
+                result = None
+            if denial is None:
+                denial, result = self._reroute(now, job, requester)
+                if denial:
+                    self._audit(now, requester, "reroute", job, "deny", {"reason": denial})
+        if denial:
+            raise PermissionError(denial)
+        return result
+
+    def _reroute(self, now, job, requester):
+        r = self._route(job)
+        a = self.db.execute("SELECT * FROM authorizations WHERE job=?", (job,)).fetchone()
+        row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+        if r is None or a is None:
+            return "not a routed job", None
+        if a["requester"] != requester:
+            return "only the requester may reroute", None
+        if self._killed():
+            return "emergency stop engaged", None
+        if row["state"] not in ("queued", "retry_wait", "blocked") or a["state"] in ("revoked", "denied"):
+            return "job cannot be rerouted now", None
+        if r["reroutes"] >= MAX_REROUTES:
+            return "reroute limit reached", None
+        task = self._effective(a["unit"], a["action"], json.loads(r["task"]))
+        try:
+            res, calls, estimate, trace = self.select(now, task)
+        except PermissionError as error:
+            return str(error), None
+        if not self._grant_ok(requester, a["unit"], a["action"], estimate):
+            return "no grant for unit/action/cost", None
+        self.db.execute("""UPDATE routes SET resource=?,resource_version=?,task=?,calls=?,estimate=?,reasons=?,
+            reroutes=reroutes+1 WHERE job=?""", (res["id"], res["version"], canonical(task), calls, estimate,
+                                                 canonical(trace), job))
+        policy, version = self._policy()
+        payload = json.loads(row["payload"])
+        needs = (a["action"] in policy["approval_actions"] or estimate > policy["auto_limit"]
+                 or self._extra_needs(job) or (row["state"] == "blocked" and row["attempt"] > 0))
+        state = "pending" if needs else "authorized"
+        self.db.execute("""UPDATE authorizations SET cost=?,digest=?,policy_version=?,approver=NULL,approval=NULL,
+            expires=NULL,held=NULL,state=? WHERE job=?""",
+                        (estimate, self._digest(a["unit"], a["action"], estimate, payload, job), version, state, job))
+        if needs and row["state"] in ("queued", "retry_wait"):
+            self._release(row, "blocked", now, "approval required")
+        elif not needs and row["state"] == "blocked":
+            self._release(row, "queued", now, "rerouted")
+        self._audit(now, requester, "reroute", job, "pending" if needs else "allow",
+                    {"resource": res["id"], "estimate": estimate})
+        return None, (res["id"], state)
+
+    # ---------- execution-time enforcement ----------
+    def _authorize_claim(self, row, worker, now):
+        r = self._route(row["id"])
+        if r is None or self._killed():
+            return super()._authorize_claim(row, worker, now)
+        res = self.db.execute("SELECT * FROM resources WHERE id=?", (r["resource"],)).fetchone()
+        if res is None or not res["approved"]:
+            return self._deny_claim(row, now, "resource not approved", "pending")
+        if res["version"] != r["resource_version"]:
+            return self._deny_claim(row, now, "resource changed", "pending")
+        ok, until, why = self._available(res, r["calls"], now)
+        if not ok:
+            # Defer without consuming an attempt; the queue looks at other work meanwhile.
+            self.db.execute("UPDATE jobs SET due=max(due,?) WHERE id=?", (until, row["id"]))
+            return "deferred: " + why
+        reason = super()._authorize_claim(row, worker, now)
+        if reason is None:
+            start = now - now % res["window_ms"]
+            self.db.execute("""INSERT INTO resource_usage VALUES(?,?,?) ON CONFLICT(resource,window_start)
+                DO UPDATE SET calls=calls+excluded.calls""", (res["id"], start, r["calls"]))
+        return reason
+
+    def _act_allowed(self, action, row, now):
+        if not super()._act_allowed(action, row, now):
+            return False
+        r = self._route(row["id"]) if action == "renew" else None
+        if r is None:
+            return True
+        res = self.db.execute("SELECT approved,version FROM resources WHERE id=?", (r["resource"],)).fetchone()
+        return res is not None and res["approved"] == 1 and res["version"] == r["resource_version"]
+
+    def _released(self, row, state, now, reason):
+        super()._released(row, state, now, reason)
+        if row["state"] != "running" or state not in ("succeeded", "failed", "retry_wait"):
+            return  # lost leases, reconciles and cancels say nothing about the resource's quality
+        r = self._route(row["id"])
+        if r is None:
+            return
+        kind = json.loads(r["task"])["kind"]
+        win = state == "succeeded"
+        cost = self._report_cost if win and self._report_cost is not None else 0
+        self.db.execute("""INSERT INTO resource_stats VALUES(?,?,1,?,?) ON CONFLICT(resource,kind) DO UPDATE SET
+            runs=runs+1,successes=successes+excluded.successes,cost_total=cost_total+excluded.cost_total""",
+                        (r["resource"], kind, int(win), cost))
+        if win:
+            self.db.execute("""INSERT INTO resource_health VALUES(?,0,0) ON CONFLICT(resource) DO UPDATE
+                SET failures=0""", (r["resource"],))
+            return
+        self.db.execute("""INSERT INTO resource_health VALUES(?,1,0) ON CONFLICT(resource) DO UPDATE
+            SET failures=failures+1""", (r["resource"],))
+        h = self.db.execute("SELECT failures FROM resource_health WHERE resource=?", (r["resource"],)).fetchone()
+        if h[0] >= FAILURES_TO_OPEN:
+            self.db.execute("UPDATE resource_health SET failures=0,open_until=? WHERE resource=?",
+                            (now + COOLDOWN_MS, r["resource"]))
+            self._audit(now, "router", "circuit", None, "hold", {"resource": r["resource"], "until": now + COOLDOWN_MS})
+
+    def evaluate(self):
+        """Per resource and task kind: runs, success rate (per mille), average settled cost."""
+        return [{"resource": s["resource"], "kind": s["kind"], "runs": s["runs"],
+                 "success_pm": s["successes"] * 1000 // s["runs"] if s["runs"] else None,
+                 "avg_cost": s["cost_total"] // s["successes"] if s["successes"] else None}
+                for s in self.db.execute("SELECT * FROM resource_stats ORDER BY resource,kind")]
+
+
+def demo():
+    """Mock run: three resources, a few tasks, one failing resource. Prints a one-line summary."""
+    import tempfile
+    from .policy import sign
+
+    clock = {"wall": 1_796_000_000_000, "mono": 1_000}
+    keys = {"owner": b"o" * 32, "agent": b"a" * 32}
+    nonce = iter(range(10**6))
+    with tempfile.TemporaryDirectory() as directory:
+        q = Router(directory, keys=keys, owner="owner", clock=lambda: clock["wall"],
+                   monotonic=lambda: clock["mono"], boot=lambda: "demo")
+        try:
+            def admin(op, **args):
+                n = f"d{next(nonce)}"
+                q.admin("owner", op, args, n, sign(keys["owner"], op, args, n, q.instance))
+
+            q.bootstrap("owner", "hq")
+            admin("principal", id="agent", kind="ai", unit="lab")
+            admin("grant", principal="agent", unit="lab", action="work", max_cost=1_000)
+            admin("budget", unit="lab", period="2026-11", cap=10_000)
+            admin("policy", approval_actions=[], auto_limit=500)
+            admin("data_floor", unit="lab", action="work", sensitivity=0)
+            admin("task_kind", kind="tally", capabilities=["arith"], deterministic_ok=True, base_calls=1)
+            admin("task_kind", kind="draft", capabilities=["text"], deterministic_ok=False, base_calls=2)
+            for rid, kind, caps, quality, cost in (("code", "deterministic", ["arith"], 5, 0),
+                                                   ("sub", "subscription", ["text"], 3, 0),
+                                                   ("api", "api", ["text"], 5, 10)):
+                admin("resource", id=rid, kind=kind, provider="mock", model=rid, capabilities=caps, quality=quality,
+                      max_risk=3, data_max=2, cost_per_call=cost, window_ms=60_000, calls_per_window=100,
+                      needs_approval=False, approved=True)
+            worker = q.register("mock", capacity=4)
+            plan = [("t1", "tally", 1), ("d1", "draft", 3), ("d2", "draft", 5), ("t2", "tally", 1)]
+            for key, kind, quality in plan:
+                task = {"kind": kind, "difficulty": 1, "risk": 1, "quality": quality, "sensitivity": 0}
+                args = Router.route_args(key, {"value": 1}, "lab", "work", task, 100)
+                n = f"r{next(nonce)}"
+                q.request_model(key, {"value": 1}, requester="agent", unit="lab", action="work", task=task,
+                                max_cost=100, nonce=n, signature=sign(keys["agent"], "route", args, n, q.instance))
+            done = 0
+            while True:
+                claim = q.claim(worker)
+                if claim is None:
+                    break
+                route = q.explain(claim[0])
+                q.act(claim, "complete", claim[3] + 1, cost=route["estimate"])  # mock: exact estimate
+                done += 1
+                clock["wall"] += 10
+                clock["mono"] += 10
+            used = sorted({q.explain(j)["resource"] for (j,) in q.db.execute("SELECT job FROM routes")})
+            spent = q.budget("lab", "2026-11")["spent"]
+            print(f"router demo: {done} done, resources {','.join(used)}, spent {spent}, "
+                  f"audit {'ok' if q.verify_audit() else 'BROKEN'}")
+            return done
+        finally:
+            q.close()
+
+
+if __name__ == "__main__":
+    demo()
