@@ -9,6 +9,9 @@
 실행 (ai-hq 폴더):
   python dashboard/discover.py scan           # 로컬 파일 + dashboard/data/*.json(있으면) → 후보 JSON (네트워크 없음)
   python dashboard/discover.py plan           # scan → 합성 원장으로 merge·select·report 한 결과 (쓰기 없음)
+  python dashboard/discover.py shadow ../ai-hq-inbox [회차id]
+      # A2 그림자 회차 (사용자 승인 12-07): 보관함 agenda.jsonl 에 감지 줄만, agenda_shadow.jsonl 에 판단 한 줄 덧붙임.
+      # 실행·복구·머지·AI 호출·네트워크 없음. 같은 회차 id 는 다시 안 씀. 커밋·푸시는 예약 회차가 한다.
 """
 
 import hashlib
@@ -74,6 +77,9 @@ ALERT_MAP = {
     "sample": None,
 }
 UNKNOWN_ALERT = ("ops", 2, "approval", 2, 1, "새 종류 경고 확인")
+# 사건을 가리키는 key 칸 수 (건수·보고 시각처럼 바뀌는 칸은 빼서, 같은 사건이 새 id 가 되지 않게)
+ALERT_SPAN = {"actions": 3, "actions-private": 3, "wait": 2, "blocked": 2, "token": 3, "registry": 1,
+              "cost-unknown": 2, "defs": 2}
 PREFIX_RE = re.compile(r"^[a-z][a-z0-9\-]{0,31}$")
 
 
@@ -89,7 +95,9 @@ def from_alerts(found, now):
             continue
         name = prefix.replace("-", "_") if prefix in ALERT_MAP else "unknown"
         kind, sev, gate, risk, calls, title = spec
-        ref = f"alerts:{name}:{_h(key, 16)}"
+        span = ALERT_SPAN.get(prefix)
+        incident = ":".join(key.split(":")[:span]) if span else key
+        ref = f"alerts:{name}:{_h(incident, 16)}"
         out.append(_cand(ref, now=now, kind=kind, title=title, evidence=[ref], severity=sev, gate=gate, risk=risk,
                          ai_calls=calls, minutes=10 + 10 * calls))
     return out
@@ -242,12 +250,23 @@ def scan(now=None, root=HQ):
     now = now or datetime.now(timezone.utc)
     cands, ran, missing = [], set(), []
 
+    def built_age():
+        """build.py 가 적은 만든 시각(built_kst) 기준 나이(시간). 못 읽으면 None."""
+        try:
+            b = json.loads((root / "dashboard" / "data" / "built.json").read_text(encoding="utf-8"))[0]
+            t = datetime.strptime(b["built_kst"], "%Y-%m-%d %H:%M").replace(tzinfo=KST)
+            return (now - t).total_seconds() / 3600, b
+        except Exception:
+            return None, {}
+
     def read(rel, name, max_age_h=None):
+        """max_age_h 가 있으면 파일 mtime 과 built.json 의 만든 시각 중 더 오래된 쪽으로 신선도를 본다."""
         p = root / rel
         try:
             if max_age_h is not None:
                 age = (now - datetime.fromtimestamp(p.stat().st_mtime, timezone.utc)).total_seconds() / 3600
-                if age > max_age_h:
+                bage, _ = built_age()
+                if bage is None or max(age, bage) > max_age_h or bage < -1:
                     missing.append(f"{name}(오래됨)")
                     return None
             return p.read_text(encoding="utf-8")
@@ -261,8 +280,12 @@ def scan(now=None, root=HQ):
         if t is not None:
             cands += fn(t, now)
             ran.add(name)
+    _, built = built_age()
     for rel, name, fn in (("dashboard/data/runs.json", "lamps", from_lamps),
                           ("dashboard/data/prs.json", "prs", from_prs)):
+        if name == "prs" and built.get("prs_known") is not True and (root / rel).exists():
+            missing.append("prs(모름)")  # build 가 PR 목록을 못 받으면 [] 를 씀 → 돈 것으로 보면 열린 후보가 다 닫힘
+            continue
         t = read(rel, name, STALE_HOURS)
         if t is not None:
             try:
@@ -275,6 +298,9 @@ def scan(now=None, root=HQ):
         try:
             import alerts as alerts_mod
             data_dir = root / "dashboard" / "data"
+            need = ("actions_usage", "prs", "project_status", "tokens")  # 없으면 빈 목록이 돼 경고가 '없음'으로 보임 → 못 돈 것
+            if any(not (data_dir / f"{n}.json").exists() for n in need) or built.get("prs_known") is not True:
+                raise ValueError("alerts 자료 빠짐")
             data = {n: alerts_mod._load(n, data_dir) for n in ("actions_usage", "decisions", "prs", "project_status",
                                                                "tokens", "todos", "scorecard", "cost_unknown")}
             data["defs_prev"] = None  # 성적 정의 비교는 보관함 기록이 필요 → A2
@@ -304,8 +330,42 @@ def main(argv=None):
         print(json.dumps({"candidates": len(cands), "rejected": rejected, "missing": missing, "picked": picked,
                           "skipped": skipped, "report": rep}, ensure_ascii=False, indent=1))
         return 0
+    if cmd == "shadow" and len(argv) in (2, 3):
+        return shadow(Path(argv[1]), now, cands, ran, missing, argv[2] if len(argv) == 3 else None)
     print(__doc__)
     return 2
+
+
+def _read_jsonl(p):
+    if not p.exists():
+        return []
+    out = []
+    for n, raw in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        if raw.strip():
+            out.append(json.loads(raw))  # 깨진 줄이면 멈춤 (fail closed, 고치지 않고 사람에게)
+    return out
+
+
+def shadow(inbox, now, cands, ran, missing, round_id=None):
+    """A2 그림자 회차 한 번. 덧붙이기만 하고 지난 줄은 고치지 않는다."""
+    if not (inbox / "CLAUDE.md").exists():
+        print("보관함 폴더 아님")
+        return 2
+    round_id = round_id or "s" + now.astimezone(KST).strftime("%Y%m%d-%H")
+    led, shp = inbox / "agenda.jsonl", inbox / "agenda_shadow.jsonl"
+    if any(r.get("round") == round_id for r in _read_jsonl(shp)):
+        print(f"그림자 {round_id}: 이미 기록됨 (건너뜀)")
+        return 0
+    new, rec = agenda.shadow_round(_read_jsonl(led), cands, now, ran=ran, missing=missing, round_id=round_id)
+    for p, rows in ((led, new), (shp, [rec])):
+        if rows:
+            with p.open("a", encoding="utf-8", newline="\n") as f:
+                for r in rows:
+                    f.write(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n")
+    a = rec["alerts"]
+    print(f"그림자 {round_id}: 감지 줄 {len(new)} · 선택 {len(rec['picked'])} · 못 돈 감지기 {len(rec['missing'])} · "
+          f"원장 오류 {rec['ledger_errors']} · 즉시 {len(a['immediate'])} · 하루 {len(a['daily'])}")
+    return 0
 
 
 if __name__ == "__main__":

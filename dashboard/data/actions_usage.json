@@ -14,49 +14,77 @@
     "repo": "price-tag-atlas",
     "minutes": 1939,
     "minutes_since": 0,
-    "runs": 144,
-    "measured_kst": "2026-12-03 09:15",
-    "stale": false
+    "runs": 145,
+    "measured_kst": "2026-12-07 01:31",
+    "stale": false,
+    "daily": {
+     "2026-12-02": 353,
+     "2026-12-01": 1586
+    }
    },
    {
     "repo": "ai-securities",
     "minutes": 77,
     "minutes_since": 0,
-    "runs": 55,
-    "measured_kst": "2026-12-03 09:15",
-    "stale": false
+    "runs": 56,
+    "measured_kst": "2026-12-07 01:31",
+    "stale": false,
+    "daily": {
+     "2026-12-02": 18,
+     "2026-12-01": 59
+    }
    },
    {
     "repo": "earnings-ai",
     "minutes": 8,
     "minutes_since": 0,
     "runs": 2,
-    "measured_kst": "2026-12-03 09:15",
-    "stale": false
+    "measured_kst": "2026-12-07 01:31",
+    "stale": false,
+    "daily": {
+     "2026-12-02": 5,
+     "2026-12-01": 3
+    }
    },
    {
     "repo": "swing-lab",
     "minutes": 4,
     "minutes_since": 0,
     "runs": 1,
-    "measured_kst": "2026-12-03 09:15",
-    "stale": false
+    "measured_kst": "2026-12-07 01:31",
+    "stale": false,
+    "daily": {
+     "2026-12-01": 4
+    }
    },
    {
     "repo": "chart-ai",
     "minutes": 1,
     "minutes_since": 0,
     "runs": 1,
-    "measured_kst": "2026-12-03 09:15",
-    "stale": false
+    "measured_kst": "2026-12-07 01:31",
+    "stale": false,
+    "daily": {
+     "2026-12-01": 1
+    }
    },
    {
     "repo": "ai-hq-inbox",
     "minutes": 0,
     "minutes_since": 0,
     "runs": 0,
-    "measured_kst": "2026-12-03 09:15",
-    "stale": false
+    "measured_kst": "2026-12-07 01:31",
+    "stale": false,
+    "daily": {}
+   },
+   {
+    "repo": "momentum-bot",
+    "minutes": 0,
+    "minutes_since": 0,
+    "runs": 0,
+    "measured_kst": "2026-12-07 01:31",
+    "stale": false,
+    "daily": {}
    }
   ],
   "public_skipped": [
@@ -67,16 +95,26 @@
    "chart-ai-engine",
    "earnings-ai-engine",
    "swing-lab-engine",
-   "momentum-bot",
    "oci-auto-retry",
    "price-tag-atlas-pipeline",
-   "price-tag-atlas-site",
+   "price-tag-atlas-site"
+  ],
+  "unreadable": [
    "bid-brief"
   ],
-  "unreadable": [],
   "moved_public_on": "2026-12-03",
   "used_since": 0,
   "stale": false,
-  "measured_kst": "2026-12-03 09:15"
+  "measured_kst": "2026-12-07 01:31",
+  "daily": [
+   {
+    "date": "2026-12-01",
+    "minutes": 1653
+   },
+   {
+    "date": "2026-12-02",
+    "minutes": 376
+   }
+  ]
  }
 ]

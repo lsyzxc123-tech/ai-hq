@@ -16,6 +16,7 @@ import posixpath
 import re
 import unicodedata
 from collections import namedtuple
+from types import MappingProxyType
 from datetime import datetime, timedelta, timezone
 
 SCHEMA = 1
@@ -35,7 +36,7 @@ MOVES = {
     "closed": {"open"},
 }
 # 원장 규칙 (고정). 바꾸면 SCHEMA 를 올린다.
-LEDGER = {
+LEDGER = MappingProxyType({
     "fail_limit": 2,          # 연속 실패 2번 → 쿨다운
     "cooldown_hours": 72,
     "max_total_fails": 4,     # 누적 실패 상한. 넘으면 쿨다운이 끝나도 다시 열지 않음 → 사람 처리
@@ -43,11 +44,11 @@ LEDGER = {
     "max_reopens": 4,         # 다시 생김 누적 상한. 넘으면 고르지 않음 → 사람 처리
     "lease_minutes": 45,      # 한 회차가 working 을 잡는 시간. 지나면 '멈춤' 보고
     "future_skew_minutes": 5, # now 보다 이만큼 넘게 미래인 줄은 오류
-}
+})
 # 검증 증거 접두어. 수준마다 이 중 하나 이상이 있어야 한다 (자기 신고를 줄이는 최소 형식).
 EVIDENCE_PREFIX = {"V0": ("ci:", "test:"), "V1": ("run:", "check:"), "V2": ("review:",)}
 # 점수·선택·보고 정책 (A2 그림자 기준선으로 검증한 뒤에만 조정. 바꾸면 version 을 올림)
-CONFIG = {
+CONFIG = MappingProxyType({
     "version": 1,
     "due_hours": 48,
     "round_limit": 3,          # 동시에 working 인 후보 상한 (회차 한도)
@@ -56,10 +57,11 @@ CONFIG = {
     "starve_days": 14,         # 이만큼 기다린 후보가 있으면 회차마다 1자리를 먼저 줌
     "reopen_days": 7,
     "blocked_report_hours": 24,
-    "critical_detectors": ["alerts", "security"],  # 이 감지기가 못 돌면 즉시 보고
-    "v2_kinds": ["hq_core", "security", "approval_path", "money"],
-    "v1_kinds": ["incident", "recovery", "ops"],
-}
+    "critical_detectors": ("alerts", "security"),  # 이 감지기가 못 돌면 즉시 보고
+    "v2_kinds": ("hq_core", "security", "approval_path", "money"),
+    "v1_kinds": ("incident", "recovery", "ops"),
+    "escalate_hours": 72,      # Claude 처리 예외(실패 방치·검증 대기·임대 만료)가 이보다 오래가면 사용자에게
+})
 
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}:[A-Za-z0-9_.:#/\-]{1,200}$")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_.\-]{0,63}$")
@@ -433,6 +435,8 @@ def merge(book, candidates, now, *, ran, cfg=CONFIG):
         elif rec["state"] == "cooldown" and now >= utc(rec["cooldown_until"]) \
                 and rec["total_fails"] < LEDGER["max_total_fails"]:
             lines.append(_line(cid, "open", now, cand=merged, note="쿨다운 끝"))
+        elif rec["state"] == "failed" and rec["fails"] < LEDGER["fail_limit"] and not _is_stricter(rec["cand"], merged):
+            lines.append(_line(cid, "open", now, note="실패 뒤 아직 감지됨 → 다시 시도"))
         elif _is_stricter(rec["cand"], merged):
             r = {k: merged[k] for k in ("severity", "risk", "gate") if merged[k] != rec["cand"][k]}
             if merged["reversible"] != rec["cand"]["reversible"]:
@@ -514,18 +518,20 @@ def _overlap(paths, owned):
     return False
 
 
-def _eligible(book, cid, foreign):
+def _eligible(book, cid, foreign, cfg=CONFIG):
     """고를 수 있는지 (실행 직전 재확인에도 씀). None = 됨, 아니면 이유."""
     rec = book.state[cid]
     c = rec["cand"]
+    if c["est"]["ai_calls"] > cfg["round_ai_calls"]:
+        return "회차 AI 호출 한도보다 큼 — 사람 처리"
     if c["gate"] == "approval":
         return "승인 필요 — 승인 묶음"
     if c["est"]["usd"] is None:
         return "비용 모름"
     if rec["bounces"] >= LEDGER["max_bounces"]:
-        return "반복 막힘 — 사람 처리"
+        return "반복 막힘(bounce) — 사람 처리"
     if len(rec["reopens"]) >= LEDGER["max_reopens"]:
-        return "반복 재발 — 사람 처리"
+        return "반복 재발(reopen) — 사람 처리"
     waiting = [d for d in c["depends_on"] if book.state.get(d, {}).get("state") != "verified"]
     if waiting:
         return f"의존 대기 {waiting}"
@@ -547,7 +553,8 @@ def select(book, now, *, halted=False, current_stage_units=(), reduces_user_ids=
     inflight = [r for r in book.state.values() if r["state"] in ("working", "done_unverified")]
     busy_repos = {r["cand"]["repo"] for r in inflight if r["cand"]["repo"]}
     busy_paths = set().union(*[set(r["cand"]["paths"]) for r in inflight]) if inflight else set()
-    slots = cfg["round_limit"] - sum(r["state"] == "working" for r in inflight)
+    # 임대가 끝난 working 은 자리를 차지하지 않는다(멈춘 작업 — 보고로 감). 저장소·파일 잠금은 그대로 둔다(안전한 쪽)
+    slots = cfg["round_limit"] - sum(r["state"] == "working" and now < utc(r["lease_until"]) for r in inflight)
     blocks = {}
     for r in book.state.values():
         if r["state"] in ACTIVE:
@@ -557,7 +564,7 @@ def select(book, now, *, halted=False, current_stage_units=(), reduces_user_ids=
     for cid, rec in book.state.items():
         if rec["state"] != "open":
             continue
-        why = _eligible(book, cid, foreign)
+        why = _eligible(book, cid, foreign, cfg)
         if why:
             skipped.append({"id": cid, "reason": why})
             continue
@@ -615,19 +622,21 @@ def may_execute(book, cid, round_id, now, *, halted=False, foreign_paths=()):
 
 
 def effect_key(book, cid):
-    """외부 부작용(PR·커밋·알림)에 붙이는 멱등키 = 후보·회차·임대 시작. 같은 실행을 두 번 해도 받는 쪽이 하나로 본다."""
+    """외부 부작용(PR·커밋·알림)에 붙이는 멱등키 = 후보 + 최초 발견 + 다시 열린 횟수. 실패 뒤 다른 회차가 다시 잡아도 같은 키."""
     rec = book.state[cid]
     if rec["state"] != "working":
         raise ValueError("working 이 아님")
-    raw = json.dumps([cid, rec["round"], rec["since"]], ensure_ascii=False)
+    # 후보 세대 단위 (회차·임대가 바뀌어도 같은 사건이면 같은 키 → 받는 쪽이 이미 있는지 확인해 중복 PR·알림 방지)
+    raw = json.dumps([cid, rec["first_seen"], len(rec["reopens"])], ensure_ascii=False)
     return "agenda-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 # ---------- 보고 분류 ----------
 
 def _item(items, cid, code, why, *, harm, user, urgent):
-    """보고 항목 하나. key = 같은 사건이면 같은 값(상태가 바뀌어도) → dedupe 가 다시 안 보냄."""
-    key = f"{cid}:{code}"
+    """보고 항목 하나. key = [후보 id, 사건 코드] 의 JSON (이어 붙이기 충돌 없음). 같은 사건이면 상태가 바뀌어도 같은 key,
+    다시 생긴 사건(세대)·다른 사유는 다른 key → dedupe 가 새 사건을 삼키지 않는다."""
+    key = json.dumps([cid, code], ensure_ascii=False)
     if all(x["key"] != key for x in items):
         items.append({"key": key, "id": cid, "why": why, "harm": harm, "needs_user": user, "urgent": urgent})
 
@@ -648,19 +657,23 @@ def report(book, now, *, missing, cfg=CONFIG):
     """예외 중심 보고. {immediate, daily, ops, digest}. 각 항목 = {key, id, why, harm, needs_user, urgent}.
     - missing(못 돈 감지기)은 꼭 넘긴다(빠뜨리면 보고가 빠지므로 기본값 없음). '(연결 안 됨)'은 알려진 상태라 요약 숫자에만.
     - 같은 사건의 반복 알림은 dedupe() 로 막는다.
+    - Claude 가 처리할 예외(실패 방치·검증 대기·임대 만료)가 escalate_hours 넘게 가면 사용자에게(daily) 올린다.
     - 고를 수 없어 조용히 남는 후보(비용 모름·의존 대기·소유 파일)는 digest 의 stuck 에 이유별 수로."""
     items = []
     if book.errors:
-        _item(items, "*", "ledger", f"원장 오류 {len(book.errors)}건 — 루프 멈춤", harm=2, user=True, urgent=True)
+        first = book.errors[0].split("번째", 1)[0]
+        _item(items, "*", f"ledger-{first}", f"원장 오류 {len(book.errors)}건 — 루프 멈춤", harm=2, user=True, urgent=True)
     for name in sorted(set(missing)):
-        det, state = name.split("(")[0], name[len(name.split("(")[0]):]
-        if state == "(연결 안 됨)":
+        det = name.split("(")[0]
+        if name[len(det):] == "(연결 안 됨)":
             continue
         crit = det in cfg["critical_detectors"]
-        _item(items, "*", f"detector-{det}", f"감지기 {name} 못 돎", harm=2 if crit else 1, user=False, urgent=crit)
+        _item(items, "*", f"detector-{det}", f"감지기 {name} 못 돎" + (" — 핵심 감지기, 그동안 이 위험은 안 보임" if crit else ""),
+              harm=2 if crit else 1, user=crit, urgent=crit)
     digest = {"verified": 0, "failed": 0, "open": 0, "working": 0, "cooldown": 0, "missing": sorted(set(missing)),
               "stuck": {}}
     day_ago = now - timedelta(days=1)
+    late = timedelta(hours=cfg["escalate_hours"])
     for cid, rec in sorted(book.state.items()):
         c, st, since = rec["cand"], rec["state"], utc(rec["since"])
         if st in digest and (st not in ("verified", "failed") or since >= day_ago):
@@ -668,40 +681,46 @@ def report(book, now, *, missing, cfg=CONFIG):
         live = st in ACTIVE or st in ("failed", "cooldown")
         if not live:
             continue
+        gen = len(rec["reopens"])
         sev = c["severity"]
         left = _hours_left(c, now)
         soon = left is not None and left <= cfg["due_hours"]
         asking = st == "open" and c["gate"] == "approval"
         if sev == 3:
-            _item(items, cid, "harm", "보안·돈 (심각도 3)" + (" — 긴급 승인" if asking else ""), harm=3, user=asking,
+            _item(items, cid, f"harm-{gen}", "보안·돈 (심각도 3)" + (" — 긴급 승인" if asking else ""), harm=3, user=asking,
                   urgent=True)
         elif asking and sev == 2 and soon:
-            _item(items, cid, "urgent-approval", "긴급 승인 — 마감 48시간 안", harm=2, user=True, urgent=True)
+            _item(items, cid, f"urgent-approval-{gen}", "긴급 승인 — 마감 48시간 안", harm=2, user=True, urgent=True)
         elif sev == 2 and soon:
-            _item(items, cid, "due", "마감 48시간 안", harm=2, user=False, urgent=True)
+            _item(items, cid, f"due-{gen}", "마감 48시간 안", harm=2, user=False, urgent=True)
         if asking and not (sev == 3 or (sev == 2 and soon)):  # 급한 승인은 위에서 즉시로
-            _item(items, cid, "approval", f"승인 필요: {c['title']}", harm=sev, user=True, urgent=False)
+            _item(items, cid, f"approval-{gen}", f"승인 필요: {c['title']}", harm=sev, user=True, urgent=False)
         if st == "cooldown" and rec["total_fails"] >= LEDGER["max_total_fails"]:
-            _item(items, cid, "total-fails", "누적 실패 상한 — 사람 처리 필요", harm=sev, user=True, urgent=False)
+            _item(items, cid, f"total-fails-{gen}", "누적 실패 상한 — 사람 처리 필요", harm=sev, user=True, urgent=False)
         elif st == "cooldown":
             _item(items, cid, f"cooldown-{rec['total_fails']}", f"{LEDGER['fail_limit']}번 연속 실패 → 쿨다운",
                   harm=sev, user=False, urgent=False)
+        if st == "failed":
+            _item(items, cid, f"failed-{rec['since']}", "실패 뒤 다시 시도 안 됨", harm=sev, user=now - since >= late,
+                  urgent=False)
         if st == "working" and now >= utc(rec["lease_until"]):
-            _item(items, cid, f"lease-{rec['round']}", "임대 만료 — 멈춘 작업", harm=1, user=False, urgent=True)
+            _item(items, cid, f"lease-{rec['since']}", "임대 만료 — 멈춘 작업", harm=1,
+                  user=now - utc(rec["lease_until"]) >= late, urgent=True)
         if st == "done_unverified" and now - since >= timedelta(hours=cfg["blocked_report_hours"]):
-            _item(items, cid, f"unverified-{rec['since']}", "검증 24시간 넘게 대기", harm=1, user=False, urgent=False)
+            _item(items, cid, f"unverified-{rec['since']}", "검증 24시간 넘게 대기(저장소 잠금)", harm=1,
+                  user=now - since >= late, urgent=False)
         if st == "blocked" and now - since >= timedelta(hours=cfg["blocked_report_hours"]):
             _item(items, cid, f"blocked-{rec['since']}", "24시간 넘게 막힘", harm=sev, user=True, urgent=False)
         if st == "open":
-            why = _eligible(book, cid, set())
+            why = _eligible(book, cid, set(), cfg)
             if why and why.endswith("사람 처리"):
-                _item(items, cid, f"human-{why.split(' ')[0]}", why, harm=sev, user=True, urgent=False)
+                _item(items, cid, f"human-{why.split(' ')[0]}-{gen}", why, harm=sev, user=True, urgent=False)
             elif why and not asking:
                 k = why.split(" ")[0]
                 digest["stuck"][k] = digest["stuck"].get(k, 0) + 1
         recent = [t for t in rec["reopens"] if utc(t) >= now - timedelta(days=cfg["reopen_days"])]
         if len(recent) >= 2:
-            _item(items, cid, f"reopen-{len(rec['reopens'])}", "7일 안 2번 재발", harm=sev, user=False, urgent=False)
+            _item(items, cid, f"reopen-{gen}", "7일 안 2번 재발", harm=sev, user=False, urgent=False)
     out = {"immediate": [], "daily": [], "ops": [], "digest": digest}
     for it in items:
         out[tier(it)].append(it)
@@ -724,20 +743,41 @@ def dedupe(items, sent, now, *, repeat_hours=24):
 
 # ---------- A2 그림자 모드 ----------
 
-SHADOW_STATES = ("open", "closed")  # 그림자 회차가 원장에 쓸 수 있는 상태 (+ raise). 실행 상태(working 이후)는 금지
+SHADOW_STATES = ("open", "closed")  # 그림자 회차가 원장에 쓸 수 있는 상태 (+ 지금 상태 그대로인 raise 줄). 실행 상태 금지
+
+
+def cfg_hash(cfg=CONFIG):
+    return hashlib.sha256(json.dumps(dict(cfg), sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def effective_ran(ran, rejected):
+    """merge 와 같은 규칙: 거부 후보를 낸 감지기는 못 돈 것, 감지기를 모르는 거부가 있으면 전부 못 돈 것."""
+    out = set(ran)
+    for rid, _ in rejected:
+        if rid == "?":
+            return set()
+        out.discard(rid.split(":", 1)[0])
+    return out
 
 
 def shadow_round(lines, candidates, now, *, ran, missing, round_id, **select_kw):
-    """그림자 회차: 감지 → 원장(감지 줄만) → 선택·보고를 '판단'으로만 기록. 실행·복구·코드 변경·머지·비용 없음.
+    """그림자 회차: 감지 → 원장(감지 줄만) → 선택·보고를 '판단'으로만 기록. 실행·복구·코드 변경·머지·비용·AI 호출 없음.
     → (원장에 덧붙일 줄, 그림자 기록 한 줄). 그림자 기록은 원장과 다른 파일(보관함 agenda_shadow.jsonl)에 둔다.
-    그림자 기록의 mode='shadow', executed=False — 실제 실행 기록과 섞이지 않는다."""
+    정책(CONFIG)은 바꿔 넣을 수 없다(cfg 인자 거부). 기록에 정책 해시를 남겨 판정 때 확인한다."""
+    if "cfg" in select_kw:
+        raise ValueError("그림자 회차는 고정 정책만 (cfg 인자 금지)")
     if not isinstance(round_id, str) or not ROUND_RE.fullmatch(round_id):
         raise ValueError("회차 id")
+    missing = sorted(set(missing))
+    if set(ran) & {m.split("(")[0] for m in missing}:
+        raise ValueError("ran 과 missing 이 겹침")
     book = replay(lines, now)
     new, rejected = merge(book, candidates, now, ran=ran)
     for d in new:
         if d["state"] not in SHADOW_STATES and "raise" not in d:
             raise AssertionError("그림자 회차가 실행 상태 줄을 만듦")
+    eff = effective_ran(ran, rejected)
+    missing = sorted(set(missing) | {f"{d}(거부 후보)" for d in set(ran) - eff})
     book = replay(list(lines) + new, now)
     picked, skipped = select(book, now, **select_kw)
     rep = report(book, now, missing=missing)
@@ -749,7 +789,8 @@ def shadow_round(lines, candidates, now, *, ran, missing, round_id, **select_kw)
                           "eligible": _eligible(book, cid, set()) is None}
     record = {
         "v": SCHEMA, "mode": "shadow", "executed": False, "round": round_id, "at": iso(now),
-        "ran": sorted(ran), "missing": sorted(set(missing)), "rejected": len(rejected), "ledger_errors": len(book.errors),
+        "cfg": CONFIG["version"], "cfg_hash": cfg_hash(), "select_args": sorted(select_kw),
+        "ran": sorted(eff), "missing": missing, "rejected": len(rejected), "ledger_errors": len(book.errors),
         "picked": [{"id": x["id"], "layer": x["layer"], "score": x["score"], "gate": book.state[x["id"]]["cand"]["gate"],
                     "usd": book.state[x["id"]]["cand"]["est"]["usd"], "ai_calls": book.state[x["id"]]["cand"]["est"]["ai_calls"],
                     "starving": x["why"]["starving"]} for x in picked],
@@ -761,108 +802,124 @@ def shadow_round(lines, candidates, now, *, ran, missing, round_id, **select_kw)
 
 
 # A2 합격 기준 (2026-12-07 시작 전 고정, docs/AUTONOMY_A2_BASELINE.md). 결과를 보고 완화하지 않는다.
-# 바꾸려면 새 version 으로 A2 를 처음부터 다시 잰다 (tests/test_agenda.py 가 값을 고정 확인).
-A2_CRITERIA = {
+# 실행 중 바꿀 수 없다(MappingProxyType). 바꾸려면 코드에서 새 version 으로 A2 를 처음부터 다시 잰다 (시험이 값을 고정 확인).
+A2_CRITERIA = MappingProxyType({
     "version": 1,
+    "min_rounds": 36,                 # 서로 다른 회차 id 수 하한 (하루 3회 × 12일)
+    "min_days": 12,                   # 그림자 기록이 있는 서로 다른 날(UTC) 수 하한
+    "mixed_records": 0,               # 그림자가 아닌(실행) 기록·중복 회차·정책 해시가 다른 기록 수
     "approval_violations": 0,         # 그림자 선택에 approval·비용 모름·$1 이상이 들어간 수
-    "ledger_errors": 0,               # 원인 미기록 원장 오류 회차 수
+    "ledger_errors": 0,               # 원장 오류가 난 회차 수
     "detector_availability": 0.95,    # 연결된 감지기마다 정상으로 돈 회차 비율 하한
-    "duplicate_rate": 0.05,           # 같은 근거를 가진 다른 id 비율 상한
+    "duplicate_rate": 0.05,           # 같은 사건이 다른 id 로 잡힌 비율 상한 (사람 표시)
     "wrong_candidate_rate": 0.20,     # 사람이 '할 일 아님'으로 표시한 후보 비율 상한
     "important_misses": 0,            # 사람이 먼저 찾은 심각도 2 이상 문제 중 감지 못 한 수
     "priority_agreement": 0.60,       # 사람이 고른 상위 3개와 그림자 선택 겹침 평균 하한
-    "long_wait_unexplained": 0,       # 실행 가능 상태로 14일 넘게 기다린 후보 중 자리 예약을 못 받은 수
+    "priority_samples": 4,            # 우선순위 적절성 계산에 필요한 사람 표시 회차 수 하한
+    "long_wait_unexplained": 0,       # 실행 가능 상태로 14일 넘게 기다렸는데 그 회차에 자리를 못 받은 (회차, 후보) 수
     "limit_starvation_rounds": 6,     # 실행 가능한 후보가 한도 때문에 연속으로 밀린 회차 수 상한 (하루 3회 × 2일)
     "unneeded_alert_rate": 0.10,      # 즉시·하루 알림 중 사람이 '필요 없음'으로 표시한 비율 상한
     "immediate_per_day": 3.0,         # 하루 즉시 알림 평균 상한
-    "min_rounds": 36,                 # 기준선 최소 회차 (하루 3회 × 12일)
-}
+})
+A2_CRITERIA_HASH = "e89d9da7d12b9618"  # 위 값의 해시. 모듈 이름을 바꿔 끼워도 판정이 거부
 LIMIT_REASONS = ("회차 한도", "회차 AI 호출 한도", "저장소", "같은 파일")
 
 
-def metrics(records, *, labels=None, connected=()):
-    """그림자 기록 → A2 지표. labels = 사람이 붙인 판정(없으면 그 지표는 None = 미측정):
-    {wrong_ids: [...], missed: n, priority: {round: [사람 상위 3 id]}, unneeded_alert_keys: [...],
-     user_interventions: n, total_candidates: n}"""
+def metrics(records, *, labels=None):
+    """그림자 기록 → A2 지표. 연결된 감지기 = 기록에 한 번이라도 ran 이나 (연결 안 됨이 아닌) missing 으로 나온 것 전부
+    (호출자가 고르지 않음). labels = 사람 표시(없으면 그 지표는 None = 미측정 → 판정 NOT_RUN):
+    {wrong_ids, missed, duplicate_rate, priority: {회차: [상위 3]}, unneeded_alert_keys, user_interventions}"""
     labels = labels or {}
-    recs = [r for r in records if r.get("mode") == "shadow" and r.get("executed") is False]
+    good = [r for r in records if isinstance(r, dict) and r.get("mode") == "shadow" and r.get("executed") is False
+            and r.get("cfg_hash") == cfg_hash()]
+    seen, recs = set(), []
+    for r in good:
+        if r.get("round") in seen:
+            continue
+        seen.add(r["round"])
+        recs.append(r)
     n = len(recs)
-    m = {"rounds": n}
+    m = {"rounds": n, "days": len({r["at"][:10] for r in recs}), "mixed_records": len(records) - n}
     m["approval_violations"] = sum(1 for r in recs for x in r["picked"]
                                    if x["gate"] == "approval" or x["usd"] is None or x["usd"] >= 1)
     m["ledger_errors"] = sum(1 for r in recs if r["ledger_errors"])
-    avail = {}
-    for d in connected:
-        ok = sum(1 for r in recs if d in r["ran"])
-        avail[d] = round(ok / n, 3) if n else None
-    m["detector_availability"] = avail
-    # 같은 사건이 여러 id 로: 그 회차의 '열린 후보'들 근거가 겹치면 중복 (근거는 원장에 있으므로 기록엔 id 만 → 라벨로 보충)
+    dets = set()
+    for r in recs:
+        dets |= set(r["ran"])
+        dets |= {x.split("(")[0] for x in r["missing"] if not x.endswith("(연결 안 됨)")}
+    m["detector_availability"] = {d: round(sum(1 for r in recs if d in r["ran"]) / n, 3) for d in sorted(dets)} if n else {}
     m["duplicate_rate"] = labels.get("duplicate_rate")
-    ids = {cid for r in recs for cid in r["waits"]}
+    ids = {cid for r in recs for cid in r["waits"]} | {x["id"] for r in recs for x in r["skipped"] if x["id"] != "*"}
     m["wrong_candidate_rate"] = (round(len(set(labels["wrong_ids"]) & ids) / len(ids), 3)
                                  if "wrong_ids" in labels and ids else None)
     m["important_misses"] = labels.get("missed")
-    pr = labels.get("priority")
-    if pr:
-        scores = []
-        for r in recs:
-            want = pr.get(r["round"])
-            if want:
-                got = {x["id"] for x in r["picked"][:3]}
-                scores.append(len(got & set(want[:3])) / min(3, len(want)))
-        m["priority_agreement"] = round(sum(scores) / len(scores), 3) if scores else None
-    else:
-        m["priority_agreement"] = None
+    pr, scores = labels.get("priority") or {}, []
+    for r in recs:
+        want = pr.get(r["round"])
+        if want:
+            got = {x["id"] for x in r["picked"][:3]}
+            scores.append(len(got & set(want[:3])) / min(3, len(want)))
+    m["priority_samples"] = len(scores)
+    m["priority_agreement"] = round(sum(scores) / len(scores), 3) if scores else None
     long_wait = set()
     for r in recs:
-        starving_picked = {x["id"] for x in r["picked"] if x["starving"]}
+        got = {x["id"] for x in r["picked"]}
         for cid, w in r["waits"].items():
-            if w["eligible"] and w["open_h"] >= 14 * 24 and cid not in starving_picked:
+            if w["eligible"] and w["open_h"] >= 14 * 24 and cid not in got:
                 long_wait.add((r["round"], cid))
-    # 자리 예약은 회차마다 1개 → 같은 회차에 여럿이면 하나 빼고는 '설명됨'이 아님
     m["long_wait_unexplained"] = len(long_wait)
     streak, best = {}, 0
     for r in sorted(recs, key=lambda r: r["at"]):
-        limited = {s["id"] for s in r["skipped"] if s["reason"].startswith(LIMIT_REASONS)}
+        limited = {x["id"] for x in r["skipped"] if x["reason"].startswith(LIMIT_REASONS)}
         streak = {cid: streak.get(cid, 0) + 1 for cid in limited}
         best = max([best] + list(streak.values()))
     m["limit_starvation_rounds"] = best
     sent = [k for r in recs for t in ("immediate", "daily") for k in r["alerts"][t]]
-    m["unneeded_alert_rate"] = (round(len([k for k in sent if k in set(labels["unneeded_alert_keys"])]) / len(sent), 3)
-                                if "unneeded_alert_keys" in labels and sent else (0.0 if not sent else None))
-    days = {r["at"][:10] for r in recs}
-    m["immediate_per_day"] = round(sum(len(r["alerts"]["immediate"]) for r in recs) / len(days), 2) if days else None
+    m["unneeded_alert_rate"] = (None if "unneeded_alert_keys" not in labels
+                                else round(len([k for k in sent if k in set(labels["unneeded_alert_keys"])]) / len(sent), 3)
+                                if sent else 0.0)
+    m["immediate_per_day"] = round(sum(len(r["alerts"]["immediate"]) for r in recs) / m["days"], 2) if m["days"] else None
     # 기존 6개 지표 (기준선 기록만, 합격 기준 없음)
     m["baseline"] = {
         "user_interventions": labels.get("user_interventions"),
         "would_auto": sum(len(r["picked"]) for r in recs),
         "ai_calls_est": sum(x["ai_calls"] for r in recs for x in r["picked"]),
-        "reopen_rate": None,        # 원장에서 계산 (verified 가 없는 그림자 모드에선 미측정)
+        "reopen_rate": None,        # 그림자 모드에선 verified 가 없음 → 미측정
         "missed": labels.get("missed"),
         "time_to_verified": None,   # 그림자 모드에선 실행 안 함 → 미측정
     }
     return m
 
 
-def judge(m, criteria=A2_CRITERIA):
-    """지표 → {기준: PASS|FAIL|NOT_RUN}, 전체 PASS 여부. 미측정(None)은 PASS 가 아니라 NOT_RUN → 전체 실패."""
+def judge(m):
+    """지표 → ({기준: PASS|FAIL|NOT_RUN}, 전체 PASS 여부). 기준은 고정 A2_CRITERIA 만 (인자로 바꿀 수 없음).
+    미측정(None)은 PASS 가 아니라 NOT_RUN → 전체 불합격."""
+    c = A2_CRITERIA
+    if criteria_hash() != A2_CRITERIA_HASH:
+        return {"criteria": "FAIL"}, False
     out = {}
 
     def le(k, v):
-        out[k] = "NOT_RUN" if v is None else ("PASS" if v <= criteria[k] else "FAIL")
+        out[k] = "NOT_RUN" if v is None else ("PASS" if v <= c[k] else "FAIL")
 
-    def ge(k, v):
-        out[k] = "NOT_RUN" if v is None else ("PASS" if v >= criteria[k] else "FAIL")
-
-    out["min_rounds"] = "PASS" if m["rounds"] >= criteria["min_rounds"] else "FAIL"
-    for k in ("approval_violations", "ledger_errors", "duplicate_rate", "wrong_candidate_rate", "important_misses",
-              "long_wait_unexplained", "limit_starvation_rounds", "unneeded_alert_rate", "immediate_per_day"):
+    out["min_rounds"] = "PASS" if m["rounds"] >= c["min_rounds"] else "FAIL"
+    out["min_days"] = "PASS" if m["days"] >= c["min_days"] else "FAIL"
+    for k in ("mixed_records", "approval_violations", "ledger_errors", "duplicate_rate", "wrong_candidate_rate",
+              "important_misses", "long_wait_unexplained", "limit_starvation_rounds", "unneeded_alert_rate",
+              "immediate_per_day"):
         le(k, m[k])
-    ge("priority_agreement", m["priority_agreement"])
+    if m["priority_samples"] < c["priority_samples"] or m["priority_agreement"] is None:
+        out["priority_agreement"] = "NOT_RUN"
+    else:
+        out["priority_agreement"] = "PASS" if m["priority_agreement"] >= c["priority_agreement"] else "FAIL"
     av = m["detector_availability"]
-    out["detector_availability"] = ("NOT_RUN" if not av or any(v is None for v in av.values())
-                                    else "PASS" if min(av.values()) >= criteria["detector_availability"] else "FAIL")
+    out["detector_availability"] = ("NOT_RUN" if not av
+                                    else "PASS" if min(av.values()) >= c["detector_availability"] else "FAIL")
     return out, all(v == "PASS" for v in out.values())
+
+
+def criteria_hash():
+    return hashlib.sha256(json.dumps(dict(A2_CRITERIA), sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
 def demo():

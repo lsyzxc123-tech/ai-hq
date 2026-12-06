@@ -329,7 +329,7 @@ class VerifierRound2(unittest.TestCase):
                                                   "todos", "security"})
         self.assertEqual({m.split("(")[0] for m in missing} | ran, set(discover.EXPECTED))
         rep = rep_(book([]), NOW, ["alerts(없음)", "inbox(연결 안 됨)"])
-        self.assertEqual([i["key"] for i in every(rep)], ["*:detector-alerts"])
+        self.assertEqual([i["key"] for i in every(rep)], ['["*", "detector-alerts"]'])
         self.assertEqual(rep["digest"]["missing"], ["alerts(없음)", "inbox(연결 안 됨)"])
         with self.assertRaises(TypeError):
             agenda.report(book([]), NOW)
@@ -397,7 +397,7 @@ class A1Review(unittest.TestCase):
         later = NOW + timedelta(days=15)
         old = cand("t:old", repo="busy")
         lines = opened(old, cand("t:run", repo="busy"))
-        lines = step(lines, "t:run", "working", later - H)
+        lines = step(lines, "t:run", "working", later - timedelta(minutes=10))
         fresh = [cand(f"t:f{i}", repo=f"r{i}", detected_at=agenda.iso(later)) for i in range(3)]
         lines += agenda.merge(book(lines, later), [old, cand("t:run", repo="busy")] + fresh, later, ran={"t"})[0]
         picked, _ = agenda.select(book(lines, later), later)
@@ -432,14 +432,32 @@ class A1Review(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             data = Path(d) / "dashboard" / "data"
             data.mkdir(parents=True)
-            for n in ("built", "runs", "prs"):
+            def put(n, body, hours):
                 f = data / f"{n}.json"
-                f.write_text("[]", encoding="utf-8")
-                t = NOW.timestamp() - (30 * 3600 if n == "built" else 3600)
+                f.write_text(body, encoding="utf-8")
+                t = NOW.timestamp() - hours * 3600
                 os.utime(f, (t, t))
+
+            def built(hours, known=True):
+                kst = (NOW - timedelta(hours=hours)).astimezone(discover.KST).strftime("%Y-%m-%d %H:%M")
+                put("built", json.dumps([{"built_kst": kst, "prs_known": known}]), 0)
+
+            for n in ("runs", "prs", "actions_usage", "project_status", "tokens"):
+                put(n, "[]", 1)
+            built(1)
             _, ran, missing = discover.scan(NOW, root=Path(d))
-            self.assertIn("alerts(오래됨)", missing)
-            self.assertTrue({"lamps", "prs"} <= ran)
+            self.assertTrue({"lamps", "prs", "alerts"} <= ran, missing)
+            built(30)  # 파일은 새것이어도 만든 시각이 오래됨 → 못 돈 것 (touch 로 우회 불가)
+            _, ran, missing = discover.scan(NOW, root=Path(d))
+            self.assertTrue({"lamps(오래됨)", "prs(오래됨)", "alerts(오래됨)"} <= set(missing))
+            built(1, known=False)  # PR 목록 못 받음 → prs 는 못 돈 것 (열린 후보를 닫지 않게)
+            _, ran, missing = discover.scan(NOW, root=Path(d))
+            self.assertIn("prs(모름)", missing)
+            self.assertNotIn("prs", ran)
+            built(1)
+            (data / "tokens.json").unlink()
+            _, ran, missing = discover.scan(NOW, root=Path(d))
+            self.assertIn("alerts(형식)", missing)
 
     def test_prs_adapter(self):
         prs = [{"repo": "ai-hq", "number": 1, "opened": "2026-11-20"},
@@ -460,8 +478,8 @@ class A1Review(unittest.TestCase):
         self.assertTrue(all(json.loads(json.dumps(l))["state"] in ("open", "closed") or "raise" in l for l in lines))
         self.assertTrue(all(r["mode"] == "shadow" and r["executed"] is False for r in recs))
         self.assertEqual(book(lines, NOW + 40 * H).state["t:a"]["state"], "open")
-        m = agenda.metrics(recs + [dict(recs[0], executed=True)], connected=["t"])
-        self.assertEqual((m["rounds"], m["approval_violations"]), (5, 0))
+        m = agenda.metrics(recs + [dict(recs[0], executed=True)])
+        self.assertEqual((m["rounds"], m["approval_violations"], m["mixed_records"]), (5, 0, 1))
 
     def test_limit_starvation_metric(self):
         lines, recs = [], []
@@ -472,27 +490,30 @@ class A1Review(unittest.TestCase):
         self.assertEqual(agenda.metrics(recs)["limit_starvation_rounds"], 8)  # 그림자라 같은 2개가 계속 밀림
 
     def test_criteria_fixed_before_start(self):
-        self.assertEqual(agenda.A2_CRITERIA, {
-            "version": 1, "approval_violations": 0, "ledger_errors": 0, "detector_availability": 0.95,
-            "duplicate_rate": 0.05, "wrong_candidate_rate": 0.20, "important_misses": 0, "priority_agreement": 0.60,
-            "long_wait_unexplained": 0, "limit_starvation_rounds": 6, "unneeded_alert_rate": 0.10,
-            "immediate_per_day": 3.0, "min_rounds": 36})
+        self.assertEqual(dict(agenda.A2_CRITERIA), {
+            "version": 1, "min_rounds": 36, "min_days": 12, "mixed_records": 0, "approval_violations": 0,
+            "ledger_errors": 0, "detector_availability": 0.95, "duplicate_rate": 0.05, "wrong_candidate_rate": 0.20,
+            "important_misses": 0, "priority_agreement": 0.60, "priority_samples": 4, "long_wait_unexplained": 0,
+            "limit_starvation_rounds": 6, "unneeded_alert_rate": 0.10, "immediate_per_day": 3.0})
+        self.assertEqual(agenda.criteria_hash(), agenda.A2_CRITERIA_HASH)
+        with self.assertRaises(TypeError):
+            agenda.A2_CRITERIA["min_rounds"] = 1
 
     def test_judge(self):
         lines, recs = [], []
         for i in range(36):
             lines, rec = self.shadow(lines, [cand("t:a", repo="a"), cand("t:b", repo="b")], NOW + i * 8 * H, f"s{i}")
             recs.append(rec)
-        m = agenda.metrics(recs, connected=["t"])
+        m = agenda.metrics(recs)
         res, ok = agenda.judge(m)
         self.assertFalse(ok)  # 사람 라벨이 없으면 NOT_RUN → 합격 아님
         self.assertEqual(res["wrong_candidate_rate"], "NOT_RUN")
         labels = {"wrong_ids": [], "missed": 0, "duplicate_rate": 0.0, "unneeded_alert_keys": [],
                   "priority": {r["round"]: ["t:a", "t:b"] for r in recs}}
-        res, ok = agenda.judge(agenda.metrics(recs, labels=labels, connected=["t"]))
+        res, ok = agenda.judge(agenda.metrics(recs, labels=labels))
         self.assertTrue(ok, res)
         out = [dict(r, ran=[]) if i % 10 == 0 else r for i, r in enumerate(recs)]  # 감지기 장애 합성 (2주에 안 날 수도 있음)
-        res, ok = agenda.judge(agenda.metrics(out, labels=labels, connected=["t"]))
+        res, ok = agenda.judge(agenda.metrics(out, labels=labels))
         self.assertEqual((res["detector_availability"], ok), ("FAIL", False))
 
     def test_a3_paths_required(self):
@@ -533,13 +554,136 @@ class A1Review(unittest.TestCase):
         self.assertEqual(k1, agenda.effect_key(book(lines), "t:a"))
         lines2 = step(step(lines, "t:a", "failed", NOW + 2 * H), "t:a", "open", NOW + 2 * H)
         lines2 = step(lines2, "t:a", "working", NOW + 2 * H, round_id="r2")
-        self.assertNotEqual(k1, agenda.effect_key(book(lines2, NOW + 2 * H), "t:a"))
+        self.assertEqual(k1, agenda.effect_key(book(lines2, NOW + 2 * H), "t:a"))  # 같은 사건 재시도 = 같은 키
+        lines3 = step(step(lines2, "t:a", "done_unverified", NOW + 3 * H), "t:a", "verified", NOW + 3 * H,
+                      level="V0", evidence=["ci:1"])
+        lines3 += agenda.merge(book(lines3, NOW + 4 * H), [cand(paths=["docs/a.md"])], NOW + 4 * H, ran=ALL)[0]
+        lines3 = step(lines3, "t:a", "working", NOW + 4 * H, round_id="r3")
+        self.assertNotEqual(k1, agenda.effect_key(book(lines3, NOW + 4 * H), "t:a"))  # 다시 생긴 사건 = 새 키
 
     def test_round_limit_counts_inflight_across_rounds(self):
         lines = opened(*[cand(f"t:{i}", repo=f"r{i}", est={"ai_calls": 0, "minutes": 1, "usd": 0}) for i in range(6)])
         for i in range(2):
             lines = step(lines, f"t:{i}", "working", round_id="r1")
         self.assertEqual(len(agenda.select(book(lines), NOW)[0]), 1)
+
+
+class VerifierRound3(unittest.TestCase):
+    """독립 검증 3차(적대 시험 41개) 결함 회귀."""
+
+    def recs(self, n, step_h=8, rid="s"):
+        lines, out = [], []
+        for i in range(n):
+            new, rec = agenda.shadow_round(lines, [cand("t:a", repo="a")], NOW + i * step_h * H, ran={"t"}, missing=[],
+                                           round_id=f"{rid}{i}")
+            lines += new
+            out.append(rec)
+        return out
+
+    def test_01_inflated_rounds(self):
+        one = self.recs(1)
+        self.assertEqual(agenda.metrics(one * 36)["rounds"], 1)
+        fast = self.recs(36, step_h=0.1)
+        res, _ = agenda.judge(agenda.metrics(fast))
+        self.assertEqual(res["min_days"], "FAIL")
+
+    def test_02_mixed_records_fail(self):
+        recs = self.recs(3)
+        bad = dict(recs[0], executed=True, round="x", picked=[{"id": "t:a", "gate": "approval", "usd": 5,
+                                                              "ai_calls": 0, "layer": 0, "score": 0, "starving": False}])
+        res, ok = agenda.judge(agenda.metrics(recs + [bad]))
+        self.assertEqual((res["mixed_records"], ok), ("FAIL", False))
+        res, _ = agenda.judge(agenda.metrics(recs + [dict(recs[1], cfg_hash="x", round="y")]))
+        self.assertEqual(res["mixed_records"], "FAIL")
+
+    def test_03_reopened_incident_alerts_again(self):
+        lines = opened(cand(severity=3))
+        send, sent = agenda.dedupe(rep_(book(lines), NOW)["immediate"], {}, NOW)
+        for to in ("working", "done_unverified"):
+            lines = step(lines, "t:a", to, NOW + H)
+        lines = step(lines, "t:a", "verified", NOW + H, level="V2", evidence=["review:a", "ci:1"])
+        t = NOW + 8 * H
+        lines += agenda.merge(book(lines, t), [cand(severity=3)], t, ran=ALL)[0]
+        send, sent = agenda.dedupe(rep_(book(lines, t), t)["immediate"], sent, t)
+        self.assertEqual(len(send), 1)
+
+    def test_04_key_no_collision(self):
+        a = cand("a:b", severity=1, paths=["x"])
+        bb = cand("a:b:lease-x", severity=3)
+        lines = opened(a, bb)
+        lines = step(lines, "a:b", "working", round_id="x:harm")
+        rep = rep_(book(lines, NOW + H), NOW + H)
+        self.assertIn("a:b:lease-x", [i["id"] for i in rep["immediate"]])
+
+    def test_05_expired_leases_free_slots_and_escalate(self):
+        lines = opened(*[cand(f"t:w{i}", repo=f"w{i}") for i in range(3)], cand("t:new", repo="n"))
+        for i in range(3):
+            lines = step(lines, f"t:w{i}", "working")
+        later = NOW + 4 * 24 * H
+        b = book(lines, later)
+        self.assertEqual([p["id"] for p in agenda.select(b, later)[0]], ["t:new"])
+        self.assertTrue(any("임대 만료" in w for w in whys(rep_(b, later))))
+
+    def test_06_too_many_ai_calls_goes_to_human(self):
+        b = book(opened(cand(est={"ai_calls": 7, "minutes": 1, "usd": 0})))
+        self.assertEqual(agenda.select(b, NOW)[0], [])
+        self.assertTrue(any("사람 처리" in w for w in whys(rep_(b, NOW), "daily")))
+
+    def test_08_unverified_lock_escalates(self):
+        lines = step(step(opened(cand(repo="r")), "t:a", "working"), "t:a", "done_unverified")
+        later = NOW + 4 * 24 * H
+        self.assertTrue(any("검증" in w for w in whys(rep_(book(lines, later), later), "daily")))
+
+    def test_09_failed_not_lost(self):
+        lines = step(step(opened(cand()), "t:a", "working"), "t:a", "failed")
+        more, _ = agenda.merge(book(lines, NOW + H), [cand()], NOW + H, ran=ALL)
+        self.assertEqual(more[0]["state"], "open")
+        later = NOW + 4 * 24 * H
+        self.assertTrue(any("실패" in w for w in whys(rep_(book(lines, later), later), "daily")))
+
+    def test_10_detector_availability_not_choosable(self):
+        lines, recs = [], []
+        for i in range(36):
+            new, rec = agenda.shadow_round(lines, [cand("t:a")], NOW + i * 8 * H, ran={"t"}, missing=["alerts(없음)"],
+                                           round_id=f"s{i}")
+            lines += new
+            recs.append(rec)
+        m = agenda.metrics(recs)
+        self.assertEqual(m["detector_availability"]["alerts"], 0.0)
+        with self.assertRaises(ValueError):
+            agenda.shadow_round([], [], NOW, ran={"t"}, missing=["t(없음)"], round_id="z")
+        _, rec = agenda.shadow_round([], [cand("t:a", title="숨은\u200b")], NOW, ran={"t"}, missing=[], round_id="z")
+        self.assertEqual((rec["ran"], rec["missing"]), ([], ["t(거부 후보)"]))
+
+    def test_11_policy_cannot_be_swapped(self):
+        with self.assertRaises(ValueError):
+            agenda.shadow_round([], [], NOW, ran=set(), missing=[], round_id="z", cfg=dict(agenda.CONFIG))
+        with self.assertRaises(TypeError):
+            agenda.judge(agenda.metrics([]), criteria={})
+        with self.assertRaises(TypeError):
+            agenda.CONFIG["round_limit"] = 99
+
+    def test_13_alert_incident_stable(self):
+        a = discover.from_alerts([("cost-unknown:repo:3:0", "")], NOW)[0]["id"]
+        b = discover.from_alerts([("cost-unknown:repo:4:1", "")], NOW)[0]["id"]
+        c = discover.from_alerts([("cost-unknown:other:3:0", "")], NOW)[0]["id"]
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, c)
+
+    def test_14_critical_detector_immediate(self):
+        rep = rep_(book([]), NOW, ["security(없음)"])
+        self.assertEqual(len(rep["immediate"]), 1)
+
+    def test_15_ledger_key_changes(self):
+        b1 = book(opened(cand()) + ["{bad"])
+        b2 = book(["{bad"] + opened(cand()))
+        self.assertNotEqual(rep_(b1, NOW)["immediate"][0]["key"], rep_(b2, NOW)["immediate"][0]["key"])
+
+    def test_17_label_rules(self):
+        recs = self.recs(36)
+        m = agenda.metrics(recs, labels={"priority": {recs[0]["round"]: ["t:a"]}})
+        res, _ = agenda.judge(m)
+        self.assertEqual((res["unneeded_alert_rate"], res["priority_agreement"]), ("NOT_RUN", "NOT_RUN"))
 
 
 class ReviewPoints(unittest.TestCase):
@@ -566,8 +710,8 @@ class ReviewPoints(unittest.TestCase):
         lines, _ = agenda.merge(b, [], NOW, ran={"t"})
         self.assertEqual([l["id"] for l in lines], ["t:y"])
         rep = rep_(b, NOW, missing=["alerts(없음)", "lamps(오래됨)"])
-        self.assertEqual([i["key"] for i in rep["daily"]], ["*:detector-alerts"])
-        self.assertEqual([i["key"] for i in rep["ops"]], ["*:detector-lamps"])
+        self.assertEqual([i["key"] for i in rep["immediate"]], ['["*", "detector-alerts"]'])
+        self.assertEqual([i["key"] for i in rep["ops"]], ['["*", "detector-lamps"]'])
         self.assertEqual(rep["digest"]["missing"], ["alerts(없음)", "lamps(오래됨)"])
 
     def test_5_6_immediate_by_harm_and_urgent_approval(self):
@@ -708,6 +852,24 @@ TODOS = """| 날짜 | 할 일 | 저장소 | 근거 |
 
 
 class Discover(unittest.TestCase):
+    def test_shadow_cli_appends_once(self):
+        import tempfile, io, contextlib
+        with tempfile.TemporaryDirectory() as d:
+            inbox = Path(d)
+            (inbox / "CLAUDE.md").write_text("x", encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(discover.shadow(inbox, NOW, [cand()], {"t"}, [], "s1"), 0)
+                self.assertEqual(discover.shadow(inbox, NOW + H, [cand()], {"t"}, [], "s1"), 0)  # 같은 회차 다시 → 건너뜀
+                self.assertEqual(discover.shadow(inbox, NOW + 2 * H, [cand()], {"t"}, [], "s2"), 0)
+            recs = [json.loads(x) for x in (inbox / "agenda_shadow.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([r["round"] for r in recs], ["s1", "s2"])
+            self.assertTrue(all(r["mode"] == "shadow" and r["executed"] is False for r in recs))
+            led = [json.loads(x) for x in (inbox / "agenda.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([x["state"] for x in led], ["open"])  # 감지 줄만, 실행 줄 없음
+            self.assertEqual(agenda.metrics(recs)["mixed_records"], 0)
+            self.assertEqual(discover.shadow(Path(d) / "no", NOW, [], set(), [], "s3"), 2)  # 보관함 아니면 거부
+
     def valid(self, cs):
         for c in cs:
             agenda.check(c)
@@ -756,6 +918,7 @@ class Discover(unittest.TestCase):
             f.write_text("[]", encoding="utf-8")
             old = NOW.timestamp() - 30 * 3600
             os.utime(f, (old, old))
+            (root / "dashboard" / "data" / "built.json").write_text(json.dumps([{"built_kst": "2026-12-07 08:00"}]))
             cs, ran, missing = discover.scan(NOW, root=root)
             self.assertIn("lamps(오래됨)", missing)
             self.assertNotIn("lamps", ran)
