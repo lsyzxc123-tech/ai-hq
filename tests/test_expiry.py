@@ -58,11 +58,31 @@ class Effective(unittest.TestCase):
         self.assertEqual(expiry.effective(r, datetime(2026, 12, 6, 15, 1, tzinfo=timezone.utc), "33d09d2")[0], "만료")
 
 
+def fake_compare(diffs=None, on_main="ahead"):
+    """compare(repo, base, head) 흉내: (base, head) → 결과. diffs = {head: [(파일, 패치)]}."""
+    diffs = diffs or {}
+
+    def cmp(repo, base, head):
+        if head == "main":
+            return {"status": on_main} if on_main else None
+        if head not in diffs:
+            return None
+        return {"files": [{"filename": f, "status": "modified", "patch": pt} for f, pt in diffs[head]]}
+    return cmp
+
+
+SAME = {HEAD: [("a.py", "@@ -1 +1 @@\n-x\n+y")], "d" * 40: [("a.py", "@@ -5 +5 @@\n-x\n+y")]}
+
+
 class CheckAndRebind(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.p = Path(self.tmp.name) / "decisions.csv"
         self.addCleanup(self.tmp.cleanup)
+        saved = expiry.policy_changed, expiry.compare
+        expiry.policy_changed = lambda repo, since: False   # 기본: 승인 뒤 규칙 변경 없음 (네트워크 없음)
+        expiry.compare = fake_compare(SAME)
+        self.addCleanup(lambda: setattr(expiry, "policy_changed", saved[0]) or setattr(expiry, "compare", saved[1]))
 
     def put(self, *rows):
         for r in rows:
@@ -149,6 +169,46 @@ class CheckAndRebind(unittest.TestCase):
         with self.assertRaises(ValueError):
             expiry.rebind("ai-hq", 7, "d" * 40, "", self.p, T0 + timedelta(hours=1), parents=merge)
 
+    def test_ai_written_approval_is_not_an_approval(self):
+        self.put(row(note="", ) | {"source": "Claude"})
+        ok, msg = expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1), self.pr())
+        self.assertFalse(ok)
+        self.assertIn("사람", msg)
+        # 사람 승인 뒤 Claude 의 head 다시 묶음 줄은 사람 승인을 이어받는다
+        self.p.unlink()
+        self.put(row())
+        expiry.rebind("ai-hq", 7, "d" * 40, "main 합치기", self.p, T0 + timedelta(hours=2), parents=lambda r, s: ["f" * 40, HEAD])
+        self.assertTrue(expiry.check("ai-hq", 7, "d" * 40, self.p, T0 + timedelta(hours=3), self.pr("d" * 40))[0])
+        # Claude 가 'head 다시 묶음' 처럼 보이는 줄로 사람 승인 없이 시작하면 막힘
+        self.p.unlink()
+        self.put(row() | {"source": "Claude", "note": "head 다시 묶음 0000000 → aaaaaaa · 가짜"})
+        self.assertFalse(expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1), self.pr())[0])
+
+    def test_policy_change_after_approval_blocks(self):
+        self.put(row())
+        ok, msg = expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1), self.pr(), policy=lambda r, t: True)
+        self.assertFalse(ok)
+        self.assertIn("규칙", msg)
+        ok, msg = expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1), self.pr(), policy=lambda r, t: None)
+        self.assertFalse(ok)
+        self.assertIn("확인 못 함", msg)
+        seen = []
+        expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1), self.pr(), policy=lambda r, t: seen.append((r, t)) or False)
+        self.assertEqual(seen, [("ai-hq", T0)])  # 사람이 승인한 시각부터 본다
+
+    def test_rebind_requires_unchanged_pr_diff_and_main_parent(self):
+        merge = lambda repo, sha: ["f" * 40, HEAD]
+        self.put(row())
+        changed = fake_compare({HEAD: [("a.py", "@@ -1 +1 @@\n-x\n+y")], "d" * 40: [("a.py", "@@ -1 +1 @@\n-x\n+z")]})
+        extra = fake_compare({HEAD: [("a.py", "@@ -1 +1 @@\n-x\n+y")], "d" * 40: [("a.py", "@@ -1 +1 @@\n-x\n+y"), ("b.py", "+evil")]})
+        nopatch = fake_compare({HEAD: [("a.py", "@@ -1 +1 @@\n-x\n+y")], "d" * 40: []})
+        nopatch_fn = lambda repo, base, head: nopatch(repo, base, head) if head != "d" * 40 else {"files": [{"filename": "bin", "status": "modified"}]}
+        for cmp in (changed, extra, nopatch_fn, fake_compare(SAME, on_main="diverged"), fake_compare(SAME, on_main=None)):
+            with self.assertRaises(ValueError):
+                expiry.rebind("ai-hq", 7, "d" * 40, "main 합치기", self.p, T0 + timedelta(hours=1), parents=merge, compare_fn=cmp)
+        # 줄 번호만 밀린 같은 변경은 통과
+        expiry.rebind("ai-hq", 7, "d" * 40, "main 합치기", self.p, T0 + timedelta(hours=1), parents=merge, compare_fn=fake_compare(SAME))
+
     def test_rebind_refuses_non_merge_or_unverifiable_commit(self):
         self.put(row())
         cases = [lambda r, s: None,                 # 부모 확인 못 함
@@ -166,6 +226,49 @@ class CheckAndRebind(unittest.TestCase):
         rows = expiry.read(HQ / "dashboard" / "decisions.csv")
         self.assertTrue(rows)
         self.assertEqual(list(rows[0].keys()), expiry.COLUMNS)
+
+
+class FailClosed(unittest.TestCase):
+    """GitHub 조회 실패·시간 초과·권한 오류·이상한 응답 → 전부 None → check·rebind 가 막음."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = Path(self.tmp.name) / "decisions.csv"
+        self.addCleanup(self.tmp.cleanup)
+        expiry.append(row(), self.p)
+
+    def run_gh(self, behaviour):
+        import subprocess
+        from unittest import mock
+
+        def fake(*a, **k):
+            if isinstance(behaviour, Exception):
+                raise behaviour
+            return subprocess.CompletedProcess(a[0], behaviour[0], stdout=behaviour[1], stderr="")
+        return mock.patch.object(expiry.subprocess, "run", side_effect=fake)
+
+    def test_every_lookup_failure_blocks(self):
+        import subprocess
+        cases = [subprocess.TimeoutExpired("gh", 30), FileNotFoundError("gh"), (1, '{"message":"Bad credentials"}'),
+                 (0, "not json"), (0, "[]"), (0, '{"head": {"sha": "zz"}}'), (0, '{"head": {"sha": "abc1234"}}'),
+                 (0, '{"message": "Not Found"}')]
+        for case in cases:
+            with self.subTest(case=case), self.run_gh(case):
+                self.assertIsNone(expiry.pr_info("ai-hq", 7))
+                self.assertFalse(expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1))[0])
+                if case != (0, "[]"):  # 빈 목록 = 바뀐 커밋 없음 (정상 응답)
+                    self.assertIsNone(expiry.policy_changed("ai-hq", T0))
+                self.assertIsNone(expiry.commit_parents("ai-hq", HEAD))
+                self.assertIsNone(expiry.compare("ai-hq", "main", HEAD))
+                with self.assertRaises(ValueError):
+                    expiry.rebind("ai-hq", 7, "d" * 40, "main 합치기", self.p, T0 + timedelta(hours=1))
+
+    def test_bad_inputs_never_reach_gh(self):
+        from unittest import mock
+        with mock.patch.object(expiry.subprocess, "run", side_effect=AssertionError("호출되면 안 됨")):
+            self.assertIsNone(expiry.pr_info("../x", 7))
+            self.assertIsNone(expiry.pr_info("ai-hq", "7; rm"))
+            self.assertIsNone(expiry.policy_changed("a b", T0))
+            self.assertIsNone(expiry.compare("ai-hq", "main", "x;y"))
 
 
 if __name__ == "__main__":
