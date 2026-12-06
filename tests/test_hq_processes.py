@@ -12,7 +12,7 @@ from hq_core.queue import Queue
 
 def worker(directory, barrier, role, now, claim, output):
     barrier.wait(timeout=15)
-    q = Queue(directory, clock=lambda: now)
+    q = Queue(directory, clock=lambda: now, allow_unregistered=True)
     try:
         if role.startswith("load"):
             shared = q.submit("same", {"value": 1})
@@ -46,7 +46,7 @@ def crash_init(directory):
         db.set_trace_callback(lambda sql: os._exit(79) if sql.startswith("CREATE TABLE events") else None)
         return db
     with patch("sqlite3.connect", hooked):
-        Queue(directory)
+        Queue(directory, allow_unregistered=True)
 
 
 class ProcessTests(unittest.TestCase):
@@ -81,14 +81,14 @@ class ProcessTests(unittest.TestCase):
         completed = [job for _, jobs in replies for job in jobs]
         self.assertEqual(len(completed), 37)
         self.assertEqual(len(set(completed)), 37)
-        q = Queue(self.directory)
+        q = Queue(self.directory, allow_unregistered=True)
         self.addCleanup(q.close)
         for table, count in [("results",37),("events",111)]:
             self.assertEqual(q.db.execute("SELECT count(*) FROM " + table).fetchone()[0], count)
         self.assertEqual(q.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
     def test_races_and_clock_jump(self):
-        q = Queue(self.directory, clock=lambda: 100)
+        q = Queue(self.directory, clock=lambda: 100, allow_unregistered=True)
         job = q.submit("first", {"value": 1})
         old = q.claim("owner")
         q.close()
@@ -96,11 +96,11 @@ class ProcessTests(unittest.TestCase):
         self.assertFalse(reply["renew"])
         self.assertEqual(reply["recover"], 1)
         self.assertIsNone(reply["claim"])
-        q = Queue(self.directory, clock=lambda: 0)
+        q = Queue(self.directory, clock=lambda: 0, allow_unregistered=True)
         self.assertFalse(q.act(old,"complete",1))
         q.close()
         # Seed another pending job so claim and cancellation genuinely contend.
-        q = Queue(self.directory, clock=lambda: 100000000)
+        q = Queue(self.directory, clock=lambda: 100000000, allow_unregistered=True)
         if not reply["cancel"]:
             self.assertTrue(q.cancel(job))
         new = q.submit("next", {"value": 2})
@@ -110,7 +110,7 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(reply["recover"], 0)
         active = reply["claim"]
         if active is None:
-            q = Queue(self.directory, clock=lambda: 100000000)
+            q = Queue(self.directory, clock=lambda: 100000000, allow_unregistered=True)
             q.submit("forward", {"value": 2})
             active = q.claim("racer")
             q.close()
@@ -123,7 +123,7 @@ class ProcessTests(unittest.TestCase):
         child.join(15)
         self.assertEqual(child.exitcode,79)
         self.assertFalse((Path(self.directory)/"synthetic-queue.sqlite3").exists())
-        q = Queue(self.directory)
+        q = Queue(self.directory, allow_unregistered=True)
         self.addCleanup(q.close)
         self.assertEqual(q.submit("ok",{"value":1}),1)
 
@@ -132,7 +132,7 @@ class ProcessTests(unittest.TestCase):
         for data in [b"", b"not a sqlite database"]:
             path.write_bytes(data)
             with self.assertRaises((ValueError,sqlite3.DatabaseError)):
-                Queue(self.directory)
+                Queue(self.directory, allow_unregistered=True)
             self.assertEqual(path.read_bytes(),data)
         path.unlink()
         for app, version in [(0,1),(1213280561,2),(1213280561,1)]:
@@ -143,6 +143,6 @@ class ProcessTests(unittest.TestCase):
             db.close()
             before = path.read_bytes()
             with self.assertRaises(ValueError):
-                Queue(self.directory)
+                Queue(self.directory, allow_unregistered=True)
             self.assertEqual(path.read_bytes(),before)
             path.unlink()

@@ -23,7 +23,7 @@ class QueueTests(unittest.TestCase):
         self.addCleanup(self.q.close)
 
     def connect(self):
-        return Queue(self.directory, clock=lambda: self.time)
+        return Queue(self.directory, clock=lambda: self.time, allow_unregistered=True)
 
     def submit(self):
         return self.q.submit("key", {"value": 7})
@@ -120,7 +120,7 @@ class QueueTests(unittest.TestCase):
             code = """
 import os,sys
 from hq_core.queue import Queue
-q = Queue(sys.argv[1],clock=lambda:int(sys.argv[3]))
+q = Queue(sys.argv[1],clock=lambda:int(sys.argv[3]), allow_unregistered=True)
 claim = q.claim("child")
 assert claim is not None
 if sys.argv[2]=="before":

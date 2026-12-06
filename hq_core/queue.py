@@ -1,4 +1,4 @@
-"""Each Queue owns one SQLite connection. Use a directory on local storage."""
+"""Each Queue owns one SQLite connection. Use a directory on a verified local volume (Windows fixed or Linux ext4/xfs)."""
 import os
 import json
 import re
@@ -24,21 +24,109 @@ SCHEMA = (
 )
 
 
+TASK_SCHEMA = (
+    """CREATE TABLE task_options (job INTEGER PRIMARY KEY REFERENCES jobs,
+        priority INTEGER NOT NULL DEFAULT 0 CHECK(priority BETWEEN 0 AND 9),
+        cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN (0,1)))""",
+    """CREATE TABLE dependencies (job INTEGER NOT NULL REFERENCES jobs, parent INTEGER NOT NULL REFERENCES jobs,
+        PRIMARY KEY(job,parent), CHECK(job != parent))""",
+    "CREATE INDEX dependents ON dependencies(parent)",
+    """CREATE TABLE approvals (request TEXT PRIMARY KEY, job INTEGER NOT NULL REFERENCES jobs,
+        version INTEGER NOT NULL, expires INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0)""",
+)
+
+
+WORKER_SCHEMA = (
+    """CREATE TABLE workers (session TEXT PRIMARY KEY, label TEXT NOT NULL, capacity INTEGER NOT NULL,
+        heartbeat INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('active','draining','stopped','lost')))""",
+    "CREATE INDEX worker_jobs ON jobs(worker,state)",
+    "CREATE TABLE budgets (job INTEGER PRIMARY KEY REFERENCES jobs, attempts INTEGER NOT NULL CHECK(attempts BETWEEN 1 AND 16))",
+)
+WORKER_TTL = 30_000
+
+# Phase 1B-3: wall-clock anomaly guard. One row records the last wall/monotonic/boot observation.
+CLOCK_SCHEMA = (
+    """CREATE TABLE clock_guard (id INTEGER PRIMARY KEY CHECK(id=1), boot TEXT, wall_ms INTEGER, mono_ms INTEGER,
+        ref_offset INTEGER, ref_mono INTEGER, halted TEXT, stable_since INTEGER)""",
+    """CREATE TABLE clock_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL)""",
+)
+CLOCK_SKEW_MS = 2_000      # wall vs monotonic disagreement tolerated, per gap and in total since the reference ...
+CLOCK_DRIFT_PER_MS = 10_000  # ... or 100 ppm of monotonic time (oscillator drift), whichever is larger
+CLOCK_REF_WINDOW_MS = 600_000  # the drift reference rolls forward every 10 min while healthy, so the
+                               # allowance never grows with uptime (at most ~2 s per window, ~0.3 %)
+CLOCK_STABLE_MS = 5_000    # consistent observations required before an approved resume
+
+
+def _default_monotonic():
+    # Linux CLOCK_BOOTTIME keeps counting through suspend, so a sleep is not mistaken for a jump.
+    boottime = getattr(time, "CLOCK_BOOTTIME", None)
+    if boottime is not None:
+        return time.clock_gettime_ns(boottime) // 1_000_000
+    return time.monotonic_ns() // 1_000_000
+
+
+def _default_boot():
+    # Linux exposes a per-boot UUID; elsewhere a reset monotonic clock marks the restart.
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip() or None
+    except OSError:
+        return None
+
+
 def identifier(value):
     if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', value):
         raise ValueError("invalid identifier")
     return value
 
 
+LINUX_LOCAL_FS = ("ext4", "xfs")  # verified single-host block filesystems; anything else is refused
+REMOTE_BLOCK = ("/dev/loop", "/dev/nbd", "/dev/rbd", "/dev/drbd")  # image files and network block devices
+
+
+def _mount_of(directory):
+    """(mount_id, dev, fstype, source, options) of the mount holding directory, from /proc/self/mountinfo."""
+    def unescape(text):
+        return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), text)
+    best = None
+    # surrogateescape: a non-UTF-8 mount name elsewhere must not make every queue unreadable.
+    for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape").splitlines():
+        left, sep, right = line.partition(" - ")
+        fields, tail = left.split(), right.split()
+        if not sep or len(fields) < 6 or len(tail) < 2:
+            raise ValueError("unreadable mount table")
+        point = Path(unescape(fields[4]))
+        if (point == directory or point in directory.parents) and (best is None or len(point.parts) >= len(best[0].parts)):
+            major, minor = (int(x) for x in fields[2].split(":"))
+            best = (point, int(fields[0]), os.makedev(major, minor), tail[0], unescape(tail[1]), fields[5].split(","))
+    if best is None:
+        raise ValueError("no mount for queue directory")
+    return best[1:]
+
+
+def _check_linux_volume(directory):
+    # Fail closed: only a read-write ext4/xfs mount backed by a local block device, whose
+    # device number matches the directory (no bind/overlay/network/FUSE redirection).
+    _, dev, fstype, source, options = _mount_of(directory)
+    if (fstype not in LINUX_LOCAL_FS or not source.startswith("/dev/") or source.startswith(REMOTE_BLOCK)
+            or "rw" not in options
+            or os.stat(directory).st_dev != dev):
+        raise ValueError("verified local Linux volume required")
+
+
 def _queue_path(directory):
-    import ctypes
     directory = Path(directory).resolve(strict=True)
-    if os.name != "nt" or str(directory).startswith(chr(92) * 2):
-        raise ValueError("verified local Windows fixed volume required")
-    volume = ctypes.create_unicode_buffer(32768)
-    kernel = ctypes.windll.kernel32
-    if not kernel.GetVolumePathNameW(str(directory), volume, len(volume)) or kernel.GetDriveTypeW(volume.value) != 3:
-        raise ValueError("local fixed volume required")
+    if os.name == "nt":
+        import ctypes
+        if str(directory).startswith(chr(92) * 2):
+            raise ValueError("verified local Windows fixed volume required")
+        volume = ctypes.create_unicode_buffer(32768)
+        kernel = ctypes.windll.kernel32
+        if not kernel.GetVolumePathNameW(str(directory), volume, len(volume)) or kernel.GetDriveTypeW(volume.value) != 3:
+            raise ValueError("local fixed volume required")
+    elif os.uname().sysname == "Linux":
+        _check_linux_volume(directory)
+    else:
+        raise ValueError("unsupported platform")
     path = directory / "synthetic-queue.sqlite3"
     for suffix in ("", "-wal", "-shm", "-journal"):
         entry = Path(str(path) + suffix)
@@ -53,8 +141,32 @@ def _queue_path(directory):
     return path
 
 
+def _rename_noreplace(source, target):
+    """Publish source at target only if target does not exist (FileExistsError otherwise).
+
+    Windows rename already refuses an existing target. POSIX rename silently replaces it,
+    which would let a late initializer overwrite a published queue, so Linux uses
+    renameat2(RENAME_NOREPLACE) and any other platform fails closed.
+    """
+    if os.name == "nt":
+        os.rename(source, target)
+        return
+    import ctypes
+    # Linux-only constants (errno/sys stay out of hq_core's import allowlist): EEXIST=17, ENOSYS=38.
+    EEXIST, ENOSYS, AT_FDCWD, RENAME_NOREPLACE = 17, 38, -100, 1
+    if os.uname().sysname != "Linux":
+        raise OSError(ENOSYS, "no-replace rename unavailable")
+    renameat2 = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if renameat2 is None:
+        raise OSError(ENOSYS, "renameat2 unavailable")
+    if renameat2(AT_FDCWD, os.fsencode(str(source)), AT_FDCWD, os.fsencode(str(target)), RENAME_NOREPLACE) != 0:
+        code = ctypes.get_errno()
+        # OSError(EEXIST, ...) is constructed as FileExistsError.
+        raise OSError(code, os.strerror(code), str(target))
+
+
 def _publish_empty_queue(path):
-    # Windows rename publishes a complete file and fails if a competitor won.
+    # The no-replace rename publishes a complete file and fails if a competitor won.
     import tempfile
     fd, stage = tempfile.mkstemp(prefix=".hq-init-", dir=path.parent)
     os.close(fd)
@@ -72,7 +184,7 @@ def _publish_empty_queue(path):
         finally:
             db.close()
         try:
-            os.rename(stage, path)
+            _rename_noreplace(stage, path)
         except FileExistsError:
             pass
     finally:
@@ -80,11 +192,25 @@ def _publish_empty_queue(path):
 
 
 class Queue:
-    def __init__(self, directory, clock=None, timeout=2):
+    def __init__(self, directory, clock=None, timeout=2, *, lock_retries=0, allow_unregistered=False,
+                 monotonic=None, boot=None):
+        if type(lock_retries) is not int or not 0 <= lock_retries <= 3:
+            raise ValueError("lock retry budget must be 0 through 3")
+        if type(allow_unregistered) is not bool:
+            raise ValueError("allow_unregistered must be a bool")
+        self.lock_retries = lock_retries
+        # Phase 1A callers claimed by bare name. Only legacy tests may opt in; the default
+        # lets only registered, active, live workers under capacity take work.
+        self.allow_unregistered = allow_unregistered
         path = _queue_path(directory)
         if not path.exists():
             _publish_empty_queue(path)
+        # The clock guard always runs with the real clocks. A test that injects only a wall clock
+        # (Phase 1A/1B fixtures) keeps the previous behaviour; injecting `monotonic` enables the guard.
+        self.guard = clock is None or monotonic is not None
         self.clock = clock if clock is not None else lambda: time.time_ns() // 1_000_000
+        self.monotonic = monotonic if monotonic is not None else _default_monotonic
+        self.boot = boot if boot is not None else (_default_boot if clock is None else (lambda: None))
         self.db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None, timeout=timeout)
         self.db.row_factory = sqlite3.Row
         try:
@@ -92,20 +218,51 @@ class Queue:
             with self.transaction():
                 if self.db.execute("PRAGMA application_id").fetchone()[0] != 1213280561:
                     raise ValueError("unrecognized database")
-                if self.db.execute("PRAGMA user_version").fetchone()[0] != 1:
+                version = self.db.execute("PRAGMA user_version").fetchone()[0]
+                if version not in (1, 2, 3, 4):
                     raise ValueError("unsupported schema version")
                 actual = {row[0] for row in self.db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")}
-                if actual != {sql for sql in SCHEMA if sql.startswith("CREATE")}:
+                expected = {sql for sql in SCHEMA if sql.startswith("CREATE")}
+                if version >= 2:
+                    expected.update(TASK_SCHEMA)
+                if version >= 3:
+                    expected.update(WORKER_SCHEMA)
+                if version >= 4:
+                    expected.update(CLOCK_SCHEMA)
+                if actual != expected:
                     raise ValueError("invalid queue schema")
                 if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
                     raise ValueError("unexpected journal mode")
+                if version == 1:
+                    for statement in TASK_SCHEMA:
+                        self.db.execute(statement)
+                    self.db.execute("PRAGMA user_version=2")
+                if version < 3:
+                    for statement in WORKER_SCHEMA:
+                        self.db.execute(statement)
+                    self.db.execute("PRAGMA user_version=3")
+                if version < 4:
+                    for statement in CLOCK_SCHEMA:
+                        self.db.execute(statement)
+                    self.db.execute("INSERT INTO clock_guard(id) VALUES(1)")
+                    self.db.execute("PRAGMA user_version=4")
+                if self.db.execute("SELECT count(*) FROM clock_guard").fetchone()[0] != 1:
+                    raise ValueError("invalid clock guard")
         except BaseException:
             self.db.close()
             raise
 
     @contextmanager
     def transaction(self):
-        self.db.execute("BEGIN IMMEDIATE")
+        for attempt in range(self.lock_retries + 1):
+            try:
+                self.db.execute("BEGIN IMMEDIATE")
+                break
+            except sqlite3.OperationalError as error:
+                code = getattr(error, "sqlite_errorcode", 0) & 255
+                if code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or attempt == self.lock_retries:
+                    raise
+                time.sleep(0.01 * 2 ** attempt)
         try:
             yield
             self.db.commit()
@@ -117,16 +274,131 @@ class Queue:
         self.db.close()
 
     def _now(self):
+        wall = self.clock()
+        if self.guard and self._observe(wall):
+            # Halted: queue time stays frozen, so a suspect forward jump never poisons the floor.
+            return self.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0]
         # Never resurrect an observed expired lease after a clock adjustment.
         return self.db.execute("UPDATE clock_floor SET last_ms=max(last_ms,?) RETURNING last_ms",
-                               (self.clock(),)).fetchone()[0]
+                               (wall,)).fetchone()[0]
+
+    def _observe(self, wall):
+        """Compare wall and monotonic progress (inside the caller's transaction).
+
+        Two checks: the step since the last observation, and the total wall-minus-monotonic offset
+        since the reference taken at first use or at the last approved resume, so that many small
+        steps cannot add up unnoticed. A jump, a reset monotonic clock, a changed or lost boot id
+        halts new claims, lease expiry and approval consumption. The halt is written in the same
+        transaction as the observation: a crash before commit leaves the old baseline, so the next
+        observation sees the anomaly again.
+        """
+        mono, boot = self.monotonic(), self.boot()
+        if type(wall) is not int or type(mono) is not int or not (boot is None or isinstance(boot, str)):
+            raise ValueError("invalid clock observation")
+        g = self.db.execute("SELECT * FROM clock_guard WHERE id=1").fetchone()
+        halted, stable, ref_offset, ref_mono = g["halted"], g["stable_since"], g["ref_offset"], g["ref_mono"]
+        anomaly = None
+        if g["wall_ms"] is not None:
+            if g["boot"] is not None and g["boot"] != boot:
+                anomaly = "restart"  # includes a boot id that can no longer be read
+            elif mono < g["mono_ms"]:
+                anomaly = "restart"
+            else:
+                gap = mono - g["mono_ms"]
+                if abs((wall - g["wall_ms"]) - gap) > max(CLOCK_SKEW_MS, gap // CLOCK_DRIFT_PER_MS):
+                    anomaly = "clock jump"
+                elif abs((wall - mono) - ref_offset) > max(CLOCK_SKEW_MS, (mono - ref_mono) // CLOCK_DRIFT_PER_MS):
+                    anomaly = "clock drift"  # also during stabilization: a fast clock is not "stable"
+        if g["wall_ms"] is None or anomaly or (halted is None and mono - ref_mono >= CLOCK_REF_WINDOW_MS):
+            ref_offset, ref_mono = wall - mono, mono  # drift is measured again from this point
+        if anomaly:
+            if halted is None:
+                halted = anomaly
+                self._clock_log(wall, "halt", anomaly)
+            stable = None
+        elif halted is not None and stable is None:
+            stable = mono
+        self.db.execute("""UPDATE clock_guard SET boot=?,wall_ms=?,mono_ms=?,ref_offset=?,ref_mono=?,
+            halted=?,stable_since=? WHERE id=1""", (boot, wall, mono, ref_offset, ref_mono, halted, stable))
+        return halted is not None
+
+    def _clock_log(self, at, kind, detail):
+        self.db.execute("INSERT INTO clock_log(at,kind,detail) VALUES(?,?,?)", (at, kind, detail))
+
+    def _halted(self):
+        return self.guard and self.db.execute("SELECT halted FROM clock_guard WHERE id=1").fetchone()[0] is not None
+
+    def clock_status(self):
+        """Observe the clocks now and report {halted, stable_ms, running}."""
+        with self.transaction():
+            self._now()
+            g = self.db.execute("SELECT * FROM clock_guard WHERE id=1").fetchone()
+            running = self.db.execute("SELECT count(*) FROM jobs WHERE state='running'").fetchone()[0]
+        stable = None if g["stable_since"] is None or g["mono_ms"] is None else g["mono_ms"] - g["stable_since"]
+        return {"halted": g["halted"] if self.guard else None, "stable_ms": stable, "running": running}
+
+    def halt_clock(self, reason):
+        """Operator halt, e.g. after restoring the DB from a backup or a VM snapshot: these roll the
+        state back without any clock evidence, so the operator must halt before workers start."""
+        identifier(reason)
+        with self.transaction():
+            now = self._now()
+            if not self.guard:
+                raise ValueError("clock guard disabled")
+            if self.db.execute("UPDATE clock_guard SET halted=?,stable_since=NULL WHERE id=1 AND halted IS NULL",
+                               ("manual:" + reason,)).rowcount:
+                self._clock_log(now, "halt", "manual:" + reason)
+                return True
+            return False
+
+    def resume_clock(self, request):
+        """Approved resume after a clock anomaly. Returns False unless halted and stable long enough.
+
+        Clock stability alone does not decide: every running lease taken under the suspect clock is
+        moved to 'blocked' (its external effect is unconfirmed, so it is never re-run automatically;
+        it needs the usual versioned approval), old generations can no longer write, approvals issued
+        under the suspect clock are revoked, queue time is re-based on the now-stable wall clock
+        (no lease is left to resurrect), due times are clamped to it, live workers get a fresh
+        heartbeat, and the drift reference restarts from this observation.
+        """
+        identifier(request)
+        with self.transaction():
+            now = self._now()
+            g = self.db.execute("SELECT * FROM clock_guard WHERE id=1").fetchone()
+            if (not self.guard or g["halted"] is None or g["stable_since"] is None
+                    or g["mono_ms"] - g["stable_since"] < CLOCK_STABLE_MS):
+                return False
+            rows = self.db.execute("SELECT * FROM jobs WHERE state='running' ORDER BY id").fetchall()
+            if self.db.execute("SELECT 1 FROM clock_log WHERE kind='resume' AND json_extract(detail,'$.request')=?",
+                               (request,)).fetchone():
+                return False  # a resume request is used once
+            for row in rows:
+                self._release(row, "cancelled" if self._cancel_requested(row["id"]) else "blocked", now,
+                              "clock reconcile")
+            revoked = self.db.execute("UPDATE approvals SET consumed=2 WHERE consumed=0").rowcount
+            now = g["wall_ms"]
+            self.db.execute("UPDATE clock_floor SET last_ms=?", (now,))
+            self.db.execute("UPDATE jobs SET due=min(due,?) WHERE state IN ('queued','retry_wait')", (now,))
+            self.db.execute("UPDATE workers SET heartbeat=? WHERE state IN ('active','draining')", (now,))
+            self.db.execute("""UPDATE clock_guard SET halted=NULL,stable_since=NULL,
+                ref_offset=wall_ms-mono_ms,ref_mono=mono_ms WHERE id=1""")
+            self._clock_log(now, "resume", json.dumps({"request": request, "was": g["halted"], "reconciled": len(rows),
+                                                       "revoked": revoked}, separators=(",", ":")))
+            return True
 
     def _event(self, job, previous, state, generation, now, reason):
         self.db.execute("INSERT INTO events(job,previous,state,generation,at,reason) VALUES(?,?,?,?,?,?)",
                         (job, previous, state, generation, now, reason))
 
-    def submit(self, key, payload):
+    def submit(self, key, payload, *, priority=0, depends_on=(), max_attempts=3):
         identifier(key)
+        if type(max_attempts) is not int or not 1 <= max_attempts <= 16:
+            raise ValueError("job attempt budget must be 1 through 16")
+        parents = set(depends_on)
+        if any(type(parent) is not int or parent <= 0 for parent in parents):
+            raise ValueError("invalid prerequisite")
+        if type(priority) is not int or not 0 <= priority <= 9:
+            raise ValueError("priority must be an integer from 0 through 9")
         if not isinstance(payload, dict) or set(payload) != {"value"}:
             raise ValueError("expected a synthetic value")
         value = payload["value"]
@@ -134,23 +406,117 @@ class Queue:
             raise ValueError("invalid synthetic integer")
         encoded = json.dumps({"value": value}, separators=(",", ":"))
         with self.transaction():
-            row = self.db.execute("SELECT id,payload FROM jobs WHERE request_key=?", (key,)).fetchone()
+            row = self.db.execute("""SELECT id,payload,coalesce(priority,0) AS priority FROM jobs
+                                  LEFT JOIN task_options ON job=id WHERE request_key=?""", (key,)).fetchone()
             if row:
-                if row["payload"] != encoded:
+                existing = {r[0] for r in self.db.execute("SELECT parent FROM dependencies WHERE job=?", (row["id"],))}
+                if (row["payload"] != encoded or row["priority"] != priority or existing != parents
+                        or self._budget(row["id"]) != max_attempts):
                     raise ValueError("idempotency key conflict")
                 return row["id"]
             now = self._now()
             job = self.db.execute("INSERT INTO jobs(request_key,payload,state,due) VALUES(?,?,'queued',?)",
                                   (key, encoded, now)).lastrowid
             self._event(job, None, "queued", 0, now, "submitted")
+            self.db.execute("INSERT INTO task_options(job,priority) VALUES(?,?)", (job,priority))
+            if max_attempts != 3:
+                self.db.execute("INSERT INTO budgets VALUES(?,?)", (job,max_attempts))
+            for parent in sorted(parents):
+                source = self.db.execute("SELECT state FROM jobs WHERE id=? AND id!=?", (parent,job)).fetchone()
+                if source is None:
+                    raise ValueError("unknown prerequisite")
+                self.db.execute("INSERT INTO dependencies VALUES(?,?)", (job,parent))
+            failed = self.db.execute("""SELECT state FROM dependencies JOIN jobs ON id=parent
+                WHERE job=? AND state IN ('failed','cancelled') ORDER BY parent LIMIT 1""", (job,)).fetchone()
+            if failed:
+                child = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+                self._release(child,failed[0],now,"dependency")
             return job
+
+    def add_dependency(self, job, parent):
+        """Add a prerequisite before either execution or dispatch of the dependent."""
+        with self.transaction():
+            child = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+            source = self.db.execute("SELECT state FROM jobs WHERE id=?", (parent,)).fetchone()
+            if child is None or child["state"] != "queued" or child["attempt"] or source is None:
+                raise ValueError("dependency requires an existing parent and unstarted child")
+            cycle = self.db.execute("""WITH RECURSIVE ancestors(id) AS (
+                VALUES(?) UNION SELECT d.parent FROM dependencies d JOIN ancestors a ON d.job=a.id)
+                SELECT 1 FROM ancestors WHERE id=?""", (parent,job)).fetchone()
+            if cycle:
+                raise ValueError("cyclic dependency")
+            self.db.execute("INSERT OR IGNORE INTO dependencies VALUES(?,?)", (job,parent))
+            if source["state"] in ("failed","cancelled"):
+                self._release(child, source["state"], self._now(), "dependency")
+
+    def issue_approval(self, request, job, version, expires):
+        identifier(request)
+        if any(type(v) is not int for v in (job,version,expires)):
+            raise ValueError("invalid approval parameters")
+        with self.transaction():
+            old = self.db.execute("SELECT job,version,expires FROM approvals WHERE request=?", (request,)).fetchone()
+            if old:
+                if tuple(old) != (job,version,expires):
+                    raise ValueError("approval key conflict")
+                return
+            target = self.db.execute("SELECT 1 FROM jobs WHERE id=? AND state='blocked' AND attempt=?",
+                                     (job,version)).fetchone()
+            now = self._now()
+            if self._halted():
+                raise ValueError("clock halted: approvals cannot be issued")
+            if not target or now >= expires:
+                raise ValueError("invalid approval target, version or expiration")
+            self.db.execute("INSERT INTO approvals(request,job,version,expires) VALUES(?,?,?,?)",
+                            (request,job,version,expires))
+
+    def resume(self, request, job, version):
+        identifier(request)
+        if type(job) is not int or type(version) is not int:
+            raise ValueError("invalid approval target or version")
+        with self.transaction():
+            now = self._now()
+            if self._halted():
+                return False  # never consume an approval against a suspect clock
+            row = self.db.execute("""SELECT j.* FROM jobs j JOIN approvals a ON a.job=j.id
+                WHERE a.request=? AND j.id=? AND a.version=? AND j.attempt=a.version
+                AND j.state='blocked' AND a.expires>? AND a.consumed=0""",
+                (request,job,version,now)).fetchone()
+            if row is None:
+                return False
+            self.db.execute("UPDATE approvals SET consumed=1 WHERE request=?", (request,))
+            self._release(row,"queued",now,"approved")
+            return True
+
+    def request_cancel(self, job):
+        with self.transaction():
+            row = self.db.execute("SELECT attempt FROM jobs WHERE id=? AND state='running'", (job,)).fetchone()
+            if row is None:
+                return False
+            changed = self.db.execute("""INSERT INTO task_options(job,cancel_requested) VALUES(?,1)
+                ON CONFLICT(job) DO UPDATE SET cancel_requested=1 WHERE cancel_requested=0""", (job,)).rowcount
+            if changed:
+                self._event(job,"running","running",row["attempt"],self._now(),"cancel requested")
+            return True
 
     def claim(self, worker):
         identifier(worker)
         with self.transaction():
             now = self._now()
-            row = self.db.execute("""SELECT * FROM jobs WHERE state IN ('queued','retry_wait')
-                                    AND due<=? ORDER BY due,id LIMIT 1""", (now,)).fetchone()
+            if self._halted():
+                return None
+            registered = self.db.execute("SELECT * FROM workers WHERE session=?", (worker,)).fetchone()
+            if registered is None and not self.allow_unregistered:
+                return None
+            if registered:
+                live = self.db.execute("SELECT count(*) FROM jobs WHERE state='running' AND worker=?",
+                                       (worker,)).fetchone()[0]
+                if (registered["state"] != "active" or registered["heartbeat"] + WORKER_TTL <= now
+                        or live >= registered["capacity"]):
+                    return None
+            row = self.db.execute("""SELECT j.* FROM jobs j LEFT JOIN task_options o ON o.job=j.id
+                WHERE j.state IN ('queued','retry_wait') AND j.due<=? AND NOT EXISTS
+                (SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.job=j.id AND p.state!='succeeded')
+                ORDER BY j.due-coalesce(o.priority,0)*1000,j.id LIMIT 1""", (now,)).fetchone()
             if row is None:
                 return None
             generation = row["attempt"] + 1
@@ -163,7 +529,22 @@ class Queue:
         delay = 1000 * 2 ** (row["attempt"] - 1) if state == "retry_wait" else 0
         self.db.execute("UPDATE jobs SET state=?,due=?,worker=NULL,expires=NULL WHERE id=?",
                         (state, now + delay, row["id"]))
+        if row["worker"]:
+            self.db.execute("""UPDATE workers SET state='stopped' WHERE session=? AND state='draining'
+                            AND NOT EXISTS (SELECT 1 FROM jobs WHERE worker=? AND state='running')""",
+                            (row["worker"],row["worker"]))
         self._event(row["id"], row["state"], state, row["attempt"], now, reason)
+        if state in ("failed","cancelled"):
+            descendants = self.db.execute("""WITH RECURSIVE affected(id) AS (
+                SELECT job FROM dependencies WHERE parent=? UNION
+                SELECT d.job FROM dependencies d JOIN affected a ON d.parent=a.id)
+                SELECT j.* FROM jobs j JOIN affected a ON a.id=j.id
+                WHERE j.state IN ('queued','retry_wait','blocked')""",
+                (row["id"],)).fetchall()
+            for child in descendants:
+                # A child waiting to retry or for approval can never run once a parent will not succeed.
+                self.db.execute("UPDATE jobs SET state=?,due=? WHERE id=?", (state,now,child["id"]))
+                self._event(child["id"],child["state"],state,child["attempt"],now,"dependency")
 
     def act(self, claim, action, result=None):
         if action not in {"renew","complete","retry","fail","block"}:
@@ -171,10 +552,19 @@ class Queue:
         job, worker, generation, _ = claim
         with self.transaction():
             now = self._now()
+            if self._halted():
+                return False  # no write is trusted under a suspect clock; reconcile decides
+            stale = self.db.execute("""SELECT 1 FROM workers WHERE session=?
+                AND (state IN ('stopped','lost') OR heartbeat<=?)""", (worker,now-WORKER_TTL)).fetchone()
+            if stale:
+                return False
             row = self.db.execute("""SELECT * FROM jobs WHERE id=? AND state='running'
                                   AND worker=? AND attempt=? AND expires>?""",
                                   (job, worker, generation, now)).fetchone()
             if row is None:
+                return False
+            if self._cancel_requested(job):
+                self._release(row,"cancelled",now,"cooperative cancel")
                 return False
             if action == "renew":
                 self.db.execute("UPDATE jobs SET expires=? WHERE id=?", (now + 30_000, job))
@@ -187,22 +577,83 @@ class Queue:
             elif action == "block":
                 state = "blocked"
             else:
-                state = "retry_wait" if action == "retry" and generation < 3 else "failed"
+                state = "retry_wait" if action == "retry" and generation < self._budget(job) else "failed"
             self._release(row, state, now, action)
             return True
 
     def recover(self):
         with self.transaction():
             now = self._now()
-            rows = self.db.execute("""SELECT * FROM jobs WHERE state='running' AND expires<=?
+            if self._halted():
+                return 0  # never expire leases against a suspect clock
+            self.db.execute("""UPDATE workers SET state='lost' WHERE state IN ('active','draining')
+                            AND heartbeat<=?""", (now-WORKER_TTL,))
+            rows = self.db.execute("""SELECT * FROM jobs WHERE state='running' AND
+                                    (expires<=? OR worker IN (SELECT session FROM workers WHERE state='lost'))
                                     ORDER BY expires,id LIMIT 64""", (now,)).fetchall()
             for row in rows:
-                self._release(row, "retry_wait" if row["attempt"] < 3 else "failed", now, "expired")
+                state = "retry_wait" if row["attempt"] < self._budget(row["id"]) else "failed"
+                self._release(row, "cancelled" if self._cancel_requested(row["id"]) else state, now, "expired")
             return len(rows)
+
+    def _budget(self, job):
+        row = self.db.execute("SELECT attempts FROM budgets WHERE job=?", (job,)).fetchone()
+        return row[0] if row else 3
+
+    def register(self, label, capacity=1):
+        identifier(label)
+        if type(capacity) is not int or not 1 <= capacity <= 64:
+            raise ValueError("worker capacity must be 1 through 64")
+        session = os.urandom(16).hex()
+        with self.transaction():
+            self.db.execute("INSERT INTO workers VALUES(?,?,?,?,'active')",
+                            (session,label,capacity,self._now()))
+        return session
+
+    def heartbeat(self, session):
+        with self.transaction():
+            now = self._now()
+            return bool(self.db.execute("""UPDATE workers SET heartbeat=? WHERE session=?
+                AND state IN ('active','draining') AND heartbeat>?""", (now,session,now-WORKER_TTL)).rowcount)
+
+    def drain(self, session):
+        with self.transaction():
+            now = self._now()
+            return bool(self.db.execute("""UPDATE workers SET state=CASE WHEN EXISTS
+                (SELECT 1 FROM jobs WHERE worker=? AND state='running') THEN 'draining' ELSE 'stopped' END
+                WHERE session=? AND state IN ('active','draining') AND heartbeat>?""",
+                (session,session,now-WORKER_TTL)).rowcount)
+
+    def worker_status(self, session):
+        rows = self.db.execute("""SELECT w.*, j.id AS job FROM workers w
+            LEFT JOIN jobs j ON j.worker=w.session AND j.state='running' WHERE w.session=? ORDER BY j.id""",
+            (session,)).fetchall()
+        if not rows:
+            return None
+        return {"session":session, "label":rows[0]["label"], "state":rows[0]["state"],
+                "capacity":rows[0]["capacity"], "heartbeat":rows[0]["heartbeat"],
+                "jobs":[row["job"] for row in rows if row["job"] is not None]}
+
+    def run_synthetic(self, session, limit=1):
+        if type(limit) is not int or not 1 <= limit <= 256:
+            raise ValueError("synthetic step limit must be 1 through 256")
+        completed = 0
+        for _ in range(limit):
+            if not self.heartbeat(session):
+                break
+            claim = self.claim(session)
+            if claim is None:
+                break
+            if self.act(claim, "complete", claim[3] * 2):
+                completed += 1
+        return completed
+
+    def _cancel_requested(self, job):
+        return self.db.execute("SELECT 1 FROM task_options WHERE job=? AND cancel_requested=1", (job,)).fetchone()
 
     def cancel(self, job):
         with self.transaction():
-            row = self.db.execute("SELECT * FROM jobs WHERE id=? AND state IN ('queued','retry_wait')",
+            row = self.db.execute("SELECT * FROM jobs WHERE id=? AND state IN ('queued','retry_wait','blocked')",
                                   (job,)).fetchone()
             if row is None:
                 return False
