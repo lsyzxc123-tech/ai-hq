@@ -19,7 +19,6 @@ reads a real account. All data in tests and examples is synthetic.
 import hashlib
 import json
 import time
-from types import MappingProxyType
 
 from .connect import validate_report
 from .policy import canonical
@@ -30,6 +29,7 @@ CATEGORIES = ("model_api", "subscription", "infra", "data", "tools", "other")
 SOURCES = ("hub_settlement", "vendor_invoice", "unit_report", "manual")
 ENTRY_KEYS = {"contract", "entry_id", "unit", "at", "category", "amount", "source", "ref", "corrects",
               "approved_by", "note"}
+HUB_CATEGORIES = ("model_api",)  # categories whose spend goes through Hub settlements
 MAX_AMOUNT = 10 ** 12
 MAX_AT = 2 ** 53
 MAX_TEXT = 160
@@ -86,6 +86,13 @@ def validate_entry(e):
     return errors
 
 
+def _dup_key(e):
+    """Same cost under another id: (unit, source, normalised ref). A Hub settlement ref names one job attempt,
+    so for hub_settlement the unit is left out (one job booked under two units is a duplicate too)."""
+    ref = " ".join(e["ref"].split()).casefold()
+    return ("*" if e["source"] == "hub_settlement" else e["unit"], e["source"], ref)
+
+
 def scope_of(principal):
     """Finance exposure for a principal row {id, kind, unit}: 'hq' (all), 'unit' (own unit) or None."""
     if principal is None or principal.get("kind") != "human":
@@ -100,15 +107,32 @@ class Ledger:
         if isinstance(approvers, (str, bytes)) or not all(_ident(a) for a in approvers):
             raise ValueError("approvers must be a collection of principal ids")
         self.approvers = frozenset(approvers)
-        self.by_ref = {}        # (unit, source, ref) -> entry ids, to flag the same cost under a new id
-        self.entries = {}       # entry_id -> entry (originals and corrections, nothing removed)
-        self.digests = {}
-        self.replaced_by = {}   # entry_id -> entry_id of its correction
-        self.review = []        # refused or conflicting input, for HQ review
+        self._by_ref = {}        # (unit, source, ref) -> entry ids, to flag the same cost under a new id
+        self._entries = {}       # entry_id -> entry (originals and corrections, nothing removed)
+        self._digests = {}
+        self._replaced_by = {}   # entry_id -> entry_id of its correction
+        self._review = []        # refused or conflicting input, for HQ review
 
     def _flag(self, kind, entry_id, detail, at=None):
-        self.review.append({"kind": kind, "entry_id": entry_id, "detail": detail,
-                            "period": period_of(at) if isinstance(at, int) and 0 <= at < MAX_AT else None})
+        """at None = a refused input: its own date is the submitter's word, so it shows in every month's review."""
+        self._review.append({"kind": kind, "entry_id": entry_id, "detail": detail,
+                             "period": period_of(at) if at is not None else None})
+
+    # Read-only views (copies): the ledger is append-only, so nothing outside add() changes its records.
+    @property
+    def entries(self):
+        return {k: dict(v) for k, v in self._entries.items()}
+
+    @property
+    def review(self):
+        return [dict(r) for r in self._review]
+
+    @property
+    def replaced_by(self):
+        return dict(self._replaced_by)
+
+    def entry(self, entry_id):
+        return dict(self._entries[entry_id])
 
     def add(self, e):
         """'stored', 'duplicate' or 'refused' (with a review item). Invalid shape raises ValueError."""
@@ -117,55 +141,56 @@ class Ledger:
             raise ValueError("; ".join(errors))
         digest = hashlib.sha256(canonical(e).encode()).hexdigest()
         eid = e["entry_id"]
-        if eid in self.entries:
-            if self.digests[eid] == digest:
+        if eid in self._entries:
+            if self._digests[eid] == digest:
                 return "duplicate"
-            self._flag("conflict", eid, "entry_id reused with a different body", e["at"])
+            self._flag("conflict", eid, "entry_id reused with a different body")
             return "refused"
         if e["approved_by"] is not None and e["approved_by"] not in self.approvers:
-            self._flag("approval", eid, "approver is not an HQ approver", e["at"])
+            self._flag("approval", eid, "approver is not an HQ approver")
             return "refused"
         target = e["corrects"]
         if target is not None:
-            if target not in self.entries:
-                self._flag("correction", eid, "corrects an unknown entry", e["at"])
+            if target not in self._entries:
+                self._flag("correction", eid, "corrects an unknown entry")
                 return "refused"
-            if self.entries[target]["unit"] != e["unit"]:
-                self._flag("correction", eid, "correction changes the unit", e["at"])
+            if self._entries[target]["unit"] != e["unit"]:
+                self._flag("correction", eid, "correction changes the unit")
                 return "refused"
-            if target in self.replaced_by:
-                self._flag("correction", eid, "entry already corrected by " + self.replaced_by[target], e["at"])
+            if target in self._replaced_by:
+                self._flag("correction", eid, "entry already corrected by " + self._replaced_by[target])
                 return "refused"
-        self.entries[eid] = MappingProxyType(dict(e))  # read-only from outside
-        self.digests[eid] = digest
+        self._entries[eid] = dict(e)
+        self._digests[eid] = digest
         if target is not None:
-            self.replaced_by[target] = eid
-        key = (e["unit"], e["source"], e["ref"])
-        same = [x for x in self.by_ref.get(key, []) if x not in self.trail(eid)]
-        self.by_ref.setdefault(key, []).append(eid)
+            self._replaced_by[target] = eid
+        key = _dup_key(e)
+        chain = self.trail(eid)
+        same = [x for x in self._by_ref.get(key, []) if x not in chain and x not in self._replaced_by]
+        self._by_ref.setdefault(key, []).append(eid)
         if same:
             self._flag("possible_duplicate", eid, "same unit/source/ref as " + ",".join(same), e["at"])
         return "stored"
 
     def live(self):
         """Entries that count: every entry not replaced by a correction, in entry order (copies)."""
-        return [dict(e) for eid, e in self.entries.items() if eid not in self.replaced_by]
+        return [dict(e) for eid, e in self._entries.items() if eid not in self._replaced_by]
 
     def duplicates(self):
-        """Live entry ids that share (unit, source, ref) with another live entry."""
+        """Live entry ids that share a duplicate key (see _dup_key) with another live entry."""
         groups = {}
         for e in self.live():
-            groups.setdefault((e["unit"], e["source"], e["ref"]), []).append(e["entry_id"])
+            groups.setdefault(_dup_key(e), []).append(e["entry_id"])
         return {i for ids in groups.values() if len(ids) > 1 for i in ids}
 
     def trail(self, entry_id):
         """Original -> ... -> live entry ids for any entry in a correction chain."""
         first = entry_id
-        while self.entries[first]["corrects"] is not None:
-            first = self.entries[first]["corrects"]
+        while self._entries[first]["corrects"] is not None:
+            first = self._entries[first]["corrects"]
         chain = [first]
-        while chain[-1] in self.replaced_by:
-            chain.append(self.replaced_by[chain[-1]])
+        while chain[-1] in self._replaced_by:
+            chain.append(self._replaced_by[chain[-1]])
         return chain
 
 
@@ -182,8 +207,19 @@ def aggregate(ledger, period, viewer):
     _visible(None, viewer)  # refuse a viewer without finance access before looking at any data
     rows = {}
     dup = ledger.duplicates()
+    invoiced = {}
     for e in ledger.live():
         if period_of(e["at"]) != period or not _visible(e["unit"], viewer):
+            continue
+        if e["source"] == "vendor_invoice":
+            # An invoice is evidence for spend already booked (Hub settlement), not more spend: it is shown
+            # beside the totals and compared in reconcile(), never added to them.
+            v = invoiced.setdefault(e["category"], {"known": 0, "unknown": 0, "entries": []})
+            if e["amount"] is None:
+                v["unknown"] += 1
+            else:
+                v["known"] += e["amount"]
+            v["entries"].append(e["entry_id"])
             continue
         r = rows.setdefault((e["unit"], e["category"]), {"unit": e["unit"], "category": e["category"],
                                                          "known": 0, "unknown": 0, "entries": [], "duplicates": []})
@@ -198,6 +234,7 @@ def aggregate(ledger, period, viewer):
     # Complete only when there is data, nothing is unknown and nothing may be counted twice.
     return {"period": period, "rows": out, "known_total": sum(r["known"] for r in out),
             "unknown_entries": sum(r["unknown"] for r in out), "empty": not out,
+            "invoiced": {k: invoiced[k] for k in sorted(invoiced)},
             "possible_duplicates": sorted(i for r in out for i in r["duplicates"]),
             "complete": bool(out) and all(r["unknown"] == 0 and not r["duplicates"] for r in out)}
 
@@ -249,6 +286,8 @@ def reconcile(ledger, settlements, period, viewer):
         inv = [e for e in ledger.live() if period_of(e["at"]) == period and e["source"] == "vendor_invoice"
                and e["category"] == cat]
         hub = [e for e in lines.values() if e["category"] == cat]
+        if not hub and cat not in HUB_CATEGORIES:
+            continue  # spend the Hub never settles (e.g. subscriptions): nothing to compare the invoice with
         if not inv:
             if hub:
                 review.append({"kind": "missing_invoice", "category": cat,
@@ -261,7 +300,7 @@ def reconcile(ledger, settlements, period, viewer):
         if a != b:
             review.append({"kind": "invoice_mismatch", "category": cat, "invoice": a, "settled": b,
                            "entries": [e["entry_id"] for e in inv]})
-    return review + [dict(r) for r in ledger.review if r["period"] in (period, None)]
+    return review + [r for r in ledger.review if r["period"] in (period, None)]
 
 
 def business_summary(reports, ledger, period, viewer, units):
@@ -269,12 +308,17 @@ def business_summary(reports, ledger, period, viewer, units):
     for what needs a look. Missing data is flagged, never shown as normal."""
     agg = aggregate(ledger, period, viewer)  # also refuses viewers without finance access
     out = []
-    for unit in sorted(units):
+    listed = set(units)
+    for unit in sorted(listed | {r["unit"] for r in agg["rows"]}):
         if not _visible(unit, viewer):
             continue
         flags = []
         valid = [r for r in reports if isinstance(r, dict) and not validate_report(r)]
-        if any(isinstance(r, dict) and r.get("unit") == unit and validate_report(r) for r in reports):
+        if unit not in listed:
+            flags.append("unit not in registry list")  # its cost is shown, not dropped
+        if any(isinstance(r, dict) and r.get("unit") == unit and validate_report(r)
+               and (type(r.get("at")) is not int or not 0 <= r["at"] < MAX_AT or period_of(r["at"]) == period)
+               for r in reports):
             flags.append("invalid report ignored")
         mine = [r for r in valid if r["unit"] == unit and period_of(r["at"]) == period]
         latest = max(mine, key=lambda r: (r["at"], r["run_id"])) if mine else None

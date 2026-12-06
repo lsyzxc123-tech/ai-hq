@@ -114,7 +114,7 @@ class Reconcile(unittest.TestCase):
                {"job": 7, "generation": 1, "unit": "media", "period": "2026-11", "amount": 50, "actual": 10, "state": "settled"}]
         kinds = sorted(r["kind"] for r in reconcile(l, hub, "2026-11", HQ))
         self.assertEqual(kinds, ["amount_mismatch", "duplicate_line", "hub_cost_unknown", "invoice_unknown",
-                                 "ledger_cost_unknown", "missing_in_hub", "missing_in_ledger"])
+                                 "ledger_cost_unknown", "missing_in_hub", "missing_in_ledger", "possible_duplicate"])
         self.assertRaises(PermissionError, reconcile, l, hub, "2026-11", BOT)
 
     def test_unit_mismatch(self):
