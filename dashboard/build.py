@@ -509,6 +509,18 @@ def order_templates():
     return rows
 
 
+def stage_rows():
+    """단계·관문 명부(registry/stages.json) → 대시보드 자료 stages·gates. 못 읽으면 빈 목록(화면은 '미수집')."""
+    try:
+        d = json.loads((HQ / "registry" / "stages.json").read_text(encoding="utf-8"))
+        stages = [{**s, "evidence": " ".join(s.get("evidence", [])), "verify": json.dumps(s.get("verify", {}), ensure_ascii=False),
+                   "updated": d.get("updated", "")} for s in d["stages"]]
+        return {"stages": stages, "gates": d["gates"]}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print("단계 명부 읽기 실패:", type(e).__name__)
+        return {"stages": [], "gates": []}
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     proj = projects()
@@ -535,6 +547,7 @@ def main():
         "merged": merged_prs(),
         "tokens": token_rows(),
         "templates": order_templates(),
+        **stage_rows(),
         "built": [{"built_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
                    "hq_commit": git("ai-hq", "rev-parse", "--short", "HEAD"),
                    "prs_known": prs is not None,

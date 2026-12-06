@@ -21,6 +21,7 @@ reasons everywhere, and one approval flow that never holds a signing key.
 import hashlib
 import hmac
 import json
+import pathlib
 import re
 import sqlite3
 
@@ -35,6 +36,26 @@ SCHEMA_VERSION = 7
 
 def view_args(viewer, at):
     return {"viewer": viewer, "at": at}
+
+
+_TOKENS_FALLBACK = {"color": {"bg": "#0a0d13", "surface": "#10141c", "line": "#212838", "fg": "#e8ecf3",
+                              "fg-3": "#8a93a6", "warn": "#f2b441", "bad": "#ff6b6b"},
+                    "radius": {"r": "8px"}, "font": "system-ui,sans-serif"}
+
+
+def design_tokens():
+    """Shared design tokens (design/tokens.json at the repository root). A missing or unreadable file falls
+    back to the same dark values; tokens never carry secrets, so this read has no security weight."""
+    path = pathlib.Path(__file__).resolve().parents[1] / "design" / "tokens.json"
+    try:
+        tokens = json.loads(path.read_text(encoding="utf-8"))
+        if not all(re.fullmatch(r"#[0-9a-fA-F]{6}", v) for v in tokens["color"].values()):
+            raise ValueError("bad colour")
+        if not re.fullmatch(r"[\w\s\",.-]+", tokens["font"]):
+            raise ValueError("bad font")
+        return tokens
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return _TOKENS_FALLBACK
 
 
 def _esc(value):
@@ -201,16 +222,25 @@ class Console:
     @classmethod
     def render_page(cls, snap, now):
         """Mobile-first private page (one column, large tap targets). No keys, tokens or signatures inside:
-        approving happens by signing the intent outside the page."""
+        approving happens by signing the intent outside the page. Colours and type come from the shared
+        design tokens (design/tokens.json), the same values as the HQ dashboard."""
+        t = design_tokens()
+        c = t["color"]
+        css = (":root{color-scheme:dark;" + "".join(f"--ds-{k}:{v};" for k, v in c.items()) + "}"
+               f"body{{font:15px/1.5 {t['font']};margin:0 auto;padding:12px;max-width:640px;"
+               "background:var(--ds-bg);color:var(--ds-fg);font-feature-settings:'tnum' 1}"
+               "table{width:100%;border-collapse:collapse}"
+               "th{text-align:left;font-size:12px;font-weight:500;color:var(--ds-fg-3);padding:6px 4px;"
+               "border-bottom:1px solid var(--ds-line)}"
+               "td{padding:10px 4px;border-bottom:1px solid var(--ds-line)}"
+               f".banner{{background:var(--ds-surface);border:1px solid var(--ds-line);border-left:3px solid var(--ds-bad);"
+               f"padding:10px;border-radius:{t['radius']['r']};margin:6px 0}}"
+               "[data-status=stale]::before{content:'오래된 화면 — 새로 고침';display:block;background:var(--ds-surface);"
+               f"border-left:3px solid var(--ds-warn);padding:10px;border-radius:{t['radius']['r']}}}")
         return ("<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"utf-8\">"
                 "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-                "<meta name=\"robots\" content=\"noindex\"><title>본사 콘솔</title><style>"
-                "body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:12px;max-width:640px}"
-                "table{width:100%;border-collapse:collapse}td{padding:10px 4px;border-bottom:1px solid #ddd}"
-                ".banner{background:#fde8e8;padding:10px;border-radius:8px;margin:6px 0}"
-                "[data-status=stale]::before{content:'오래된 화면 — 새로 고침';display:block;background:#fff3cd;"
-                "padding:10px;border-radius:8px}</style></head><body>"
-                + cls.render_html(snap, now) + "</body></html>")
+                "<meta name=\"robots\" content=\"noindex\"><title>본사 콘솔</title><style>" + css
+                + "</style></head><body>" + cls.render_html(snap, now) + "</body></html>")
 
     @staticmethod
     def render_unavailable(reason):

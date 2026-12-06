@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "updated": "2026-12-07",
+  "about": "단계 상태와 운영 관문의 단일 원본. 대시보드 '개발 단계'·'자율 운영' 칸은 이 파일만 읽는다 (로드맵 글자 추측 안 함). 공개 저장소: 이름·상태·근거 링크만. 고치는 법 registry/README.md '단계·관문'. 검사 tests/test_stages.py",
+  "states": {"todo": "시작 전", "active": "진행 중", "done": "완료", "blocked": "막힘"},
+  "gate_kinds": {"approval": "사용자 승인", "blocker": "운영 차단 조건", "verify": "운영 전 검증"},
+  "stages": [
+    {"id": "P0", "track": "enterprise", "name": "공동 개발 체계", "state": "done", "synthetic": false, "evidence": ["ai-hq#90"], "verify": {"ci": "n/a"}},
+    {"id": "P1", "track": "enterprise", "name": "합성 실행기", "state": "done", "synthetic": true, "evidence": ["ai-hq#91", "ai-hq#92", "ai-hq#99"], "verify": {"tests": 251, "independent": 2, "ci": "linux,windows"}},
+    {"id": "P2", "track": "enterprise", "name": "통제 (정책·서명 승인·예산·감사)", "state": "done", "synthetic": true, "evidence": ["ai-hq#109"], "verify": {"tests": 315, "independent": 3, "ci": "linux,windows"}},
+    {"id": "P3", "track": "enterprise", "name": "모델 라우터", "state": "done", "synthetic": true, "evidence": ["ai-hq#110"], "verify": {"tests": 360, "independent": 2, "ci": "linux,windows"}},
+    {"id": "P4", "track": "enterprise", "name": "통합 콘솔·대시보드", "state": "done", "synthetic": true, "evidence": ["ai-hq#114"], "verify": {"tests": 460, "independent": 2, "ci": "linux,windows"}},
+    {"id": "P5", "track": "enterprise", "name": "전체 프로젝트 연결", "state": "active", "synthetic": true, "evidence": [], "verify": {}},
+    {"id": "P6", "track": "enterprise", "name": "통합 재무·사업 관리", "state": "todo", "synthetic": true, "evidence": [], "verify": {}},
+    {"id": "P7", "track": "enterprise", "name": "장기 기억·검증 기반 개선", "state": "todo", "synthetic": true, "evidence": [], "verify": {}},
+    {"id": "P8", "track": "enterprise", "name": "전체 검증·운영 전환", "state": "todo", "synthetic": false, "evidence": [], "verify": {}},
+    {"id": "A1", "track": "autonomy", "name": "합성 (후보·점수·선택)", "state": "done", "synthetic": true, "evidence": ["ai-hq#113"], "verify": {"tests": 59, "independent": 2, "review": "CONDITIONAL PASS"}},
+    {"id": "A2", "track": "autonomy", "name": "그림자 (기록만, 실행 안 함)", "state": "active", "synthetic": false, "evidence": [], "verify": {}, "note": "사용자 조건부 승인 12-07 01:21 KST. 사전 검증 충족 뒤 2주 기준선 (자율 루프 스레드 담당)"},
+    {"id": "A3", "track": "autonomy", "name": "반자동 (gate=auto 만)", "state": "todo", "synthetic": false, "evidence": [], "verify": {}},
+    {"id": "A4", "track": "autonomy", "name": "큐 연결", "state": "todo", "synthetic": false, "evidence": [], "verify": {}}
+  ],
+  "gates": [
+    {"id": "G-1B-RESTORE", "stage": "P1", "kind": "blocker", "status": "open", "title": "DB 복원·스냅샷·복제 뒤 halt→대조→resume 절차, 단일 호스트", "doc": "docs/PHASE_1B_HANDOFF.md"},
+    {"id": "G-1B-SIDEFX", "stage": "P1", "kind": "blocker", "status": "open", "title": "외부 부작용 작업은 멱등키·결과 확인 뒤에만 연결", "doc": "docs/PHASE_1B_HANDOFF.md"},
+    {"id": "G-HOST", "stage": "P1", "kind": "verify", "status": "open", "title": "실제 운영 호스트(OCI·사용자 PC) 전체 시험 PASS", "doc": "docs/PHASE_2_CONTROL.md"},
+    {"id": "G-P2-KEYS", "stage": "P2", "kind": "blocker", "status": "open", "title": "승인 키·통제 프로세스를 AI 실행 계정과 분리 (비대칭 서명)", "doc": "docs/PHASE_2_CONTROL.md"},
+    {"id": "G-P2-RESTORE", "stage": "P2", "kind": "blocker", "status": "open", "title": "DB 밖 단조 기준점·감사 머리 외부 보관 (복원·변조 탐지)", "doc": "docs/PHASE_2_CONTROL.md"},
+    {"id": "G-P2-MIGRATE", "stage": "P2", "kind": "blocker", "status": "open", "title": "마이그레이션 백업·복원 절차서, 무결성 점검·디스크 경보", "doc": "docs/PHASE_2_CONTROL.md"},
+    {"id": "G-P3-MODEL", "stage": "P3", "kind": "approval", "status": "open", "title": "실제 모델 호출 경로 연결·비용 승인", "doc": "docs/PHASE_3_ROUTER.md"},
+    {"id": "G-P3-PRECALL", "stage": "P3", "kind": "verify", "status": "open", "title": "호출 직전 한도 강제 (실행기가 호출 전에 큐에서 1건씩 받음, 보고만으로 제한하지 않음)", "doc": "docs/PHASE_4_CONSOLE.md"},
+    {"id": "G-P4-AUTH", "stage": "P4", "kind": "approval", "status": "open", "title": "실제 인증·사설 호스팅 (보기 토큰 대체, 인증 신뢰 경계 검증)", "doc": "docs/PHASE_4_CONSOLE.md"},
+    {"id": "G-P4-SINGLE", "stage": "P4", "kind": "blocker", "status": "open", "title": "구형·신규 실행기 중복 운영 금지 (한 작업 종류 = 한 실행기)", "doc": "docs/PHASE_2_CONTROL.md"},
+    {"id": "G-A2", "stage": "A2", "kind": "approval", "status": "closed", "title": "그림자 모드 예약 내용 변경 승인 (조건부, 12-07)", "doc": "docs/AUTONOMY_LOOP.md"},
+    {"id": "G-A3", "stage": "A3", "kind": "approval", "status": "open", "title": "반자동 예약 동작 변경 승인 (A2 기준선 2주 뒤)", "doc": "docs/AUTONOMY_LOOP.md"},
+    {"id": "G-A4-SIGN", "stage": "A4", "kind": "blocker", "status": "open", "title": "자율 루프 원장 서명 (hq_core 감사로 이전)", "doc": "docs/AUTONOMY_LOOP.md"},
+    {"id": "G-P8", "stage": "P8", "kind": "approval", "status": "open", "title": "운영 전환 승인 (위 차단 조건 전부 닫힌 뒤)", "doc": "docs/HQ_DEVELOPMENT_ROADMAP.md"}
+  ]
+}
