@@ -44,6 +44,32 @@ WORKER_SCHEMA = (
 )
 WORKER_TTL = 30_000
 
+# Phase 1B-3: wall-clock anomaly guard. One row records the last wall/monotonic/boot observation.
+CLOCK_SCHEMA = (
+    """CREATE TABLE clock_guard (id INTEGER PRIMARY KEY CHECK(id=1), boot TEXT, wall_ms INTEGER, mono_ms INTEGER,
+        ref_offset INTEGER, ref_mono INTEGER, halted TEXT, stable_since INTEGER)""",
+    """CREATE TABLE clock_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL)""",
+)
+CLOCK_SKEW_MS = 2_000      # wall vs monotonic disagreement tolerated, per gap and in total since the reference ...
+CLOCK_DRIFT_PER_MS = 1_000  # ... or 1 ms per second of monotonic time (NTP slew), whichever is larger
+CLOCK_STABLE_MS = 5_000    # consistent observations required before an approved resume
+
+
+def _default_monotonic():
+    # Linux CLOCK_BOOTTIME keeps counting through suspend, so a sleep is not mistaken for a jump.
+    boottime = getattr(time, "CLOCK_BOOTTIME", None)
+    if boottime is not None:
+        return time.clock_gettime_ns(boottime) // 1_000_000
+    return time.monotonic_ns() // 1_000_000
+
+
+def _default_boot():
+    # Linux exposes a per-boot UUID; elsewhere a reset monotonic clock marks the restart.
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip() or None
+    except OSError:
+        return None
+
 
 def identifier(value):
     if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', value):
@@ -125,7 +151,8 @@ def _publish_empty_queue(path):
 
 
 class Queue:
-    def __init__(self, directory, clock=None, timeout=2, *, lock_retries=0, allow_unregistered=False):
+    def __init__(self, directory, clock=None, timeout=2, *, lock_retries=0, allow_unregistered=False,
+                 monotonic=None, boot=None):
         if type(lock_retries) is not int or not 0 <= lock_retries <= 3:
             raise ValueError("lock retry budget must be 0 through 3")
         if type(allow_unregistered) is not bool:
@@ -137,7 +164,12 @@ class Queue:
         path = _queue_path(directory)
         if not path.exists():
             _publish_empty_queue(path)
+        # The clock guard always runs with the real clocks. A test that injects only a wall clock
+        # (Phase 1A/1B fixtures) keeps the previous behaviour; injecting `monotonic` enables the guard.
+        self.guard = clock is None or monotonic is not None
         self.clock = clock if clock is not None else lambda: time.time_ns() // 1_000_000
+        self.monotonic = monotonic if monotonic is not None else _default_monotonic
+        self.boot = boot if boot is not None else (_default_boot if clock is None else (lambda: None))
         self.db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None, timeout=timeout)
         self.db.row_factory = sqlite3.Row
         try:
@@ -146,7 +178,7 @@ class Queue:
                 if self.db.execute("PRAGMA application_id").fetchone()[0] != 1213280561:
                     raise ValueError("unrecognized database")
                 version = self.db.execute("PRAGMA user_version").fetchone()[0]
-                if version not in (1, 2, 3):
+                if version not in (1, 2, 3, 4):
                     raise ValueError("unsupported schema version")
                 actual = {row[0] for row in self.db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")}
                 expected = {sql for sql in SCHEMA if sql.startswith("CREATE")}
@@ -154,6 +186,8 @@ class Queue:
                     expected.update(TASK_SCHEMA)
                 if version >= 3:
                     expected.update(WORKER_SCHEMA)
+                if version >= 4:
+                    expected.update(CLOCK_SCHEMA)
                 if actual != expected:
                     raise ValueError("invalid queue schema")
                 if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
@@ -166,6 +200,13 @@ class Queue:
                     for statement in WORKER_SCHEMA:
                         self.db.execute(statement)
                     self.db.execute("PRAGMA user_version=3")
+                if version < 4:
+                    for statement in CLOCK_SCHEMA:
+                        self.db.execute(statement)
+                    self.db.execute("INSERT INTO clock_guard(id) VALUES(1)")
+                    self.db.execute("PRAGMA user_version=4")
+                if self.db.execute("SELECT count(*) FROM clock_guard").fetchone()[0] != 1:
+                    raise ValueError("invalid clock guard")
         except BaseException:
             self.db.close()
             raise
@@ -192,9 +233,110 @@ class Queue:
         self.db.close()
 
     def _now(self):
+        wall = self.clock()
+        if self.guard:
+            self._observe(wall)
         # Never resurrect an observed expired lease after a clock adjustment.
         return self.db.execute("UPDATE clock_floor SET last_ms=max(last_ms,?) RETURNING last_ms",
-                               (self.clock(),)).fetchone()[0]
+                               (wall,)).fetchone()[0]
+
+    def _observe(self, wall):
+        """Compare wall and monotonic progress (inside the caller's transaction).
+
+        Two checks: the step since the last observation, and the total wall-minus-monotonic offset
+        since the reference taken at first use or at the last approved resume, so that many small
+        steps cannot add up unnoticed. A jump, a reset monotonic clock, a changed or lost boot id
+        halts new claims, lease expiry and approval consumption. The halt is written in the same
+        transaction as the observation: a crash before commit leaves the old baseline, so the next
+        observation sees the anomaly again.
+        """
+        mono, boot = self.monotonic(), self.boot()
+        if type(wall) is not int or type(mono) is not int or not (boot is None or isinstance(boot, str)):
+            raise ValueError("invalid clock observation")
+        g = self.db.execute("SELECT * FROM clock_guard WHERE id=1").fetchone()
+        halted, stable, ref_offset, ref_mono = g["halted"], g["stable_since"], g["ref_offset"], g["ref_mono"]
+        anomaly = None
+        if g["wall_ms"] is not None:
+            if g["boot"] is not None and g["boot"] != boot:
+                anomaly = "restart"  # includes a boot id that can no longer be read
+            elif mono < g["mono_ms"]:
+                anomaly = "restart"
+            else:
+                gap = mono - g["mono_ms"]
+                if abs((wall - g["wall_ms"]) - gap) > max(CLOCK_SKEW_MS, gap // CLOCK_DRIFT_PER_MS):
+                    anomaly = "clock jump"
+                elif halted is None and abs((wall - mono) - ref_offset) > max(CLOCK_SKEW_MS,
+                                                                              (mono - ref_mono) // CLOCK_DRIFT_PER_MS):
+                    anomaly = "clock drift"
+        if g["wall_ms"] is None:
+            ref_offset, ref_mono = wall - mono, mono
+        if anomaly:
+            if halted is None:
+                halted = anomaly
+                self._clock_log(wall, "halt", anomaly)
+            stable = None
+        elif halted is not None and stable is None:
+            stable = mono
+        self.db.execute("""UPDATE clock_guard SET boot=?,wall_ms=?,mono_ms=?,ref_offset=?,ref_mono=?,
+            halted=?,stable_since=? WHERE id=1""", (boot, wall, mono, ref_offset, ref_mono, halted, stable))
+
+    def _clock_log(self, at, kind, detail):
+        self.db.execute("INSERT INTO clock_log(at,kind,detail) VALUES(?,?,?)", (at, kind, detail))
+
+    def _halted(self):
+        return self.guard and self.db.execute("SELECT halted FROM clock_guard WHERE id=1").fetchone()[0] is not None
+
+    def clock_status(self):
+        """Observe the clocks now and report {halted, stable_ms, running}."""
+        with self.transaction():
+            self._now()
+            g = self.db.execute("SELECT * FROM clock_guard WHERE id=1").fetchone()
+            running = self.db.execute("SELECT count(*) FROM jobs WHERE state='running'").fetchone()[0]
+        stable = None if g["stable_since"] is None or g["mono_ms"] is None else g["mono_ms"] - g["stable_since"]
+        return {"halted": g["halted"] if self.guard else None, "stable_ms": stable, "running": running}
+
+    def halt_clock(self, reason):
+        """Operator halt, e.g. after restoring the DB from a backup or a VM snapshot: these roll the
+        state back without any clock evidence, so the operator must halt before workers start."""
+        identifier(reason)
+        with self.transaction():
+            now = self._now()
+            if not self.guard:
+                raise ValueError("clock guard disabled")
+            if self.db.execute("UPDATE clock_guard SET halted=?,stable_since=NULL WHERE id=1 AND halted IS NULL",
+                               ("manual:" + reason,)).rowcount:
+                self._clock_log(now, "halt", "manual:" + reason)
+                return True
+            return False
+
+    def resume_clock(self, request):
+        """Approved resume after a clock anomaly. Returns False unless halted and stable long enough.
+
+        Clock stability alone does not decide: every running lease taken under the suspect clock is
+        moved to 'blocked' (its external effect is unconfirmed, so it is never re-run automatically;
+        it needs the usual versioned approval), old generations can no longer write, live workers get
+        a fresh heartbeat, and the drift reference restarts from this observation.
+        """
+        identifier(request)
+        with self.transaction():
+            now = self._now()
+            g = self.db.execute("SELECT * FROM clock_guard WHERE id=1").fetchone()
+            if (not self.guard or g["halted"] is None or g["stable_since"] is None
+                    or g["mono_ms"] - g["stable_since"] < CLOCK_STABLE_MS):
+                return False
+            rows = self.db.execute("SELECT * FROM jobs WHERE state='running' ORDER BY id").fetchall()
+            if self.db.execute("SELECT 1 FROM clock_log WHERE kind='resume' AND detail LIKE ?",
+                               ('{"request":"' + request + '",%',)).fetchone():
+                return False  # a resume request is used once
+            for row in rows:
+                self._release(row, "cancelled" if self._cancel_requested(row["id"]) else "blocked", now,
+                              "clock reconcile")
+            self.db.execute("UPDATE workers SET heartbeat=? WHERE state IN ('active','draining')", (now,))
+            self.db.execute("""UPDATE clock_guard SET halted=NULL,stable_since=NULL,
+                ref_offset=wall_ms-mono_ms,ref_mono=mono_ms WHERE id=1""")
+            self._clock_log(now, "resume", json.dumps({"request": request, "was": g["halted"], "reconciled": len(rows)},
+                                                      separators=(",", ":")))
+            return True
 
     def _event(self, job, previous, state, generation, now, reason):
         self.db.execute("INSERT INTO events(job,previous,state,generation,at,reason) VALUES(?,?,?,?,?,?)",
@@ -271,7 +413,10 @@ class Queue:
                 return
             target = self.db.execute("SELECT 1 FROM jobs WHERE id=? AND state='blocked' AND attempt=?",
                                      (job,version)).fetchone()
-            if not target or self._now() >= expires:
+            now = self._now()
+            if self._halted():
+                raise ValueError("clock halted: approvals cannot be issued")
+            if not target or now >= expires:
                 raise ValueError("invalid approval target, version or expiration")
             self.db.execute("INSERT INTO approvals(request,job,version,expires) VALUES(?,?,?,?)",
                             (request,job,version,expires))
@@ -282,6 +427,8 @@ class Queue:
             raise ValueError("invalid approval target or version")
         with self.transaction():
             now = self._now()
+            if self._halted():
+                return False  # never consume an approval against a suspect clock
             row = self.db.execute("""SELECT j.* FROM jobs j JOIN approvals a ON a.job=j.id
                 WHERE a.request=? AND j.id=? AND a.version=? AND j.attempt=a.version
                 AND j.state='blocked' AND a.expires>? AND a.consumed=0""",
@@ -307,6 +454,8 @@ class Queue:
         identifier(worker)
         with self.transaction():
             now = self._now()
+            if self._halted():
+                return None
             registered = self.db.execute("SELECT * FROM workers WHERE session=?", (worker,)).fetchone()
             if registered is None and not self.allow_unregistered:
                 return None
@@ -385,6 +534,8 @@ class Queue:
     def recover(self):
         with self.transaction():
             now = self._now()
+            if self._halted():
+                return 0  # never expire leases against a suspect clock
             self.db.execute("""UPDATE workers SET state='lost' WHERE state IN ('active','draining')
                             AND heartbeat<=?""", (now-WORKER_TTL,))
             rows = self.db.execute("""SELECT * FROM jobs WHERE state='running' AND
