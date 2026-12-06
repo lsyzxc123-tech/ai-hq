@@ -27,3 +27,4 @@
 | CORE_REPO_TOKEN (swing-lab-engine) | swing-lab-core | 규칙 스크리너 | swing-lab-engine 이 swing-lab(비공개)를 읽고 씀 | 2027-03-02 | swing-lab-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | OPS_TOKEN | pta-pipeline-ops | Price Tag Atlas (유튜브) | price-tag-atlas-pipeline 이 price-tag-atlas(비공개)를 읽고 씀 | 2027-03-02 | price-tag-atlas-pipeline Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 <!-- 명부 표 끝 -->
+- 2026-12-07 00:13 KST: 사용자가 `ai-securities-dashboard-trigger` 토큰 삭제. ai-securities 시크릿 화면 캡처에 `DASHBOARD_TRIGGER_TOKEN` 없음 확인 (`DASHBOARD_TOKEN` 은 남음, 사용 중). A2 끝. 엔진 저장소 시크릿은 따로 안 봤지만 토큰 자체가 지워져 남아도 무효.

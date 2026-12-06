@@ -20,3 +20,6 @@
 | 2026-12-06 | Linux 큐 DB 는 ext4·xfs + 로컬 블록 장치 + rw + st_dev 일치만. 나머지(네트워크·tmpfs·overlay·FUSE·btrfs·loop·nbd·rbd)는 DB 생성 전 거부 | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) |
 | 2026-12-06 | PR 시험은 공개 저장소 Actions(무료)에서 Linux+Windows 둘 다. Windows 칸이 hq_core 실환경 시험 | [#107](https://github.com/lsyzxc123-tech/ai-hq/pull/107) |
 | 2026-12-06 | 개발과 검증 분리: 큰 코드 변경은 별도 에이전트가 적대 시험으로 검증하고, 찾은 결함은 회귀 시험으로 남긴다 | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) |
+| 2026-12-06 | Phase 2 통제는 큐와 같은 SQLite 트랜잭션 안에서 판정(요청·실행 직전·임대 연장 3번). 서명은 HMAC + 1회용 nonce(서명자별) + 배치 id, 검증 키는 DB 밖 | [#109](https://github.com/lsyzxc123-tech/ai-hq/pull/109) |
+| 2026-12-06 | 비용 모름·초과·임대 유실은 0원 처리하지 않고 계열사 신규 실행을 얼림. 본사 서명 정산으로만 풂 | [#109](https://github.com/lsyzxc123-tech/ai-hq/pull/109) |
+| 2026-12-06 | 요청자도 자기 키로 서명. 계열사 승인자는 자기가 만들거나 권한 준 주체의 요청을 승인 못 함. 계열사는 본사 결정을 낮추기·끄기만 가능 | [#109](https://github.com/lsyzxc123-tech/ai-hq/pull/109) |

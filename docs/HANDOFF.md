@@ -35,11 +35,11 @@ AI Enterprise OS: 본사가 여러 AI·계열사를 한 곳에서 목표 중심�
 | 공용 | `AGENTS.md`, 이 문서, `docs/DECISIONS.md`, `docs/KNOWN_ISSUES.md`, `roadmap.md` | 덧붙이기 위주, 지난 줄 지우지 않음 |
 
 ## 4. 다음 작업 (위에서부터)
-1. **#99 머지 (Phase 1B 코드 main 반영)**: 사용자 **별도 승인** 필요. 머지는 합성 실행기 코드만 main 에 넣는 것이고, 실제 업무 연결·예약·OCI 배포(=운영 활성화)는 또 별도 승인. 운영 전환 차단 조건은 `docs/PHASE_1B_HANDOFF.md`(#99).
-2. **#93 닫기**: #99 머지 뒤 '#99 에 포함'으로 닫음(브랜치는 지우지 않음).
-3. (끝) 독립 검증 2회·PR 시험 CI(#107) 완료.
-4. **Phase 2 범위**: 정책 인터페이스(권한·승인·예산 판정)를 합성 데이터로 — 아래 5.
-5. **Phase 2 설계 착수**: 보안·승인·예산 통제. 근거는 Claude 프로젝트 파일 `design/AI_계정분리_설계`(저장소 밖이라 다른 AI는 사용자에게 받는다. 요지: GitHub App + 사용자 직접 승인) — **설계·검증까지만**, 앱 생성·권한 확대는 미승인.
+1. (끝) #99 머지 `191c04b` (12-06, 사용자 조건부 승인 조건 재확인 뒤), #93 기록 보존 후 닫음.
+2. (끝) Phase 2 합성 통제 구현 + 독립 검증 3회 + CI Linux·Windows PASS — [#109](https://github.com/lsyzxc123-tech/ai-hq/pull/109), 설계·차단 조건 `docs/PHASE_2_CONTROL.md`.
+3. **#109 머지**: 합성 코드만 main 에 반영(운영 활성화 아님). 사용자 "Phase 2 합성 데이터 기반 설계 및 검증을 승인" 범위.
+4. **Phase 3 AI 모델 라우터 설계**: 합성 범위로 시작. 유료 API 연결·비용은 미승인.
+5. Phase 2 운영 차단 조건(승인 키 분리 등)은 계정·권한이 걸려 승인 대상 — 설계만.
 6. **증권사 대시보드 실행 토큰**: 코드 경로 제거 끝(엔진 #20 `6ac7bfc`, 게시 전 토큰 칸 검사 포함). 남은 위험 = 12-02 이전 게시본의 옛 갱신 토큰이 아직 유효할 수 있음 → 폐기 승인됨(A2), **사용자가 직접** GitHub 토큰 Revoke + `ai-securities`(·엔진) 시크릿 `DASHBOARD_TRIGGER_TOKEN` 삭제. 어디서도 안 쓰여 영향 없음.
 7. **사이트 게시 읽기 범위 (A4)**: `HQ_READ_TOKEN` 에 `momentum-bot` 추가 끝(사용자, 12-06). `bid-brief` 는 계정에 저장소가 없어 명부에서 보관 처리(#107). 다음 게시에서 momentum-bot 칸이 '모름'에서 바뀌는지 확인.
 8. **증권사 #126 동결 검증 (A5)**: CLAUDE.md 는 동결 경로(`freeze_path`) 밖, 4단계 경로. 판정 blocks 없음. `pr_level` 표시에서 엔진 `level4_extra.txt` 규칙이 '재점검 동결' 머리말 아래로 묶여 보이는 라벨 버그 → 엔진 `.github/level4_extra.txt` 에 구분 머리말 추가 제안(4단계 파일, 승인 필요). #126 은 유지(되돌리면 고친 고정 순서 규칙이 되살아남).
@@ -57,22 +57,22 @@ Linux: 1B-4 뒤 우회 없이 지원 환경(ext4·xfs 로컬 볼륨)에서 실�
 
 ```yaml
 handoff:
-  current_phase: 1B 구현·검증 완료, #99 머지 승인 대기 / P0 보안 완료
-  objective: 중앙 실행 엔진 1B 완료 후 Phase 2 통제 설계
+  current_phase: 1B 머지(191c04b) / Phase 2 합성 통제 구현·독립 검증 3회 완료 (#109)
+  objective: Phase 2 머지 후 Phase 3 AI 모델 라우터 설계
   owner: Claude (#93 인수·#99·문서). Codex 참여 중단 (12-06)
   base_commit: fae2b2f (#107)
-  current_commit: 78dcedf (#99 head)
-  working_branch: claude/project-thread-1ao9fz-p1b-fixes (#99, base main. #93 브랜치 921877e 는 보존)
-  pull_request: "#99 (통합), #93 (기록용)"
+  current_commit: "#109 head (claude/project-thread-1ao9fz-phase2)"
+  working_branch: claude/project-thread-1ao9fz-phase2 (#109, base main 191c04b. #93 브랜치 921877e 보존)
+  pull_request: "#109 (Phase 2)"
   owned_files: 위 3절 표
-  completed_tasks: [Phase 0, 1A, 1B-1~1B-4 (#99, 미머지), P0 #94 #95 #96 #98, 공통 문서 #97, 헌장 inbox #3, PR 시험 CI #107]
+  completed_tasks: [Phase 0, 1A, 1B-1~1B-4 (#99 머지 191c04b), Phase 2 합성 통제 (#109), P0 #94 #95 #96 #98, 공통 문서 #97, 헌장 inbox #3, PR 시험 CI #107]
   remaining_tasks: 위 4절
-  tests_passed: "#99 CI linux 251 PASS (ext4, 실제) · windows 251 PASS (고정 볼륨, 실제) · 합성 데모 42 · 시계 시험 30 · 볼륨 시험 10 · 독립 검증 적대 시험 44 (찾은 결함 8개 수정)"
+  tests_passed: "#109 로컬 315 OK · CI linux·windows PASS · 독립 검증 2·3차 적대 시험 51·42개 (결함 수정 뒤 보안 시험 전부 통과) | #99 CI linux 251 PASS (ext4, 실제) · windows 251 PASS (고정 볼륨, 실제) · 합성 데모 42 · 시계 시험 30 · 볼륨 시험 10 · 독립 검증 적대 시험 44 (찾은 결함 8개 수정)"
   tests_failed: []
   tests_not_run: [OCI 실제 인스턴스, 실제 절전·재부팅, 여러 프로세스 동시 시계 이상, 사용자 PC Windows, 실사이트 로그인(프록시가 github.io 막음)]
   known_issues: docs/KNOWN_ISSUES.md
-  pending_approvals: [#99 머지 (1B 코드 main 반영), 운영 활성화(별도), 엔진 level4_extra.txt 라벨 머리말(4단계), 명부 밖 토큰 ai-securities-dashboard 폐기]
-  user_actions: [옛 갱신 토큰 Revoke·DASHBOARD_TRIGGER_TOKEN 삭제 (A2 승인됨)]  # HQ_READ_TOKEN 에 momentum-bot 추가 끝(12-06), bid-brief 는 저장소 없음 → 명부 보관(#107)
-  next_action: 사용자 #99 머지 승인 → 머지 → #93 닫기 → Phase 2 정책 인터페이스 설계
+  pending_approvals: [운영 활성화(별도), 엔진 level4_extra.txt 라벨 머리말(4단계), 명부 밖 토큰 ai-securities-dashboard 폐기]
+  user_actions: []  # A2 끝: 토큰 삭제 + ai-securities 시크릿 없음 확인 (12-07 00:13 KST)  # HQ_READ_TOKEN 에 momentum-bot 추가 끝(12-06), bid-brief 는 저장소 없음 → 명부 보관(#107)
+  next_action: "#109 머지 → Phase 3 AI 모델 라우터 설계 (합성)"
   resume_conditions: 최신 main·#93 HEAD 를 다시 읽고 3절 소유 표를 지킬 것
 ```
