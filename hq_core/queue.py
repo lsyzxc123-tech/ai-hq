@@ -374,9 +374,12 @@ class Queue:
         """Controller hook: return None to allow, or a reason after moving the job out of the ready set."""
         return None
 
-    def _act_allowed(self, action):
-        """Controller hook: refuse an action (e.g. renew during an emergency stop)."""
+    def _act_allowed(self, action, row, now):
+        """Controller hook: refuse an action on a valid lease (e.g. renew during an emergency stop)."""
         return True
+
+    def _clock_reconciled(self, now):
+        """Controller hook, inside resume_clock's transaction after leases are reconciled."""
 
     def _expired_state(self, row, default):
         """Controller hook: state for a lease that expired in recover()."""
@@ -440,6 +443,7 @@ class Queue:
             self.db.execute("UPDATE clock_floor SET last_ms=?", (now,))
             self.db.execute("UPDATE jobs SET due=min(due,?) WHERE state IN ('queued','retry_wait')", (now,))
             self.db.execute("UPDATE workers SET heartbeat=? WHERE state IN ('active','draining')", (now,))
+            self._clock_reconciled(now)
             self.db.execute("""UPDATE clock_guard SET halted=NULL,stable_since=NULL,
                 ref_offset=wall_ms-mono_ms,ref_mono=mono_ms WHERE id=1""")
             self._clock_log(now, "resume", json.dumps({"request": request, "was": g["halted"], "reconciled": len(rows),
@@ -496,6 +500,8 @@ class Queue:
     def add_dependency(self, job, parent):
         """Add a prerequisite before either execution or dispatch of the dependent."""
         with self.transaction():
+            if self._uncontrolled():
+                raise ValueError("policy enforced: dependencies are set at request time")
             child = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
             source = self.db.execute("SELECT state FROM jobs WHERE id=?", (parent,)).fetchone()
             if child is None or child["state"] != "queued" or child["attempt"] or source is None:
@@ -551,6 +557,8 @@ class Queue:
 
     def request_cancel(self, job):
         with self.transaction():
+            if self._uncontrolled():
+                return False
             row = self.db.execute("SELECT attempt FROM jobs WHERE id=? AND state='running'", (job,)).fetchone()
             if row is None:
                 return False
@@ -626,7 +634,7 @@ class Queue:
         job, worker, generation, _ = claim
         with self.transaction():
             now = self._now()
-            if self._halted() or self._uncontrolled() or not self._act_allowed(action):
+            if self._halted() or self._uncontrolled():
                 return False  # no write is trusted under a suspect clock; reconcile decides
             stale = self.db.execute("""SELECT 1 FROM workers WHERE session=?
                 AND (state IN ('stopped','lost') OR heartbeat<=?)""", (worker,now-WORKER_TTL)).fetchone()
@@ -639,6 +647,8 @@ class Queue:
                 return False
             if self._cancel_requested(job):
                 self._release(row,"cancelled",now,"cooperative cancel")
+                return False
+            if not self._act_allowed(action, row, now):
                 return False
             if action == "renew":
                 self.db.execute("UPDATE jobs SET expires=? WHERE id=?", (now + 30_000, job))
@@ -728,6 +738,8 @@ class Queue:
 
     def cancel(self, job):
         with self.transaction():
+            if self._uncontrolled():
+                return False
             row = self.db.execute("SELECT * FROM jobs WHERE id=? AND state IN ('queued','retry_wait','blocked')",
                                   (job,)).fetchone()
             if row is None:

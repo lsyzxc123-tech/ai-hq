@@ -55,9 +55,10 @@ class Base(unittest.TestCase):
 
     def approve(self, signer, job, expires=None, key=None, q=None):
         q = q or self.q
-        a = q.db.execute("SELECT digest,policy_version FROM authorizations WHERE job=?", (job,)).fetchone()
+        digest = q.db.execute("SELECT digest FROM authorizations WHERE job=?", (job,)).fetchone()[0]
+        version = q.db.execute("SELECT policy_version FROM control_state").fetchone()[0]
         expires = self.c.wall + 60_000 if expires is None else expires
-        args = {"job": job, "digest": a[0], "policy_version": a[1], "expires": expires}
+        args = {"job": job, "digest": digest, "policy_version": version, "expires": expires}
         n = self.nonce()
         return q.approve(signer, job, expires, n, sign(key or self.keys[signer], "approve", args, n)), n, args
 
@@ -356,6 +357,132 @@ class ClockAndControl(Base):
         self.assertTrue(self.q.resume_clock("r"))
         self.assertEqual(self.state(job), "blocked")
         self.assertEqual(self.budget()["frozen"], "unknown cost")
+
+
+class VerifierFindings(Base):
+    """독립 검증(별도 에이전트)에서 찾은 결함의 회귀 시험."""
+
+    def test_unit_human_cannot_touch_hq_or_other_unit_principals(self):
+        self.admin(OWNER, "principal", id="ytbot", kind="ai", unit="youtube")
+        for args in ({"id": OWNER, "kind": "human", "unit": "securities", "active": False},
+                     {"id": "ytbot", "kind": "ai", "unit": "securities"},
+                     {"id": AI, "kind": "human", "unit": "securities"},
+                     {"id": "newhuman", "kind": "human", "unit": "securities"}):
+            with self.subTest(args=args), self.assertRaises(PermissionError):
+                self.admin(SEC_LEAD, "principal", **args)
+        self.q.kill(AI, "stop")
+        self.admin(OWNER, "release_kill")  # 본사 주인은 그대로 살아 있음
+
+    def test_kind_never_changes(self):
+        with self.assertRaises(PermissionError):
+            self.admin(OWNER, "principal", id=AI, kind="human", unit="securities")
+
+    def test_clock_reconcile_resets_approvals(self):
+        job, _ = self.req(cost=300)
+        self.approve(OWNER, job, expires=self.c.wall + 5_000)
+        self.c.tick(10_000)
+        self.q.clock_status()
+        self.c.wall -= 3_600_000
+        self.q.clock_status()
+        self.c.tick(1_000)
+        self.q.clock_status()
+        self.c.tick(6_000)
+        self.assertTrue(self.q.resume_clock("r1"))
+        self.assertIsNone(self.q.claim(self.w))
+        self.assertEqual(self.q.db.execute("SELECT state FROM authorizations WHERE job=?", (job,)).fetchone()[0],
+                         "pending")
+
+    def test_no_approval_while_halted_and_lifetime_capped(self):
+        job, _ = self.req(cost=300)
+        with self.assertRaises(PermissionError):
+            self.approve(OWNER, job, expires=self.c.wall + 8 * 86_400_000)
+        self.q.halt_clock("restore")
+        with self.assertRaises(PermissionError):
+            self.approve(OWNER, job)
+
+    def test_approval_dies_with_approver(self):
+        self.admin(OWNER, "grant", principal=SEC_LEAD, unit="securities", action="approve", max_cost=1_000)
+        job, _ = self.req(cost=300)
+        self.approve(SEC_LEAD, job)
+        self.admin(OWNER, "principal", id=SEC_LEAD, kind="human", unit="securities", active=False)
+        self.assertIsNone(self.q.claim(self.w))
+
+    def test_unit_human_cannot_grant_approve_or_set_budget_or_reconcile(self):
+        self.admin(OWNER, "principal", id="sec2", kind="human", unit="securities")
+        with self.assertRaises(PermissionError):
+            self.admin(SEC_LEAD, "grant", principal="sec2", unit="securities", action="approve", max_cost=1)
+        with self.assertRaises(PermissionError):
+            self.admin(SEC_LEAD, "budget", unit="securities", period=PERIOD, cap=10**6)
+        job, _ = self.req("a", cost=50)
+        c = self.q.claim(self.w)
+        self.q.act(c, "complete", 2, cost=None)
+        with self.assertRaises(PermissionError):
+            self.admin(SEC_LEAD, "reconcile", job=job, generation=c[2], actual=0)
+
+    def test_freeze_carries_into_next_month(self):
+        self.req("a", cost=50)
+        c = self.q.claim(self.w)
+        self.q.act(c, "complete", 2, cost=None)
+        self.c.tick(31 * 86_400_000)
+        self.q.heartbeat(self.w) or setattr(self, "w", self.q.register("w2", capacity=8))
+        self.admin(OWNER, "budget", unit="securities", period="2026-12", cap=1_000)
+        self.req("b", value=2, cost=10)
+        self.assertIsNone(self.q.claim(self.w))
+
+    def test_overrun_without_budget_row_freezes(self):
+        self.q.db.execute("DELETE FROM unit_budgets")
+        self.req("a", cost=0)
+        c = self.q.claim(self.w)
+        self.q.act(c, "complete", 2, cost=400)
+        self.req("b", value=2, cost=0)
+        self.assertIsNone(self.q.claim(self.w))
+        self.assertEqual(self.budget()["frozen"], "overrun")
+
+    def test_invalid_signed_op_is_audited_and_nonce_burnt(self):
+        args = {"principal": "ghost", "unit": "securities", "action": "x", "max_cost": 1}
+        sig = sign(OWNER_KEY, "grant", args, "late")
+        with self.assertRaises(ValueError):
+            self.q.admin(OWNER, "grant", args, "late", sig)
+        self.admin(OWNER, "principal", id="ghost", kind="ai", unit="securities")
+        with self.assertRaises(PermissionError):
+            self.q.admin(OWNER, "grant", args, "late", sig)  # 같은 서명 재사용 불가
+        self.assertTrue(self.q.verify_audit())
+
+    def test_cancel_paths_need_signed_revoke(self):
+        job, _ = self.req(cost=10)
+        for call in (lambda: self.q.cancel(job), lambda: self.q.request_cancel(job),
+                     lambda: self.q.add_dependency(job, job)):
+            with self.assertRaises(PermissionError):
+                call()
+        plain = Queue(self.dir, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono, boot=lambda: "b")
+        self.addCleanup(plain.close)
+        self.assertFalse(plain.cancel(job))
+        self.assertFalse(plain.request_cancel(job))
+        self.admin(OWNER, "revoke", job=job)
+        self.assertEqual(self.state(job), "cancelled")
+
+    def test_policy_change_before_approval_still_approvable(self):
+        job, _ = self.req(cost=300)
+        self.admin(OWNER, "policy", approval_actions=["trade"], auto_limit=200)
+        self.approve(OWNER, job)
+        self.assertEqual(self.q.claim(self.w)[0], job)
+
+    def test_held_jobs_requeue_after_cap_raise_and_orphan_request(self):
+        self.admin(OWNER, "budget", unit="securities", period=PERIOD, cap=50)
+        a, _ = self.req("a", cost=60)
+        self.assertIsNone(self.q.claim(self.w))
+        self.admin(OWNER, "budget", unit="securities", period=PERIOD, cap=100)
+        self.assertEqual(self.q.claim(self.w)[0], a)
+        orphan = self.q.submit("o", {"value": 5})
+        self.assertIsNone(self.q.claim(self.w))
+        self.assertEqual(self.req("o", value=5, cost=0), (orphan, "authorized"))
+        self.assertEqual(self.q.claim(self.w)[0], orphan)
+
+    def test_renew_stops_when_rights_withdrawn(self):
+        self.req(cost=10)
+        c = self.q.claim(self.w)
+        self.admin(OWNER, "grant", principal=AI, unit="securities", action="research", max_cost=-1)
+        self.assertFalse(self.q.act(c, "renew"))
 
 
 if __name__ == "__main__":

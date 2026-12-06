@@ -25,8 +25,9 @@ import time
 
 from .queue import Queue, identifier
 
-ACTION_ROLES = ("ai", "service", "human")
 REQUEST_KINDS = ("ai", "service", "human")
+MAX_APPROVAL_MS = 7 * 86_400_000  # an approval lives at most a week of queue time
+HQ_ONLY = ("policy", "budget", "reconcile", "release_kill")  # HQ humans only
 
 
 def canonical(obj):
@@ -102,8 +103,15 @@ class Controller(Queue):
             try:
                 self._last_now = now
                 who = self._verify(now, signer, op, args, nonce, signature)
+                if op in HQ_ONLY and who["unit"] != "hq":
+                    self._audit(now, who["id"], op, None, "deny", {"reason": "HQ only"})
+                    raise PermissionError("only HQ may do this")
                 return now, who, getattr(self, "_op_" + op)(now, who, **args)
             except PermissionError as error:
+                denial = error
+            except ValueError as error:
+                # Operations validate before they write, so committing keeps only the audit + burnt nonce.
+                self._audit(now, str(signer), op, None, "deny", {"reason": "invalid: " + str(error)})
                 denial = error
         raise denial
 
@@ -139,6 +147,17 @@ class Controller(Queue):
         if kind not in ("human", "ai", "service") or type(active) is not bool:
             raise ValueError("invalid principal")
         self._owner_check(who, unit)
+        old = self.db.execute("SELECT * FROM principals WHERE id=?", (id,)).fetchone()
+        reason = None
+        if old is not None and old["kind"] != kind:
+            reason = "kind cannot change"
+        elif old is not None and who["unit"] != "hq" and old["unit"] != who["unit"]:
+            reason = "cross-unit principal"
+        elif who["unit"] != "hq" and (kind == "human" or unit == "hq"):
+            reason = "only HQ manages human or HQ principals"
+        if reason:
+            self._audit(now, who["id"], "principal", None, "deny", {"reason": reason, "id": id})
+            raise PermissionError(reason)
         if id == who["id"]:
             self._audit(now, who["id"], "principal", None, "deny", {"reason": "self-change"})
             raise PermissionError("signer may not change itself")
@@ -155,6 +174,9 @@ class Controller(Queue):
         if principal == who["id"]:
             self._audit(now, who["id"], "grant", None, "deny", {"reason": "self-grant"})
             raise PermissionError("signer may not grant itself")
+        if action == "approve" and who["unit"] != "hq":
+            self._audit(now, who["id"], "grant", None, "deny", {"reason": "approve rights are HQ-only"})
+            raise PermissionError("only HQ grants approve rights")
         if self.db.execute("SELECT 1 FROM principals WHERE id=?", (principal,)).fetchone() is None:
             raise ValueError("unknown principal")
         if max_cost == -1:  # revoke
@@ -166,9 +188,6 @@ class Controller(Queue):
                                                              "action": action, "max_cost": max_cost})
 
     def _op_policy(self, now, who, approval_actions, auto_limit):
-        if who["unit"] != "hq":
-            self._audit(now, who["id"], "policy", None, "deny", {"reason": "not HQ"})
-            raise PermissionError("only HQ changes policy")
         if (not isinstance(approval_actions, list) or type(auto_limit) is not int or auto_limit < 0):
             raise ValueError("invalid policy")
         for action in approval_actions:
@@ -186,6 +205,7 @@ class Controller(Queue):
         self.db.execute("""INSERT INTO unit_budgets(unit,period,cap) VALUES(?,?,?) ON CONFLICT(unit,period)
             DO UPDATE SET cap=excluded.cap""", (unit, period, cap))
         self._audit(now, who["id"], "budget", None, "allow", {"unit": unit, "period": period, "cap": cap})
+        self._requeue_unit(now, unit)
 
     def _op_reconcile(self, now, who, job, generation, actual):
         """Human settles an unknown/overrun reservation with the confirmed cost and unfreezes the unit."""
@@ -200,15 +220,23 @@ class Controller(Queue):
                         (actual, job, generation))
         self.db.execute("UPDATE unit_budgets SET reserved=reserved-?,spent=spent+? WHERE unit=? AND period=?",
                         (r["amount"], actual, r["unit"], r["period"]))
-        if not self.db.execute("""SELECT 1 FROM reservations WHERE unit=? AND period=? AND state='unknown'""",
-                               (r["unit"], r["period"])).fetchone():
-            self.db.execute("UPDATE unit_budgets SET frozen=NULL WHERE unit=? AND period=?", (r["unit"], r["period"]))
+        if not self.db.execute("SELECT 1 FROM reservations WHERE unit=? AND state='unknown'", (r["unit"],)).fetchone():
+            self.db.execute("UPDATE unit_budgets SET frozen=NULL WHERE unit=?", (r["unit"],))
         self._audit(now, who["id"], "reconcile", job, "allow", {"generation": generation, "actual": actual})
+        self._requeue_unit(now, r["unit"])
+
+    def _requeue_unit(self, now, unit):
+        """After a budget change or reconcile, authorized jobs that were held at claim may try again."""
+        rows = self.db.execute("""SELECT j.* FROM jobs j JOIN authorizations a ON a.job=j.id
+            WHERE a.unit=? AND a.state='authorized' AND j.state='blocked'""", (unit,)).fetchall()
+        for row in rows:
+            self._release(row, "queued", now, "requeued")
+
+    def _freeze(self, unit, period, why):
+        self.db.execute("""INSERT INTO unit_budgets(unit,period,cap,frozen) VALUES(?,?,0,?)
+            ON CONFLICT(unit,period) DO UPDATE SET frozen=coalesce(frozen,excluded.frozen)""", (unit, period, why))
 
     def _op_release_kill(self, now, who):
-        if who["unit"] != "hq":
-            self._audit(now, who["id"], "release_kill", None, "deny", {"reason": "not HQ"})
-            raise PermissionError("only HQ releases the emergency stop")
         self.db.execute("UPDATE control_state SET kill_reason=NULL,kill_by=NULL,kill_at=NULL WHERE id=1")
         self._audit(now, who["id"], "release_kill", None, "allow", {})
 
@@ -255,6 +283,10 @@ class Controller(Queue):
         return hashlib.sha256(canonical({"unit": unit, "action": action, "cost": cost,
                                           "payload": payload}).encode()).hexdigest()
 
+    def _approver_ok(self, approver, unit, cost):
+        p = self.db.execute("SELECT * FROM principals WHERE id=? AND active=1 AND kind='human'", (approver,)).fetchone()
+        return p is not None and (p["unit"] == "hq" or self._grant_ok(approver, unit, "approve", cost))
+
     def _grant_ok(self, principal, unit, action, cost):
         g = self.db.execute("""SELECT g.max_cost FROM grants g JOIN principals p ON p.id=g.principal
             WHERE g.principal=? AND g.unit=? AND g.action=? AND p.active=1""", (principal, unit, action)).fetchone()
@@ -295,20 +327,21 @@ class Controller(Queue):
             state = "pending" if needs else "authorized"
             self.db.execute("""INSERT INTO authorizations(job,requester,unit,action,cost,digest,policy_version,state)
                 VALUES(?,?,?,?,?,?,?,?)""", (job, requester, unit, action, cost, digest, version, state))
-            if needs:
-                row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
-                if row["state"] == "queued":
-                    self._release(row, "blocked", now, "approval required")
+            row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+            if needs and row["state"] == "queued":
+                self._release(row, "blocked", now, "approval required")
+            elif not needs and row["state"] == "blocked" and row["attempt"] == 0:
+                self._release(row, "queued", now, "authorized")  # orphan held before its authorization
             self._audit(now, requester, "request", job, "pending" if needs else "allow",
                         {"unit": unit, "action": action, "cost": cost, "digest": digest, "policy": version})
             return job, state
 
     def approve(self, signer, job, expires, nonce, signature):
         """Human approval bound to the job's digest, policy version and an expiry (queue time, ms)."""
-        a = self.db.execute("SELECT digest,policy_version FROM authorizations WHERE job=?", (job,)).fetchone()
+        a = self.db.execute("SELECT digest FROM authorizations WHERE job=?", (job,)).fetchone()
         if a is None:
             raise ValueError("unknown job")
-        args = {"job": job, "digest": a["digest"], "policy_version": a["policy_version"], "expires": expires}
+        args = {"job": job, "digest": a["digest"], "policy_version": self._policy()[1], "expires": expires}
         return self._signed(signer, "approve", args, nonce, signature)[2]
 
     def _op_approve(self, now, who, job, digest, policy_version, expires):
@@ -319,17 +352,19 @@ class Controller(Queue):
             reason = "not awaiting approval"
         elif a["requester"] == who["id"]:
             reason = "self-approval"
-        elif (a["digest"], a["policy_version"]) != (digest, policy_version) or policy_version != version:
+        elif a["digest"] != digest or policy_version != version:
             reason = "target or policy changed"
-        elif type(expires) is not int or expires <= now:
-            reason = "already expired"
-        elif who["unit"] != "hq" and not self._grant_ok(who["id"], a["unit"], "approve", a["cost"]):
+        elif self._halted():
+            reason = "clock halted"
+        elif type(expires) is not int or expires <= now or expires > now + MAX_APPROVAL_MS:
+            reason = "expiry outside (now, now + 7 days]"
+        elif not self._approver_ok(who["id"], a["unit"], a["cost"]):
             reason = "signer lacks approve grant for unit/cost"
         if reason:
             self._audit(now, who["id"], "approve", job, "deny", {"reason": reason})
             raise PermissionError(reason)
-        self.db.execute("UPDATE authorizations SET state='authorized',approver=?,approval=?,expires=? WHERE job=?",
-                        (who["id"], digest, expires, job))
+        self.db.execute("""UPDATE authorizations SET state='authorized',approver=?,approval=?,expires=?,
+            policy_version=? WHERE job=?""", (who["id"], digest, expires, version, job))
         row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
         if row["state"] == "blocked":
             self._release(row, "queued", now, "approved")
@@ -364,6 +399,12 @@ class Controller(Queue):
             return self._deny_claim(row, now, "approval expired", "pending")
         if not self._grant_ok(a["requester"], a["unit"], a["action"], a["cost"]):
             return self._deny_claim(row, now, "grant withdrawn", "denied")
+        if a["approver"] is not None and not self._approver_ok(a["approver"], a["unit"], a["cost"]):
+            return self._deny_claim(row, now, "approver no longer valid", "pending")
+        frozen = self.db.execute("SELECT frozen FROM unit_budgets WHERE unit=? AND frozen IS NOT NULL LIMIT 1",
+                                 (a["unit"],)).fetchone()
+        if frozen:
+            return self._deny_claim(row, now, "budget frozen: " + frozen[0])
         period = _period(now)
         b = self.db.execute("SELECT * FROM unit_budgets WHERE unit=? AND period=?", (a["unit"], period)).fetchone()
         if a["cost"] > 0 and b is None:
@@ -401,8 +442,7 @@ class Controller(Queue):
         # Lost lease, clock reconcile, failure or cancel before a confirmed cost: the money may be spent.
         self.db.execute("UPDATE reservations SET state='unknown' WHERE job=? AND generation=?",
                         (row["id"], row["attempt"]))
-        self.db.execute("UPDATE unit_budgets SET frozen=? WHERE unit=? AND period=? AND frozen IS NULL",
-                        ("unknown cost", r["unit"], r["period"]))
+        self._freeze(r["unit"], r["period"], "unknown cost")
         self.db.execute("UPDATE authorizations SET state='pending',expires=NULL WHERE job=? AND state='authorized'",
                         (row["id"],))
         self._audit(now, "engine", "release", row["id"], "hold", {"state": state, "reason": reason,
@@ -419,8 +459,18 @@ class Controller(Queue):
         finally:
             self._report_cost = None
 
-    def _act_allowed(self, action):
-        return not (action == "renew" and self._killed())  # stop at the next checkpoint
+    def _act_allowed(self, action, row, now):
+        """Renewal re-checks the stop and the authorization, so withdrawn rights end the run at the
+        next checkpoint (the lease then expires and the job is held, never auto-retried)."""
+        if action != "renew":
+            return True
+        if self._killed():
+            return False
+        a = self.db.execute("SELECT * FROM authorizations WHERE job=?", (row["id"],)).fetchone()
+        if a is None:
+            return True  # uncontrolled legacy job (before enforcement)
+        return (a["state"] == "authorized" and self._grant_ok(a["requester"], a["unit"], a["action"], a["cost"])
+                and (a["approver"] is None or self._approver_ok(a["approver"], a["unit"], a["cost"])))
 
     def _settle(self, row, r, now):
         cost = self._report_cost
@@ -429,8 +479,7 @@ class Controller(Queue):
             frozen = "unknown cost" if cost is None else "overrun"
             self.db.execute("UPDATE reservations SET state='unknown',actual=? WHERE job=? AND generation=?",
                             (cost, job, generation))
-            self.db.execute("UPDATE unit_budgets SET frozen=? WHERE unit=? AND period=? AND frozen IS NULL",
-                            (frozen, r["unit"], r["period"]))
+            self._freeze(r["unit"], r["period"], frozen)
             self._audit(now, "engine", "settle", job, "hold", {"reserved": r["amount"], "actual": cost,
                                                                "frozen": frozen})
         else:
@@ -442,6 +491,21 @@ class Controller(Queue):
 
     def resume(self, request, job, version):
         raise PermissionError("use approve(): controlled jobs need a signed approval")
+
+    def cancel(self, job):
+        raise PermissionError("use a signed revoke")
+
+    def request_cancel(self, job):
+        raise PermissionError("use a signed revoke")
+
+    def add_dependency(self, job, parent):
+        raise PermissionError("dependencies are fixed at request time")
+
+    def _clock_reconciled(self, now):
+        # Approvals were judged against a suspect clock: every one goes back to pending.
+        n = self.db.execute("""UPDATE authorizations SET state='pending',expires=NULL
+            WHERE approver IS NOT NULL AND state='authorized'""").rowcount
+        self._audit(now, "engine", "clock_reconcile", None, "hold", {"approvals_reset": n})
 
     def budget(self, unit, period):
         r = self.db.execute("SELECT * FROM unit_budgets WHERE unit=? AND period=?", (unit, period)).fetchone()
