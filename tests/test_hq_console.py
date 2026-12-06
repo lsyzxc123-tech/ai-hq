@@ -344,5 +344,41 @@ class VerifierPhase4Round1(ConsoleBase):
         self.assertEqual(self.snap()["snapshot"], s2["snapshot"])  # same content, same id
 
 
+class VerifierPhase4Round2(ConsoleBase):
+    """Second independent verification: call-limit freezes need their own reconcile."""
+
+    def _calls_audits(self):
+        return self.q.db.execute("SELECT * FROM audit WHERE op='calls'").fetchall()
+
+    def test_call_overrun_freeze_cleared_by_reconciling_that_job(self):
+        a, _ = self.req("a")
+        ca = self.q.claim(self.w)
+        self.q.act(ca, "complete", 1, cost=0, calls=99)
+        self.assertEqual(self.q.budget("securities", PERIOD)["frozen"], "call overrun")
+        self.admin("budget", unit="securities", period=PERIOD, cap=100_000)
+        self.assertIsNotNone(self.q.budget("securities", PERIOD)["frozen"])  # a budget edit does not clear it
+        self.admin("reconcile", job=a, generation=ca[2], actual=0)
+        self.assertIsNone(self.q.budget("securities", PERIOD)["frozen"])
+
+    def test_other_jobs_reconcile_does_not_clear_call_overrun(self):
+        self.req("b")
+        cb = self.q.claim(self.w)
+        self.req("a", value=2)
+        ca = self.q.claim(self.w)
+        self.q.act(cb, "complete", 1, cost=None, calls=2)
+        self.q.act(ca, "complete", 1, cost=0, calls=99)
+        self.admin("reconcile", job=cb[0], generation=cb[2], actual=0)
+        self.assertIsNotNone(self.q.budget("securities", PERIOD)["frozen"])
+        self.admin("reconcile", job=ca[0], generation=ca[2], actual=0)
+        self.assertIsNone(self.q.budget("securities", PERIOD)["frozen"])
+
+    def test_overrun_reported_with_block_is_recorded(self):
+        self.req("a")
+        c = self.q.claim(self.w)
+        self.assertTrue(self.q.act(c, "block", calls=99))
+        self.assertEqual(len(self._calls_audits()), 1)
+        self.assertIsNotNone(self.q.budget("securities", PERIOD)["frozen"])
+
+
 if __name__ == "__main__":
     unittest.main()

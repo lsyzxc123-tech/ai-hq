@@ -531,15 +531,23 @@ class Router(Controller):
 
     def _released(self, row, state, now, reason):
         r = self._route(row["id"]) if row["state"] == "running" else None
-        if r is not None and state in ("succeeded", "failed", "retry_wait"):
-            calls = self._report_calls
-            if (calls is None and state == "succeeded") or (calls is not None and calls > r["calls"]):
-                a = self.db.execute("SELECT unit FROM authorizations WHERE job=?", (row["id"],)).fetchone()
-                why = "calls unknown" if calls is None else "call overrun"
-                self._freeze(a["unit"], _period(now), why)
-                self._audit(now, "router", "calls", row["id"], "hold", {"bound": r["calls"], "reported": calls,
-                                                                        "frozen": why})
-        super()._released(row, state, now, reason)
+        calls = self._report_calls
+        saved = self._report_cost
+        if r is not None and ((calls is None and state == "succeeded") or (calls is not None and calls > r["calls"])):
+            # Any reported overrun (whatever the outcome) or a completion without a count: the money and
+            # quota used are not known, so the attempt's cost is treated as unknown. That leaves an
+            # 'unknown' reservation for this job, which only an HQ reconcile of this job can settle, and
+            # the unit stays frozen until every such job is reconciled (no other job's reconcile clears it).
+            a = self.db.execute("SELECT unit FROM authorizations WHERE job=?", (row["id"],)).fetchone()
+            why = "calls unknown" if calls is None else "call overrun"
+            self._freeze(a["unit"], _period(now), why)
+            self._audit(now, "router", "calls", row["id"], "hold", {"bound": r["calls"], "reported": calls,
+                                                                    "frozen": why})
+            self._report_cost = None
+        try:
+            super()._released(row, state, now, reason)
+        finally:
+            self._report_cost = saved
         if row["state"] != "running" or state not in ("succeeded", "failed", "retry_wait"):
             return  # lost leases, reconciles and cancels say nothing about the resource's quality
         r = self._route(row["id"])

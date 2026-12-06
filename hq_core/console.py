@@ -19,7 +19,6 @@ reasons everywhere, and one approval flow that never holds a signing key.
   Router checks it again, so an intent built from an old snapshot is refused ("stale").
 """
 import hashlib
-import html
 import hmac
 import json
 import re
@@ -36,6 +35,11 @@ SCHEMA_VERSION = 7
 
 def view_args(viewer, at):
     return {"viewer": viewer, "at": at}
+
+
+def _esc(value):
+    return (str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;").replace("'", "&#39;"))
 
 
 class Unavailable(Exception):
@@ -185,9 +189,7 @@ class Console:
 
     @classmethod
     def render_html(cls, snap, now):
-        def esc(value):
-            return (str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                    .replace('"', "&quot;").replace("'", "&#39;"))
+        esc = _esc
         rows = "".join(
             f"<tr data-job=\"{esc(j['job'])}\" data-state=\"{esc(j['state'])}\"><td>#{esc(j['job'])}</td>"
             f"<td>{esc(j['state'])}</td><td>{esc(j['authorization'])}</td><td>{esc(j['resource'] or '-')}</td>"
@@ -212,7 +214,7 @@ class Console:
 
     @staticmethod
     def render_unavailable(reason):
-        return f"[unavailable] {html.escape(str(reason))} — state unknown; do not act on an older screen"
+        return f"[unavailable] {_esc(reason)} — state unknown; do not act on an older screen"
 
     # ---------- chat intents ----------
     COMMANDS = re.compile(r"^\s*(승인|approve|상태|status|대기|pending|중단|stop)(?:\s+#?([A-Za-z0-9_-]{1,64}))?\s*$")
