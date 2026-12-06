@@ -14,9 +14,9 @@ DEC_START = NOV_END + 1
 
 
 def entry(eid, unit="securities", at=NOV_END - 10_000, amount=100, category="model_api", source="unit_report",
-          ref="r", corrects=None, approved_by=None, note=""):
+          ref=None, corrects=None, approved_by=None, note=""):
     return {"contract": CONTRACT, "entry_id": eid, "unit": unit, "at": at, "category": category, "amount": amount,
-            "source": source, "ref": ref, "corrects": corrects, "approved_by": approved_by, "note": note}
+            "source": source, "ref": ref if ref is not None else "ref-" + eid, "corrects": corrects, "approved_by": approved_by, "note": note}
 
 
 def report(unit, run_id, at, state="정상", cost=0.0):
@@ -103,15 +103,26 @@ class Reconcile(unittest.TestCase):
         l.add(entry("h9", amount=5, source="hub_settlement", ref="job:9:1"))
         l.add(entry("h4", amount=None, source="hub_settlement", ref="job:4:1"))
         l.add(entry("inv", amount=60, source="vendor_invoice", ref="invoice-11"))
+        l.add(entry("h5", unit="media", amount=10, source="hub_settlement", ref="job:7:1"))
+        l.add(entry("h6", amount=10, source="hub_settlement", ref="job:7:1"))
         hub = [{"job": 1, "generation": 1, "unit": "securities", "period": "2026-11", "amount": 50, "actual": 20, "state": "settled"},
                {"job": 2, "generation": 1, "unit": "securities", "period": "2026-11", "amount": 50, "actual": 35, "state": "settled"},
                {"job": 3, "generation": 1, "unit": "media", "period": "2026-11", "amount": 50, "actual": 10, "state": "settled"},
                {"job": 4, "generation": 1, "unit": "securities", "period": "2026-11", "amount": 50, "actual": 3, "state": "settled"},
                {"job": 5, "generation": 1, "unit": "media", "period": "2026-11", "amount": 50, "actual": None, "state": "unknown"},
-               {"job": 6, "generation": 1, "unit": "media", "period": "2026-11", "amount": 50, "actual": None, "state": "reserved"}]
+               {"job": 6, "generation": 1, "unit": "media", "period": "2026-11", "amount": 50, "actual": None, "state": "reserved"},
+               {"job": 7, "generation": 1, "unit": "media", "period": "2026-11", "amount": 50, "actual": 10, "state": "settled"}]
         kinds = sorted(r["kind"] for r in reconcile(l, hub, "2026-11", HQ))
-        self.assertEqual(kinds, ["amount_mismatch", "hub_cost_unknown", "invoice_unknown", "ledger_cost_unknown",
-                                 "missing_in_hub", "missing_in_ledger"])
+        self.assertEqual(kinds, ["amount_mismatch", "duplicate_line", "hub_cost_unknown", "invoice_unknown",
+                                 "ledger_cost_unknown", "missing_in_hub", "missing_in_ledger"])
+        self.assertRaises(PermissionError, reconcile, l, hub, "2026-11", BOT)
+
+    def test_unit_mismatch(self):
+        l = Ledger()
+        l.add(entry("h1", unit="media", amount=20, source="hub_settlement", ref="job:1:1"))
+        l.add(entry("inv", amount=20, source="vendor_invoice", ref="i"))
+        hub = [{"job": 1, "generation": 1, "unit": "securities", "period": "2026-11", "amount": 50, "actual": 20, "state": "settled"}]
+        self.assertEqual([r["kind"] for r in reconcile(l, hub, "2026-11", HQ)], ["unit_mismatch"])
 
     def test_clean_month_has_no_items(self):
         l = Ledger()
@@ -135,10 +146,12 @@ class Business(unittest.TestCase):
         self.assertEqual(by["securities"]["report"], "r2")
         self.assertEqual(by["securities"]["flags"], ["blocked"])
         self.assertEqual(by["media"]["flags"], ["no report this period", "cost unknown"])
-        self.assertEqual(by["oci"]["flags"], ["no report this period"])
+        self.assertEqual(by["oci"]["flags"], ["no report this period", "no cost entries"])
+        self.assertIsNone(by["oci"]["known_cost"])                       # 비용 줄 없음 ≠ 0
         self.assertIsNone(by["oci"]["state"])                            # 모름을 정상으로 안 보임
         self.assertEqual([r["unit"] for r in business_summary(reps, l, "2026-11", LEAD, ["securities", "media"])],
                          ["securities"])
+        self.assertRaises(PermissionError, business_summary, reps, l, "2026-11", BOT, [])
 
 
 from test_hq_connect import HubBase  # noqa: E402
@@ -159,6 +172,8 @@ class HubReadOnly(HubBase):
         l = Ledger()
         l.add(entry("h", amount=r["actual"], source="hub_settlement", ref="job:%d:%d" % (job, r["generation"]),
                     at=self.c.wall))
+        self.assertEqual([x["kind"] for x in reconcile(l, rows, period_of(self.c.wall), HQ)], ["missing_invoice"])
+        l.add(entry("inv", amount=r["actual"], source="vendor_invoice", ref="invoice", at=self.c.wall))
         self.assertEqual(reconcile(l, rows, period_of(self.c.wall), HQ), [])
 
 if __name__ == "__main__":

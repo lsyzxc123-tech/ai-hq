@@ -19,7 +19,9 @@ reads a real account. All data in tests and examples is synthetic.
 import hashlib
 import json
 import time
+from types import MappingProxyType
 
+from .connect import validate_report
 from .policy import canonical
 from .queue import identifier
 
@@ -95,14 +97,18 @@ class Ledger:
     """Append-only ledger. `approvers`: ids of HQ humans allowed to approve corrections and manual entries."""
 
     def __init__(self, approvers=()):
+        if isinstance(approvers, (str, bytes)) or not all(_ident(a) for a in approvers):
+            raise ValueError("approvers must be a collection of principal ids")
         self.approvers = frozenset(approvers)
+        self.by_ref = {}        # (unit, source, ref) -> entry ids, to flag the same cost under a new id
         self.entries = {}       # entry_id -> entry (originals and corrections, nothing removed)
         self.digests = {}
         self.replaced_by = {}   # entry_id -> entry_id of its correction
         self.review = []        # refused or conflicting input, for HQ review
 
-    def _flag(self, kind, entry_id, detail):
-        self.review.append({"kind": kind, "entry_id": entry_id, "detail": detail})
+    def _flag(self, kind, entry_id, detail, at=None):
+        self.review.append({"kind": kind, "entry_id": entry_id, "detail": detail,
+                            "period": period_of(at) if isinstance(at, int) and 0 <= at < MAX_AT else None})
 
     def add(self, e):
         """'stored', 'duplicate' or 'refused' (with a review item). Invalid shape raises ValueError."""
@@ -114,31 +120,43 @@ class Ledger:
         if eid in self.entries:
             if self.digests[eid] == digest:
                 return "duplicate"
-            self._flag("conflict", eid, "entry_id reused with a different body")
+            self._flag("conflict", eid, "entry_id reused with a different body", e["at"])
             return "refused"
         if e["approved_by"] is not None and e["approved_by"] not in self.approvers:
-            self._flag("approval", eid, "approver is not an HQ approver")
+            self._flag("approval", eid, "approver is not an HQ approver", e["at"])
             return "refused"
         target = e["corrects"]
         if target is not None:
             if target not in self.entries:
-                self._flag("correction", eid, "corrects an unknown entry")
+                self._flag("correction", eid, "corrects an unknown entry", e["at"])
                 return "refused"
             if self.entries[target]["unit"] != e["unit"]:
-                self._flag("correction", eid, "correction changes the unit")
+                self._flag("correction", eid, "correction changes the unit", e["at"])
                 return "refused"
             if target in self.replaced_by:
-                self._flag("correction", eid, "entry already corrected by " + self.replaced_by[target])
+                self._flag("correction", eid, "entry already corrected by " + self.replaced_by[target], e["at"])
                 return "refused"
-        self.entries[eid] = dict(e)
+        self.entries[eid] = MappingProxyType(dict(e))  # read-only from outside
         self.digests[eid] = digest
         if target is not None:
             self.replaced_by[target] = eid
+        key = (e["unit"], e["source"], e["ref"])
+        same = [x for x in self.by_ref.get(key, []) if x not in self.trail(eid)]
+        self.by_ref.setdefault(key, []).append(eid)
+        if same:
+            self._flag("possible_duplicate", eid, "same unit/source/ref as " + ",".join(same), e["at"])
         return "stored"
 
     def live(self):
-        """Entries that count: every entry not replaced by a correction, in entry order."""
-        return [e for eid, e in self.entries.items() if eid not in self.replaced_by]
+        """Entries that count: every entry not replaced by a correction, in entry order (copies)."""
+        return [dict(e) for eid, e in self.entries.items() if eid not in self.replaced_by]
+
+    def duplicates(self):
+        """Live entry ids that share (unit, source, ref) with another live entry."""
+        groups = {}
+        for e in self.live():
+            groups.setdefault((e["unit"], e["source"], e["ref"]), []).append(e["entry_id"])
+        return {i for ids in groups.values() if len(ids) > 1 for i in ids}
 
     def trail(self, entry_id):
         """Original -> ... -> live entry ids for any entry in a correction chain."""
@@ -152,7 +170,7 @@ class Ledger:
 
 
 def _visible(unit, viewer):
-    scope = scope_of(viewer)
+    scope = scope_of(viewer if isinstance(viewer, dict) else None)
     if scope is None:
         raise PermissionError("no finance access")
     return scope == "hq" or unit == viewer["unit"]
@@ -161,21 +179,27 @@ def _visible(unit, viewer):
 def aggregate(ledger, period, viewer):
     """Totals for one budget month, by unit and category, as the viewer may see them. Each row keeps the
     entry ids it came from; unknown amounts are counted, never added as 0."""
+    _visible(None, viewer)  # refuse a viewer without finance access before looking at any data
     rows = {}
+    dup = ledger.duplicates()
     for e in ledger.live():
         if period_of(e["at"]) != period or not _visible(e["unit"], viewer):
             continue
         r = rows.setdefault((e["unit"], e["category"]), {"unit": e["unit"], "category": e["category"],
-                                                         "known": 0, "unknown": 0, "entries": []})
+                                                         "known": 0, "unknown": 0, "entries": [], "duplicates": []})
         if e["amount"] is None:
             r["unknown"] += 1
         else:
             r["known"] += e["amount"]
         r["entries"].append(e["entry_id"])
+        if e["entry_id"] in dup:
+            r["duplicates"].append(e["entry_id"])
     out = [rows[k] for k in sorted(rows)]
+    # Complete only when there is data, nothing is unknown and nothing may be counted twice.
     return {"period": period, "rows": out, "known_total": sum(r["known"] for r in out),
-            "unknown_entries": sum(r["unknown"] for r in out),
-            "complete": all(r["unknown"] == 0 for r in out)}
+            "unknown_entries": sum(r["unknown"] for r in out), "empty": not out,
+            "possible_duplicates": sorted(i for r in out for i in r["duplicates"]),
+            "complete": bool(out) and all(r["unknown"] == 0 and not r["duplicates"] for r in out)}
 
 
 def hub_settlements(q, period):
@@ -189,7 +213,7 @@ def reconcile(ledger, settlements, period, viewer):
     """Mismatches between the ledger (hub_settlement and vendor_invoice lines) and the Hub's settlements for
     a month. Returns review items; never changes anything. Ledger hub lines use ref 'job:<id>:<generation>'."""
     review = []
-    if scope_of(viewer) != "hq":
+    if scope_of(viewer if isinstance(viewer, dict) else None) != "hq":
         raise PermissionError("reconciliation is an HQ review")
     lines = {}
     for e in ledger.live():
@@ -224,9 +248,12 @@ def reconcile(ledger, settlements, period, viewer):
     for cat in CATEGORIES:
         inv = [e for e in ledger.live() if period_of(e["at"]) == period and e["source"] == "vendor_invoice"
                and e["category"] == cat]
-        if not inv:
-            continue
         hub = [e for e in lines.values() if e["category"] == cat]
+        if not inv:
+            if hub:
+                review.append({"kind": "missing_invoice", "category": cat,
+                               "entries": sorted(e["entry_id"] for e in hub)})
+            continue
         if any(e["amount"] is None for e in inv + hub):
             review.append({"kind": "invoice_unknown", "category": cat})
             continue
@@ -234,34 +261,42 @@ def reconcile(ledger, settlements, period, viewer):
         if a != b:
             review.append({"kind": "invoice_mismatch", "category": cat, "invoice": a, "settled": b,
                            "entries": [e["entry_id"] for e in inv]})
-    return review + [dict(r) for r in ledger.review]
+    return review + [dict(r) for r in ledger.review if r["period"] in (period, None)]
 
 
 def business_summary(reports, ledger, period, viewer, units):
     """One row per unit the viewer may see: latest report (hq.report.v1) and the month's cost, with flags
     for what needs a look. Missing data is flagged, never shown as normal."""
-    agg = aggregate(ledger, period, viewer)
+    agg = aggregate(ledger, period, viewer)  # also refuses viewers without finance access
     out = []
     for unit in sorted(units):
         if not _visible(unit, viewer):
             continue
-        mine = [r for r in reports if r["unit"] == unit and period_of(r["at"]) == period]
+        flags = []
+        valid = [r for r in reports if isinstance(r, dict) and not validate_report(r)]
+        if any(isinstance(r, dict) and r.get("unit") == unit and validate_report(r) for r in reports):
+            flags.append("invalid report ignored")
+        mine = [r for r in valid if r["unit"] == unit and period_of(r["at"]) == period]
         latest = max(mine, key=lambda r: (r["at"], r["run_id"])) if mine else None
         cost = [r for r in agg["rows"] if r["unit"] == unit]
-        flags = []
         if latest is None:
             flags.append("no report this period")
         elif latest["state"] == "막힘":
             flags.append("blocked")
+        if not cost:
+            flags.append("no cost entries")  # not the same as 0
         if any(r["unknown"] for r in cost):
             flags.append("cost unknown")
+        if any(r["duplicates"] for r in cost):
+            flags.append("possible duplicate cost")
         if latest is not None and latest["cost_usd"] is None:
             flags.append("report cost unknown")
         out.append({"unit": unit, "state": latest["state"] if latest else None,
                     "done": latest["done"] if latest else None, "blocked": latest["blocked"] if latest else None,
                     "evidence": latest["evidence"] if latest else [],
                     "report": latest["run_id"] if latest else None,
-                    "known_cost": sum(r["known"] for r in cost), "unknown_cost_entries": sum(r["unknown"] for r in cost),
+                    "known_cost": sum(r["known"] for r in cost) if cost else None,
+                    "unknown_cost_entries": sum(r["unknown"] for r in cost),
                     "cost_entries": [i for r in cost for i in r["entries"]], "flags": flags})
     return out
 
