@@ -1,6 +1,6 @@
 # Phase 1B 구현 계획안
 
-현재 상태는 설계 검토다. 구현 착수와 운영 전환은 각각 별도 승인 대상이다. 출발점은 [Phase 1A 인계](PHASE_1A_HANDOFF.md)와 PR #92의 검증 HEAD다.
+격리된 합성 구현이 승인되었다. 단계별 구현·검증 결과는 [현재 인계 기록](PHASE_1B_HANDOFF.md)에 남긴다. 운영 전환은 별도 승인 대상이다. 출발점은 [Phase 1A 인계](PHASE_1A_HANDOFF.md)와 PR #92의 검증 HEAD다.
 
 ## A. 작업 관리
 
