@@ -1,4 +1,4 @@
-"""Each Queue owns one SQLite connection. Use a directory on local storage."""
+"""Each Queue owns one SQLite connection. Use a directory on a verified local volume (Windows fixed or Linux ext4/xfs)."""
 import os
 import json
 import re
@@ -77,15 +77,51 @@ def identifier(value):
     return value
 
 
+LINUX_LOCAL_FS = ("ext4", "xfs")  # verified single-host block filesystems; anything else is refused
+
+
+def _mount_of(directory):
+    """(mount_id, dev, fstype, source, options) of the mount holding directory, from /proc/self/mountinfo."""
+    def unescape(text):
+        return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), text)
+    best = None
+    for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines():
+        left, sep, right = line.partition(" - ")
+        fields, tail = left.split(), right.split()
+        if not sep or len(fields) < 6 or len(tail) < 2:
+            raise ValueError("unreadable mount table")
+        point = Path(unescape(fields[4]))
+        if (point == directory or point in directory.parents) and (best is None or len(point.parts) >= len(best[0].parts)):
+            major, minor = (int(x) for x in fields[2].split(":"))
+            best = (point, int(fields[0]), os.makedev(major, minor), tail[0], unescape(tail[1]), fields[5].split(","))
+    if best is None:
+        raise ValueError("no mount for queue directory")
+    return best[1:]
+
+
+def _check_linux_volume(directory):
+    # Fail closed: only a read-write ext4/xfs mount backed by a local block device, whose
+    # device number matches the directory (no bind/overlay/network/FUSE redirection).
+    _, dev, fstype, source, options = _mount_of(directory)
+    if (fstype not in LINUX_LOCAL_FS or not source.startswith("/dev/") or "rw" not in options
+            or os.stat(directory).st_dev != dev):
+        raise ValueError("verified local Linux volume required")
+
+
 def _queue_path(directory):
-    import ctypes
     directory = Path(directory).resolve(strict=True)
-    if os.name != "nt" or str(directory).startswith(chr(92) * 2):
-        raise ValueError("verified local Windows fixed volume required")
-    volume = ctypes.create_unicode_buffer(32768)
-    kernel = ctypes.windll.kernel32
-    if not kernel.GetVolumePathNameW(str(directory), volume, len(volume)) or kernel.GetDriveTypeW(volume.value) != 3:
-        raise ValueError("local fixed volume required")
+    if os.name == "nt":
+        import ctypes
+        if str(directory).startswith(chr(92) * 2):
+            raise ValueError("verified local Windows fixed volume required")
+        volume = ctypes.create_unicode_buffer(32768)
+        kernel = ctypes.windll.kernel32
+        if not kernel.GetVolumePathNameW(str(directory), volume, len(volume)) or kernel.GetDriveTypeW(volume.value) != 3:
+            raise ValueError("local fixed volume required")
+    elif os.uname().sysname == "Linux":
+        _check_linux_volume(directory)
+    else:
+        raise ValueError("unsupported platform")
     path = directory / "synthetic-queue.sqlite3"
     for suffix in ("", "-wal", "-shm", "-journal"):
         entry = Path(str(path) + suffix)
