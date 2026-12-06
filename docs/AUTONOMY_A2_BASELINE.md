@@ -3,6 +3,12 @@
 담당 Claude, 2026-12-07. 상위 설계: [AUTONOMY_LOOP](AUTONOMY_LOOP.md). 코드: `hq_core/agenda.py` 의 `shadow_round`·`metrics`·`judge`·`A2_CRITERIA`.
 **이 기준은 A2 를 시작하기 전에 고정한다. 결과를 보고 합격 기준을 낮추지 않는다.** 바꾸려면 `A2_CRITERIA.version` 을 올리고 A2 를 처음부터 다시 잰다 (`tests/test_agenda.py` 의 `test_criteria_fixed_before_start` 가 값을 고정 확인하므로, 바꾸면 PR 에 드러난다).
 
+## 0. 시작
+- 사전 조건: 독립 검증 7차 'A2 시작 가능'(검증 3~6차 결함 수정, 합격 값 v1 그대로) — ai-hq #115 머지 `852c933` (12-07).
+- 예약: 기존 하루 3회 예약(KST 09·15·21시 13분)의 내용만 바꿈 — 바꿀 수 없는 종류라 같은 일정으로 새로 만들고 옛것을 끔(`trig_01KB2Eefavk4M7tYVgwn3uvg` 켬, `trig_019W17XdRicq4bn1Kdmr45kE` 끔). 예약 개수·횟수 그대로.
+- 첫 회차 2026-12-07 09:13 KST. 36회차·13일 뒤 이르면 12-20 판정(`discover.py judge`), 그 전에 표본 회차 확인 1번.
+- **A2 동안 고정**: `discover.DET_FILES`(discover·alerts·build·runs·usage·expiry·status·scorecard·registry .py, hq_core/agenda.py). 바꾸면 새 시도로 처음부터.
+
 ## 1. A2 에서 하는 것 / 하지 않는 것
 | 한다 (사용자 승인 뒤에만) | 하지 않는다 |
 |---|---|
