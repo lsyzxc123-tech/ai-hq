@@ -678,7 +678,7 @@ class Queue:
                 row = self.db.execute("""SELECT j.* FROM jobs j LEFT JOIN task_options o ON o.job=j.id
                     WHERE j.state IN ('queued','retry_wait') AND j.due<=? AND NOT EXISTS
                     (SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.job=j.id AND p.state!='succeeded')
-                    AND j.id NOT IN (SELECT value FROM json_each(?))
+                    AND j.id NOT IN (SELECT value FROM json_each(?)) AND """ + self._claim_filter() + """
                     ORDER BY j.due-coalesce(o.priority,0)*1000,j.id LIMIT 1""", (now, json.dumps(skipped))).fetchone()
                 if row is None or self._authorize_claim(row, worker, now) is None:
                     break
@@ -693,6 +693,10 @@ class Queue:
             self._event(row["id"], row["state"], "running", generation, now, "claimed")
             self._claimed(row["id"], generation, now)
             return row["id"], worker, generation, json.loads(row["payload"])["value"]
+
+    def _claim_filter(self):
+        """Extra SQL condition on candidate job j for claim() (a fixed string, never user data). Default: none."""
+        return "1"
 
     def _claimed(self, job, generation, now):
         """Controller hook: the job is now running under this generation (same transaction)."""

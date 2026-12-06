@@ -14,7 +14,10 @@ from code. This module adds, on top of the Router (Phase 3/4), only what connect
 - Disconnection drains: waiting jobs of the unit are revoked (cancelled) and audited; running jobs finish or
   lose their lease; nothing of the unit is deleted (audit, reports and budgets stay).
 - Failure isolation: per-unit fault counter. Consecutive failed jobs or rejected reports (FAULT_LIMIT) put that
-  unit alone in `quarantined`; other units are untouched. Only a signed HQ `reconnect` lifts it.
+  unit alone in `quarantined`; other units are untouched. Only a signed HQ `reconnect` lifts it (a registry
+  disconnect and re-listing lands back in quarantine while the fault streak is open). Closed units' jobs are
+  filtered out of claim() so their backlog cannot starve others; work that was running when a unit closed is
+  drained when it comes back as retry/blocked. Quarantined units cannot report.
 - Common data contract `hq.report.v1` (`validate_report`): exact keys, bounded text, cost null = unknown (never
   0). Reports are signed by an active ai/service principal of that unit; (unit, run_id) is unique, so a
   re-sent report is a no-op and a different body under a used run_id is refused (no duplicate effects).
@@ -36,8 +39,11 @@ REPORT_KEYS = {"contract", "unit", "run_id", "at", "state", "done", "todo", "blo
 REPORT_STATES = ("정상", "진행 중", "막힘")
 MAX_TEXT = 160
 MAX_EVIDENCE = 10
-EVIDENCE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,99}#\d{1,7}$")
+EVIDENCE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,99}#\d{1,7}")  # fullmatch only
 FAULT_LIMIT = 3
+RECHECK_MS = 60_000  # a closed unit's waiting job is looked at again after this (never blocks other units)
+MAX_AT = 2 ** 53
+AT_SKEW_MS = 10 * 60_000  # a report may not claim a time further ahead than this
 LINK_OF = {"active": "connected", "paused": "paused"}  # every other registry status -> disconnected
 LINK_STATES = ("connected", "paused", "disconnected", "quarantined")
 
@@ -62,7 +68,7 @@ def validate_report(body):
             identifier(body[key])
         except (ValueError, TypeError):
             errors.append("invalid " + key)
-    if type(body["at"]) is not int or body["at"] < 0:
+    if type(body["at"]) is not int or not 0 <= body["at"] < MAX_AT:
         errors.append("at must be a non-negative integer (ms)")
     if body["state"] not in REPORT_STATES:
         errors.append("state must be one of " + "/".join(REPORT_STATES))
@@ -75,7 +81,7 @@ def validate_report(body):
         errors.append("cost_usd must be null (unknown) or a number >= 0")
     ev = body["evidence"]
     if (not isinstance(ev, list) or len(ev) > MAX_EVIDENCE
-            or not all(isinstance(x, str) and EVIDENCE_RE.match(x) for x in ev)):
+            or not all(isinstance(x, str) and EVIDENCE_RE.fullmatch(x) for x in ev)):
         errors.append("evidence must be up to %d 'repo#number' strings" % MAX_EVIDENCE)
     return errors
 
@@ -86,6 +92,11 @@ def unit_key(registry_id):
     if not isinstance(registry_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,63}", registry_id):
         raise ValueError("invalid registry id")
     return registry_id.replace(".", "_")
+
+
+def _version(registry_version):
+    if not isinstance(registry_version, str) or not 0 < len(registry_version) <= 64 or not registry_version.isprintable():
+        raise ValueError("invalid registry_version")
 
 
 def plan_links(units, current):
@@ -127,8 +138,7 @@ class Hub(Router):
 
     def _op_link_plan(self, now, who, plan, registry_version, base):
         """Apply a plan from plan_links. `base` = links_digest of the state the plan was computed from."""
-        if not isinstance(registry_version, str) or not 0 < len(registry_version) <= 64 or not registry_version.isprintable():
-            raise ValueError("invalid registry_version")
+        _version(registry_version)
         if base != links_digest(self.links()):
             self._audit(now, who["id"], "link_plan", None, "deny", {"reason": "links changed since plan"})
             raise PermissionError("links changed since the plan was made: plan again")
@@ -147,17 +157,30 @@ class Hub(Router):
             if self.links().get(step["unit"]) == "quarantined" and step["to"] != "disconnected":
                 raise ValueError("quarantine is lifted only by reconnect")
         for step in plan:
-            self._set_link(now, who["id"], step["unit"], step["to"], registry_version, "registry")
+            to, reason = step["to"], "registry"
+            if to != "disconnected" and self._faults_open(step["unit"]):
+                # Disconnected out of quarantine and listed again: back to quarantine, not to work.
+                to, reason = "quarantined", "faults pending reconnect"
+            self._set_link(now, who["id"], step["unit"], to, registry_version, reason)
         self._audit(now, who["id"], "link_plan", None, "allow", {"registry_version": registry_version,
                                                                  "changes": len(plan)})
 
     def _op_reconnect(self, now, who, unit, registry_version):
         """Lift a quarantine after HQ looked at the faults. Back to connected; fault streak reset."""
         identifier(unit)
+        _version(registry_version)
         if self.links().get(unit) != "quarantined":
             raise ValueError("unit is not quarantined")
-        self._set_link(now, who["id"], unit, "connected", registry_version, "reconnect")
+        faults = self.db.execute("SELECT consecutive,total,last_reason FROM unit_faults WHERE unit=?", (unit,)).fetchone()
         self.db.execute("UPDATE unit_faults SET consecutive=0 WHERE unit=?", (unit,))
+        self._set_link(now, who["id"], unit, "connected", registry_version, "reconnect")
+        self._audit(now, who["id"], "reconnect", None, "allow", {
+            "unit": unit, "registry_version": registry_version,
+            "faults_reset": faults["consecutive"] if faults else 0, "last_reason": faults["last_reason"] if faults else None})
+
+    def _faults_open(self, unit):
+        row = self.db.execute("SELECT consecutive FROM unit_faults WHERE unit=?", (unit,)).fetchone()
+        return row is not None and row[0] >= FAULT_LIMIT
 
     def _set_link(self, now, actor, unit, state, registry_version, reason):
         self.db.execute("""INSERT INTO unit_links VALUES(?,?,?,?,?) ON CONFLICT(unit) DO UPDATE SET
@@ -165,6 +188,9 @@ class Hub(Router):
                         (unit, state, registry_version, now, reason))
         if state in ("disconnected", "quarantined"):
             self._drain(now, unit, state)
+        elif state == "connected":  # deferred waiting work of this unit is due again now
+            self.db.execute("""UPDATE jobs SET due=min(due,?) WHERE state IN ('queued','retry_wait')
+                AND id IN (SELECT job FROM authorizations WHERE unit=?)""", (now, unit))
         self._audit(now, actor, "link", None, "allow", {"unit": unit, "state": state, "reason": reason})
 
     def _drain(self, now, unit, state):
@@ -184,6 +210,12 @@ class Hub(Router):
         return None if row[0] == "connected" else "unit " + row[0]
 
     # ---------- execution-time checks ----------
+    def _claim_filter(self):
+        # Closed units' jobs are not candidates at all, so any backlog of a paused or unlinked unit can never
+        # use up claim()'s bounded candidate scan and starve other units.
+        return """NOT EXISTS (SELECT 1 FROM authorizations a WHERE a.job=j.id AND coalesce(
+            (SELECT l.state FROM unit_links l WHERE l.unit=a.unit),'none')!='connected')"""
+
     def _job_unit(self, job):
         a = self.db.execute("SELECT unit FROM authorizations WHERE job=?", (job,)).fetchone()
         return a["unit"] if a else None
@@ -193,7 +225,13 @@ class Hub(Router):
         if unit is not None and not self._killed():
             why = self._unit_closed(unit)
             if why:
-                return "deferred: " + why  # left in place; a disconnect already revoked waiting work
+                # Move it back so a closed unit's backlog never hides other units' work from claim()
+                # (claim looks at a bounded number of candidates). No attempt is consumed.
+                until = now + RECHECK_MS
+                if row["due"] < until:
+                    self.db.execute("UPDATE jobs SET due=? WHERE id=?", (until, row["id"]))
+                    self._event(row["id"], row["state"], row["state"], row["attempt"], now, "deferred: " + why)
+                return "deferred: " + why
         return super()._authorize_claim(row, worker, now)
 
     def _act_allowed(self, action, row, now):
@@ -207,6 +245,11 @@ class Hub(Router):
     def _released(self, row, state, now, reason):
         was_running = row["state"] == "running"
         super()._released(row, state, now, reason)
+        if was_running and state in ("retry_wait", "blocked"):
+            unit = self._job_unit(row["id"])
+            if unit is not None and self._unit_closed(unit) in ("unit disconnected", "unit quarantined"):
+                # Work that was running at disconnect does not wait to run again later: drain it too.
+                self._drain(now, unit, self.links()[unit])
         if not was_running or state not in ("succeeded", "failed", "retry_wait"):
             return  # cancels and blocks say nothing about the unit's health
         unit = self._job_unit(row["id"])
@@ -254,8 +297,10 @@ class Hub(Router):
                     refusal = "signer does not belong to this unit"
                 else:
                     closed = self._unit_closed(body["unit"])
-                    if closed in ("unit disconnected", "unit not connected", "no units connected"):
-                        refusal = closed
+                    if closed in ("unit disconnected", "unit quarantined", "unit not connected", "no units connected"):
+                        refusal = closed  # paused units may still report what was done
+                    elif body["at"] > now + AT_SKEW_MS:
+                        refusal, fault_unit = "contract: at is in the future", body["unit"]
                 if refusal is None:
                     digest = hashlib.sha256(canonical(body).encode()).hexdigest()
                     old = self.db.execute("SELECT digest FROM unit_reports WHERE unit=? AND run_id=?",
