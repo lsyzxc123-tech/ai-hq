@@ -51,7 +51,9 @@ CLOCK_SCHEMA = (
     """CREATE TABLE clock_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL)""",
 )
 CLOCK_SKEW_MS = 2_000      # wall vs monotonic disagreement tolerated, per gap and in total since the reference ...
-CLOCK_DRIFT_PER_MS = 1_000  # ... or 1 ms per second of monotonic time (NTP slew), whichever is larger
+CLOCK_DRIFT_PER_MS = 10_000  # ... or 100 ppm of monotonic time (oscillator drift), whichever is larger
+CLOCK_REF_WINDOW_MS = 600_000  # the drift reference rolls forward every 10 min while healthy, so the
+                               # allowance never grows with uptime (at most ~2 s per window, ~0.3 %)
 CLOCK_STABLE_MS = 5_000    # consistent observations required before an approved resume
 
 
@@ -78,6 +80,7 @@ def identifier(value):
 
 
 LINUX_LOCAL_FS = ("ext4", "xfs")  # verified single-host block filesystems; anything else is refused
+REMOTE_BLOCK = ("/dev/loop", "/dev/nbd", "/dev/rbd", "/dev/drbd")  # image files and network block devices
 
 
 def _mount_of(directory):
@@ -85,7 +88,8 @@ def _mount_of(directory):
     def unescape(text):
         return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), text)
     best = None
-    for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines():
+    # surrogateescape: a non-UTF-8 mount name elsewhere must not make every queue unreadable.
+    for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape").splitlines():
         left, sep, right = line.partition(" - ")
         fields, tail = left.split(), right.split()
         if not sep or len(fields) < 6 or len(tail) < 2:
@@ -103,7 +107,8 @@ def _check_linux_volume(directory):
     # Fail closed: only a read-write ext4/xfs mount backed by a local block device, whose
     # device number matches the directory (no bind/overlay/network/FUSE redirection).
     _, dev, fstype, source, options = _mount_of(directory)
-    if (fstype not in LINUX_LOCAL_FS or not source.startswith("/dev/") or "rw" not in options
+    if (fstype not in LINUX_LOCAL_FS or not source.startswith("/dev/") or source.startswith(REMOTE_BLOCK)
+            or "rw" not in options
             or os.stat(directory).st_dev != dev):
         raise ValueError("verified local Linux volume required")
 
@@ -304,7 +309,7 @@ class Queue:
                     anomaly = "clock jump"
                 elif abs((wall - mono) - ref_offset) > max(CLOCK_SKEW_MS, (mono - ref_mono) // CLOCK_DRIFT_PER_MS):
                     anomaly = "clock drift"  # also during stabilization: a fast clock is not "stable"
-        if g["wall_ms"] is None or anomaly:
+        if g["wall_ms"] is None or anomaly or (halted is None and mono - ref_mono >= CLOCK_REF_WINDOW_MS):
             ref_offset, ref_mono = wall - mono, mono  # drift is measured again from this point
         if anomaly:
             if halted is None:

@@ -45,7 +45,7 @@ class ClockGuard(unittest.TestCase):
 
     def test_slow_drift_is_tolerated(self):
         self.q.clock_status()
-        self.c.tick(36_000_000, wall=36_000_000 + 30_000)  # 10시간에 30초 (0.1% 안)
+        self.c.tick(36_000_000, wall=36_000_000 + 3_000)  # 10시간에 3초 (100 ppm 안)
         self.assertIsNone(self.q.clock_status()["halted"])
 
     def test_forward_jump_halts_claims_and_lease_expiry(self):
@@ -328,6 +328,31 @@ class ClockGuard(unittest.TestCase):
             self.assertFalse(self.q.act(old, action, 7))
         self.assertEqual(self.q.db.execute("SELECT state FROM jobs WHERE id=?", (a,)).fetchone()[0], "running")
         self.assertEqual(self.q.db.execute("SELECT count(*) FROM results").fetchone()[0], 0)
+
+    # --- 2차 독립 검증: 오래 켜 둔 뒤에도 허용치가 커지지 않음 ---
+    def long_uptime(self, days):
+        for _ in range(days * 24):
+            self.c.tick(3_600_000)
+            self.assertIsNone(self.q.clock_status()["halted"])
+
+    def test_fast_clock_after_long_uptime_halts(self):
+        self.long_uptime(30)
+        for _ in range(100):
+            self.c.tick(100, wall=2_050)  # 실제보다 약 20배 빠름, 한 번에는 2초 안
+            self.q.clock_status()
+        self.assertEqual(self.q.clock_status()["halted"], "clock drift")
+
+    def test_frozen_wall_after_long_uptime_halts(self):
+        self.long_uptime(30)
+        for _ in range(5):
+            self.c.tick(1_000, wall=0)
+            self.q.clock_status()
+        self.assertEqual(self.q.clock_status()["halted"], "clock drift")
+
+    def test_idle_then_large_step_halts(self):
+        self.q.clock_status()
+        self.c.tick(30 * 86_400_000, wall=30 * 86_400_000 - 2_400_000)  # 30일 쉬고 40분 역행
+        self.assertEqual(self.q.clock_status()["halted"], "clock jump")
 
     def test_invalid_observation_fails_closed(self):
         q = Queue(self.dir, clock=lambda: self.c.wall, monotonic=lambda: 1.5, boot=lambda: None)

@@ -33,7 +33,8 @@ class LinuxVolume(unittest.TestCase):
 
     def test_refuses_network_memory_overlay_and_fuse(self):
         for fstype, source in (("nfs4", "srv:/x"), ("cifs", "//srv/x"), ("tmpfs", "tmpfs"),
-                               ("overlay", "overlay"), ("fuse.sshfs", "u@h:/x"), ("btrfs", "/dev/vdb")):
+                               ("overlay", "overlay"), ("fuse.sshfs", "u@h:/x"), ("btrfs", "/dev/vdb"),
+                               ("ext4", "/dev/loop3"), ("ext4", "/dev/nbd0"), ("xfs", "/dev/rbd1")):
             with self.subTest(fstype=fstype), self.fake_mount(fstype, source):
                 with self.assertRaises(ValueError):
                     queue._queue_path(self.dir)
@@ -62,6 +63,11 @@ class LinuxVolume(unittest.TestCase):
         with mock.patch.object(Path, "read_text", return_value=table):
             self.assertEqual(queue._mount_of(Path("/data dir/local/q"))[2], "xfs")
             self.assertEqual(queue._mount_of(Path("/data dir/other"))[2], "nfs4")
+            self.assertEqual(queue._mount_of(Path("/srv"))[2], "ext4")
+
+    def test_non_utf8_mount_name_elsewhere_is_tolerated(self):
+        table = "28 1 254:0 / / rw - ext4 /dev/vda rw\n29 28 0:5 / /m\udcff rw - tmpfs tmpfs rw"
+        with mock.patch.object(Path, "read_text", return_value=table):
             self.assertEqual(queue._mount_of(Path("/srv"))[2], "ext4")
 
     def test_unreadable_mount_table_fails_closed(self):
