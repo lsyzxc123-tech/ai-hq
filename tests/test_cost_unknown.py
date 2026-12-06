@@ -93,7 +93,11 @@ class Aggregate(unittest.TestCase):
             con.close()
             subprocess.run(git + ["add", "l.sqlite"], check=True)
             subprocess.run(git + ["commit", "-q", "-m", ref], check=True)
-            subprocess.run(git + ["update-ref", ref, "HEAD"], check=True)
+            if ref == "FETCH_HEAD":  # 새 git(2.5x)은 update-ref 로 의사 ref 를 못 씀 → fetch 처럼 파일로
+                sha = subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+                (repo / ".git" / "FETCH_HEAD").write_text(sha + "\t\tbranch 'other' of origin\n", encoding="utf-8")
+            else:
+                subprocess.run(git + ["update-ref", ref, "HEAD"], check=True)
 
         commit([("2026-12-01T01:00:00Z", 2.0), ("2026-12-01T02:00:00Z", None), ("2026-12-01T03:00:00Z", "x")],
                build.ledger_ref("state"))
