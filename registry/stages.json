@@ -125,16 +125,22 @@
    "id": "P7",
    "track": "enterprise",
    "name": "장기 기억·검증 기반 개선",
-   "state": "active",
+   "state": "done",
    "synthetic": true,
-   "evidence": [],
-   "verify": {}
+   "evidence": [
+    "ai-hq#121"
+   ],
+   "verify": {
+    "tests": 630,
+    "independent": 2,
+    "ci": "linux,windows"
+   }
   },
   {
    "id": "P8",
    "track": "enterprise",
    "name": "전체 검증·운영 전환",
-   "state": "todo",
+   "state": "active",
    "synthetic": false,
    "evidence": [],
    "verify": {}

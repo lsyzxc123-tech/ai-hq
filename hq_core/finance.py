@@ -209,7 +209,7 @@ def aggregate(ledger, period, viewer):
     dup = ledger.duplicates()
     invoiced = {}
     month = [e for e in ledger.live() if period_of(e["at"]) == period]
-    hub_lines = {e["category"] for e in month if e["source"] == "hub_settlement"}
+    hub_lines = {(e["unit"], e["category"]) for e in month if e["source"] == "hub_settlement"}  # per unit
     # Overlap check for independent spend: an invoice outside HUB_CATEGORIES is counted (no undercount), but if
     # the same unit/category also has Hub lines or unit/manual entries that month, both may describe the same
     # spend -> marked as possible duplicates (complete=false) for HQ review instead of guessing.
@@ -220,8 +220,10 @@ def aggregate(ledger, period, viewer):
                      and (x["unit"] == e["unit"] or x["source"] == "hub_settlement")]
             if twins:
                 overlap.update(twins + [e["entry_id"]])
+    # Only the viewer's own scope: another unit's invoice ids are not shown, and another unit's settlement
+    # does not cover this unit's invoice.
     uncovered = [e["entry_id"] for e in month if e["source"] == "vendor_invoice" and e["category"] in HUB_CATEGORIES
-                 and e["category"] not in hub_lines]
+                 and (e["unit"], e["category"]) not in hub_lines and _visible(e["unit"], viewer)]
     for e in ledger.live():
         if period_of(e["at"]) != period or not _visible(e["unit"], viewer):
             continue

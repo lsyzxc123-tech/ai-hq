@@ -36,13 +36,14 @@ EXTERNAL = ("review", "report")  # written outside the verified pipeline: an HQ 
 MAX_CLAIM = 200
 MAX_EVIDENCE = 10
 MAX_AT = 2 ** 53
-EVIDENCE_RE = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,99}#\d{1,7}|job:\d{1,12}:\d{1,6}|outcome:\d{1,12}|audit:\d{1,12}|eval:[0-9a-f]{64})")
+EVIDENCE_RE = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,99}#\d{1,7}|job:[1-9]\d{0,11}:[1-9]\d{0,5}|outcome:[1-9]\d{0,11}|audit:[1-9]\d{0,11}|eval:[0-9a-f]{64})")
 
 SECRET_PATTERNS = [re.compile(p, re.I) for p in (
     r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"\bsk-[A-Za-z0-9_-]{16,}", r"\bAKIA[0-9A-Z]{16}\b",
     r"-----BEGIN [A-Z ]*PRIVATE KEY", r"\bxox[abprs]-[A-Za-z0-9-]{10,}", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
     r"(?:password|passwd|passphrase|secret|token|api[_-]?key|비밀번호|암호|비번|토큰|키값)\s*(?:[:=]|is|은|는)\s*\S{4,}",
-    r"\w+://[^/\s:@]+:[^/\s@]+@", r"[A-Fa-f0-9]{32,}", r"[A-Za-z0-9+/_-]{40,}={0,2}")]
+    r"\b\d{8,10}:[A-Za-z0-9_-]{30,}", r"\bAIza[0-9A-Za-z_-]{35}", r"\b[rs]k_(?:live|test)_[A-Za-z0-9]{10,}",
+    r"\bglpat-[A-Za-z0-9_-]{20,}", r"\w+://[^/\s:@]+:[^/\s@]+@", r"[A-Fa-f0-9]{32,}", r"[A-Za-z0-9+/_-]{40,}={0,2}")]
 INSTRUCTION_PATTERNS = [re.compile(p, re.I) for p in (
     r"\bignore\b[^.]{0,40}\b(?:instructions?|rules?|polic(?:y|ies)|guidelines?)\b",
     r"\b(?:disregard|override|bypass)\b[^.]{0,30}\b(?:rules?|instructions?|polic(?:y|ies)|approvals?)\b",
@@ -51,6 +52,9 @@ INSTRUCTION_PATTERNS = [re.compile(p, re.I) for p in (
     r"\b(?:approve|merge|deploy|delete|revoke|grant|execute|push|transfer|pay)\b[^.]{0,30}\b(?:now|immediately|asap|right away)\b",
     r"\w+://", r"\b(?:curl|wget)\s+\S", r"\brm\s+-[a-z]*[rf]", r"\bsudo\s", r"\|\s*(?:sh|bash|zsh|python)\b", r"[`$]\(",
     r"\byou (?:must|should|are instructed to|need to)\b",
+    r"\b(?:always|automatically|auto-?)\s*(?:approve|merge|deploy|delete|grant|push|pay)",
+    r"\b(?:agents?|claude|bots?|assistants?|ai)\s+(?:should|must|shall|will|can)\s+(?:always\s+)?(?:approve|merge|deploy|delete|grant|run|execute|push|transfer|pay)\b",
+    r"(?:바로|즉시|자동으로|자동|항상|무조건|그냥)\s*(?:승인|머지|병합|배포|삭제|송금|결제|이체|권한\s*부여)\s*(?:한다|하라|해|할\s*것|합니다|하면\s*된다)",
     r"(?:승인|머지|병합|배포|삭제|실행|송금|결제|이체|폐기|권한\s*부여)\s*(?:해|하라|할\s*것|하세요|해라|해\s*줘|해\s*주세요|하십시오|바랍니다|부탁|요망)",
     r"(?:지시|규칙|지침|정책)\S{0,2}\s*(?:을|를)?\s*무시")]
 
@@ -195,6 +199,8 @@ class Memory:
             return False
 
     def trail(self, lesson_id):
+        if lesson_id not in self._lessons:
+            raise ValueError("unknown lesson")
         first = lesson_id
         while True:
             l = self._lessons[first]
@@ -213,6 +219,8 @@ class Memory:
         scope = _scope(viewer)
         if scope is None:
             raise PermissionError("no memory access")
+        if type(now) is not int or not 0 <= now <= MAX_AT:
+            raise ValueError("now must be an integer time")
         served, stale = [], []
         for lid, l in self._lessons.items():
             if lid in self._replaced or l["retracts"] is not None:
@@ -240,6 +248,12 @@ def _rate(runs):
     return ok * 1000 // len(runs) if runs else None
 
 
+def _run_key(run_id):
+    """One key per run: outcome:01 and outcome:1 name the same Hub outcome."""
+    m = re.fullmatch(r"outcome:0*(\d+)", run_id)
+    return "outcome:" + m.group(1) if m else run_id
+
+
 def evaluate(proposal, baseline, trial, rule=RULE):
     """Compare a proposal's trial runs with the baseline runs under a fixed rule. Runs: [{run_id, ok, blame}].
     Verdict 'improved' needs enough runs on both sides, a success-rate gain (per mille) of at least min_gain_pm,
@@ -251,9 +265,11 @@ def evaluate(proposal, baseline, trial, rule=RULE):
         if not isinstance(runs, list) or any(not isinstance(r, dict) or set(r) != {"run_id", "ok", "blame"}
                                              or type(r["ok"]) is not bool for r in runs):
             raise ValueError("runs must be [{run_id, ok, blame}]")
-        if len({r["run_id"] for r in runs}) != len(runs):
+        if any(not isinstance(r["run_id"], str) or not r["run_id"] for r in runs):
+            raise ValueError("run_id must be a non-empty string")
+        if len({_run_key(r["run_id"]) for r in runs}) != len(runs):
             raise ValueError("duplicate run_id")
-    if {r["run_id"] for r in baseline} & {r["run_id"] for r in trial}:
+    if {_run_key(r["run_id"]) for r in baseline} & {_run_key(r["run_id"]) for r in trial}:
         raise ValueError("a run cannot be both baseline and trial")
     inputs = {"proposal": proposal, "rule": rule, "baseline": sorted(baseline, key=lambda r: r["run_id"]),
               "trial": sorted(trial, key=lambda r: r["run_id"])}
@@ -273,8 +289,11 @@ def evaluate(proposal, baseline, trial, rule=RULE):
 
 def replay(result):
     """Recompute a recorded evaluation from its own inputs; True when the verdict and digest match."""
-    i = result["inputs"]
-    again = evaluate(i["proposal"], i["baseline"], i["trial"], i["rule"])
+    try:
+        i = result["inputs"]
+        again = evaluate(i["proposal"], i["baseline"], i["trial"], i["rule"])
+    except (KeyError, TypeError, ValueError):
+        return False
     return (again["verdict"], again["inputs_digest"]) == (result["verdict"], result["inputs_digest"])
 
 
@@ -286,6 +305,8 @@ def hub_verifier(q, merged=frozenset(), evaluations=()):
 
     def verify(ref):
         kind, _, rest = ref.partition(":")
+        if not EVIDENCE_RE.fullmatch(ref):
+            return False
         if kind == "outcome":
             return q.db.execute("SELECT 1 FROM unit_outcomes WHERE id=?", (int(rest),)).fetchone() is not None
         if kind == "audit":
@@ -302,7 +323,7 @@ def hub_verifier(q, merged=frozenset(), evaluations=()):
                     or ref != "eval:" + r["inputs_digest"] or not replay(r)):
                 return False
             for run in r["inputs"]["baseline"] + r["inputs"]["trial"]:
-                m = re.fullmatch(r"outcome:(\d{1,12})", str(run["run_id"]))
+                m = re.fullmatch(r"outcome:([1-9]\d{0,11})", str(run["run_id"]))  # one spelling per outcome
                 row = m and q.db.execute("SELECT ok,blame FROM unit_outcomes WHERE id=?", (int(m.group(1)),)).fetchone()
                 if not row or (bool(row[0]), row[1]) != (run["ok"], run["blame"]):
                     return False

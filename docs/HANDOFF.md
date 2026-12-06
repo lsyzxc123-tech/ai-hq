@@ -67,8 +67,8 @@ Linux: 1B-4 뒤 우회 없이 지원 환경(ext4·xfs 로컬 볼륨)에서 실�
 
 ```yaml
 handoff:
-  current_phase: Phase 7 합성 / Phase 6 머지 eb35699·트랙 분리 cc920ae
-  objective: Phase 7 합성 머지 → Phase 8 합성 범위 전체 검증 (A2 고정 파일 보호)
+  current_phase: Phase 8 합성 범위 전체 검증 / Phase 7 #121
+  objective: Phase 8 합성 범위 전체 검증 (운영 전환은 승인 대상, A2 고정 파일 보호)
   owner: Claude (#93 인수·#99·문서). Codex 참여 중단 (12-06)
   base_commit: fae2b2f (#107)
   current_commit: "Phase 7 PR head"
