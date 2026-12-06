@@ -14,3 +14,9 @@
 | 2026-12-06 | 다른 AI가 소유한 PR의 결함은 그 브랜치에 직접 push 하지 않고, 그 브랜치를 base 로 한 Draft PR로 제안한다 | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) |
 | 2026-12-06 | `hq_core` 는 등록된 워커만 작업을 가져간다. 옛 동작은 `allow_unregistered=True` 로 명시할 때만 (시험 전용) | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) 제안 |
 | 2026-12-06 | 브라우저(공개 사이트)에 비밀번호·토큰을 저장하지 않는다. 같은 `*.github.io` 주소의 다른 사이트가 읽을 수 있다 | [#96](https://github.com/lsyzxc123-tech/ai-hq/pull/96), 엔진 [#19](https://github.com/lsyzxc123-tech/ai-securities-engine/pull/19) |
+| 2026-12-06 | 개발·기술 운영은 Claude 로 일원화(사용자). #93 은 기록 보존, 통합은 #99(base main)에서 | [#106](https://github.com/lsyzxc123-tech/ai-hq/pull/106), [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) |
+| 2026-12-06 | 시계 이상 뒤 진행 중이던 작업은 자동 재시도하지 않고 `blocked`(승인 필요). 시계 안정만으로 재개하지 않고 `resume_clock` 으로 대조·승인 무효·큐 시간 재설정 | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) |
+| 2026-12-06 | 시계 오차 허용: 한 번 2초, 누적은 10분 창마다 2초 또는 100 ppm. 창을 굴려 오래 켜 둬도 허용치가 커지지 않게 | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) |
+| 2026-12-06 | Linux 큐 DB 는 ext4·xfs + 로컬 블록 장치 + rw + st_dev 일치만. 나머지(네트워크·tmpfs·overlay·FUSE·btrfs·loop·nbd·rbd)는 DB 생성 전 거부 | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) |
+| 2026-12-06 | PR 시험은 공개 저장소 Actions(무료)에서 Linux+Windows 둘 다. Windows 칸이 hq_core 실환경 시험 | [#107](https://github.com/lsyzxc123-tech/ai-hq/pull/107) |
+| 2026-12-06 | 개발과 검증 분리: 큰 코드 변경은 별도 에이전트가 적대 시험으로 검증하고, 찾은 결함은 회귀 시험으로 남긴다 | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) |
