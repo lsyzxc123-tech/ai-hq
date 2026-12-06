@@ -30,15 +30,11 @@ def _h(text, n=10):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:n]
 
 
-def _key(text):
-    """id 에 쓸 수 있게 공백·제어 글자를 '_' 로, 길이 제한."""
-    return re.sub(r"[\s\x00-\x1f\x7f]+", "_", text)[:180] or "_"
-
-
-def _cand(cid, *, now, kind, title, evidence, severity, gate, unit="hq", reversible=True,
+def _cand(cid, *, now, kind, title, evidence, severity, gate, risk=1, unit="hq", reversible=True,
           ai_calls=0, minutes=5, usd=0, due=None, repo=None, paths=()):
+    # usd: 0 = 추가 API 비용 없음 (AI 호출은 기존 예약 회차 = 구독 안에서). 종량 API 가 필요한 후보는 None(모름) → 자동 선택 안 됨.
     return {"id": cid, "unit": unit, "kind": kind, "title": title, "evidence": list(evidence),
-            "detected_at": agenda.iso(now), "due": due, "severity": severity, "gate": gate,
+            "detected_at": agenda.iso(now), "due": due, "severity": severity, "gate": gate, "risk": risk,
             "reversible": reversible, "est": {"ai_calls": ai_calls, "minutes": minutes, "usd": usd},
             "repo": repo, "paths": list(paths)}
 
@@ -64,32 +60,38 @@ def from_precheck(counts, now):
 
 # ---------- 경고 (alerts.find 의 key) ----------
 
-# key 앞부분 → (종류, severity, gate, AI 호출, 제목 틀). None = 할 일이 없는 알림(정보) → 후보 아님.
+# key 앞부분 → (종류, severity, gate, risk, AI 호출, 제목 틀). None = 할 일이 없는 알림(정보) → 후보 아님.
+# gate = 어떤 승인이 필요한가, risk = 잘못되면 피해 범위. 모르는 종류는 승인(애매하면 승인).
 ALERT_MAP = {
-    "actions": ("ops", 2, "pr", 2, "Actions 무료 분 경고 원인 줄이기"),
-    "actions-private": ("ops", 2, "pr", 1, "비공개 저장소 Actions 재가동 원인 확인"),
-    "wait": ("approval_wait", 1, "approval", 0, "승인 대기 PR — 승인 묶음에 넣기"),
-    "blocked": ("ops", 2, "auto", 2, "부서 보고의 막힌 점 확인"),
-    "token": ("security", 3, "approval", 0, "토큰 만료 임박 — 다시 만들기(사용자)"),
-    "registry": ("docs", 2, "auto", 1, "조직 명부 오류 고치기"),
-    "cost-unknown": ("money", 2, "auto", 1, "비용 모름 원인 확인(단가표·장부)"),
-    "defs": ("ops", 1, "auto", 1, "성적 정의 바뀜 확인"),
+    "actions": ("ops", 2, "pr", 2, 2, "Actions 무료 분 경고 원인 줄이기"),
+    "actions-private": ("ops", 2, "pr", 2, 1, "비공개 저장소 Actions 재가동 원인 확인"),
+    "wait": ("approval_wait", 1, "approval", 1, 0, "승인 대기 PR — 승인 묶음에 넣기"),
+    "blocked": ("ops", 2, "auto", 1, 2, "부서 보고의 막힌 점 확인"),
+    "token": ("security", 2, "approval", 2, 0, "토큰 만료 임박 — 다시 만들기(사용자)"),
+    "registry": ("docs", 2, "auto", 2, 1, "조직 명부 오류 고치기"),
+    "cost-unknown": ("money", 2, "auto", 2, 1, "비용 모름 원인 확인(단가표·장부)"),
+    "defs": ("ops", 1, "auto", 1, 1, "성적 정의 바뀜 확인"),
     "sample": None,
 }
+UNKNOWN_ALERT = ("ops", 2, "approval", 2, 1, "새 종류 경고 확인")
+PREFIX_RE = re.compile(r"^[a-z][a-z0-9\-]{0,31}$")
 
 
 def from_alerts(found, now):
-    """alerts.find() 결과 [(key, 줄)] → 후보. 줄 원문은 쓰지 않는다(키만 근거)."""
+    """alerts.find() 결과 [(key, 줄)] → 후보. 줄 원문·key 원문은 쓰지 않는다: id·근거는 알려진 접두어 + key 해시."""
     out = []
     for key, _line in found:
+        if not isinstance(key, str):
+            continue
         prefix = key.split(":", 1)[0]
-        spec = ALERT_MAP.get(prefix, ("ops", 1, "auto", 1, "새 종류 경고 확인"))
+        spec = ALERT_MAP.get(prefix, UNKNOWN_ALERT) if PREFIX_RE.match(prefix) else UNKNOWN_ALERT
         if spec is None:
             continue
-        kind, sev, gate, calls, title = spec
-        out.append(_cand(f"alerts:{_key(key)}", now=now, kind=kind, title=title, evidence=[f"alerts:{_key(key)}"],
-                         severity=sev, gate=gate, ai_calls=calls, minutes=10 + 10 * calls,
-                         reversible=gate != "approval"))
+        name = prefix.replace("-", "_") if prefix in ALERT_MAP else "unknown"
+        kind, sev, gate, risk, calls, title = spec
+        ref = f"alerts:{name}:{_h(key, 16)}"
+        out.append(_cand(ref, now=now, kind=kind, title=title, evidence=[ref], severity=sev, gate=gate, risk=risk,
+                         ai_calls=calls, minutes=10 + 10 * calls))
     return out
 
 
@@ -104,7 +106,8 @@ def from_lamps(rows, now):
             continue
         if state in ("빨강", "노랑"):
             out.append(_cand(f"lamps:{repo}", now=now, kind="incident", title=f"{repo} 실행 {state} — 자동 복구 뒤에도 남음",
-                             evidence=[f"runs:{repo}:{state}"], severity=2, gate="pr", ai_calls=2, minutes=20, repo=repo))
+                             evidence=[f"runs:{repo}:{state}"], severity=2, gate="pr", risk=2, ai_calls=2, minutes=20,
+                             repo=repo))
         elif state == "모름":
             out.append(_cand(f"lamps:{repo}", now=now, kind="ops", title=f"{repo} 실행 기록 못 읽음",
                              evidence=[f"runs:{repo}:모름"], severity=1, gate="auto", ai_calls=1, minutes=10))
@@ -171,7 +174,7 @@ def from_known_issues(text, now, path="docs/KNOWN_ISSUES.md"):
             continue
         gate = "approval" if ("승인" in owner or "차단 조건" in owner) else "pr"
         out.append(_cand(f"issues:{_h(cells[1])}", now=now, kind="debt", title="담당 Claude 미해결 문제",
-                         evidence=[f"{path}:{n}"], severity=1, gate=gate, ai_calls=3, minutes=45,
+                         evidence=[f"{path}:{n}"], severity=1, gate=gate, risk=2, ai_calls=3, minutes=45,
                          reversible=gate != "approval"))
     return out
 
@@ -206,50 +209,57 @@ def from_todos(text, now, pr_state=None, path="dashboard/todos.md"):
 
 # ---------- 모으기 ----------
 
-def scan(now=None, root=HQ):
-    """로컬 파일과 dashboard/data/*.json 만 읽는다 (네트워크 없음). 못 읽은 원천은 건너뛰고 이름을 남긴다."""
-    now = now or datetime.now(timezone.utc)
-    cands, missing = [], []
+STALE_HOURS = 26  # dashboard/data 는 하루 2번 만든다 → 이보다 오래되면 오래된 정보로 보고 감지기 실패 처리
 
-    def read(rel):
+
+def scan(now=None, root=HQ):
+    """로컬 파일과 dashboard/data/*.json 만 읽는다 (네트워크 없음).
+    → (후보, 정상으로 돈 감지기 집합, 못 돈 감지기 목록). 못 돈 감지기의 열린 후보는 merge 가 닫지 않는다."""
+    now = now or datetime.now(timezone.utc)
+    cands, ran, missing = [], set(), []
+
+    def read(rel, name, max_age_h=None):
+        p = root / rel
         try:
-            return (root / rel).read_text(encoding="utf-8")
+            if max_age_h is not None:
+                age = (now - datetime.fromtimestamp(p.stat().st_mtime, timezone.utc)).total_seconds() / 3600
+                if age > max_age_h:
+                    missing.append(f"{name}(오래됨)")
+                    return None
+            return p.read_text(encoding="utf-8")
         except OSError:
-            missing.append(rel)
+            missing.append(f"{name}(없음)")
             return None
 
-    t = read("roadmap.md")
+    for rel, name, fn in (("roadmap.md", "roadmap", from_schedule), ("docs/KNOWN_ISSUES.md", "issues", from_known_issues),
+                          ("dashboard/todos.md", "todos", from_todos)):
+        t = read(rel, name)
+        if t is not None:
+            cands += fn(t, now)
+            ran.add(name)
+    t = read("dashboard/data/runs.json", "lamps", STALE_HOURS)
     if t is not None:
-        cands += from_schedule(t, now)
-    t = read("docs/KNOWN_ISSUES.md")
-    if t is not None:
-        cands += from_known_issues(t, now)
-    t = read("dashboard/todos.md")
-    if t is not None:
-        cands += from_todos(t, now)
-    runs = read("dashboard/data/runs.json")
-    if runs is not None:
         try:
-            cands += from_lamps(json.loads(runs), now)
+            cands += from_lamps(json.loads(t), now)
+            ran.add("lamps")
         except ValueError:
-            missing.append("dashboard/data/runs.json(형식)")
-    return cands, missing
+            missing.append("lamps(형식)")
+    return cands, ran, missing
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     cmd = argv[0] if argv else "scan"
     now = datetime.now(timezone.utc)
-    cands, missing = scan(now)
+    cands, ran, missing = scan(now)
     if cmd == "scan":
-        print(json.dumps({"candidates": cands, "missing": missing}, ensure_ascii=False, indent=1))
+        print(json.dumps({"candidates": cands, "ran": sorted(ran), "missing": missing}, ensure_ascii=False, indent=1))
         return 0
     if cmd == "plan":
-        st, err = agenda.replay([])
-        lines, rejected = agenda.merge(st, cands, now)
-        st, err = agenda.replay(lines)
-        picked, skipped = agenda.select(st, now, errors=err)
-        rep = agenda.report(st, now, errors=err)
+        lines, rejected = agenda.merge(agenda.replay([], now), cands, now, ran=ran)
+        book = agenda.replay(lines, now)
+        picked, skipped = agenda.select(book, now)
+        rep = agenda.report(book, now, missing=missing)
         print(json.dumps({"candidates": len(cands), "rejected": rejected, "missing": missing, "picked": picked,
                           "skipped": skipped, "report": rep}, ensure_ascii=False, indent=1))
         return 0
