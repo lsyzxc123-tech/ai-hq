@@ -179,3 +179,33 @@ A1 코드: `hq_core/agenda.py`(순수 함수), `dashboard/discover.py`(어댑터
 **A4 차단 조건 추가**: 원장 줄은 서명이 없어 보관함 쓰기 권한자는 형식이 맞는 거짓 줄(거짓 verified·과거 시각·남의 회차 id)을 쓸 수 있다. A4 에서 원장을 hq_core(Phase 2 서명·감사 사슬)로 옮기기 전에는 자동 실행 범위를 gate=auto 로만 둔다.
 
 점수 가중치는 A2 그림자 2주 기준선으로 검증한 뒤에만 바꾼다(`CONFIG.version` 올림).
+
+## 14. A1 검토(#113) 보완 (2026-12-07)
+
+사용자 판정: A1 완료 인정, A2 조건부 승인 권장. 보완 결과:
+
+| 검토 항목 | 대조 결과 · 대응 |
+|---|---|
+| 14일 우선 배치 = 자리 보장? | **아니었음**: 앞자리로 옮기기만 해서 회차 한도·AI 호출 한도에 밀릴 수 있었다. 지금은 층 0(보안·돈) 바로 다음 순서로 고정 → 층 0 이 자리를 다 쓰지 않는 한 자리를 받음(`test_starving_slot_is_real`·`test_security_still_first`). 진행 중 일과 부딪히면 그 회차는 건너뜀 |
+| 실행 가능 대기 ↔ 최초 발견 | 기다림 가산은 지금 open 으로 머문 시간(`open_since`)만 센다. 막힘·쿨다운·진행 중 시간은 기다림이 아님. 최초 발견(`first_seen`)은 근거(`found_days`)에만 |
+| 회차 한도 기아 측정 | 그림자 기록의 건너뜀 이유로 '한도 때문에 연속 밀린 회차 수'를 잼 (`metrics`) |
+| 즉시 보고 = 피해 × 사용자 개입 | 항목마다 `harm`·`needs_user`·`urgent`. 즉시 = 피해 3 또는 (사용자 필요 + 급함). 하루 = 사용자 필요(안 급함) 또는 피해 2 이상 급함(알기만). 요약(ops) = Claude 처리 예외(쿨다운·임대 만료·검증 대기) |
+| 같은 사건 중복 알림 | key 를 사건 단위로(상태가 바뀌어도 같음) + `dedupe`(처음 1번, 남아 있으면 24시간마다, 사라지면 지움) |
+| 감지기 9개 대조 | 2절 표 9개 = `discover.EXPECTED` (전엔 7개, approvals·prs 빠짐). 시험이 같음을 확인 |
+| 미연결·신선도 | 아래 표. 자료가 26시간보다 오래되면 못 돈 것. '연결 안 됨'은 알려진 상태라 요약 숫자에만 |
+| 실제 실행 ↔ 그림자 판단 | `shadow_round`: 원장엔 감지 줄만, 판단은 그림자 기록(`mode=shadow`, `executed=false`) 별도 파일. 실행 상태 줄을 만들면 멈춤. `metrics` 는 그림자 기록만 셈 |
+| A2 기준선 | [AUTONOMY_A2_BASELINE](AUTONOMY_A2_BASELINE.md): 지표 11개 + 기존 6개, 합격 기준 코드 상수로 고정, 미측정 = 불합격 |
+| A3 전 검증 | 경로 모름 → 실행 거부(fail closed), 회차 경쟁·임대 만료·멱등키 합성 시험 |
+
+감지기 연결 상태 (A1):
+| 감지기 | A1 | 남은 것 |
+|---|---|---|
+| roadmap | 연결: `## 일정` 지난 줄 | `[~]` 7일 변화 없음(이력 필요) → A2 |
+| issues | 연결 | — |
+| todos | 연결 (닫힌 PR 판정은 PR 상태를 넘길 때만) | PR 상태 읽기 → A2 |
+| lamps | 연결: `dashboard/data/runs.json` (26시간 신선도) | — |
+| prs | 연결: `dashboard/data/prs.json` 7일 넘은 PR (승인 대기는 alerts 가 맡아 중복 제외) | CI 실패·충돌 → A2 (GitHub 읽기) |
+| alerts | 연결: `dashboard/data` + `alerts.find` (built.json 신선도) | 성적 정의 비교(보관함) → A2 |
+| inbox | 연결 안 됨 (precheck 는 GitHub·보관함 읽기) | A2 |
+| approvals | 연결 안 됨 (`expiry list` 는 GitHub 읽기) | A2 |
+| security | 연결 안 됨 (leakcheck 등은 저장소 받기 필요) | A2 |

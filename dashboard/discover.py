@@ -207,10 +207,32 @@ def from_todos(text, now, pr_state=None, path="dashboard/todos.md"):
     return out
 
 
+# ---------- 정체 PR (dashboard/data/prs.json, build.py 가 만든 열린 PR 목록) ----------
+
+def from_prs(prs, now, stale_days=7):
+    """열린 지 stale_days 넘은 PR → '정체 PR 확인'. 승인 대기 PR 은 alerts 의 wait 가 맡으므로 뺀다(중복 방지). 초안 제외."""
+    out = []
+    for pr in prs or []:
+        repo, num, opened = pr.get("repo"), pr.get("number"), pr.get("opened")
+        if not (isinstance(repo, str) and agenda.NAME_RE.fullmatch(repo)) or type(num) is not int:
+            continue
+        if pr.get("waiting_approval") or pr.get("draft") or not isinstance(opened, str):
+            continue
+        try:
+            age = (now.astimezone(KST).date() - datetime.strptime(opened[:10], "%Y-%m-%d").date()).days
+        except ValueError:
+            continue
+        if age > stale_days:
+            out.append(_cand(f"prs:{repo}#{num}", now=now, kind="ops", title=f"{repo} PR #{num} {age}일째 열림 — 정체 확인",
+                             evidence=[f"prs:{repo}#{num}"], severity=1, gate="auto", ai_calls=1, minutes=10, repo=repo))
+    return out
+
+
 # ---------- 모으기 ----------
 
 # 돌아야 하는 감지기 전부. scan 이 못 돌린 것(아직 연결 안 된 것 포함)은 missing 으로 넘겨 보고가 빠지지 않게 한다.
-EXPECTED = ("roadmap", "issues", "todos", "lamps", "alerts", "inbox", "security")
+# 설계 2절 표의 9개와 같아야 한다 (tests 가 확인). A1 은 네트워크·보관함을 안 읽어 inbox·approvals·security 는 A2 에서 연결.
+EXPECTED = ("inbox", "lamps", "alerts", "approvals", "prs", "roadmap", "issues", "todos", "security")
 STALE_HOURS = 26  # dashboard/data 는 하루 2번 만든다 → 이보다 오래되면 오래된 정보로 보고 감지기 실패 처리
 
 
@@ -239,15 +261,29 @@ def scan(now=None, root=HQ):
         if t is not None:
             cands += fn(t, now)
             ran.add(name)
-    t = read("dashboard/data/runs.json", "lamps", STALE_HOURS)
-    if t is not None:
+    for rel, name, fn in (("dashboard/data/runs.json", "lamps", from_lamps),
+                          ("dashboard/data/prs.json", "prs", from_prs)):
+        t = read(rel, name, STALE_HOURS)
+        if t is not None:
+            try:
+                cands += fn(json.loads(t), now)
+                ran.add(name)
+            except (ValueError, TypeError, AttributeError):
+                missing.append(f"{name}(형식)")
+    # alerts: build.py 가 만든 dashboard/data 를 alerts.find 로 (네트워크 없음). 자료 묶음이 오래됐으면 못 돈 것으로.
+    if read("dashboard/data/built.json", "alerts", STALE_HOURS) is not None:
         try:
-            cands += from_lamps(json.loads(t), now)
-            ran.add("lamps")
-        except ValueError:
-            missing.append("lamps(형식)")
+            import alerts as alerts_mod
+            data_dir = root / "dashboard" / "data"
+            data = {n: alerts_mod._load(n, data_dir) for n in ("actions_usage", "decisions", "prs", "project_status",
+                                                               "tokens", "todos", "scorecard", "cost_unknown")}
+            data["defs_prev"] = None  # 성적 정의 비교는 보관함 기록이 필요 → A2
+            cands += from_alerts(alerts_mod.find(data, now.astimezone(KST).date()), now)
+            ran.add("alerts")
+        except Exception:
+            missing.append("alerts(형식)")
     told = {m.split("(")[0] for m in missing}
-    # A1 scan 은 네트워크·보관함을 안 읽는다: alerts·inbox·security 는 A2 에서 연결. 그 전까지는 '연결 안 됨'으로 보고된다.
+    # A1 scan 은 네트워크·보관함을 안 읽는다: inbox·approvals·security 는 A2 에서 연결. 그 전까지는 '연결 안 됨'(요약 숫자에만).
     missing += [f"{n}(연결 안 됨)" for n in EXPECTED if n not in ran and n not in told]
     return cands, ran, missing
 

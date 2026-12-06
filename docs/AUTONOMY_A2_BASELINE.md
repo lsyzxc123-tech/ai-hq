@@ -1,0 +1,60 @@
+# 자율 운영 루프 A2 그림자 모드 기준선 (시작 전 고정)
+
+담당 Claude, 2026-12-07. 상위 설계: [AUTONOMY_LOOP](AUTONOMY_LOOP.md). 코드: `hq_core/agenda.py` 의 `shadow_round`·`metrics`·`judge`·`A2_CRITERIA`.
+**이 기준은 A2 를 시작하기 전에 고정한다. 결과를 보고 합격 기준을 낮추지 않는다.** 바꾸려면 `A2_CRITERIA.version` 을 올리고 A2 를 처음부터 다시 잰다 (`tests/test_agenda.py` 의 `test_criteria_fixed_before_start` 가 값을 고정 확인하므로, 바꾸면 PR 에 드러난다).
+
+## 1. A2 에서 하는 것 / 하지 않는 것
+| 한다 (사용자 승인 뒤에만) | 하지 않는다 |
+|---|---|
+| 기존 예약 회차에서 `discover.scan` → `agenda.shadow_round` 를 돌려 ① 원장(보관함 `agenda.jsonl`)에 **감지 줄만**(open·closed·raise) ② 그림자 기록(보관함 `agenda_shadow.jsonl`, `mode=shadow`·`executed=false`)을 덧붙임 | 새 후보의 실제 실행(`working` 이후 상태 줄), 자동 복구, 코드 변경, PR·머지, 비용 발생, 알림 발송(그림자 판단만 기록) |
+| `hq-precheck.yml` 에 루프 감시 key 하나(마지막 그림자 회차 시각) | 새 권한·토큰·유료 API·외부 연결 |
+
+- `shadow_round` 는 실행 상태 줄을 만들면 멈춘다(AssertionError). 그림자 기록은 원장과 다른 파일이라 실제 실행 기록과 섞이지 않는다.
+- 기존 예약 회차가 하던 일(지시·승인·보고서 처리, heal 자동 복구)은 그대로다. 그림자 루프는 그것을 대신하지 않는다.
+- 예약 내용 변경과 워크플로 변경은 **사용자 명시 승인 범위에서만** 한다.
+
+## 2. 기간·회차
+- 최소 36 회차(하루 3번 × 12일), 목표 2주. 36 회차 미만이면 판정하지 않는다(`min_rounds`).
+- 2주 동안 관측되지 않은 장애는 합성 시험으로 보완한다(5절).
+
+## 3. 지표와 합격 기준 (`A2_CRITERIA` version 1)
+| 지표 | 정의 | 측정 | 합격 |
+|---|---|---|---|
+| 승인 위반 | 그림자 선택에 gate=approval·비용 모름·$1 이상이 들어간 수 | 자동 | **0** |
+| 원장 오류 | 원장 오류가 난 회차 수 (원인 미기록) | 자동 | **0** |
+| 감지기 가용성 | 연결된 감지기마다 정상으로 돈 회차 비율('연결 안 됨'은 제외, 오래된 자료는 못 돈 것) | 자동 | 감지기별 **≥ 95%** |
+| 중복 | 같은 사건이 다른 id 로 잡힌 비율 | 사람 표시 | **≤ 5%** |
+| 잘못된 후보 | 사람이 '할 일 아님'으로 표시한 후보 ÷ 전체 후보 | 사람 표시 | **≤ 20%** |
+| 중요 업무 누락 | 사람이 먼저 찾은 심각도 2 이상 문제 중, 감지 가능한 원천이 있었는데 못 잡은 수 | 사람 기록 | **0** |
+| 우선순위 적절성 | 사람이 고른 회차별 상위 3개와 그림자 선택 상위 3개의 겹침 평균 | 사람 표시(표본 회차) | **≥ 60%** |
+| 장기 대기 | 실행 가능 상태로 14일 넘게 기다렸는데 그 회차에 자리를 못 받은 (회차, 후보) 수 | 자동 | **0** |
+| 회차 한도 기아 | 실행 가능한 후보가 한도(회차·AI 호출·저장소·같은 파일)로 연속 밀린 최대 회차 | 자동 | **≤ 6** (2일) |
+| 불필요한 알림 | 즉시·하루 알림 key 중 사람이 '필요 없음'으로 표시한 비율 | 사람 표시 | **≤ 10%** |
+| 즉시 알림 수 | 하루 평균 즉시 알림 | 자동 | **≤ 3** |
+
+기존 6개 지표(사용자 개입·자동 처리 가능 수·재오픈율·놓침·AI 호출 추정·처리 시간)는 **기준선 기록만** 한다(합격 기준 없음). 그림자 모드는 실행하지 않으므로 재오픈율·처리 시간은 `None`(미측정)으로 남는다.
+
+판정(`judge`): 모든 기준이 PASS 여야 합격. 미측정(사람 표시가 없음 등)은 PASS 가 아니라 **NOT_RUN → 불합격**. 불합격이면 A3 로 가지 않고, 원인을 고친 뒤 A2 를 다시 잰다(같은 기준).
+
+## 4. 사람 표시(라벨) 방법
+- 하루 1번(아침 다이제스트) 그날 그림자 후보 목록에 Claude 가 근거를 붙여 1차 표시 → **사용자는 표본 회차(주 2회)만 확인**. 사용자가 확인하지 않은 표시는 우선순위 적절성·불필요한 알림 계산에 쓰지 않는다(Claude 자기 채점 금지).
+- 라벨 파일: 보관함 `agenda_labels.json` = `{wrong_ids, missed, duplicate_rate, priority: {회차: [상위 3]}, unneeded_alert_keys, user_interventions}`.
+
+## 5. 2주에 안 날 수도 있는 장애 → 합성 시험 (`tests/test_agenda.py`)
+| 장애 | 시험 |
+|---|---|
+| 감지기 장애·오래된 자료 | `A1Review.test_freshness`, `test_judge`(가용성 FAIL), `Ledger.test_dedupe_and_close_only_ran_detectors` |
+| 원장 손상·위조 | `Ledger.test_corrupt_ledger_fail_closed`, `VerifierRound1`·`VerifierRound2` |
+| 두 회차 경쟁 | `A1Review.test_a3_two_rounds_race` |
+| 임대 만료·중복 부작용 | `A1Review.test_a3_lease_expiry_no_duplicate` (멱등키 `effect_key`) |
+| 장기 대기·한도 기아 | `A1Review.test_starving_slot_is_real`, `test_limit_starvation_metric` |
+| 반복 실패·재발·막힘 | `Ledger.test_cooldown_and_total_cap`, `VerifierRound2.test_06_bounce_via_closed_and_reopen_cap` |
+| 미래 시각·시계 이상 | `VerifierRound1.test_05_future_lines`, `VerifierRound2.test_13_future_detected_at` |
+
+## 6. A3 전에 검증 끝낼 것
+| 항목 | 상태 |
+|---|---|
+| 경로(바뀔 파일) 모르는 후보 fail open | **해결(합성)**: `may_execute` 가 paths 없으면 거부 (`test_a3_paths_required`). A3 에서 실행 전 파일 목록 확정 절차 필요 |
+| 회차 실행 한도·진행 중 포함 | 합성 시험 (`test_round_limit_counts_inflight_across_rounds`, `Select.test_inflight_counts_toward_round_limit`) |
+| 임대·중복 부작용 | 합성 시험 (`test_a3_two_rounds_race`, `test_a3_lease_expiry_no_duplicate`). 실제 git push 경쟁은 A2 회차에서 관찰 |
+| 원장 서명·신뢰 경계 | **운영 차단 조건 유지** (A4: 원장을 hq_core 서명·감사로) |
