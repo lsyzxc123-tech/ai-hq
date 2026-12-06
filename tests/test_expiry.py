@@ -68,33 +68,99 @@ class CheckAndRebind(unittest.TestCase):
         for r in rows:
             expiry.append(r, self.p)
 
+    def pr(self, head=HEAD, state="open", merged=False):
+        return {"head": head, "state": state, "merged": merged}
+
     def test_check_paths(self):
-        self.assertFalse(expiry.check("ai-hq", 7, HEAD, self.p, T0)[0])  # 기록 없음
+        self.assertFalse(expiry.check("ai-hq", 7, HEAD, self.p, T0, self.pr())[0])  # 기록 없음
         self.put(row())
-        self.assertTrue(expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1))[0])
-        self.assertFalse(expiry.check("ai-hq", 7, "c" * 40, self.p, T0 + timedelta(hours=1))[0])
-        self.assertFalse(expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=80))[0])
+        self.assertTrue(expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1), self.pr())[0])
+        self.assertTrue(expiry.check("ai-hq", 7, None, self.p, T0 + timedelta(hours=1), self.pr())[0])
+        self.assertFalse(expiry.check("ai-hq", 7, "c" * 40, self.p, T0 + timedelta(hours=1), self.pr("c" * 40))[0])
+        self.assertFalse(expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=80), self.pr())[0])
+
+    def test_check_fails_closed_when_live_head_unknown(self):
+        self.put(row())
+        expiry.pr_info, saved = (lambda repo, number: None), expiry.pr_info
+        try:
+            ok, msg = expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1))
+        finally:
+            expiry.pr_info = saved
+        self.assertFalse(ok)
+        self.assertIn("확인 못 함", msg)
+        self.assertFalse(expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1), {})[0])
+
+    def test_check_fails_closed_without_bound_head(self):
+        self.put(row(head=""))
+        ok, msg = expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1), self.pr())
+        self.assertFalse(ok)
+        self.assertIn("묶인 head 없음", msg)
+
+    def test_check_fails_closed_without_readable_expiry(self):
+        self.put(row(at=T0, expires="?"))
+        rows = expiry.read(self.p)
+        rows[-1]["at"] = "엉망"
+        self.p.unlink()
+        self.put(*rows)
+        ok, msg = expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1), self.pr())
+        self.assertFalse(ok)
+        self.assertIn("만료 시각", msg)
+
+    def test_check_refuses_closed_or_merged_pr(self):
+        self.put(row())
+        for info in (self.pr(merged=True, state="closed"), self.pr(state="closed")):
+            ok, msg = expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1), info)
+            self.assertFalse(ok)
+            self.assertIn("열려 있지 않음", msg)
+
+    def test_check_requires_merge_sha_to_match_live(self):
+        self.put(row())
+        ok, msg = expiry.check("ai-hq", 7, "e" * 40, self.p, T0 + timedelta(hours=1), self.pr())
+        self.assertFalse(ok)
+        self.assertIn("다름", msg)
+        self.assertFalse(expiry.check("ai-hq", 7, "zz", self.p, T0 + timedelta(hours=1), self.pr())[0])
+
+    def test_legacy_row_without_head_is_not_auto_approved(self):
+        legacy = {"at": expiry.fmt(T0), "repo": "ai-hq", "number": "7", "decision": "승인", "status": "처리 대기",
+                  "note": "", "source": "사이트"}
+        self.put(legacy)
+        self.assertFalse(expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=1), self.pr())[0])
 
     def test_replay_blocked_after_processed(self):
         self.put(row(), row(status="처리됨", at=T0 + timedelta(hours=1)))
-        ok, msg = expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=2))
+        ok, msg = expiry.check("ai-hq", 7, HEAD, self.p, T0 + timedelta(hours=2), self.pr())
         self.assertFalse(ok)
         self.assertIn("다시 못 씀", msg)
 
     def test_rebind_keeps_expiry(self):
         self.put(row())
-        expiry.rebind("ai-hq", 7, "d" * 40, "main 합치기", self.p, T0 + timedelta(hours=2))
+        merge = lambda repo, sha: ["f" * 40, HEAD]
+        expiry.rebind("ai-hq", 7, "d" * 40, "main 합치기", self.p, T0 + timedelta(hours=2), parents=merge)
         r = expiry.last_by_pr(expiry.read(self.p))[("ai-hq", "7")]
         self.assertEqual(r["head"], "d" * 40)
         self.assertEqual(r["expires"], expiry.default_expires(T0))  # 만료는 안 늘어남
-        self.assertTrue(expiry.check("ai-hq", 7, "d" * 40, self.p, T0 + timedelta(hours=3))[0])
+        self.assertTrue(expiry.check("ai-hq", 7, "d" * 40, self.p, T0 + timedelta(hours=3), self.pr("d" * 40))[0])
 
     def test_rebind_refused_when_expired_or_missing_note(self):
         self.put(row())
+        merge = lambda repo, sha: ["f" * 40, HEAD]
         with self.assertRaises(ValueError):
-            expiry.rebind("ai-hq", 7, "d" * 40, "x", self.p, T0 + timedelta(hours=80))
+            expiry.rebind("ai-hq", 7, "d" * 40, "x", self.p, T0 + timedelta(hours=80), parents=merge)
         with self.assertRaises(ValueError):
-            expiry.rebind("ai-hq", 7, "d" * 40, "", self.p, T0 + timedelta(hours=1))
+            expiry.rebind("ai-hq", 7, "d" * 40, "", self.p, T0 + timedelta(hours=1), parents=merge)
+
+    def test_rebind_refuses_non_merge_or_unverifiable_commit(self):
+        self.put(row())
+        cases = [lambda r, s: None,                 # 부모 확인 못 함
+                 lambda r, s: [HEAD],               # 합치기가 아닌 새 커밋
+                 lambda r, s: ["f" * 40, "9" * 40]]  # 묶인 head 위가 아님
+        for parents in cases:
+            with self.assertRaises(ValueError):
+                expiry.rebind("ai-hq", 7, "d" * 40, "main 합치기", self.p, T0 + timedelta(hours=1), parents=parents)
+        self.put(row(head=""))
+        with self.assertRaises(ValueError):
+            expiry.rebind("ai-hq", 7, "d" * 40, "main 합치기", self.p, T0 + timedelta(hours=1),
+                          parents=lambda r, s: ["f" * 40, HEAD])
 
     def test_real_csv_header_reads_old_rows(self):
         rows = expiry.read(HQ / "dashboard" / "decisions.csv")
