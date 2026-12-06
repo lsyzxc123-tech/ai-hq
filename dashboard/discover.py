@@ -197,8 +197,9 @@ PR_RE = re.compile(r"https://github\.com/lsyzxc123-tech/([\w.-]+)/pull/(\d+)")
 
 def from_todos(text, now, pr_state=None, path="dashboard/todos.md"):
     """날짜(YYYY-MM-DD)가 지난 줄 → 낡았는지 확인 후보. pr_state(저장소, 번호) → 'open'|'closed'|None.
-    근거 PR 이 이미 닫혔으면 '닫힌 PR 할 일 줄 정리'(사람에게 묻지 않고 정리)."""
-    out = []
+    근거 PR 이 이미 닫혔으면 '닫힌 PR 할 일 줄 정리'(사람에게 묻지 않고 정리).
+    같은 파일 일이라 줄마다가 아니라 종류별로 묶는다(최대 2개: 닫힌 PR 줄·지난 줄). 지난 일정 줄과 같은 이유 (검증 7차)."""
+    groups = {}
     for n, line in enumerate(text.splitlines(), 1):
         if not line.startswith("| 20"):
             continue
@@ -211,10 +212,14 @@ def from_todos(text, now, pr_state=None, path="dashboard/todos.md"):
             continue
         m = PR_RE.search(line)
         st = pr_state(m.group(1), int(m.group(2))) if (m and pr_state) else None
-        title = "닫힌 PR 할 일 줄 정리" if st == "closed" else "지난 할 일 줄 확인"
-        out.append(_cand(f"todos:{_h(line)}", now=now, kind="docs", title=title, evidence=[f"{path}:{n}"],
-                         severity=0, gate="auto", ai_calls=0 if st == "closed" else 1, minutes=5,
-                         repo="ai-hq", paths=[path]))
+        groups.setdefault(st == "closed", []).append(f"{path}:{n}")
+    out = []
+    for closed in (True, False):
+        if closed in groups:
+            out.append(_cand("todos:closed-pr" if closed else "todos:stale", now=now, kind="docs",
+                             title="닫힌 PR 할 일 줄 정리" if closed else "지난 할 일 줄 확인",
+                             evidence=groups[closed][:10], severity=0, gate="auto", ai_calls=0 if closed else 1,
+                             minutes=5, repo="ai-hq", paths=[path]))
     return out
 
 

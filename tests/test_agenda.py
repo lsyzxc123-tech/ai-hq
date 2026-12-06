@@ -984,6 +984,30 @@ class Discover(unittest.TestCase):
         st = {("ai-securities", 109): "closed", ("ai-hq", 5): "open"}
         cs = self.valid(discover.from_todos(TODOS, NOW, lambda r, n: st.get((r, n))))
         self.assertEqual([c["title"] for c in cs], ["닫힌 PR 할 일 줄 정리", "지난 할 일 줄 확인"])
+        many = TODOS + "".join(f"| 2026-12-0{i} | 일 {i} | ai-hq | x |\n" for i in range(1, 5))
+        cs = self.valid(discover.from_todos(many, NOW, lambda r, n: st.get((r, n))))
+        self.assertEqual([(c["id"], len(c["evidence"])) for c in cs], [("todos:closed-pr", 1), ("todos:stale", 5)])
+
+    def test_schedule_groups_lines(self):
+        text = SCHEDULE.replace("| 지금 |", "| 12-01 | 본사 | 옛 일 | Claude |\n| 12-02 | 본사 | 옛 일 2 | Claude |\n| 지금 |")
+        cs = self.valid(discover.from_schedule(text, NOW))
+        self.assertEqual(len(cs), 1)
+        self.assertGreaterEqual(len(cs[0]["evidence"]), 2)
+
+    def test_prs_shape_checked(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            data = Path(d) / "dashboard" / "data"
+            data.mkdir(parents=True)
+            kst = NOW.astimezone(discover.KST).strftime("%Y-%m-%d %H:%M")
+            (data / "built.json").write_text(json.dumps([{"built_kst": kst, "prs_known": True}]), encoding="utf-8")
+            (data / "prs.json").write_text('[{"repo": "ai-hq", "number": "1", "opened": "2026-11-01"}]', encoding="utf-8")
+            for f in (data / "built.json", data / "prs.json"):
+                import os
+                os.utime(f, (NOW.timestamp(), NOW.timestamp()))
+            _, ran, missing = discover.scan(NOW, root=Path(d))
+            self.assertIn("prs(형식)", missing)
+            self.assertNotIn("prs", ran)
 
     def test_alerts(self):
         found = [("token:X 1", "x"), ("sample:a", "x"), ("wait:ai-hq#3", "x")]
