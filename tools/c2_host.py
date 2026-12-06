@@ -436,6 +436,18 @@ def restore(data, protect, commit, expect, cfg=None):
     return _guarded("restore", data, protect, commit, expect, cfg, body)
 
 
+def _peak_rss():
+    """Peak memory of this process in bytes; None where it cannot be measured (Windows: soak is NOT_RUN there)."""
+    try:
+        import resource
+    except ImportError:
+        return None
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+
+
+PEAK_RSS = _peak_rss   # replaceable in tests
+
+
 def soak(data, protect, commit, expect, minutes, cfg=None):
     """Long run under the host's limits: steady synthetic work, an abandoned lease recovered, peak memory."""
     cfg = dict(DEFAULTS, **(cfg or {}))
@@ -466,12 +478,7 @@ def soak(data, protect, commit, expect, minutes, cfg=None):
                 clk.sleep(1_000)
         finally:
             q.close()
-        peak = None
-        try:
-            import resource
-            peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
-        except ImportError:
-            pass
+        peak = PEAK_RSS()
         elapsed = clk.mono() - start
         return [_check("duration", elapsed >= minutes * 60_000 and minutes >= cfg.get("min_soak_minutes", 60),
                        "%d분 실행 (최소 %d분)" % (elapsed // 60_000, cfg.get("min_soak_minutes", 60))),

@@ -33,6 +33,17 @@ class FakeClock:
 
 
 class Kinds(Host):
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(c2_host, "PEAK_RSS", lambda: 50 * 2 ** 20)   # 메모리 측정은 플랫폼마다 다름
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_soak_memory_unknown_is_not_a_pass(self):
+        with mock.patch.object(c2_host, "PEAK_RSS", lambda: None):          # Windows: 측정 불가 → PASS 아님
+            res = self.run_kind(c2_host.soak, 2, cfg={"clock": FakeClock(), "min_soak_minutes": 2})
+        self.assertEqual(res["result"], "NOT_RUN")
+
     def run_kind(self, fn, *extra, cfg=None):
         return fn(self.data, [self.ops], SHA, self.digest, *extra, **({"cfg": cfg} if cfg is not None else {}))
 
@@ -187,7 +198,7 @@ class Kinds(Host):
         db.write_text("")
         with mock.patch.object(c2_host, "READABLE", lambda p: False), \
                 mock.patch.object(c2_host, "OTHER_OWNER", lambda p: True), \
-                mock.patch.object(c2_host, "WRITABLE", lambda p: Path(p) == db.parent):
+                mock.patch.object(c2_host, "WRITABLE", lambda p: Path(p).resolve() == db.parent.resolve()):
             r = c2_host.keys(self.fresh("kf"), [self.ops], SHA, self.digest, str(key), str(db))
         self.assertEqual(next(c for c in r["checks"] if c["id"] == "control_db_readonly")["result"], "FAIL")
         self.assertEqual(r["targets"]["control_db"], str(db.resolve()))
