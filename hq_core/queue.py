@@ -98,9 +98,9 @@ ROUTER_SCHEMA = (
     """CREATE TABLE task_kinds (kind TEXT PRIMARY KEY, capabilities TEXT NOT NULL, deterministic_ok INTEGER NOT NULL
         CHECK(deterministic_ok IN (0,1)), base_calls INTEGER NOT NULL CHECK(base_calls BETWEEN 1 AND 100))""",
     """CREATE TABLE data_floor (unit TEXT NOT NULL, action TEXT NOT NULL, sensitivity INTEGER NOT NULL
-        CHECK(sensitivity BETWEEN 0 AND 2), PRIMARY KEY(unit,action))""",
+        CHECK(sensitivity BETWEEN 0 AND 2), risk INTEGER NOT NULL CHECK(risk BETWEEN 1 AND 3), PRIMARY KEY(unit,action))""",
     """CREATE TABLE routes (job INTEGER PRIMARY KEY REFERENCES jobs, resource TEXT NOT NULL, resource_version INTEGER NOT NULL,
-        task TEXT NOT NULL, calls INTEGER NOT NULL, estimate INTEGER NOT NULL, reasons TEXT NOT NULL,
+        task TEXT NOT NULL, calls INTEGER NOT NULL, estimate INTEGER NOT NULL, max_cost INTEGER NOT NULL, reasons TEXT NOT NULL,
         reroutes INTEGER NOT NULL DEFAULT 0)""",
     """CREATE TABLE resource_usage (resource TEXT NOT NULL, window_start INTEGER NOT NULL, calls INTEGER NOT NULL,
         PRIMARY KEY(resource,window_start))""",

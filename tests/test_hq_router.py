@@ -40,7 +40,8 @@ class Base(unittest.TestCase):
             self.admin("grant", principal=who, unit="securities", action="research", max_cost=10_000)
         self.admin("budget", unit="securities", period=PERIOD, cap=100_000)
         self.admin("policy", approval_actions=["trade"], auto_limit=100)
-        self.admin("data_floor", unit="securities", action="research", sensitivity=0)
+        self.admin("data_floor", unit="securities", action="research", sensitivity=0, risk=1)
+        self.admin("budget", unit="_all", period=PERIOD, cap=1_000_000)
         self.admin("task_kind", kind="summarize", capabilities=["text"], deterministic_ok=False, base_calls=2)
         self.admin("task_kind", kind="tally", capabilities=["arith"], deterministic_ok=True, base_calls=1)
         self.resource("calc", kind="deterministic", caps=["arith"], quality=5, risk=3, data=2, cost=0)
@@ -156,7 +157,15 @@ class ModelSwitchBypass(Base):
         self.approve(job)
         self.q.db.execute("UPDATE routes SET resource='sub' WHERE job=?", (job,))  # 승인 뒤 모델 바꿔치기
         self.assertIsNone(self.q.claim(self.w))
-        self.assertEqual(self.q.db.execute("SELECT state FROM authorizations WHERE job=?", (job,)).fetchone()[0],
+        self.assertIn(self.q.db.execute("SELECT state FROM authorizations WHERE job=?", (job,)).fetchone()[0],
+                      ("pending", "denied"))  # 맞지 않는 자원이면 pending, 맞는 자원이면 digest 불일치로 denied
+        self.resource("api2", kind="api", caps=["text"], quality=5, risk=3, data=1, cost=1)
+        job2, state = self.req("k2", t=task(quality=5, difficulty=5), max_cost=1_000)
+        self.assertEqual((self.route(job2), state), ("api2", "authorized"))  # 1x10=10, 자동
+        v = self.q.db.execute("SELECT version FROM resources WHERE id='api'").fetchone()[0]
+        self.q.db.execute("UPDATE routes SET resource='api',resource_version=? WHERE job=?", (v, job2))  # 맞는 자원으로 바꿔치기
+        self.assertIsNone(self.q.claim(self.w))
+        self.assertEqual(self.q.db.execute("SELECT state FROM authorizations WHERE job=?", (job2,)).fetchone()[0],
                          "denied")
 
     def test_resource_change_after_route_needs_new_decision(self):
@@ -246,7 +255,7 @@ class Sensitivity(Base):
         self.assertEqual(self.route(job), "calc")  # 로컬 정형 코드는 받음
 
     def test_floor_overrides_lower_declaration(self):
-        self.admin("data_floor", unit="securities", action="research", sensitivity=2)
+        self.admin("data_floor", unit="securities", action="research", sensitivity=2, risk=1)
         with self.assertRaises(PermissionError):
             self.req(t=task(sensitivity=0))
 
@@ -370,6 +379,65 @@ class Regression(Base):
         b = self.q.budget("securities", PERIOD)
         self.assertEqual((b["reserved"], b["spent"]), (0, 30))
         self.assertTrue(self.q.verify_audit())
+
+
+
+class VerifierRound1(Base):
+    """독립 검증 1차 결함 재발 방지 (2026-12-06)."""
+
+    def test_reroute_cannot_release_unknown_cost_hold(self):
+        job, _ = self.req()
+        c = self.q.claim(self.w)
+        self.q.act(c, "retry")  # 비용 모름 → 보류
+        self.assertEqual(self.reroute(job)[1], "pending")
+        self.assertIsNone(self.q.claim(self.w))
+
+    def test_reroute_respects_signed_max_cost(self):
+        job, _ = self.req(max_cost=0)
+        self.assertEqual(self.route(job), "sub")
+        self.resource("sub", kind="subscription", caps=["text", "arith"], quality=3, risk=2, data=1, cost=0,
+                      approved=False)
+        with self.assertRaises(PermissionError):
+            self.reroute(job)  # api 는 40 > 0
+
+    def test_router_refuses_unrouted_requests(self):
+        with self.assertRaises(PermissionError):
+            self.q.request("raw", {"value": 1}, requester=AI, unit="securities", action="research", cost=0,
+                           nonce="x", signature="y")
+
+    def test_raised_floor_enforced_at_claim(self):
+        job, _ = self.req()
+        self.admin("data_floor", unit="securities", action="research", sensitivity=2, risk=1)
+        self.assertIsNone(self.q.claim(self.w))
+        self.assertEqual(self.state(job), "blocked")
+
+    def test_same_key_different_task_or_max_cost_conflicts(self):
+        self.req()
+        with self.assertRaises(ValueError):
+            self.req(t=task(sensitivity=2))
+        with self.assertRaises(ValueError):
+            self.req(max_cost=5)
+
+    def test_many_failures_do_not_break_selection(self):
+        self.q.db.execute("INSERT INTO resource_stats VALUES('sub','summarize',100000,0,0)")
+        self.q.db.execute("INSERT INTO resource_stats VALUES('api','summarize',100000,0,0)")
+        self.req()
+
+    def test_risk_floor_applies(self):
+        self.admin("data_floor", unit="securities", action="research", sensitivity=0, risk=3)
+        self.assertEqual(self.req(t=task(risk=1))[1], "pending")  # 위험 3 하한 → 사람 승인
+
+    def test_paid_route_needs_hq_total_budget(self):
+        self.q.db.execute("DELETE FROM unit_budgets WHERE unit='_all'")
+        job, _ = self.req(t=task(quality=5))
+        self.assertIsNone(self.q.claim(self.w))
+        self.admin("budget", unit="_all", period=PERIOD, cap=1_000)
+        self.assertEqual(self.q.claim(self.w)[0], job)
+
+    def test_identical_resource_registration_keeps_version(self):
+        job, _ = self.req()
+        self.resource("sub", kind="subscription", caps=["text", "arith"], quality=3, risk=2, data=1, cost=0)
+        self.assertEqual(self.q.claim(self.w)[0], job)
 
 
 if __name__ == "__main__":
