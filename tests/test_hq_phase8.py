@@ -14,7 +14,7 @@ from pathlib import Path
 
 from hq_core import integrity
 from hq_core.connect import Hub
-from hq_core.memory import (RULE2, Memory, hub_verifier, register_plan, run_registered)
+from hq_core.memory import (RULE2, Memory, PlanRegistry, hub_verifier, register_plan, run_registered)
 from hq_core.policy import sign
 from hq_core.router import Router
 
@@ -229,8 +229,16 @@ class V6LeakPrevention(unittest.TestCase):
         self.assertEqual(hits, [])
 
     def test_site_payload_refuses_token_fields(self):
-        src = (ROOT / "dashboard" / "publish.py").read_text(encoding="utf-8")
-        self.assertIn("토큰 칸이 있어 멈춤", src)          # 게시 전 토큰 칸 차단 (test_dashboard_readonly 가 동작 확인)
+        import os
+        from unittest import mock
+        import publish
+        with mock.patch.object(publish, "NAMES", []), \
+                mock.patch.object(publish, "stage_rows", lambda: {"stages": [], "run_token": "x"}), \
+                mock.patch.dict(os.environ, {"HQ_DASHBOARD_PASSWORD": "test-only-pw"}), \
+                mock.patch.object(publish, "encrypt", side_effect=AssertionError("암호화까지 가면 안 됨")):
+            with self.assertRaises(SystemExit) as e:
+                publish.main()
+        self.assertIn("토큰 칸", str(e.exception))
 
     def test_gitignore_keeps_local_state_out(self):
         ignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
@@ -278,33 +286,42 @@ class V8MemoryIntegrity(HubBase):
 
     def test_registered_sample_cannot_be_picked(self):
         self.prove_healthy()
-        t0 = self.c.wall
-        plan = register_plan("p1", "media", [t0, t0 + 10_000], [t0 + 10_000, t0 + 20_000], registered_at=t0)
-        with self.assertRaises(ValueError):           # 시험 시작 뒤 등록 = 사전 등록 아님
-            register_plan("p1", "media", [t0, t0 + 10_000], [t0 + 10_000, t0 + 20_000], registered_at=t0 + 10_001)
-        self.outcomes("media", MEDIA, 12, 10)          # 기준 기간
-        self.c.tick(10_000 - (self.c.wall - t0) % 10_000)
+        t0 = self.c.wall + 1
+        plans = PlanRegistry()
+        plan = plans.register(register_plan("p1", "media", [t0, t0 + 10_000], [t0 + 10_000, t0 + 20_000],
+                                            registered_at=t0))
+        with self.assertRaises(ValueError):           # 같은 제안에 다른 기간을 다시 등록 = 좋은 결과 고르기
+            plans.register(register_plan("p1", "media", [t0, t0 + 20_000], [t0 + 20_000, t0 + 40_000], registered_at=t0))
+        with self.assertRaises(ValueError):           # 기준 기간 시작 뒤 등록 = 사전 등록 아님
+            register_plan("p2", "media", [t0, t0 + 10_000], [t0 + 10_000, t0 + 20_000], registered_at=t0 + 1)
+        self.c.tick(1)
+        self.outcomes("media", MEDIA, 14, 6)           # 기준 기간 (실패 6건은 재시도 대기)
+        self.c.tick(t0 + 10_000 - self.c.wall)
         self.q.heartbeat(self.w)
-        self.outcomes("media", MEDIA, 22, 0)           # 시험 기간
+        self.outcomes("media", MEDIA, 26, 0)           # 시험 기간 (기준 기간 재시도 6건도 여기서 끝남)
         self.wait(20_000)
         with self.assertRaises(ValueError):
             run_registered(self.q, plan, t0 + 19_999)  # 기간이 안 끝남
         r = run_registered(self.q, plan, self.c.wall)
-        self.assertEqual(r["stats"]["baseline"]["runs"], 22)   # 기간의 모든 결과 (고르기 없음)
+        self.assertEqual(r["stats"]["baseline"]["runs"], 20)   # 기간의 모든 결과 (고르기 없음)
+        # 기준 기간에 시작한 작업의 재시도는 시험 기간에 세지 않음 (한 작업을 양쪽에 세지 않음): 26 - 6
+        self.assertEqual(r["stats"]["trial"]["runs"], 20, r["stats"])
         self.assertEqual(r["verdict"], "improved", r["stats"])
-        verify = hub_verifier(self.q, evaluations=[r])
+        verify = hub_verifier(self.q, evaluations=[r], plans=plans)
         self.assertTrue(verify(r["evidence"]))
+        self.assertFalse(hub_verifier(self.q, evaluations=[r])(r["evidence"]))   # 등록부 없이는 근거 아님
         self.assertEqual(verify.unit_of(r["evidence"]), "media")
         forged = dict(r, stats=dict(r["stats"], baseline=dict(r["stats"]["baseline"], runs=99)))
-        self.assertTrue(hub_verifier(self.q, evaluations=[forged])(r["evidence"]))  # 숫자는 다시 계산하므로 무시됨
+        self.assertTrue(hub_verifier(self.q, evaluations=[forged], plans=plans)(r["evidence"]))  # 숫자는 다시 계산
         bad_plan = dict(r, plan=dict(plan, unit="securities"))
-        self.assertFalse(hub_verifier(self.q, evaluations=[bad_plan])(r["evidence"]))
+        self.assertFalse(hub_verifier(self.q, evaluations=[bad_plan], plans=plans)(r["evidence"]))
         m = Memory({"owner", "rev"}, verify)
         lesson = {"contract": "hq.lesson.v1", "lesson_id": "l1", "unit": "securities", "scope": "unit", "at": t0,
                   "claim": "요약 작업은 짧은 입력으로 나누면 실패가 줄었다", "evidence": [r["evidence"]], "source": "evaluation",
                   "expires_at": t0 + 86_400_000, "supersedes": None, "retracts": None, "approved_by": None}
         self.assertEqual(m.add(lesson, HQ), "refused")          # 다른 부서 근거
         self.assertEqual(m.add(dict(lesson, unit="media", expires_at=t0 + 400 * 86_400_000), HQ), "refused")  # 보존 기간 초과
+        self.assertEqual(m.add(dict(lesson, unit="media", evidence=["ai-hq#118"]), HQ), "refused")  # 자기 부서 기록 없음
         self.assertEqual(m.add(dict(lesson, unit="media"), HQ), "stored")
         self.assertEqual(m.guidance(HQ, self.c.wall)["lessons"][0]["claim_status"], "unreviewed")
         with self.assertRaises(PermissionError):
@@ -318,7 +335,14 @@ class V8MemoryIntegrity(HubBase):
         self.assertIn("UNKNOWN", RULE2["risk"])
 
     def test_memory_cannot_change_rights_or_policy(self):
+        import ast
         src = (ROOT / "hq_core" / "memory.py").read_text(encoding="utf-8")
+        imports = sorted((getattr(n, "module", None) or "", tuple(a.name for a in n.names)) for n in ast.walk(ast.parse(src))
+                         if isinstance(n, (ast.Import, ast.ImportFrom)))
+        self.assertEqual(imports, [("", ("hashlib",)), ("", ("re",)), ("", ("unicodedata",)),
+                                   ("policy", ("canonical",)), ("queue", ("identifier",))])   # 서명·통제 코드 안 가져옴
+        for forbidden in (r"\.act\(", r"\.request", r"\.claim\(", r"\.submit\(", r"\.reconcile", r"executescript"):
+            self.assertNotRegex(src, forbidden)
         for forbidden in (r"\.admin\(", r"\bsign\(", r"INSERT\s", r"UPDATE\s", r"DELETE\s", r"\.approve\(", r"\.kill\("):
             self.assertNotRegex(src, forbidden)
 

@@ -743,7 +743,7 @@
      "result": "PASS",
      "commit": "HEAD",
      "env": "ci linux·windows",
-     "method": "dashboard/numleak.py",
+     "method": "tests/test_numleak.py",
      "basis": "ai-hq#122",
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [

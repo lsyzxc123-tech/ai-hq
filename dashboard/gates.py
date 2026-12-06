@@ -46,13 +46,16 @@ def _test_names(path):
             for n in tree.body if isinstance(n, ast.ClassDef)}
 
 
-def method_exists(method):
-    """A method names something that exists: a test file (and class/method in it), a dashboard tool or a doc."""
-    m = METHOD.fullmatch(method or "")
+def method_exists(method, tests_only=False):
+    """A method names something that exists: a test file (and class/method in it), a dashboard tool or a doc.
+    tests_only: only a test (synthetic evidence must be a test CI re-runs, never a document)."""
+    if not isinstance(method, str):
+        return False
+    m = METHOD.fullmatch(method)
     if not m:
         return False
     if m.group(4) or m.group(5):
-        return (ROOT / (m.group(4) or m.group(5))).exists()
+        return not tests_only and (ROOT / (m.group(4) or m.group(5))).exists()
     if not (ROOT / m.group(1)).exists():
         return False
     if not m.group(2):
@@ -73,28 +76,37 @@ def record_errors(r):
     for k in ("env", "basis", "verifier"):
         if not isinstance(r[k], str) or not r[k].strip():
             e.append(k)
-    if not isinstance(r["recheck"], list) or not all(isinstance(p, str) and p for p in r["recheck"]):
-        e.append("recheck must be a list of path patterns")
+    if not isinstance(r["recheck"], list) or not r["recheck"] or not all(isinstance(p, str) and p for p in r["recheck"]):
+        e.append("recheck must be a non-empty list of path patterns")
     if r["level"] == "synthetic":
         if r["commit"] != "HEAD":
             e.append("synthetic commit must be HEAD (re-run by CI on every commit)")
-        if not method_exists(r["method"]):
-            e.append("method does not exist: %s" % r["method"])
+        if not method_exists(r["method"], tests_only=True):
+            e.append("synthetic method must be an existing test: %s" % r["method"])
     elif r["level"] == "real":
         if not isinstance(r["commit"], str) or not SHA.fullmatch(r["commit"]):
             e.append("real commit must be a 40-hex SHA")
-        if r["env"] in ("ci", "synthetic", "local"):
+        if r["env"] in ("ci", "synthetic", "local") or (isinstance(r["env"], str) and r["env"].startswith("ci ")):
             e.append("real env must name the real host")
+        if not method_exists(r["method"]):
+            e.append("real method must name an existing test, tool or procedure doc")
     elif r["level"] == "approval":
         if r["verifier"] != "user":
             e.append("approval records are the user's")
     return e
 
 
+def valid(records):
+    """Only well-formed records count; a malformed one is reported by errors() and never helps a gate."""
+    return [r for r in records if not record_errors(r)] if isinstance(records, list) else []
+
+
 def changed_since(commit):
     """Paths changed between commit and HEAD (None if git cannot tell -> treated as changed)."""
+    if not isinstance(commit, str) or not SHA.fullmatch(commit):
+        return None
     try:
-        out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", commit, "HEAD"], capture_output=True,
+        out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", commit, "HEAD", "--"], capture_output=True,
                              text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -123,11 +135,13 @@ def level_status(records, level, changed=changed_since):
 
 
 def gate_view(g, changed=changed_since):
-    ev = g.get("evidence", [])
+    ev = valid(g.get("evidence", []))
     v = {"id": g["id"], "kind": g["kind"], "status": g["status"], "required_by": g.get("required_by"),
          "checks": g.get("checks", []), "synthetic": level_status(ev, "synthetic", changed),
          "real": level_status(ev, "real", changed), "approval": level_status(ev, "approval", changed)}
-    v["closable"] = v["approval"] == "PASS" if g["kind"] == "approval" else v["real"] == "PASS"
+    # Any FAIL (synthetic included: a regression) keeps the gate from closing.
+    failing = "FAIL" in (v["synthetic"], v["real"], v["approval"])
+    v["closable"] = not failing and (v["approval"] == "PASS" if g["kind"] == "approval" else v["real"] == "PASS")
     return v
 
 
@@ -138,6 +152,9 @@ def errors(d=None, changed=changed_since):
     steps = [c["id"] for c in d.get("cutover", [])]
     checks = {c["id"] for c in d.get("checks", [])}
     for g in d["gates"]:
+        if not isinstance(g.get("evidence", []), list):
+            out.append("%s evidence must be a list" % g["id"])
+            continue
         for i, r in enumerate(g.get("evidence", [])):
             out += ["%s evidence %d: %s" % (g["id"], i, e) for e in record_errors(r)]
         if g.get("required_by") is not None and g["required_by"] not in steps:
@@ -153,6 +170,17 @@ def errors(d=None, changed=changed_since):
     for c in d.get("checks", []):
         if not any(c["id"] in g.get("checks", []) for g in d["gates"]):
             out.append("check %s is not placed on any gate" % c["id"])
+    for step in d.get("cutover", []):
+        if step.get("approval") is not None and not (isinstance(step["approval"], str) and step["approval"].strip()):
+            out.append("%s approval must be the user's recorded words (text) or null" % step["id"])
+        if step.get("state") not in ("todo", "active", "done"):
+            out.append("%s state must be todo/active/done" % step["id"])
+    if not [x for x in out if " evidence " in x or "required_by" in x or "approval must" in x]:
+        for r in readiness(d, changed, check=False):
+            if r["state"] in ("active", "done") and not r["may_start"]:
+                out.append("%s is %s but may not start: %s" % (r["step"], r["state"], ", ".join(r["blocking"])))
+            if r["state"] == "done" and r["exit_gaps"]:
+                out.append("%s is done with gaps: %s" % (r["step"], ", ".join(r["exit_gaps"])))
     return out
 
 
@@ -167,7 +195,7 @@ def synthetic_gaps(d=None, changed=changed_since):
     return fails + missing
 
 
-def readiness(d=None, changed=changed_since):
+def readiness(d=None, changed=changed_since, check=True):
     """Per cutover step: may it start, and what blocks it. A step starts only when the step before is done,
     every gate it requires (required_by at or before it) is closed with evidence, and (after C1) the user
     approved it. C1 is done only without synthetic gaps. Never more than the evidence shows."""
@@ -175,13 +203,17 @@ def readiness(d=None, changed=changed_since):
     views = [gate_view(g, changed) for g in d["gates"]]
     steps = d.get("cutover", [])
     ids = [s["id"] for s in steps]
+    broken = errors(d, changed) if check else []   # an inconsistent register opens nothing
     out, prev_done = [], True
     for n, step in enumerate(steps):
         blocking = [] if prev_done else [ids[n - 1] + " 미완료"]
-        blocking += [v["id"] for v in views if v["required_by"] in ids[:n + 1]
+        blocking += [v["id"] for v in views if (v["required_by"] in ids[:n + 1] or
+                     v["required_by"] is not None and v["required_by"] not in ids)   # unknown step blocks all
                      and (v["status"] != "closed" or not v["closable"])]
-        if n and step.get("approval") is None:
+        if n and not (isinstance(step.get("approval"), str) and step["approval"].strip()):
             blocking.append(step["id"] + " 사용자 승인 없음")
+        if broken:
+            blocking.append("명부 오류 %d건" % len(broken))
         exit_gaps = synthetic_gaps(d, changed) if n == 0 else []
         out.append({"step": step["id"], "name": step["name"], "state": step.get("state", "todo"),
                     "may_start": not blocking, "blocking": blocking, "exit_gaps": exit_gaps})
