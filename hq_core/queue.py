@@ -36,6 +36,15 @@ TASK_SCHEMA = (
 )
 
 
+WORKER_SCHEMA = (
+    """CREATE TABLE workers (session TEXT PRIMARY KEY, label TEXT NOT NULL, capacity INTEGER NOT NULL,
+        heartbeat INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('active','draining','stopped','lost')))""",
+    "CREATE INDEX worker_jobs ON jobs(worker,state)",
+    "CREATE TABLE budgets (job INTEGER PRIMARY KEY REFERENCES jobs, attempts INTEGER NOT NULL CHECK(attempts BETWEEN 1 AND 16))",
+)
+WORKER_TTL = 30_000
+
+
 def identifier(value):
     if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', value):
         raise ValueError("invalid identifier")
@@ -92,7 +101,10 @@ def _publish_empty_queue(path):
 
 
 class Queue:
-    def __init__(self, directory, clock=None, timeout=2):
+    def __init__(self, directory, clock=None, timeout=2, *, lock_retries=0):
+        if type(lock_retries) is not int or not 0 <= lock_retries <= 3:
+            raise ValueError("lock retry budget must be 0 through 3")
+        self.lock_retries = lock_retries
         path = _queue_path(directory)
         if not path.exists():
             _publish_empty_queue(path)
@@ -105,12 +117,14 @@ class Queue:
                 if self.db.execute("PRAGMA application_id").fetchone()[0] != 1213280561:
                     raise ValueError("unrecognized database")
                 version = self.db.execute("PRAGMA user_version").fetchone()[0]
-                if version not in (1, 2):
+                if version not in (1, 2, 3):
                     raise ValueError("unsupported schema version")
                 actual = {row[0] for row in self.db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")}
                 expected = {sql for sql in SCHEMA if sql.startswith("CREATE")}
                 if version >= 2:
                     expected.update(TASK_SCHEMA)
+                if version >= 3:
+                    expected.update(WORKER_SCHEMA)
                 if actual != expected:
                     raise ValueError("invalid queue schema")
                 if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
@@ -119,13 +133,25 @@ class Queue:
                     for statement in TASK_SCHEMA:
                         self.db.execute(statement)
                     self.db.execute("PRAGMA user_version=2")
+                if version < 3:
+                    for statement in WORKER_SCHEMA:
+                        self.db.execute(statement)
+                    self.db.execute("PRAGMA user_version=3")
         except BaseException:
             self.db.close()
             raise
 
     @contextmanager
     def transaction(self):
-        self.db.execute("BEGIN IMMEDIATE")
+        for attempt in range(self.lock_retries + 1):
+            try:
+                self.db.execute("BEGIN IMMEDIATE")
+                break
+            except sqlite3.OperationalError as error:
+                code = getattr(error, "sqlite_errorcode", 0) & 255
+                if code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or attempt == self.lock_retries:
+                    raise
+                time.sleep(0.01 * 2 ** attempt)
         try:
             yield
             self.db.commit()
@@ -145,8 +171,10 @@ class Queue:
         self.db.execute("INSERT INTO events(job,previous,state,generation,at,reason) VALUES(?,?,?,?,?,?)",
                         (job, previous, state, generation, now, reason))
 
-    def submit(self, key, payload, *, priority=0, depends_on=()):
+    def submit(self, key, payload, *, priority=0, depends_on=(), max_attempts=3):
         identifier(key)
+        if type(max_attempts) is not int or not 1 <= max_attempts <= 16:
+            raise ValueError("job attempt budget must be 1 through 16")
         parents = set(depends_on)
         if any(type(parent) is not int or parent <= 0 for parent in parents):
             raise ValueError("invalid prerequisite")
@@ -163,7 +191,8 @@ class Queue:
                                   LEFT JOIN task_options ON job=id WHERE request_key=?""", (key,)).fetchone()
             if row:
                 existing = {r[0] for r in self.db.execute("SELECT parent FROM dependencies WHERE job=?", (row["id"],))}
-                if row["payload"] != encoded or row["priority"] != priority or existing != parents:
+                if (row["payload"] != encoded or row["priority"] != priority or existing != parents
+                        or self._budget(row["id"]) != max_attempts):
                     raise ValueError("idempotency key conflict")
                 return row["id"]
             now = self._now()
@@ -171,6 +200,8 @@ class Queue:
                                   (key, encoded, now)).lastrowid
             self._event(job, None, "queued", 0, now, "submitted")
             self.db.execute("INSERT INTO task_options(job,priority) VALUES(?,?)", (job,priority))
+            if max_attempts != 3:
+                self.db.execute("INSERT INTO budgets VALUES(?,?)", (job,max_attempts))
             for parent in sorted(parents):
                 source = self.db.execute("SELECT state FROM jobs WHERE id=? AND id!=?", (parent,job)).fetchone()
                 if source is None:
@@ -247,6 +278,13 @@ class Queue:
         identifier(worker)
         with self.transaction():
             now = self._now()
+            registered = self.db.execute("SELECT * FROM workers WHERE session=?", (worker,)).fetchone()
+            if registered:
+                live = self.db.execute("SELECT count(*) FROM jobs WHERE state='running' AND worker=?",
+                                       (worker,)).fetchone()[0]
+                if (registered["state"] != "active" or registered["heartbeat"] + WORKER_TTL <= now
+                        or live >= registered["capacity"]):
+                    return None
             row = self.db.execute("""SELECT j.* FROM jobs j LEFT JOIN task_options o ON o.job=j.id
                 WHERE j.state IN ('queued','retry_wait') AND j.due<=? AND NOT EXISTS
                 (SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.job=j.id AND p.state!='succeeded')
@@ -263,6 +301,10 @@ class Queue:
         delay = 1000 * 2 ** (row["attempt"] - 1) if state == "retry_wait" else 0
         self.db.execute("UPDATE jobs SET state=?,due=?,worker=NULL,expires=NULL WHERE id=?",
                         (state, now + delay, row["id"]))
+        if row["worker"]:
+            self.db.execute("""UPDATE workers SET state='stopped' WHERE session=? AND state='draining'
+                            AND NOT EXISTS (SELECT 1 FROM jobs WHERE worker=? AND state='running')""",
+                            (row["worker"],row["worker"]))
         self._event(row["id"], row["state"], state, row["attempt"], now, reason)
         if state in ("failed","cancelled"):
             descendants = self.db.execute("""WITH RECURSIVE affected(id) AS (
@@ -280,6 +322,10 @@ class Queue:
         job, worker, generation, _ = claim
         with self.transaction():
             now = self._now()
+            stale = self.db.execute("""SELECT 1 FROM workers WHERE session=?
+                AND (state IN ('stopped','lost') OR heartbeat<=?)""", (worker,now-WORKER_TTL)).fetchone()
+            if stale:
+                return False
             row = self.db.execute("""SELECT * FROM jobs WHERE id=? AND state='running'
                                   AND worker=? AND attempt=? AND expires>?""",
                                   (job, worker, generation, now)).fetchone()
@@ -299,26 +345,81 @@ class Queue:
             elif action == "block":
                 state = "blocked"
             else:
-                state = "retry_wait" if action == "retry" and generation < 3 else "failed"
+                state = "retry_wait" if action == "retry" and generation < self._budget(job) else "failed"
             self._release(row, state, now, action)
             return True
 
     def recover(self):
         with self.transaction():
             now = self._now()
-            rows = self.db.execute("""SELECT * FROM jobs WHERE state='running' AND expires<=?
+            self.db.execute("""UPDATE workers SET state='lost' WHERE state IN ('active','draining')
+                            AND heartbeat<=?""", (now-WORKER_TTL,))
+            rows = self.db.execute("""SELECT * FROM jobs WHERE state='running' AND
+                                    (expires<=? OR worker IN (SELECT session FROM workers WHERE state='lost'))
                                     ORDER BY expires,id LIMIT 64""", (now,)).fetchall()
             for row in rows:
-                state = "retry_wait" if row["attempt"] < 3 else "failed"
+                state = "retry_wait" if row["attempt"] < self._budget(row["id"]) else "failed"
                 self._release(row, "cancelled" if self._cancel_requested(row["id"]) else state, now, "expired")
             return len(rows)
+
+    def _budget(self, job):
+        row = self.db.execute("SELECT attempts FROM budgets WHERE job=?", (job,)).fetchone()
+        return row[0] if row else 3
+
+    def register(self, label, capacity=1):
+        identifier(label)
+        if type(capacity) is not int or not 1 <= capacity <= 64:
+            raise ValueError("worker capacity must be 1 through 64")
+        session = os.urandom(16).hex()
+        with self.transaction():
+            self.db.execute("INSERT INTO workers VALUES(?,?,?,?,'active')",
+                            (session,label,capacity,self._now()))
+        return session
+
+    def heartbeat(self, session):
+        with self.transaction():
+            now = self._now()
+            return bool(self.db.execute("""UPDATE workers SET heartbeat=? WHERE session=?
+                AND state IN ('active','draining') AND heartbeat>?""", (now,session,now-WORKER_TTL)).rowcount)
+
+    def drain(self, session):
+        with self.transaction():
+            now = self._now()
+            return bool(self.db.execute("""UPDATE workers SET state=CASE WHEN EXISTS
+                (SELECT 1 FROM jobs WHERE worker=? AND state='running') THEN 'draining' ELSE 'stopped' END
+                WHERE session=? AND state IN ('active','draining') AND heartbeat>?""",
+                (session,session,now-WORKER_TTL)).rowcount)
+
+    def worker_status(self, session):
+        rows = self.db.execute("""SELECT w.*, j.id AS job FROM workers w
+            LEFT JOIN jobs j ON j.worker=w.session AND j.state='running' WHERE w.session=? ORDER BY j.id""",
+            (session,)).fetchall()
+        if not rows:
+            return None
+        return {"session":session, "label":rows[0]["label"], "state":rows[0]["state"],
+                "capacity":rows[0]["capacity"], "heartbeat":rows[0]["heartbeat"],
+                "jobs":[row["job"] for row in rows if row["job"] is not None]}
+
+    def run_synthetic(self, session, limit=1):
+        if type(limit) is not int or not 1 <= limit <= 256:
+            raise ValueError("synthetic step limit must be 1 through 256")
+        completed = 0
+        for _ in range(limit):
+            if not self.heartbeat(session):
+                break
+            claim = self.claim(session)
+            if claim is None:
+                break
+            if self.act(claim, "complete", claim[3] * 2):
+                completed += 1
+        return completed
 
     def _cancel_requested(self, job):
         return self.db.execute("SELECT 1 FROM task_options WHERE job=? AND cancel_requested=1", (job,)).fetchone()
 
     def cancel(self, job):
         with self.transaction():
-            row = self.db.execute("SELECT * FROM jobs WHERE id=? AND state IN ('queued','retry_wait')",
+            row = self.db.execute("SELECT * FROM jobs WHERE id=? AND state IN ('queued','retry_wait','blocked')",
                                   (job,)).fetchone()
             if row is None:
                 return False
