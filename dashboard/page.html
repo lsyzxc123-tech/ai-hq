@@ -1953,7 +1953,7 @@ const ST_CLS = { done: 'ok', active: 'warn', blocked: 'bad', todo: '' };
 const ST_KO = { done: '완료', active: '진행 중', blocked: '막힘', todo: '시작 전' };
 const GK_KO = { approval: '승인', blocker: '차단 조건', verify: '운영 전 검증' };
 const verifyText = (s) => { let v = {}; try { v = JSON.parse(s.verify || '{}'); } catch (e) { return '검증 기록 못 읽음'; } const p = []; if (v.tests) p.push('시험 ' + v.tests); if (v.independent) p.push('독립 검증 ' + v.independent + '회'); if (v.ci && v.ci !== 'n/a') p.push('CI ' + v.ci); if (v.review) p.push('검토 ' + v.review); return p.join(' · ') || '검증 기록 없음'; };
-const gateEv = (g) => g.syn ? ' [합성 ' + g.syn + ' · 실제 ' + g.real + ']' : '';
+const gateEv = (g) => g.syn ? ' [합성 ' + g.syn + ' · 실제 ' + g.real + (g.kind === 'approval' ? ' · 승인 ' + g.appr : '') + ']' : '';
 hq('phases', (el) => {
   const st = dget('stages'), gt = dget('gates') || [];
   const rows = (st || []).filter((s) => s.track === 'enterprise');
@@ -1964,7 +1964,7 @@ hq('phases', (el) => {
     const r = mk('div', 'ds-ph ' + p.state + (p.state === 'active' ? ' cur' : ''));
     const tr = mk('div', 'tr'); const i = mk('i'); i.style.width = p.state === 'done' ? '100%' : p.state === 'active' ? '50%' : '0%'; tr.append(i);
     if (open.length) { const g = mk('b', 'gate'); g.style.width = Math.min(40, open.length * 10) + '%'; tr.append(g); }
-    r.title = verifyText(p) + (gs.length ? '\n' + gs.map((g) => (g.status === 'open' ? '○ ' : '✓ ') + GK_KO[g.kind] + ': ' + g.title + gateEv(g)).join('\n') : '');
+    r.title = verifyText(p) + (gs.length ? '\n' + gs.map((g) => (g.status === 'open' ? '○ ' : g.closable === false ? '⚠ 증거 없이 닫힘 ' : '✓ ') + GK_KO[g.kind] + ': ' + g.title + gateEv(g)).join('\n') : '');
     const tag = p.synthetic && p.state === 'done' ? '합성 완료' : ST_KO[p.state] || p.state;
     r.append(mk('span', 'n', p.id), tr, mk('span', 'p', tag), mk('span', 'lb', p.name + (open.length ? ' · 남은 관문 ' + open.length : '') + (p.state === 'done' ? ' · ' + verifyText(p) : '')));
     box.append(r);
@@ -1976,7 +1976,7 @@ hq('phases', (el) => {
   const growth = (st || []).filter((s) => s.track === 'growth');
   const gw = growth.length ? [mk('p', 'hq-small', '사업 성장 트랙 (향후 계획, KPI 미확정): ' + growth.map((s) => s.id + ' ' + s.name).join(' · '))] : [];
   const co = dget('cutover') || [];
-  const cot = co.length ? [mk('p', 'hq-small', '운영 전환: ' + co.map((c) => c.step + ' ' + c.name + '(' + (ST_KO[c.state] || c.state) + (c.blocking ? ', 막힘 ' + c.blocking : '') + ')').join(' → ') + ' · 합성 PASS 는 실제 PASS 아님')] : [];
+  const cot = co.length ? [mk('p', 'hq-small', '운영 전환: ' + co.map((c) => c.step + ' ' + c.name + '(' + (ST_KO[c.state] || c.state) + (c.blocking ? ', 막힘 ' + c.blocking : '') + (c.exit_gaps ? ', 남은 검증 ' + c.exit_gaps : '') + ')').join(' → ') + ' · 합성 PASS 는 실제 PASS 아님' + (co[0].registry_errors ? ' · ⚠ 관문 명부 오류 ' + co[0].registry_errors + '건' : ''))] : [];
   el.replaceChildren(box, ...cot, mk('p', 'hq-small', '막대 = 개발 상태 · 빗금 = 열린 운영 관문 (승인·차단 조건·운영 전 검증, 개발과 따로) · 열린 관문 ' + openG.length + '개'), gl, ...gw, ...(more > 0 ? [mk('p', 'hq-small', '그 밖에 관문 ' + more + '개 (줄에 마우스를 올리면 전체)')] : []), prov('registry/stages.json', 'real', ['stages', 'gates']), goBtn('로드맵 전체', 'road'));
 });
 

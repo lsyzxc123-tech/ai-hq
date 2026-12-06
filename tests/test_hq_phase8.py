@@ -242,7 +242,7 @@ class V6LeakPrevention(unittest.TestCase):
 
     def test_gitignore_keeps_local_state_out(self):
         ignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
-        for pattern in (".env", "site/"):
+        for pattern in (".env", "site/", "*.pem", "*.key", "*.db"):
             self.assertIn(pattern, ignore)
 
 
@@ -355,7 +355,7 @@ class GateEvidence(unittest.TestCase):
 
     def test_rules(self):
         rec = dict(level="synthetic", result="PASS", commit="HEAD", env="ci", method="tests/test_hq_phase8.py:V3Integrity",
-                   basis="ai-hq#122", verifier="claude", recheck=["hq_core/*.py"])
+                   basis="ai-hq#122", verifier="claude", recheck=["hq_core/*.py"], covers=[])
         self.assertEqual(gates.record_errors(rec), [])
         self.assertTrue(gates.record_errors(dict(rec, method="tests/test_hq_phase8.py:Nope")))
         self.assertTrue(gates.record_errors(dict(rec, level="real")))       # 실제는 SHA·실제 호스트 필요

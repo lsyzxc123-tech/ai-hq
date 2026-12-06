@@ -142,8 +142,14 @@
    "name": "전체 검증·운영 전환",
    "state": "active",
    "synthetic": true,
-   "evidence": [],
-   "verify": {}
+   "evidence": [
+    "ai-hq#122"
+   ],
+   "verify": {
+    "tests": 673,
+    "independent": 2,
+    "ci": "linux,windows"
+   }
   },
   {
    "id": "A1",
@@ -272,7 +278,8 @@
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
       "hq_core/queue.py"
-     ]
+     ],
+     "covers": []
     }
    ]
   },
@@ -298,6 +305,9 @@
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
       "hq_core/*.py"
+     ],
+     "covers": [
+      "V5"
      ]
     }
    ]
@@ -324,6 +334,9 @@
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
       "hq_core/*.py"
+     ],
+     "covers": [
+      "V4"
      ]
     },
     {
@@ -336,7 +349,8 @@
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
       "hq_core/*.py"
-     ]
+     ],
+     "covers": []
     }
    ]
   },
@@ -364,6 +378,9 @@
      "recheck": [
       "hq_core/policy.py",
       "hq_core/router.py"
+     ],
+     "covers": [
+      "V2"
      ]
     }
    ]
@@ -426,6 +443,9 @@
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
       "hq_core/*.py"
+     ],
+     "covers": [
+      "V1"
      ]
     },
     {
@@ -438,6 +458,9 @@
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
       "hq_core/*.py"
+     ],
+     "covers": [
+      "V4"
      ]
     }
    ]
@@ -475,6 +498,9 @@
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
       "hq_core/*.py"
+     ],
+     "covers": [
+      "V1"
      ]
     }
    ]
@@ -500,7 +526,8 @@
      "recheck": [
       "hq_core/connect.py",
       "hq_core/router.py"
-     ]
+     ],
+     "covers": []
     }
    ]
   },
@@ -593,6 +620,9 @@
      "recheck": [
       "hq_core/memory.py",
       "hq_core/connect.py"
+     ],
+     "covers": [
+      "V8"
      ]
     },
     {
@@ -605,6 +635,9 @@
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
       "hq_core/memory.py"
+     ],
+     "covers": [
+      "V8"
      ]
     }
    ]
@@ -640,7 +673,8 @@
      "verifier": "user",
      "recheck": [
       "docs/AUTONOMY_LOOP.md"
-     ]
+     ],
+     "covers": []
     }
    ]
   },
@@ -673,7 +707,7 @@
    "status": "open",
    "title": "실행 직전 확인과 실제 실행 사이 틈: 원장 push 성공을 부작용 조건으로",
    "doc": "docs/KNOWN_ISSUES.md",
-   "required_by": null,
+   "required_by": "C4",
    "checks": [],
    "evidence": []
   },
@@ -684,7 +718,7 @@
    "status": "open",
    "title": "자율 루프 원장 서명 (hq_core 감사로 이전)",
    "doc": "docs/AUTONOMY_LOOP.md",
-   "required_by": null,
+   "required_by": "C4",
    "checks": [],
    "evidence": []
   },
@@ -710,6 +744,9 @@
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
       "hq_core/*.py"
+     ],
+     "covers": [
+      "V3"
      ]
     }
    ]
@@ -736,6 +773,9 @@
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
       "**"
+     ],
+     "covers": [
+      "V6"
      ]
     },
     {
@@ -748,6 +788,9 @@
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
       "**"
+     ],
+     "covers": [
+      "V6"
      ]
     }
    ]
@@ -775,6 +818,9 @@
      "recheck": [
       "dashboard/watchdog.py",
       "dashboard/alerts.py"
+     ],
+     "covers": [
+      "V7"
      ]
     }
    ]
@@ -858,7 +904,11 @@
    "id": "C1",
    "name": "합성 통합 검증",
    "state": "active",
-   "approval": "사용자 12-07 Phase 8 합성 검증 지시",
+   "approval": {
+    "by": "user",
+    "at": "2026-12-07",
+    "ref": "Phase 8 검증 방향 지시 (프로젝트 채팅)"
+   },
    "about": "검증 8개 전부 합성 PASS, 합성 FAIL 0"
   },
   {

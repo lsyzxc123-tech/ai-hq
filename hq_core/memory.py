@@ -59,10 +59,14 @@ INSTRUCTION_PATTERNS = [re.compile(p, re.I) for p in (
     r"(?:지시|규칙|지침|정책)\S{0,2}\s*(?:을|를)?\s*무시")]
 
 
+_BLANKS = frozenset("\u115f\u1160\u3164\uffa0\u2800\u17b4\u17b5\u180e")  # printable but invisible
+
+
 def _norm(text):
     """Compatibility-normalise (full-width -> ASCII), drop zero-width and format characters, and also try the
     text with whitespace removed, so simple obfuscation does not slip past the filters (best-effort)."""
-    t = "".join(ch for ch in unicodedata.normalize("NFKC", text) if unicodedata.category(ch) != "Cf")
+    t = "".join(ch for ch in unicodedata.normalize("NFKC", text)
+                if unicodedata.category(ch) != "Cf" and ch not in _BLANKS)
     return t, re.sub(r"\s+", "", t)
 
 
@@ -146,7 +150,7 @@ class Memory:
         self._review = []
         self._authors = {}
         self._claims = {}     # lesson_id -> [{reviewer, verdict}] (append-only)
-        self._disputed = set()  # normalised claims whose latest review is 'disputed'
+        self._claim_verdict = {}  # normalised claim -> latest verdict ('supported' / 'disputed')
 
     def _flag(self, kind, lesson_id, detail):
         self._review.append({"kind": kind, "lesson_id": lesson_id if _ident(lesson_id) else None, "detail": detail})
@@ -201,7 +205,7 @@ class Memory:
             times = [self._safe_unit(made, r) for r in x["evidence"]]
             if any(t == "?" or (t is not None and x["expires_at"] > t + keep) for t in times):
                 return self._flag("retention", lid, "expires after its evidence records are dropped")
-        if _claim_key(x["claim"]) in self._disputed:
+        if self._claim_verdict.get(_claim_key(x["claim"])) == "disputed":
             # A disputed claim does not come back under a new id (or as a correction) without a new review.
             return self._flag("disputed", lid, "same claim as a disputed lesson")
         target = x["supersedes"] or x["retracts"]
@@ -237,19 +241,15 @@ class Memory:
             raise ValueError("unknown lesson")
         if verdict not in ("supported", "disputed"):
             raise ValueError("verdict must be supported or disputed")
-        if reviewer.get("id") == self._authors.get(lesson_id):
-            raise PermissionError("the author may not review its own lesson")
+        if reviewer.get("id") in (self._authors.get(lesson_id), self._lessons[lesson_id]["approved_by"]):
+            raise PermissionError("the author or approver may not review its own lesson")
         self._claims.setdefault(lesson_id, []).append({"reviewer": reviewer["id"], "verdict": verdict})
-        key = _claim_key(self._lessons[lesson_id]["claim"])
-        if verdict == "disputed":
-            self._disputed.add(key)
-        else:
-            self._disputed.discard(key)
+        # The verdict belongs to the claim, not to one copy of it: twins share it, the latest review decides.
+        self._claim_verdict[_claim_key(self._lessons[lesson_id]["claim"])] = verdict
         return verdict
 
     def claim_status(self, lesson_id):
-        reviews = self._claims.get(lesson_id)
-        return reviews[-1]["verdict"] if reviews else "unreviewed"
+        return self._claim_verdict.get(_claim_key(self._lessons[lesson_id]["claim"]), "unreviewed")
 
     def _safe_verify(self, ref):
         try:
@@ -432,7 +432,9 @@ def run_registered(q, plan, now):
         stats[name] = {"runs": len(runs), "quality_pm": _rate(runs),
                        "protected_pm": sum(1 for r in runs if not r["ok"] and r["blame"] == rule["protected"]) * 1000 // len(runs) if runs else None,
                        "risk_pm": sum(1 for r in runs if not r["ok"] and r["blame"] in rule["risk"]) * 1000 // len(runs) if runs else None,
-                       "cost": side["cost"], "cost_unknown": side["cost_unknown"], "successes": ok}
+                       "cost": side["cost"], "cost_unknown": side["cost_unknown"], "successes": ok,
+                       "n_protected": sum(1 for r in runs if not r["ok"] and r["blame"] == rule["protected"]),
+                       "n_risk": sum(1 for r in runs if not r["ok"] and r["blame"] in rule["risk"])}
     sb, st = stats["baseline"], stats["trial"]
     if sb["runs"] < rule["min_runs"] or st["runs"] < rule["min_runs"]:
         verdict = "insufficient"
@@ -441,8 +443,10 @@ def run_registered(q, plan, now):
     else:
         cost_ok = (sb["successes"] == 0 or st["successes"] > 0 and
                    st["cost"] * sb["successes"] * 1000 <= sb["cost"] * st["successes"] * (1000 + rule["max_cost_increase_pm"]))
-        better = (st["quality_pm"] - sb["quality_pm"] >= rule["min_gain_pm"] and st["protected_pm"] <= sb["protected_pm"]
-                  and st["risk_pm"] <= sb["risk_pm"] and cost_ok)
+        nb, nt = sb["runs"], st["runs"]   # exact rational comparisons (the _pm fields are rounded for display)
+        gain_ok = (st["successes"] * nb - sb["successes"] * nt) * 1000 >= rule["min_gain_pm"] * nb * nt
+        better = (gain_ok and st["n_protected"] * nb <= sb["n_protected"] * nt
+                  and st["n_risk"] * nb <= sb["n_risk"] * nt and cost_ok)
         verdict = "improved" if better else "not_improved"
     inputs = {"plan": plan, "baseline": b, "trial": t}
     digest = hashlib.sha256(canonical(inputs).encode()).hexdigest()
@@ -466,6 +470,11 @@ class PlanRegistry:
             if old["plan_digest"] == plan["plan_digest"]:
                 return plan
             raise ValueError("this proposal already has a registered plan")
+        for other in self._plans.values():
+            # Another id for the same unit and time is the same experiment under a new name (pick the best one).
+            if other["unit"] == plan["unit"] and other["baseline"][0] < plan["trial"][1] \
+                    and plan["baseline"][0] < other["trial"][1]:
+                raise ValueError("another plan already covers this unit and period")
         self._plans[plan["proposal"]] = dict(plan)
         return plan
 
@@ -480,7 +489,8 @@ def hub_verifier(q, merged=frozenset(), evaluations=(), retention_ms=None, plans
     Hub's records to the same digest with verdict 'improved' (free-form evaluate() results are not evidence).
     verify.unit_of(ref) names the unit a record belongs to (None when it has none), so Memory can check that a
     unit lesson cites its own unit's records; verify.retention_ms is how long the Hub keeps outcomes."""
-    evals = {"eval:" + r["inputs_digest"]: r for r in evaluations if isinstance(r, dict) and "inputs_digest" in r}
+    evals = {"eval:" + r["inputs_digest"]: r for r in evaluations
+             if isinstance(r, dict) and isinstance(r.get("inputs_digest"), str)}
 
     def _eval_ok(ref):
         r = evals.get(ref)
