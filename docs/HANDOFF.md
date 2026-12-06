@@ -45,6 +45,8 @@ AI Enterprise OS: 본사가 여러 AI·계열사를 한 곳에서 목표 중심�
 4-1. **자율 운영 루프** ([AUTONOMY_LOOP](AUTONOMY_LOOP.md)): A1 합성 끝(독립 검증 3회). **A2 그림자 기준선 진행 중** — 기준·라벨 절차 [AUTONOMY_A2_BASELINE](AUTONOMY_A2_BASELINE.md). 회차마다 보관함 `agenda.jsonl`(감지 줄만)·`agenda_shadow.jsonl`. 36회차·12일 뒤 `agenda.judge`. A3 전환은 별도 승인, 차단 조건 = TOCTOU(원장 push 를 부작용 조건으로)·원장 서명(A4).
 4-2. **Phase 4** ([PHASE_4_CONSOLE](PHASE_4_CONSOLE.md)): 콘솔·실행기 결합·호출 한도·무료→유료 통제·대시보드 디자인 시스템 v1 — [#114](https://github.com/lsyzxc123-tech/ai-hq/pull/114). 다음 = 콘솔 화면 토큰 맞추기, Phase 5 연결 인터페이스. 실제 인증·호스팅·모델 연결은 미승인.
 4-3. **Phase 5** ([PHASE_5_CONNECT](PHASE_5_CONNECT.md)): 명부 기반 연결(Hub)·보고 계약 hq.report.v1·격리·해제 — [#116](https://github.com/lsyzxc123-tech/ai-hq/pull/116). 다음 = Phase 6 통합 재무·사업 관리(합성). 실제 계열사 연결은 G-P5-REAL(승인), 공용 자원 장애 책임은 G-P5-BLAME. **A2 기준선 동안 dashboard/build.py·discover.py·alerts.py·runs.py·usage.py·expiry.py·status.py·scorecard.py·registry.py·hq_core/agenda.py 는 건드리지 않음** (바꿔야 하면 기준선 영향 먼저 평가, 보안 수정은 예외).
+4-4. **G-P5-BLAME** 귀책 분류 합성 [#118](https://github.com/lsyzxc123-tech/ai-hq/pull/118) 머지 `eb8cb95` (PHASE_5_CONNECT 7절). 운영 차단 조건은 유지.
+4-5. **Phase 6** ([PHASE_6_FINANCE](PHASE_6_FINANCE.md)): 장부 계약·집계·정정·대조·사업 요약 (합성). 관문 G-P6-SIGN·G-P6-REAL.
 5. Phase 2 운영 차단 조건(승인 키 분리 등)은 계정·권한이 걸려 승인 대상 — 설계만.
 6. **증권사 대시보드 실행 토큰**: 코드 경로 제거 끝(엔진 #20 `6ac7bfc`, 게시 전 토큰 칸 검사 포함). 남은 위험 = 12-02 이전 게시본의 옛 갱신 토큰이 아직 유효할 수 있음 → 폐기 승인됨(A2), **사용자가 직접** GitHub 토큰 Revoke + `ai-securities`(·엔진) 시크릿 `DASHBOARD_TRIGGER_TOKEN` 삭제. 어디서도 안 쓰여 영향 없음.
 7. **사이트 게시 읽기 범위 (A4)**: `HQ_READ_TOKEN` 에 `momentum-bot` 추가 끝(사용자, 12-06). `bid-brief` 는 계정에 저장소가 없어 명부에서 보관 처리(#107). 다음 게시에서 momentum-bot 칸이 '모름'에서 바뀌는지 확인.
@@ -63,17 +65,17 @@ Linux: 1B-4 뒤 우회 없이 지원 환경(ext4·xfs 로컬 볼륨)에서 실�
 
 ```yaml
 handoff:
-  current_phase: Phase 5 합성 (#116) / Phase 4 머지 f045e37
-  objective: Phase 5 합성 연결 머지 → Phase 6 합성 (A2 고정 파일 보호)
+  current_phase: Phase 6 합성 / Phase 5 머지 0271028·귀책 분류 eb8cb95
+  objective: Phase 6 합성 재무·사업 관리 머지 → Phase 7 (A2 고정 파일 보호)
   owner: Claude (#93 인수·#99·문서). Codex 참여 중단 (12-06)
   base_commit: fae2b2f (#107)
-  current_commit: "#116 head (claude/project-thread-1ao9fz-phase5)"
-  working_branch: claude/project-thread-1ao9fz-phase5 (#116. #93 브랜치 921877e 보존)
-  pull_request: "#116 (Phase 5)"
+  current_commit: "Phase 6 PR head"
+  working_branch: claude/project-thread-1ao9fz-phase6 (#93 브랜치 921877e 보존)
+  pull_request: "Phase 6 PR"
   owned_files: 위 3절 표
   completed_tasks: [Phase 0, 1A, 1B-1~1B-4 (#99 머지 191c04b), Phase 2 합성 통제 (#109 머지 a89d673), Phase 3 라우터 합성 (#110), P0 #94 #95 #96 #98, 공통 문서 #97, 헌장 inbox #3, PR 시험 CI #107]
   remaining_tasks: 위 4절
-  tests_passed: "#116 로컬 전체 OK · 독립 검증 2회 (결함 7·5개 수정, 1개 관문 G-P5-BLAME) | #114 로컬 460 OK · 독립 검증 적대 시험 14·15개 (결함 5·4개 수정) · 대시보드 PC 1440·폰 390 렌더 콘솔 오류 0 | #110 로컬 360 OK · 모의 실행 python -m hq_core.router · 독립 검증 적대 시험 48·23개 (결함 14개 수정) | #109 로컬 315 OK · CI linux·windows PASS · 독립 검증 2·3차 적대 시험 51·42개 (결함 수정 뒤 보안 시험 전부 통과) | #99 CI linux 251 PASS (ext4, 실제) · windows 251 PASS (고정 볼륨, 실제) · 합성 데모 42 · 시계 시험 30 · 볼륨 시험 10 · 독립 검증 적대 시험 44 (찾은 결함 8개 수정)"
+  tests_passed: "#118 귀책 분류 CI PASS · 독립 검증 2회 결함 3·4개 | #116 로컬 전체 OK · 독립 검증 2회 (결함 7·5개 수정, 1개 관문 G-P5-BLAME) | #114 로컬 460 OK · 독립 검증 적대 시험 14·15개 (결함 5·4개 수정) · 대시보드 PC 1440·폰 390 렌더 콘솔 오류 0 | #110 로컬 360 OK · 모의 실행 python -m hq_core.router · 독립 검증 적대 시험 48·23개 (결함 14개 수정) | #109 로컬 315 OK · CI linux·windows PASS · 독립 검증 2·3차 적대 시험 51·42개 (결함 수정 뒤 보안 시험 전부 통과) | #99 CI linux 251 PASS (ext4, 실제) · windows 251 PASS (고정 볼륨, 실제) · 합성 데모 42 · 시계 시험 30 · 볼륨 시험 10 · 독립 검증 적대 시험 44 (찾은 결함 8개 수정)"
   tests_failed: []
   tests_not_run: [OCI 실제 인스턴스, 실제 절전·재부팅, 여러 프로세스 동시 시계 이상, 사용자 PC Windows, 실사이트 로그인(프록시가 github.io 막음)]
   known_issues: docs/KNOWN_ISSUES.md
