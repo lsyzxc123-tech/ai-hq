@@ -6,7 +6,8 @@
   "todo": "시작 전",
   "active": "진행 중",
   "done": "완료",
-  "blocked": "막힘"
+  "blocked": "막힘",
+  "planned": "향후 계획"
  },
  "gate_kinds": {
   "approval": "사용자 승인",
@@ -186,6 +187,60 @@
    "synthetic": false,
    "evidence": [],
    "verify": {}
+  },
+  {
+   "id": "P9",
+   "track": "growth",
+   "name": "실제 수익 창출 검증",
+   "state": "planned",
+   "synthetic": false,
+   "evidence": [],
+   "verify": {}
+  },
+  {
+   "id": "P10",
+   "track": "growth",
+   "name": "사업 수익성·손익분기점 검증",
+   "state": "planned",
+   "synthetic": false,
+   "evidence": [],
+   "verify": {}
+  },
+  {
+   "id": "P11",
+   "track": "growth",
+   "name": "자원 배분 최적화",
+   "state": "planned",
+   "synthetic": false,
+   "evidence": [],
+   "verify": {}
+  },
+  {
+   "id": "P12",
+   "track": "growth",
+   "name": "수익 기반 사업 확장",
+   "state": "planned",
+   "synthetic": false,
+   "evidence": [],
+   "verify": {}
+  },
+  {
+   "id": "P13",
+   "track": "growth",
+   "name": "신규 사업 발굴·시장 검증",
+   "state": "planned",
+   "synthetic": false,
+   "evidence": [],
+   "verify": {}
+  },
+  {
+   "id": "P14",
+   "track": "growth",
+   "name": "지속 가능한 자율 경영",
+   "state": "planned",
+   "synthetic": false,
+   "evidence": [],
+   "verify": {}
   }
  ],
  "gates": [
@@ -349,5 +404,10 @@
    "title": "운영 전환 승인 (위 차단 조건 전부 닫힌 뒤)",
    "doc": "docs/HQ_DEVELOPMENT_ROADMAP.md"
   }
- ]
+ ],
+ "tracks": {
+  "enterprise": "기반 구축: 기업 운영 기반·통제 (Phase 0~8)",
+  "autonomy": "기반 구축: 검증 기반 자율 운영 (A1~A4)",
+  "growth": "사업 성장: 향후 계획만 (Phase 9~14). 실제 매출·순이익·현금 흐름·위험 대비 성과·투자 수익률로 평가. KPI·진입·종료 기준은 실제 사업 자료 확보 뒤 확정 (사용자 12-07)"
+ }
 }

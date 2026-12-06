@@ -35,3 +35,4 @@
 | 2026-12-07 | A2 기준선 동안 측정 대상 파일은 Phase 개발에서 안 바꾼다. 단계 자료는 build.py 대신 publish.py 가 registry/stages.json 을 직접 읽음 | [#116](https://github.com/lsyzxc123-tech/ai-hq/pull/116) |
 | 2026-12-07 | 장애 귀책은 실행 기록으로만 판단(실패 글·AI 주장 안 봄). 증명 못 하면 UNKNOWN 으로 자원 쪽 보류, 부서 격리는 UNIT 만. HALF-OPEN 시험은 회로를 연 부서가 한 번 양보 | [#118](https://github.com/lsyzxc123-tech/ai-hq/pull/118) |
 | 2026-12-07 | Phase 6 장부 기간은 Hub 예산 월(UTC 달력 월)과 같게, 금액은 Hub 비용 단위 정수, 모름은 null. 정정은 대체만(삭제 없음) | Phase 6 PR |
+| 2026-12-07 | 트랙 분리: 기반 구축(Phase 0~8·A1~A4) / 사업 성장(Phase 9~14, 향후 계획만, 실제 매출·순이익·현금 흐름으로 평가, KPI 는 자료 확보 뒤). Phase 6 장부는 v2(kind·cash_at·currency)로 확장 예정, 지금은 만들지 않음 | 사용자 장기 경영 방향 |

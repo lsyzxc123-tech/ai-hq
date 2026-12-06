@@ -14,7 +14,7 @@ class Stages(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
         for s in DATA["stages"]:
             self.assertIn(s["state"], DATA["states"], s["id"])
-            self.assertIn(s["track"], ("enterprise", "autonomy"), s["id"])
+            self.assertIn(s["track"], DATA["tracks"], s["id"])
             self.assertIsInstance(s["synthetic"], bool)
             for ref in s["evidence"]:
                 self.assertRegex(ref, r"^[a-z0-9-]+#\d+$")
@@ -49,6 +49,18 @@ class Stages(unittest.TestCase):
     def test_no_secrets(self):
         text = json.dumps(DATA, ensure_ascii=False)
         self.assertNotRegex(text, r"(?i)ghp_|github_pat_|sk-ant-|password")
+
+
+    def test_growth_track_is_plan_only(self):
+        """사업 성장(Phase 9~14)은 향후 계획만 (사용자 12-07): 상태·근거·관문을 만들지 않는다."""
+        growth = [s for s in DATA["stages"] if s["track"] == "growth"]
+        self.assertEqual([s["id"] for s in growth], ["P9", "P10", "P11", "P12", "P13", "P14"])
+        for s in growth:
+            self.assertEqual((s["state"], s["evidence"], s["verify"]), ("planned", [], {}), s["id"])
+        self.assertFalse([g for g in DATA["gates"] if g["stage"] in {s["id"] for s in growth}])
+        for s in DATA["stages"]:
+            if s["track"] != "growth":
+                self.assertNotEqual(s["state"], "planned", s["id"])
 
 
 if __name__ == "__main__":
