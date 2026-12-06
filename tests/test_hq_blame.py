@@ -86,6 +86,14 @@ class Blame(HubBase):
         self.wait(6_000)
         self.assertIsNotNone(self.q.claim(self.w))
 
+    def test_hung_job_with_live_worker_is_not_executor(self):
+        self.prove_healthy()
+        j, _ = self.req_unit("media", "h1", MEDIA)
+        self.assertIsNotNone(self.q.claim(self.w))
+        self.wait(31_000)                                 # 실행기는 살아 있음(생존 신호), 작업만 멈춤
+        self.q.recover()
+        self.assertEqual(self.blame(j), "UNIT")
+
     def test_lease_loss_is_executor(self):
         self.prove_healthy()
         j, _ = self.req_unit("media", "e1", MEDIA)
@@ -96,7 +104,7 @@ class Blame(HubBase):
         self.assertEqual(self.blame(j), "EXECUTOR")
         self.assertEqual((self.faults("media"), self.strikes()[0]), (0, 0))
 
-    def test_quota_exhausted_is_quota(self):
+    def test_full_window_is_not_an_excuse(self):
         self.prove_healthy()
         j, _ = self.req_unit("media", "q1", MEDIA)
         c = self.q.claim(self.w)
@@ -106,8 +114,9 @@ class Blame(HubBase):
         self.q.db.execute("UPDATE resource_usage SET calls=? WHERE resource='sub' AND window_start=?",
                           (res["calls_per_window"], start))
         self.q.act(c, "fail", cost=0)
-        self.assertEqual(self.blame(j), "QUOTA")
-        self.assertEqual((self.faults("media"), self.strikes()[0]), (0, 0))
+        # 사용량은 claim 전에 예약·확인되므로 실행 중 실패를 창이 찼다는 이유로 QUOTA 로 보지 않는다
+        self.assertEqual(self.blame(j), "UNIT")
+        self.assertEqual((self.faults("media"), self.strikes()[0]), (1, 0))
 
     def test_control_integrity_breach_stops_everything(self):
         j, _ = self.req_unit("media", "c1", MEDIA)

@@ -41,6 +41,7 @@ MAX_TEXT = 160
 MAX_EVIDENCE = 10
 EVIDENCE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,99}#\d{1,7}")  # fullmatch only
 FAULT_LIMIT = 3
+PROBE_TURN_MS = 5_000  # half-open: how long the unit that broke the circuit waits for another unit's probe
 RECHECK_MS = 60_000  # a closed unit's waiting job is looked at again after this (never blocks other units)
 MAX_AT = 2 ** 53
 AT_SKEW_MS = 10 * 60_000  # a report may not claim a time further ahead than this
@@ -258,7 +259,34 @@ class Hub(Router):
                     self.db.execute("UPDATE jobs SET due=? WHERE id=?", (until, row["id"]))
                     self._event(row["id"], row["state"], row["state"], row["attempt"], now, "deferred: " + why)
                 return "deferred: " + why
+            why = self._probe_turn(row, unit, now)
+            if why:
+                until = now + PROBE_TURN_MS
+                if row["due"] < until:
+                    self.db.execute("UPDATE jobs SET due=? WHERE id=?", (until, row["id"]))
+                    self._event(row["id"], row["state"], row["state"], row["attempt"], now, "deferred: " + why)
+                return "deferred: " + why
         return super()._authorize_claim(row, worker, now)
+
+    def _probe_turn(self, row, unit, now):
+        """Half-open probe rotation: the unit whose unattributed failure last hit the resource does not take
+        the probe while another connected unit has work waiting there. One unit's backlog therefore cannot
+        keep a shared circuit open for everyone (its probe failures would be judged on no new evidence)."""
+        r = self._route(row["id"])
+        if r is None:
+            return None
+        h = self.db.execute("SELECT open_until FROM resource_health WHERE resource=?", (r["resource"],)).fetchone()
+        if h is None or not 0 < h[0] <= now:
+            return None
+        last = self.db.execute("""SELECT unit FROM unit_outcomes WHERE resource=? AND ok=0
+            AND blame IN ('RESOURCE','UNKNOWN') ORDER BY id DESC LIMIT 1""", (r["resource"],)).fetchone()
+        if last is None or last[0] != unit:
+            return None
+        other = self.db.execute("""SELECT 1 FROM jobs j JOIN routes rt ON rt.job=j.id JOIN authorizations a ON a.job=j.id
+            JOIN unit_links l ON l.unit=a.unit AND l.state='connected'
+            WHERE rt.resource=? AND a.unit!=? AND j.state IN ('queued','retry_wait') AND j.due<=? LIMIT 1""",
+                                (r["resource"], unit, now)).fetchone()
+        return "probe turn of another unit" if other else None
 
     def _act_allowed(self, action, row, now):
         if not super()._act_allowed(action, row, now):
@@ -315,24 +343,20 @@ class Hub(Router):
             return "CONTROL"  # every Hub job is authorized and routed before it can run
         res, worker, since = r["resource"], row["worker"], now - BLAME_WINDOW_MS
         if reason == "expired":
-            return "EXECUTOR"  # the executor lost its lease or went silent; the work itself said nothing
-        rrow = self.db.execute("SELECT * FROM resources WHERE id=?", (res,)).fetchone()
-        if rrow is not None:
-            start = now - now % rrow["window_ms"]
-            used = self.db.execute("SELECT calls FROM resource_usage WHERE resource=? AND window_start=?",
-                                   (res, start)).fetchone()
-            if used is not None and used[0] >= rrow["calls_per_window"]:
-                return "QUOTA"
-        health = self.db.execute("SELECT open_until FROM resource_health WHERE resource=?", (res,)).fetchone()
-        if health is not None and 0 < health[0] <= now:
-            return "RESOURCE"  # the half-open probe failed
+            w = self.db.execute("SELECT state FROM workers WHERE session=?", (worker,)).fetchone()
+            if w is not None and w[0] == "lost":
+                return "EXECUTOR"  # the executor went silent; the work itself said nothing
+            # The executor stayed alive but the job hung: judge it like any other final failure below.
+        # QUOTA is enforced before a claim (the window is reserved, the job is deferred without using an
+        # attempt), so a running job cannot fail from quota; window fullness is never taken as an excuse.
 
         def last(where, *args):
             # Order by record id (insertion order), not time: several outcomes can share one clock reading.
             v = self.db.execute("SELECT max(id) FROM unit_outcomes WHERE at>=? AND " + where, (since,) + args).fetchone()[0]
             return -1 if v is None else v
+        RES_FAIL = "ok=0 AND coalesce(blame,'') IN ('RESOURCE','UNKNOWN')"  # failures that speak about the resource
         # The shared resource failed for another unit too, and has not worked since.
-        other_fail = last("resource=? AND unit!=? AND ok=0 AND coalesce(blame,'') NOT IN ('UNIT','TASK','QUOTA')", res, unit)
+        other_fail = last("resource=? AND unit!=? AND " + RES_FAIL, res, unit)
         if other_fail >= 0 and last("resource=? AND ok=1", res) < other_fail:
             return "RESOURCE"
         # The executor failed for another unit while the resource worked elsewhere.
@@ -344,9 +368,9 @@ class Hub(Router):
         # last failure. Then the attempt is the unit's (final failure) or the task's (a retry is left).
         res_ok = last("resource=? AND unit!=? AND ok=1", res, unit)
         exe_ok = last("worker=? AND ok=1", worker)
-        if res_ok >= 0 and exe_ok >= 0 and res_ok >= last("resource=? AND unit!=? AND ok=0", res, unit) \
+        if res_ok >= 0 and exe_ok >= 0 and res_ok >= last("resource=? AND unit!=? AND " + RES_FAIL, res, unit) \
                 and exe_ok >= last("worker=? AND unit!=? AND ok=0", worker, unit):
-            return "UNIT" if state == "failed" else "TASK"
+            return "UNIT" if state in ("failed", "blocked") else "TASK"
         return "UNKNOWN"
 
     def _outcome(self, row, state, now, blame):
@@ -363,7 +387,7 @@ class Hub(Router):
                                                                   "resource": r["resource"] if r else None})
 
     def blame_summary(self, unit=None):
-        """Failures by attribution in the evidence window's table (for the console and HQ review)."""
+        """Failures by attribution kept in unit_outcomes (last 24 hours; for the console and HQ review)."""
         q = "SELECT unit,blame,count(*) n FROM unit_outcomes WHERE ok=0"
         rows = self.db.execute(q + (" AND unit=?" if unit else "") + " GROUP BY unit,blame ORDER BY unit,blame",
                                (unit,) if unit else ()).fetchall()
