@@ -24,6 +24,18 @@ SCHEMA = (
 )
 
 
+TASK_SCHEMA = (
+    """CREATE TABLE task_options (job INTEGER PRIMARY KEY REFERENCES jobs,
+        priority INTEGER NOT NULL DEFAULT 0 CHECK(priority BETWEEN 0 AND 9),
+        cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN (0,1)))""",
+    """CREATE TABLE dependencies (job INTEGER NOT NULL REFERENCES jobs, parent INTEGER NOT NULL REFERENCES jobs,
+        PRIMARY KEY(job,parent), CHECK(job != parent))""",
+    "CREATE INDEX dependents ON dependencies(parent)",
+    """CREATE TABLE approvals (request TEXT PRIMARY KEY, job INTEGER NOT NULL REFERENCES jobs,
+        version INTEGER NOT NULL, expires INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0)""",
+)
+
+
 def identifier(value):
     if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', value):
         raise ValueError("invalid identifier")
@@ -92,13 +104,21 @@ class Queue:
             with self.transaction():
                 if self.db.execute("PRAGMA application_id").fetchone()[0] != 1213280561:
                     raise ValueError("unrecognized database")
-                if self.db.execute("PRAGMA user_version").fetchone()[0] != 1:
+                version = self.db.execute("PRAGMA user_version").fetchone()[0]
+                if version not in (1, 2):
                     raise ValueError("unsupported schema version")
                 actual = {row[0] for row in self.db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")}
-                if actual != {sql for sql in SCHEMA if sql.startswith("CREATE")}:
+                expected = {sql for sql in SCHEMA if sql.startswith("CREATE")}
+                if version >= 2:
+                    expected.update(TASK_SCHEMA)
+                if actual != expected:
                     raise ValueError("invalid queue schema")
                 if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
                     raise ValueError("unexpected journal mode")
+                if version == 1:
+                    for statement in TASK_SCHEMA:
+                        self.db.execute(statement)
+                    self.db.execute("PRAGMA user_version=2")
         except BaseException:
             self.db.close()
             raise
@@ -125,8 +145,13 @@ class Queue:
         self.db.execute("INSERT INTO events(job,previous,state,generation,at,reason) VALUES(?,?,?,?,?,?)",
                         (job, previous, state, generation, now, reason))
 
-    def submit(self, key, payload):
+    def submit(self, key, payload, *, priority=0, depends_on=()):
         identifier(key)
+        parents = set(depends_on)
+        if any(type(parent) is not int or parent <= 0 for parent in parents):
+            raise ValueError("invalid prerequisite")
+        if type(priority) is not int or not 0 <= priority <= 9:
+            raise ValueError("priority must be an integer from 0 through 9")
         if not isinstance(payload, dict) or set(payload) != {"value"}:
             raise ValueError("expected a synthetic value")
         value = payload["value"]
@@ -134,23 +159,98 @@ class Queue:
             raise ValueError("invalid synthetic integer")
         encoded = json.dumps({"value": value}, separators=(",", ":"))
         with self.transaction():
-            row = self.db.execute("SELECT id,payload FROM jobs WHERE request_key=?", (key,)).fetchone()
+            row = self.db.execute("""SELECT id,payload,coalesce(priority,0) AS priority FROM jobs
+                                  LEFT JOIN task_options ON job=id WHERE request_key=?""", (key,)).fetchone()
             if row:
-                if row["payload"] != encoded:
+                existing = {r[0] for r in self.db.execute("SELECT parent FROM dependencies WHERE job=?", (row["id"],))}
+                if row["payload"] != encoded or row["priority"] != priority or existing != parents:
                     raise ValueError("idempotency key conflict")
                 return row["id"]
             now = self._now()
             job = self.db.execute("INSERT INTO jobs(request_key,payload,state,due) VALUES(?,?,'queued',?)",
                                   (key, encoded, now)).lastrowid
             self._event(job, None, "queued", 0, now, "submitted")
+            self.db.execute("INSERT INTO task_options(job,priority) VALUES(?,?)", (job,priority))
+            for parent in sorted(parents):
+                source = self.db.execute("SELECT state FROM jobs WHERE id=? AND id!=?", (parent,job)).fetchone()
+                if source is None:
+                    raise ValueError("unknown prerequisite")
+                self.db.execute("INSERT INTO dependencies VALUES(?,?)", (job,parent))
+            failed = self.db.execute("""SELECT state FROM dependencies JOIN jobs ON id=parent
+                WHERE job=? AND state IN ('failed','cancelled') ORDER BY parent LIMIT 1""", (job,)).fetchone()
+            if failed:
+                child = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+                self._release(child,failed[0],now,"dependency")
             return job
+
+    def add_dependency(self, job, parent):
+        """Add a prerequisite before either execution or dispatch of the dependent."""
+        with self.transaction():
+            child = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+            source = self.db.execute("SELECT state FROM jobs WHERE id=?", (parent,)).fetchone()
+            if child is None or child["state"] != "queued" or child["attempt"] or source is None:
+                raise ValueError("dependency requires an existing parent and unstarted child")
+            cycle = self.db.execute("""WITH RECURSIVE ancestors(id) AS (
+                VALUES(?) UNION SELECT d.parent FROM dependencies d JOIN ancestors a ON d.job=a.id)
+                SELECT 1 FROM ancestors WHERE id=?""", (parent,job)).fetchone()
+            if cycle:
+                raise ValueError("cyclic dependency")
+            self.db.execute("INSERT OR IGNORE INTO dependencies VALUES(?,?)", (job,parent))
+            if source["state"] in ("failed","cancelled"):
+                self._release(child, source["state"], self._now(), "dependency")
+
+    def issue_approval(self, request, job, version, expires):
+        identifier(request)
+        if any(type(v) is not int for v in (job,version,expires)):
+            raise ValueError("invalid approval parameters")
+        with self.transaction():
+            old = self.db.execute("SELECT job,version,expires FROM approvals WHERE request=?", (request,)).fetchone()
+            if old:
+                if tuple(old) != (job,version,expires):
+                    raise ValueError("approval key conflict")
+                return
+            target = self.db.execute("SELECT 1 FROM jobs WHERE id=? AND state='blocked' AND attempt=?",
+                                     (job,version)).fetchone()
+            if not target or self._now() >= expires:
+                raise ValueError("invalid approval target, version or expiration")
+            self.db.execute("INSERT INTO approvals(request,job,version,expires) VALUES(?,?,?,?)",
+                            (request,job,version,expires))
+
+    def resume(self, request, job, version):
+        identifier(request)
+        if type(job) is not int or type(version) is not int:
+            raise ValueError("invalid approval target or version")
+        with self.transaction():
+            now = self._now()
+            row = self.db.execute("""SELECT j.* FROM jobs j JOIN approvals a ON a.job=j.id
+                WHERE a.request=? AND j.id=? AND a.version=? AND j.attempt=a.version
+                AND j.state='blocked' AND a.expires>? AND a.consumed=0""",
+                (request,job,version,now)).fetchone()
+            if row is None:
+                return False
+            self.db.execute("UPDATE approvals SET consumed=1 WHERE request=?", (request,))
+            self._release(row,"queued",now,"approved")
+            return True
+
+    def request_cancel(self, job):
+        with self.transaction():
+            row = self.db.execute("SELECT attempt FROM jobs WHERE id=? AND state='running'", (job,)).fetchone()
+            if row is None:
+                return False
+            changed = self.db.execute("""INSERT INTO task_options(job,cancel_requested) VALUES(?,1)
+                ON CONFLICT(job) DO UPDATE SET cancel_requested=1 WHERE cancel_requested=0""", (job,)).rowcount
+            if changed:
+                self._event(job,"running","running",row["attempt"],self._now(),"cancel requested")
+            return True
 
     def claim(self, worker):
         identifier(worker)
         with self.transaction():
             now = self._now()
-            row = self.db.execute("""SELECT * FROM jobs WHERE state IN ('queued','retry_wait')
-                                    AND due<=? ORDER BY due,id LIMIT 1""", (now,)).fetchone()
+            row = self.db.execute("""SELECT j.* FROM jobs j LEFT JOIN task_options o ON o.job=j.id
+                WHERE j.state IN ('queued','retry_wait') AND j.due<=? AND NOT EXISTS
+                (SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.job=j.id AND p.state!='succeeded')
+                ORDER BY j.due-coalesce(o.priority,0)*1000,j.id LIMIT 1""", (now,)).fetchone()
             if row is None:
                 return None
             generation = row["attempt"] + 1
@@ -164,6 +264,15 @@ class Queue:
         self.db.execute("UPDATE jobs SET state=?,due=?,worker=NULL,expires=NULL WHERE id=?",
                         (state, now + delay, row["id"]))
         self._event(row["id"], row["state"], state, row["attempt"], now, reason)
+        if state in ("failed","cancelled"):
+            descendants = self.db.execute("""WITH RECURSIVE affected(id) AS (
+                SELECT job FROM dependencies WHERE parent=? UNION
+                SELECT d.job FROM dependencies d JOIN affected a ON d.parent=a.id)
+                SELECT j.* FROM jobs j JOIN affected a ON a.id=j.id WHERE j.state='queued'""",
+                (row["id"],)).fetchall()
+            for child in descendants:
+                self.db.execute("UPDATE jobs SET state=?,due=? WHERE id=?", (state,now,child["id"]))
+                self._event(child["id"],"queued",state,child["attempt"],now,"dependency")
 
     def act(self, claim, action, result=None):
         if action not in {"renew","complete","retry","fail","block"}:
@@ -175,6 +284,9 @@ class Queue:
                                   AND worker=? AND attempt=? AND expires>?""",
                                   (job, worker, generation, now)).fetchone()
             if row is None:
+                return False
+            if self._cancel_requested(job):
+                self._release(row,"cancelled",now,"cooperative cancel")
                 return False
             if action == "renew":
                 self.db.execute("UPDATE jobs SET expires=? WHERE id=?", (now + 30_000, job))
@@ -197,8 +309,12 @@ class Queue:
             rows = self.db.execute("""SELECT * FROM jobs WHERE state='running' AND expires<=?
                                     ORDER BY expires,id LIMIT 64""", (now,)).fetchall()
             for row in rows:
-                self._release(row, "retry_wait" if row["attempt"] < 3 else "failed", now, "expired")
+                state = "retry_wait" if row["attempt"] < 3 else "failed"
+                self._release(row, "cancelled" if self._cancel_requested(row["id"]) else state, now, "expired")
             return len(rows)
+
+    def _cancel_requested(self, job):
+        return self.db.execute("SELECT 1 FROM task_options WHERE job=? AND cancel_requested=1", (job,)).fetchone()
 
     def cancel(self, job):
         with self.transaction():
