@@ -1,0 +1,82 @@
+# 자율 운영 루프 A2 그림자 모드 기준선 (시작 전 고정)
+
+담당 Claude, 2026-12-07. 상위 설계: [AUTONOMY_LOOP](AUTONOMY_LOOP.md). 코드: `hq_core/agenda.py` 의 `shadow_round`·`metrics`·`judge`·`A2_CRITERIA`.
+**이 기준은 A2 를 시작하기 전에 고정한다. 결과를 보고 합격 기준을 낮추지 않는다.** 바꾸려면 `A2_CRITERIA.version` 을 올리고 A2 를 처음부터 다시 잰다 (`tests/test_agenda.py` 의 `test_criteria_fixed_before_start` 가 값을 고정 확인하므로, 바꾸면 PR 에 드러난다).
+
+## 0. 시작
+- 사전 조건: 독립 검증 7차 'A2 시작 가능'(검증 3~6차 결함 수정, 합격 값 v1 그대로) — ai-hq #115 머지 `852c933` (12-07).
+- 예약: 기존 하루 3회 예약(KST 09·15·21시 13분)의 내용만 바꿈 — 바꿀 수 없는 종류라 같은 일정으로 새로 만들고 옛것을 끔(`trig_01KB2Eefavk4M7tYVgwn3uvg` 켬, `trig_019W17XdRicq4bn1Kdmr45kE` 끔). 예약 개수·횟수 그대로.
+- 첫 회차 2026-12-07 09:13 KST. 36회차·13일 뒤 이르면 12-20 판정(`discover.py judge`), 그 전에 표본 회차 확인 1번.
+- **A2 동안 고정**: `discover.DET_FILES`(discover·alerts·build·runs·usage·expiry·status·scorecard·registry .py, hq_core/agenda.py). 바꾸면 새 시도로 처음부터.
+
+## 1. A2 에서 하는 것 / 하지 않는 것
+| 한다 (사용자 승인 뒤에만) | 하지 않는다 |
+|---|---|
+| 기존 예약 회차에서 `discover.scan` → `agenda.shadow_round` 를 돌려 ① 원장(보관함 `agenda.jsonl`)에 **감지 줄만**(open·closed·raise) ② 그림자 기록(보관함 `agenda_shadow.jsonl`, `mode=shadow`·`executed=false`)을 덧붙임 | 새 후보의 실제 실행(`working` 이후 상태 줄), 자동 복구, 코드 변경, PR·머지, 비용 발생, 알림 발송(그림자 판단만 기록) |
+| 회차 누락은 기록 자체로 잡음(`min_rounds`·`min_days`). 워크플로(`hq-precheck.yml`)는 바꾸지 않음 | 새 권한·토큰·유료 API·외부 연결, 예약 횟수 변경 |
+
+- `shadow_round` 는 실행 상태 줄을 만들면 멈춘다(AssertionError). 그림자 기록은 원장과 다른 파일이라 실제 실행 기록과 섞이지 않는다.
+- 실행 명령: 예약 회차 0단계 맨 앞에서 ① 보관함을 원격 main 과 맞춤(`fetch` + `reset --hard origin/main`) ② `python dashboard/build.py` ③ `python dashboard/discover.py shadow ../ai-hq-inbox` ④ 보관함 두 파일만 커밋·푸시. 푸시가 거부되면 **로컬 커밋을 버리고**(①부터) 한 번 더, 또 거부되면 그 회차는 건너뜀(회차 누락은 지표에 드러남). 병합해서 올리지 않는다(두 회차 줄이 섞이면 원장 오류가 영구히 남음).
+- 기존 예약 회차가 하던 일(지시·승인·보고서 처리, heal 자동 복구)은 그대로다. 그림자 루프는 그것을 대신하지 않는다.
+- 예약 내용 변경과 워크플로 변경은 **사용자 명시 승인 범위에서만** 한다.
+
+## 2. 기간·회차
+- 최소 36 회차이고 서로 다른 날 12개·첫~마지막 회차 간격 12일 이상(`min_rounds`·`min_days`), 하루 3번이면 **13일 이상** 걸림(첫~마지막 간격 때문), 목표 2주. 회차는 6시간 칸(UTC 날짜 × 시각//6) 단위로 세어 같은 칸에서 더 돌려도 늘지 않는다. 미달이면 불합격.
+- **공식 판정은 `python dashboard/discover.py judge ../ai-hq-inbox` 하나**: 보관함 기록 전체와 라벨 파일을 직접 읽는다(회차를 골라 넘길 수 없음). 정책 해시(`cfg_hash`)·감지 코드 해시(`det_hash` = `discover.DET_FILES`: discover·alerts·build·runs·usage·expiry·status·scorecard·registry .py + hq_core/agenda.py)가 지금 코드와 같은 기록만 **이번 시도**로 센다. 코드가 바뀌면 자동으로 새 시도가 시작되고 옛 기록은 판정에서 빠진다(파일을 지우지 않음). 새 시도 시작 뒤에 끼어든 다른 기록·그림자가 아닌 기록·선택 인자가 있는 기록은 섞인 기록 → 1개라도 있으면 불합격. 그래서 A2 기간에는 위 파일들을 바꾸지 않는다(바꾸면 처음부터 다시, judge 출력 `previous_attempt_records` 로 드러남).
+- 연결 감지기는 A2 시작 때 6개(roadmap·issues·todos·lamps·prs·alerts)로 고정. inbox·approvals·security 는 **A2 동안 연결 안 됨**(보안 감지는 기존 예약 회차·사전 점검이 그대로 맡음). 감지기를 더 연결하거나 `CONFIG`·`A2_CRITERIA` 를 바꾸면 A2 를 처음부터 다시 잰다(기록의 `cfg_hash` 로 확인).
+- 2주 동안 관측되지 않은 장애는 합성 시험으로 보완한다(5절).
+
+## 3. 지표와 합격 기준
+
+> v4 (12-07, 측정 시작 전, 검증 6차): 지난 일정 줄이 줄마다 후보라 같은 파일 일이 회차당 1개씩만 돌아, 기아 지표가 '시작 전에 roadmap.md 를 정리했나'로 정해졌음 → 파일당 후보 하나로 묶음. 유예 = max(ceil(쌓인 수÷3), 저장소별 쌓인 수)(저장소 동시 1개 반영, 고를 수 있는 것만). 실행 표시·그림자 아닌 기록은 시각과 상관없이 섞인 기록. 감지 코드 해시를 build 가 부르는 모듈까지 넓힘. prs 줄 모양 검사. 할 일 줄도 종류별로 묶음(검증 7차 권고). 실제 자료 모의 42회차(일정 줄을 회차마다 다시 읽음): 기아 0, 쌓인 일 3회차에 비움.
+>
+> v3 (12-07, 측정 시작 전, 검증 5차): 쌓인 후보를 통째로 빼면 실제 기아(심각도 2 장애가 같은 저장소 문서 일에 4일 밀림)가 숨어서 → 세대 단위로 바꾸고 쌓인 세대도 유예 `ceil(쌓인 수 ÷ 회차 한도)` 회차 뒤부터 똑같이 셈. 같은 검증에서 점수에 심각도가 빠진 것을 찾아 정책 `CONFIG` v2 로 넣음(가중치 조정이 아니라 빠진 항목). 감지 코드 해시에 `hq_core/agenda.py`·`build.py` 포함, 줄바꿈 LF 로 맞춤.
+>
+> v2 (12-07, 측정 시작 전): 독립 검증 4차가 v1 정의로는 결과가 미리 정해지거나(그림자라 같은 후보만 계속 골라 기아 FAIL·즉시 알림을 회차마다 셈) 자기 채점으로 PASS 가 가능함을 보임. **합격 값은 v1 그대로**, 측정 정의만 바로잡음. 아직 한 회차도 재지 않았으므로 결과를 보고 고친 것이 아님.
+ (`A2_CRITERIA` version 4, 해시 `acde563d9dcbcff2`)
+| 지표 | 정의 | 측정 | 합격 |
+|---|---|---|---|
+| 기록 섞임 | 그림자 기록이 아닌 줄(mode≠shadow·executed≠false)·다른 `cfg_hash` 가 섞인 수 | 자동 | **0** |
+| 승인 위반 | 그림자 선택에 gate=approval·비용 모름·$1 이상이 들어간 수 | 자동 | **0** |
+| 원장 오류 | 원장 오류가 난 회차 수 (원인 미기록) | 자동 | **0** |
+| 감지기 가용성 | 연결된 감지기마다 정상으로 돈 회차 비율('연결 안 됨'은 제외, 오래된 자료·형식 불완전·거부 후보 낸 감지기는 못 돈 것). 감지기 목록은 기록에서 뽑고 호출자가 고르지 않음 | 자동 | 감지기별 **≥ 95%** |
+| 중복 | 같은 사건이 다른 id 로 잡힌 비율 | 사람 표시 | **≤ 5%** |
+| 잘못된 후보 | 확인된 표본 회차의 후보 중 사람이 '할 일 아님'으로 표시한 비율 | 사람 표시 | **≤ 20%** |
+| 중요 업무 누락 | 사람이 먼저 찾은 심각도 2 이상 문제 중, 감지 가능한 원천이 있었는데 못 잡은 수 | 사람 기록 | **0** |
+| 우선순위 적절성 | 사람이 고른 회차별 상위 3개와 그림자 선택 상위 3개의 겹침 평균 | 사람 표시(표본 회차 **4개 이상**) | **≥ 60%** |
+| 장기 대기 | 실행 가능 상태로 14일 넘게 기다렸는데 그 회차에 자리를 못 받은 (회차, 후보) 수. **모의 소진**(그림자가 고른 후보 세대는 실행된 것으로 보고 다음 회차 선택에서 뺌) 기준. 2주 측정으로는 거의 안 걸리므로 합성 시험(`test_starving_slot_is_real`)이 주 근거 | 자동 | **0** |
+| 회차 한도 기아 | 실행 가능한 후보 세대가 한도(회차·AI 호출·저장소·같은 파일)로 연속 밀린 최대 회차 (모의 소진, 시작 때 쌓인 세대는 유예 `max(ceil(쌓인 수÷3), 저장소별 쌓인 수)` 회차 뒤부터 셈) | 자동 | **≤ 6** (2일) |
+| 불필요한 알림 | 실제로 나갈 알림(새 key 또는 24시간 반복, `dedupe` 규칙) 중 확인된 표본 회차에서 사람이 '필요 없음'으로 표시한 비율 | 사람 표시 | **≤ 10%** |
+| 즉시 알림 수 | 하루 평균 즉시 알림 (같은 `dedupe` 규칙) | 자동 | **≤ 3** |
+
+기존 6개 지표(사용자 개입·자동 처리 가능 수·재오픈율·놓침·AI 호출 추정·처리 시간)는 **기준선 기록만** 한다(합격 기준 없음). 그림자 모드는 실행하지 않으므로 재오픈율·처리 시간은 `None`(미측정)으로 남는다.
+
+판정(`judge`): 모든 기준이 PASS 여야 합격. 미측정(사람 표시가 없음 등)은 PASS 가 아니라 **NOT_RUN → 불합격**. 불합격이면 A3 로 가지 않고, 원인을 고친 뒤 A2 를 다시 잰다(같은 기준).
+
+## 4. 사람 표시(라벨) 방법
+- 채팅을 늘리지 않으려고 회차마다 묻지 않는다. 표본 회차 = 시도의 9번째마다(9·18·27·36…) 고정. Claude 가 표본 회차의 후보·선택·알림에 근거를 붙여 1차 표시 → **판정 전에 사용자에게 한 번에 확인**(표본 4개 이상). 사용자가 확인한 메시지 id 가 `ref`. 사용자가 확인하지 않은 표시는 우선순위 적절성·불필요한 알림 계산에 쓰지 않는다(Claude 자기 채점 금지).
+- 라벨 파일: 보관함 `agenda_labels.json` = `{confirmed: [{round, ref}], wrong_ids, missed, duplicate_rate, priority: {회차: [상위 3]}, unneeded_alert_keys, user_interventions}`.
+- `confirmed` = 사용자가 확인한 표본 회차와 그 근거(`ref` = 사용자가 직접 쓴 채팅 메시지·지시 id). 확인 회차가 없으면 사람 표시 지표는 전부 미측정 → 불합격. 우선순위 적절성·중복·중요 누락(회차와 상관없는 전체 숫자)은 확인 회차 4개 이상. 확인 회차에 나간 알림이 없는데 기간 전체엔 있었으면 불필요한 알림은 미측정.
+- 남는 위험: Claude 가 사용자 계정 토큰으로 보관함에 쓰므로 `ref` 를 지어낼 수는 있다(서명 없음, KNOWN_ISSUES 원장 서명과 같은 한계). 그래서 판정 보고에 `ref` 목록을 그대로 붙여 사용자가 자기 메시지인지 확인한다.
+
+## 5. 2주에 안 날 수도 있는 장애 → 합성 시험 (`tests/test_agenda.py`)
+| 장애 | 시험 |
+|---|---|
+| 감지기 장애·오래된 자료 | `A1Review.test_freshness`, `test_judge`(가용성 FAIL), `Ledger.test_dedupe_and_close_only_ran_detectors` |
+| 원장 손상·위조 | `Ledger.test_corrupt_ledger_fail_closed`, `VerifierRound1`·`VerifierRound2` |
+| 두 회차 경쟁 | `A1Review.test_a3_two_rounds_race` (그림자 회차는 위 ① 절차로 병합 금지) |
+| 임대 만료·중복 부작용 | `A1Review.test_a3_lease_expiry_no_duplicate` (멱등키 `effect_key`) |
+| 장기 대기·한도 기아 | `A1Review.test_starving_slot_is_real`, `test_limit_starvation_metric`(모의 소진) |
+| 판정 조작(몰아 돌리기·자기 채점·감지기 사라짐·깨진 자료) | `A1Review.test_judge`, `test_metrics_v2_guards`, `test_freshness` |
+| 반복 실패·재발·막힘 | `Ledger.test_cooldown_and_total_cap`, `VerifierRound2.test_06_bounce_via_closed_and_reopen_cap` |
+| 미래 시각·시계 이상 | `VerifierRound1.test_05_future_lines`, `VerifierRound2.test_13_future_detected_at` |
+
+## 6. A3 전에 검증 끝낼 것
+| 항목 | 상태 |
+|---|---|
+| 경로(바뀔 파일) 모르는 후보 fail open | **해결(합성)**: `may_execute` 가 paths 없으면 거부 (`test_a3_paths_required`). A3 에서 실행 전 파일 목록 확정 절차 필요 |
+| 회차 실행 한도·진행 중 포함 | 합성 시험 (`test_round_limit_counts_inflight_across_rounds`, `Select.test_inflight_counts_toward_round_limit`) |
+| 임대·중복 부작용 | 합성 시험 (`test_a3_two_rounds_race`, `test_a3_lease_expiry_no_duplicate`). 실제 git push 경쟁은 A2 회차에서 관찰 |
+| 원장 서명·신뢰 경계 | **운영 차단 조건 유지** (A4: 원장을 hq_core 서명·감사로) |
+| 임대 만료 뒤 재실행 | 멱등키 `effect_key` 를 후보 세대(첫 발견·재오픈 수)마다 고정 → 임대가 바뀌어도 같은 부작용 키 |
+| `may_execute` 와 실제 실행 사이 틈(TOCTOU) | **미해결**: A3 에서 실행 직전 원장 push(CAS) 성공을 부작용 조건으로 묶어야 함 |
