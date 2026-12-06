@@ -142,7 +142,7 @@
    ],
    "verify": {
     "tests": 59,
-    "independent": 2,
+    "independent": 3,
     "review": "CONDITIONAL PASS"
    }
   },
@@ -152,9 +152,15 @@
    "name": "그림자 (기록만, 실행 안 함)",
    "state": "active",
    "synthetic": false,
-   "evidence": [],
-   "verify": {},
-   "note": "사용자 조건부 승인 12-07 01:21 KST. 사전 검증 충족 뒤 2주 기준선 (자율 루프 스레드 담당)"
+   "evidence": [
+    "ai-hq#115"
+   ],
+   "verify": {
+    "tests": 494,
+    "independent": 4,
+    "ci": "linux,windows"
+   },
+   "note": "기준선 측정 중: 첫 회차 12-07 09:13 KST, 하루 3회 기존 예약. 36회차·13일 뒤(이르면 12-20) judge + 사용자 표본 확인. 기준 docs/AUTONOMY_A2_BASELINE.md"
   },
   {
    "id": "A3",
@@ -281,12 +287,28 @@
    "doc": "docs/AUTONOMY_LOOP.md"
   },
   {
+   "id": "G-A2-JUDGE",
+   "stage": "A2",
+   "kind": "verify",
+   "status": "open",
+   "title": "A2 기준선 판정 PASS (36회차·13일, 사용자 표본 확인 포함)",
+   "doc": "docs/AUTONOMY_A2_BASELINE.md"
+  },
+  {
    "id": "G-A3",
    "stage": "A3",
    "kind": "approval",
    "status": "open",
    "title": "반자동 예약 동작 변경 승인 (A2 기준선 2주 뒤)",
    "doc": "docs/AUTONOMY_LOOP.md"
+  },
+  {
+   "id": "G-A3-TOCTOU",
+   "stage": "A3",
+   "kind": "blocker",
+   "status": "open",
+   "title": "실행 직전 확인과 실제 실행 사이 틈: 원장 push 성공을 부작용 조건으로",
+   "doc": "docs/KNOWN_ISSUES.md"
   },
   {
    "id": "G-A4-SIGN",
