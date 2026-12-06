@@ -825,7 +825,7 @@
 - [x] A1 독립 검증 2회 (적대 시험 33·97개, 결함 18·13개 수정) + 사용자 검토 9개 반영 (CONDITIONAL PASS, 12-07)
 - [x] 자율 루프 A1 PR 머지 1939870 (합성, 운영 연결 아님) @ai-hq#113
 - [x] A3 전: 바뀔 파일 목록 필수 — `may_execute` 가 paths 없으면 거부 (합성, 12-07)
-- [x] A1 독립 검증 3차 결함 19개 수정 + A2 기준 고정(`A2_CRITERIA` v1 해시 e89d9da7d12b9618, docs/AUTONOMY_A2_BASELINE.md, 시험 89개)
+- [x] A1 독립 검증 3차 결함 19개 수정 + A2 기준 고정(`A2_CRITERIA` v2 해시 947040536c62b46f — 검증 4차로 측정 정의 보정, 합격 값 그대로, docs/AUTONOMY_A2_BASELINE.md)
 - [ ] A3 전: may_execute 와 실제 실행 사이 틈(TOCTOU) — 원장 push 성공을 부작용 조건으로
 - [ ] 목표·사업 성과 기반 감지기 (Phase 6 지표 뒤)
 - [x] 자율 루프 A2 그림자 모드 조건부 승인 (사용자 12-07 01:21 KST, 비용·AI 호출·실행·권한 추가 없음)

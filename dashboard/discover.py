@@ -289,7 +289,11 @@ def scan(now=None, root=HQ):
         t = read(rel, name, STALE_HOURS)
         if t is not None:
             try:
-                cands += fn(json.loads(t), now)
+                rows = json.loads(t)
+                if name == "lamps" and not rows:  # 명부가 깨져도 build 는 빈 목록을 씀 → 램프가 하나도 없으면 못 본 것
+                    missing.append("lamps(빈 자료)")
+                    continue
+                cands += fn(rows, now)
                 ran.add(name)
             except (ValueError, TypeError, AttributeError):
                 missing.append(f"{name}(형식)")
@@ -298,9 +302,13 @@ def scan(now=None, root=HQ):
         try:
             import alerts as alerts_mod
             data_dir = root / "dashboard" / "data"
-            need = ("actions_usage", "prs", "project_status", "tokens")  # 없으면 빈 목록이 돼 경고가 '없음'으로 보임 → 못 돈 것
-            if any(not (data_dir / f"{n}.json").exists() for n in need) or built.get("prs_known") is not True:
+            need = ("actions_usage", "prs", "project_status", "tokens")  # 없거나 깨지거나 비면 경고가 '없음'으로 보임 → 못 돈 것
+            if built.get("prs_known") is not True:
                 raise ValueError("alerts 자료 빠짐")
+            for n in need:  # alerts._load 는 깨진 파일을 [] 로 바꾸므로 여기서 먼저 확인 (검증 4차)
+                v = json.loads((data_dir / f"{n}.json").read_text(encoding="utf-8"))
+                if not isinstance(v, list) or (n in ("project_status", "tokens", "actions_usage") and not v):
+                    raise ValueError(f"alerts 자료 {n} 비었음")
             data = {n: alerts_mod._load(n, data_dir) for n in ("actions_usage", "decisions", "prs", "project_status",
                                                                "tokens", "todos", "scorecard", "cost_unknown")}
             data["defs_prev"] = None  # 성적 정의 비교는 보관함 기록이 필요 → A2
@@ -332,6 +340,8 @@ def main(argv=None):
         return 0
     if cmd == "shadow" and len(argv) in (2, 3):
         return shadow(Path(argv[1]), now, cands, ran, missing, argv[2] if len(argv) == 3 else None)
+    if cmd == "judge" and len(argv) == 2:
+        return judge(Path(argv[1]))
     print(__doc__)
     return 2
 
@@ -346,17 +356,42 @@ def _read_jsonl(p):
     return out
 
 
+def det_hash():
+    """감지 코드 해시 (이 파일 + alerts.py). A2 도중 감지 코드가 바뀌면 그 뒤 기록은 섞인 기록 → A2 다시 잼."""
+    h = hashlib.sha256()
+    for f in (Path(__file__).resolve(), HERE / "alerts.py"):
+        h.update(f.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def judge(inbox):
+    """A2 공식 판정: 보관함 agenda_shadow.jsonl 전체 + agenda_labels.json 을 직접 읽는다 (골라 넘기기 불가)."""
+    recs = _read_jsonl(inbox / "agenda_shadow.jsonl")
+    lp = inbox / "agenda_labels.json"
+    labels = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else None
+    m = agenda.metrics(recs, labels=labels, det_hash=det_hash())
+    res, ok = agenda.judge(m)
+    print(json.dumps({"pass": ok, "criteria_version": agenda.A2_CRITERIA["version"], "result": res,
+                      "metrics": m}, ensure_ascii=False, indent=1))
+    return 0 if ok else 1
+
+
 def shadow(inbox, now, cands, ran, missing, round_id=None):
-    """A2 그림자 회차 한 번. 덧붙이기만 하고 지난 줄은 고치지 않는다."""
+    """A2 그림자 회차 한 번. 덧붙이기만 하고 지난 줄은 고치지 않는다.
+    두 회차 경쟁: 예약 절차가 시작 전 보관함을 원격과 맞추고, 푸시가 거부되면 로컬 커밋을 버리고(원격으로 reset) 다시 돈다."""
     if not (inbox / "CLAUDE.md").exists():
         print("보관함 폴더 아님")
         return 2
     round_id = round_id or "s" + now.astimezone(KST).strftime("%Y%m%d-%H")
     led, shp = inbox / "agenda.jsonl", inbox / "agenda_shadow.jsonl"
-    if any(r.get("round") == round_id for r in _read_jsonl(shp)):
+    prev = _read_jsonl(shp)
+    if any(r.get("round") == round_id for r in prev):
         print(f"그림자 {round_id}: 이미 기록됨 (건너뜀)")
         return 0
-    new, rec = agenda.shadow_round(_read_jsonl(led), cands, now, ran=ran, missing=missing, round_id=round_id)
+    served = {x["effect"] for r in prev if r.get("mode") == "shadow" for x in r.get("picked", []) if "effect" in x}
+    new, rec = agenda.shadow_round(_read_jsonl(led), cands, now, ran=ran, missing=missing, round_id=round_id,
+                                   served=served)
+    rec["det_hash"] = det_hash()
     for p, rows in ((led, new), (shp, [rec])):
         if rows:
             with p.open("a", encoding="utf-8", newline="\n") as f:

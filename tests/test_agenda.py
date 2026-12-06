@@ -442,11 +442,20 @@ class A1Review(unittest.TestCase):
                 kst = (NOW - timedelta(hours=hours)).astimezone(discover.KST).strftime("%Y-%m-%d %H:%M")
                 put("built", json.dumps([{"built_kst": kst, "prs_known": known}]), 0)
 
-            for n in ("runs", "prs", "actions_usage", "project_status", "tokens"):
-                put(n, "[]", 1)
+            put("prs", "[]", 1)
+            for n in ("runs", "actions_usage", "project_status", "tokens"):
+                put(n, '[{"x": 1}]', 1)
             built(1)
             _, ran, missing = discover.scan(NOW, root=Path(d))
             self.assertTrue({"lamps", "prs", "alerts"} <= ran, missing)
+            put("tokens", "{garbage", 1)  # 깨진 자료 → alerts._load 가 [] 로 바꾸지만 못 돈 것으로 (검증 4차)
+            _, ran, missing = discover.scan(NOW, root=Path(d))
+            self.assertIn("alerts(형식)", missing)
+            put("tokens", '[{"x": 1}]', 1)
+            put("runs", "[]", 1)  # 램프 0개 = 명부가 깨진 것 → 못 돈 것
+            _, ran, missing = discover.scan(NOW, root=Path(d))
+            self.assertIn("lamps(빈 자료)", missing)
+            put("runs", '[{"x": 1}]', 1)
             built(30)  # 파일은 새것이어도 만든 시각이 오래됨 → 못 돈 것 (touch 로 우회 불가)
             _, ran, missing = discover.scan(NOW, root=Path(d))
             self.assertTrue({"lamps(오래됨)", "prs(오래됨)", "alerts(오래됨)"} <= set(missing))
@@ -465,9 +474,19 @@ class A1Review(unittest.TestCase):
                {"repo": "ai-hq", "number": 3, "opened": "2026-12-05"}]
         self.assertEqual([c["id"] for c in discover.from_prs(prs, NOW)], ["prs:ai-hq#1"])
 
-    def shadow(self, lines, cands, now, rid, ran=ALL, missing=()):
-        new, rec = agenda.shadow_round(lines, cands, now, ran=ran, missing=list(missing), round_id=rid)
+    def shadow(self, lines, cands, now, rid, ran=ALL, missing=(), served=()):
+        new, rec = agenda.shadow_round(lines, cands, now, ran=ran, missing=list(missing), round_id=rid, served=served)
         return lines + new, rec
+
+    def rounds(self, cands_at, n, step_h=8):
+        """그림자 n 회차 (모의 소진 포함). 기록의 ran 은 A2 고정 감지기 6개로 바꿔 실제 회차처럼."""
+        lines, recs, served = [], [], set()
+        for i in range(n):
+            t = NOW + i * step_h * H
+            lines, rec = self.shadow(lines, cands_at(i), t, f"s{i}", served=served)
+            served |= {x["effect"] for x in rec["picked"]}
+            recs.append(dict(rec, ran=list(agenda.A2_CRITERIA["detectors"])))
+        return lines, recs
 
     def test_shadow_never_executes(self):
         lines, recs = [], []
@@ -482,16 +501,29 @@ class A1Review(unittest.TestCase):
         self.assertEqual((m["rounds"], m["approval_violations"], m["mixed_records"]), (5, 0, 1))
 
     def test_limit_starvation_metric(self):
+        cs = [cand(f"t:{i}", repo=f"r{i}", est={"ai_calls": 0, "minutes": 1, "usd": 0}) for i in range(5)]
+        # 모의 소진 없이(served 안 넘김) 돌리면 같은 3개만 골라 나머지 2개가 계속 밀린다 → 검증 4차 결함 1 재현
         lines, recs = [], []
-        cs = [cand(f"t:{i}", est={"ai_calls": 0, "minutes": 1, "usd": 0}) for i in range(5)]
         for i in range(8):
             lines, rec = self.shadow(lines, cs, NOW + i * 8 * H, f"s{i}")
             recs.append(rec)
-        self.assertEqual(agenda.metrics(recs)["limit_starvation_rounds"], 8)  # 그림자라 같은 2개가 계속 밀림
+        self.assertEqual(recs[-1]["picked"], recs[0]["picked"])
+        # 모의 소진: 고른 후보는 다음 회차부터 빠짐 → 쌓인 5개가 2회차 안에 다 자리를 받음
+        _, recs = self.rounds(lambda i: cs, 8)
+        self.assertEqual(sorted(x["id"] for r in recs[:2] for x in r["picked"]), sorted(c["id"] for c in cs))
+        m = agenda.metrics(recs)
+        self.assertEqual((m["limit_starvation_rounds"], m["baseline"]["backlog"], m["baseline"]["backlog_drain_rounds"]),
+                         (0, 5, 1))
+        # 시작 뒤 들어온 후보가 한도로 계속 밀리면 셈 (같은 저장소에 새 후보가 쌓임 → 앞 후보 처리 동안 대기)
+        # 회차마다 같은 저장소에 새 후보 2개 → 저장소 동시 1개 한도로 밀림이 쌓임 → 기준(6) 넘음
+        same = lambda i: [cand(f"n:{j}", repo="x", severity=0) for j in range(1, 2 * i + 1)]
+        _, recs = self.rounds(same, 16)
+        self.assertGreater(agenda.metrics(recs)["limit_starvation_rounds"], 6)
 
     def test_criteria_fixed_before_start(self):
         self.assertEqual(dict(agenda.A2_CRITERIA), {
-            "version": 1, "min_rounds": 36, "min_days": 12, "mixed_records": 0, "approval_violations": 0,
+            "version": 2, "min_rounds": 36, "min_days": 12, "mixed_records": 0,
+            "detectors": ("alerts", "issues", "lamps", "prs", "roadmap", "todos"), "approval_violations": 0,
             "ledger_errors": 0, "detector_availability": 0.95, "duplicate_rate": 0.05, "wrong_candidate_rate": 0.20,
             "important_misses": 0, "priority_agreement": 0.60, "priority_samples": 4, "long_wait_unexplained": 0,
             "limit_starvation_rounds": 6, "unneeded_alert_rate": 0.10, "immediate_per_day": 3.0})
@@ -500,21 +532,43 @@ class A1Review(unittest.TestCase):
             agenda.A2_CRITERIA["min_rounds"] = 1
 
     def test_judge(self):
-        lines, recs = [], []
-        for i in range(36):
-            lines, rec = self.shadow(lines, [cand("t:a", repo="a"), cand("t:b", repo="b")], NOW + i * 8 * H, f"s{i}")
-            recs.append(rec)
-        m = agenda.metrics(recs)
-        res, ok = agenda.judge(m)
+        # 회차마다 새 후보 1개(서로 다른 저장소) → 매 회차 그것을 고름. 40회차 × 8시간 = 13일
+        _, recs = self.rounds(lambda i: [cand(f"t:{j}", repo=f"r{j}") for j in range(i + 1)], 40)
+        res, ok = agenda.judge(agenda.metrics(recs))
         self.assertFalse(ok)  # 사람 라벨이 없으면 NOT_RUN → 합격 아님
         self.assertEqual(res["wrong_candidate_rate"], "NOT_RUN")
+        samples = [r["round"] for r in recs[::10]]
         labels = {"wrong_ids": [], "missed": 0, "duplicate_rate": 0.0, "unneeded_alert_keys": [],
-                  "priority": {r["round"]: ["t:a", "t:b"] for r in recs}}
+                  "priority": {r["round"]: [x["id"] for x in r["picked"]] for r in recs}}
         res, ok = agenda.judge(agenda.metrics(recs, labels=labels))
+        self.assertFalse(ok)  # 사용자 확인(confirmed) 없는 라벨은 안 씀 (Claude 자기 채점 금지)
+        self.assertEqual(res["duplicate_rate"], "NOT_RUN")
+        labels["confirmed"] = [{"round": r, "ref": "cmsg_user"} for r in samples]
+        m = agenda.metrics(recs, labels=labels)
+        self.assertEqual((m["label_rounds"], m["priority_samples"]), (4, 4))
+        res, ok = agenda.judge(m)
         self.assertTrue(ok, res)
-        out = [dict(r, ran=[]) if i % 10 == 0 else r for i, r in enumerate(recs)]  # 감지기 장애 합성 (2주에 안 날 수도 있음)
+        bad = dict(labels, confirmed=[{"round": r, "ref": " "} for r in samples])  # 근거(ref) 없는 확인은 무효
+        self.assertFalse(agenda.judge(agenda.metrics(recs, labels=bad))[1])
+        out = [dict(r, ran=[]) if i % 10 == 0 else r for i, r in enumerate(recs)]  # 감지기 장애 합성
         res, ok = agenda.judge(agenda.metrics(out, labels=labels))
         self.assertEqual((res["detector_availability"], ok), ("FAIL", False))
+        gone = [dict(r, ran=[d for d in r["ran"] if d != "alerts"]) for r in recs]  # 감지기가 기록에서 아예 사라짐
+        self.assertEqual(agenda.metrics(gone, labels=labels)["detector_availability"]["alerts"], 0.0)
+        short = agenda.metrics(recs[:36], labels=labels)  # 36회차·12개 날짜지만 첫~마지막 간격 11.7일
+        self.assertEqual((short["rounds"], agenda.judge(short)[0]["min_days"]), (36, "FAIL"))
+
+    def test_metrics_v2_guards(self):
+        """검증 4차: 회차 몰아 돌리기·선택 인자·감지 코드 해시·알림 반복 셈."""
+        _, recs = self.rounds(lambda i: [cand("t:a")], 3)
+        burst = [dict(r, at=agenda.iso(NOW + timedelta(minutes=10 * i)), round=f"b{i}")
+                 for i, r in enumerate(recs * 8)]  # 같은 6시간 칸에 24번
+        self.assertEqual(agenda.metrics(burst)["rounds"], 1)
+        self.assertEqual(agenda.metrics([dict(recs[0], select_args=["halted"])])["mixed_records"], 1)
+        self.assertEqual(agenda.metrics([dict(recs[0], det_hash="a")], det_hash="b")["mixed_records"], 1)
+        # 오래 남은 즉시 알림 1개는 하루 1번만 셈 (회차마다 세지 않음)
+        al = [dict(r, alerts={"immediate": ["k"], "daily": [], "ops": []}) for r in self.rounds(lambda i: [], 9)[1]]
+        self.assertEqual(agenda.metrics(al)["immediate_per_day"], round(3 / (64 / 24), 2))
 
     def test_a3_paths_required(self):
         lines = step(opened(cand()), "t:a", "working")
