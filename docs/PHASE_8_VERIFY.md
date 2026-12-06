@@ -80,3 +80,29 @@
 
 **독립 검증 (PR #123).** 1차 결함 15개, 2차 11개 수정 — FAIL 대체 색인 이중 적용, 검증 안 된 PASS 로 FAIL 대체, 보관함 밖 근거, 결과 파일 내용 미대조, 승인 관문 겸용, drill 이 손으로 쓴 사전 점검을 믿음·다른 폴더에서 실행, 없는/너무 큰 보호 경로, 비밀값 이름 누락, 이상 입력 / 검증 항목 없는 관문을 아무 결과로 충족(→ 관문 `accepts`: 받는 결과 종류와 증명 가능 항목, 없으면 실제 PASS 불가), 결과 종류·도구 미대조, 대체 PASS 가 실패 항목 재시험 안 함, 같은 서명 승인 재사용(→ 한 승인 한 결정, SIGNED_CHECK 에 승인 대상 전달), 표시 파일 링크, `--out` 위치, 이름 바꿈·권한 변경 놓침, 자격 증명 파일 목록·$HOME 바꿔 숨기기, 관리자 계정, 시험 임시 폴더. 재현 tests/test_hq_c2_verify.py·test_hq_c2_verify2.py.
 
+
+## 9. #123 독립 검토 반영: 운영 통제 검증 도구·증거 신뢰성·서명 승인·G-P5-BACKOFF (합성)
+사용자 판정: CONDITIONAL PASS, C1 인정, C2 준비 개발 계속. 실제 호스트 실행·비용·권한 확대는 미승인.
+
+**합성 회귀와 실제 통제 검증 분리.** 관문 `accepts` = 받는 결과 종류 → 증명 가능 항목, `require` = 모두 있어야 하는 종류. suite(같은 커밋 전체 합성 시험)는 새 관문 G-C2-SUITE(C2 종료) 만 증명한다.
+| 관문 | 시점 | 받는 종류 (require) |
+|---|---|---|
+| G-C2-ISOLATION | C2 최초 실행 | preflight |
+| G-P8-INTEGRITY | C2 최초 실행 | preflight |
+| G-P2-KEYS | C2 최초 실행 | keys (OS 계정·승인 키·제어 DB·서명 환경 변수 분리) |
+| G-1B-RESTORE | C2 종료 | drill + restore (실제 복원·과거 승인 무효·실행 중 작업 재실행 안 함) |
+| G-HOST | C2 종료 | soak(≥60분·임대 회수·메모리) + reboot |
+| G-P3-PRECALL | C2 종료 | precall (모의 호출 통제). 실제 모델 켜기 전 통제 = G-P3-PRECALL-LIVE(REAL 활성화, 도구 없음) |
+| G-P8-LEAK | C2 종료 | leak (파일 수·발견 수만 기록) |
+| G-C2-SUITE | C2 종료 | suite |
+G-P2-RESTORE(외부 단조 기준점)·G-P2-MIGRATE·G-P4-SINGLE 은 실제 검증 도구가 아직 없어 C2 종료 → **C3 진입**으로 옮김 (요구 수준은 그대로 실제).
+
+**순환 의존 점검.** 최초 실행 전 관문은 작업을 돌리지 않는 정적 종류(preflight·keys)만 받는다 → 실행 종류(drill·soak·suite …)가 자기 자신을 막지 않음. 시험 tests/test_hq_c2_trust.py Placement.
+
+**증거 신뢰성 (지문만이 아니라).** 실제 PASS = 결과 파일 지문·내용 + 생성 도구(`tool`=c2_host, `tool_sha` = 그 커밋의 tools/c2_host.py 지문) + 결과 종류가 관문 `accepts` 에 있음 + covers ⊆ 그 종류의 증명 항목 + 그 종류의 검사 항목(`RESULT_SCOPE`) 전부 PASS + 환경 지문 등록 + `require` 종류 전부. 하나라도 아니면 UNVERIFIED.
+
+**SIGNED_CHECK.** hq_core 감사 서명은 HMAC(대칭) → 검증하는 쪽도 서명 가능 → 사용자 승인 증명으로 못 씀. 사용자 Ed25519 개인 키(사용자 PC 에만)로 서명, 판정기는 공개 키(registry/approver.pub)로 보관함 approvals/signed.jsonl 을 확인(`gates.ledger_check`). 한 번호 = 한 결정, 위조·변조·중복 무효, 공개 키 없으면 UNVERIFIED. 도구 tools/approve.py(keygen·sign, 절차서 3-1절).
+
+**G-P5-BACKOFF (합성 구현).** 회로가 6시간 안에 다시 열릴 때마다 쿨다운 2배(상한 1시간), 4번째부터 감사 `circuit_escalate`(자원·재개방 수·귀책 원인 수) + 콘솔 hq 범위 경고. Router `_cooldown` 훅을 Hub 가 덮어씀. 시험 tests/test_hq_backoff.py. 실제 검증(G-P5-BACKOFF real)은 C3 진입 전.
+
+**C2 도구.** tools/c2_host.py 종류 preflight·keys·drill·restore·soak·reboot·precall·suite·leak, 합성 시험 tests/test_c2_kinds.py. 호스트: OCI A1 오사카 우선(무료분 = 2 OCPU·12GB·홈 리전), 메타데이터·IAM·외부 연결 차단, PC 사전 시험은 OCI 검증을 대신하지 않음(지문이 달라 RECHECK). 상세 [C2_HOST_RUNBOOK](C2_HOST_RUNBOOK.md).

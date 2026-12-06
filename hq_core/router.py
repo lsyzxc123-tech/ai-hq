@@ -578,9 +578,14 @@ class Router(Controller):
         h = self.db.execute("SELECT failures,open_until FROM resource_health WHERE resource=?", (r["resource"],)).fetchone()
         half_open = 0 < h[1] <= now  # cooled down but not yet closed by a success: this failure was the probe
         if h[0] >= FAILURES_TO_OPEN or half_open:
+            until = now + self._cooldown(r["resource"], now)
             self.db.execute("UPDATE resource_health SET failures=0,open_until=? WHERE resource=?",
-                            (now + COOLDOWN_MS, r["resource"]))
-            self._audit(now, "router", "circuit", None, "hold", {"resource": r["resource"], "until": now + COOLDOWN_MS})
+                            (until, r["resource"]))
+            self._audit(now, "router", "circuit", None, "hold", {"resource": r["resource"], "until": until})
+
+    def _cooldown(self, resource, now):
+        """Hook: how long the circuit stays open this time. Router: always COOLDOWN_MS."""
+        return COOLDOWN_MS
 
     def _circuit_counts(self, row, state, now):
         """Hook: does this failed attempt count against its resource's circuit? Router: always."""

@@ -56,8 +56,14 @@ class GatesRound1(unittest.TestCase):
             rec = dict(REAL, basis="ai-hq-inbox:c2/r.json#" + hashlib.sha256(f.read_bytes()).hexdigest())
             with mock.patch.object(gates, "INBOX", inbox):
                 return gates.gate_view(gate(ev=[rec]), NEVER, ENVS)["real"]
-        ok = {"tool": "c2_host", "kind": "suite", "result": "PASS", "commit": REAL["commit"], "fingerprint": FP}
+        ok = {"tool": "c2_host", "kind": "suite", "result": "PASS", "commit": REAL["commit"], "fingerprint": FP,
+              "tool_sha": "t" * 64, "checks": [{"id": "suite", "result": "PASS"}, {"id": "protect", "result": "PASS"}]}
+        p = mock.patch.object(gates, "TOOL_SHA_AT", lambda c: "t" * 64)
+        p.start()
+        self.addCleanup(p.stop)
         self.assertEqual(judge(ok), "PASS")
+        self.assertEqual(judge(dict(ok, tool_sha="0" * 64)), "UNVERIFIED")                     # 다른 도구가 만듦
+        self.assertEqual(judge(dict(ok, checks=[{"id": "suite", "result": "PASS"}])), "UNVERIFIED")  # 범위 빠짐
         self.assertEqual(judge(dict(ok, result="FAIL")), "UNVERIFIED")
         self.assertEqual(judge(dict(ok, fingerprint="0" * 64)), "UNVERIFIED")
         self.assertEqual(judge(dict(ok, commit="b" * 40)), "UNVERIFIED")

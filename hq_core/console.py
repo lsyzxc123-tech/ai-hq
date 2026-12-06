@@ -138,6 +138,11 @@ class Console:
         for f in frozen:
             if scope == "hq" or f["unit"] == who["unit"]:
                 banners.append(f"budget frozen: {f['unit']} ({f['frozen']})")
+        if scope == "hq" and db.execute("SELECT 1 FROM sqlite_master WHERE name='unit_links'").fetchone():
+            for r, n in db.execute("""SELECT json_extract(detail,'$.resource'),max(json_extract(detail,'$.reopens'))
+                    FROM audit WHERE op='circuit_escalate' AND at>? GROUP BY 1 ORDER BY 1""",
+                                   (floor - 6 * 3_600_000,)):
+                banners.append(f"circuit escalated: {r} ({n} reopens, HQ review)")
         links = []
         for l in db.execute("SELECT unit,state,since,reason FROM unit_links ORDER BY unit"):
             if scope == "hq" or l["unit"] == who["unit"]:

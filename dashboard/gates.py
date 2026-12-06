@@ -54,6 +54,35 @@ CMSG = re.compile(r"cmsg_[A-Za-z0-9]{8,64}")
 METHOD = re.compile(r"(tests/test_[a-z0-9_]+\.py)(?::([A-Za-z0-9_]+)(?:\.([A-Za-z0-9_]+))?)?|(dashboard/[a-z0-9_]+\.py)|(docs/[A-Za-z0-9_.-]+\.md)|(tools/[a-z0-9_/]+\.py)")
 
 
+# result kind (tools/c2_host.py) -> checks the result must contain, all PASS: what was really verified (scope)
+RESULT_SCOPE = {
+    "preflight": ("data_dir", "protect", "network", "credentials", "account", "limits", "disk", "stop", "integrity"),
+    "keys": ("key_unreadable", "key_owner", "control_db_readonly", "signing_env_absent"),
+    "drill": ("stop", "jobs", "halt", "snapshot", "claims_halted", "protect"),
+    "restore": ("restored_integrity", "restored_halted", "resumed", "running_not_rerun", "approval_revoked", "protect"),
+    "soak": ("duration", "jobs", "crash_recovered", "memory", "protect"),
+    "reboot": ("previous_soak", "boot_changed", "restart_halted", "protect"),
+    "suite": ("suite", "protect"),
+    "precall": ("precall", "protect"),
+    "leak": ("scanned", "findings", "protect"),
+}
+
+
+def tool_sha_at(commit):
+    """sha256 of tools/c2_host.py as committed at `commit` (the generator of a result must be that exact tool)."""
+    if not isinstance(commit, str) or not SHA.fullmatch(commit):
+        return None
+    try:
+        out = subprocess.run(["git", "-C", str(ROOT), "show", commit + ":tools/c2_host.py"], capture_output=True,
+                             timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return hashlib.sha256(out.stdout).hexdigest() if out.returncode == 0 else None
+
+
+TOOL_SHA_AT = tool_sha_at   # replaceable in tests
+
+
 def verify_artifact(path, digest, record=None, accepts=None):
     """A real result file in the private inbox exists, has this sha256 and says what the record says (result,
     commit, environment fingerprint). False when any of that cannot be checked."""
@@ -74,15 +103,61 @@ def verify_artifact(path, digest, record=None, accepts=None):
         if not (isinstance(res, dict) and res.get("result") == record["result"] and res.get("commit") == record["commit"]
                 and res.get("fingerprint") == fp):
             return False
-        # the kind of result must be one this gate accepts, for exactly the checks it may prove
-        return accepts is None or (res.get("tool") == "c2_host" and isinstance(res.get("kind"), str)
-                                   and set(record["covers"]) <= set(accepts.get(res["kind"], [None])))
+        if accepts is None:
+            return True
+        kind = res.get("kind")
+        # generator: the exact tool of the verified commit; kind: one this gate accepts, for the checks it may prove
+        if res.get("tool") != "c2_host" or kind not in RESULT_SCOPE or kind not in accepts \
+                or not set(record["covers"]) <= set(accepts[kind]) or res.get("tool_sha") != TOOL_SHA_AT(record["commit"]):
+            return False
+        if record["result"] == "PASS":   # scope: everything this kind must check was checked and passed
+            got = {c.get("id"): c.get("result") for c in res.get("checks", []) if isinstance(c, dict)}
+            if any(got.get(c) != "PASS" for c in RESULT_SCOPE[kind]):
+                return False
+        return kind
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return False
 
 
 ARTIFACT_CHECK = verify_artifact   # replaceable in tests
-SIGNED_CHECK = None                # (audit id, what it approves: gate or step id) -> bool, from the host holding signed approvals
+APPROVER_KEY = ROOT / "registry" / "approver.pub"        # the user's Ed25519 public key (public by design)
+APPROVALS = INBOX / "approvals" / "signed.jsonl"         # signed approvals, one JSON line each, append-only
+
+
+def approval_message(seq, what, at, ref):
+    """The exact bytes the user signs: one approval number, one decision (gate or step id), date, chat message."""
+    return json.dumps({"seq": seq, "what": what, "at": at, "ref": ref}, sort_keys=True,
+                      separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def ledger_check(n, what, key_path=None, ledger=None):
+    """Signed approval number n approves exactly `what`: a ledger line verifies under the user's public key.
+    The AI never holds the private key, so it cannot make such a line (unlike the HMAC audit keys today)."""
+    key_path, ledger = Path(key_path or APPROVER_KEY), Path(ledger or APPROVALS)
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        from cryptography.exceptions import InvalidSignature
+        import base64
+        pub = Ed25519PublicKey.from_public_bytes(base64.b64decode(key_path.read_text(encoding="ascii").strip()))
+        seen = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (ImportError, OSError, ValueError):
+        return False
+    lines = [x for x in seen if isinstance(x, dict) and x.get("seq") == n]
+    if len(lines) != 1 or [x.get("seq") for x in seen].count(n) != 1:
+        return False                                   # missing or ambiguous number
+    x = lines[0]
+    if x.get("what") != what or not (isinstance(x.get("at"), str) and DATE.fullmatch(x["at"])) \
+            or not (isinstance(x.get("ref"), str) and CMSG.fullmatch(x["ref"])):
+        return False
+    try:
+        pub.verify(base64.b64decode(x.get("sig", "")), approval_message(n, what, x["at"], x["ref"]))
+        return True
+    except (InvalidSignature, ValueError, TypeError):
+        return False
+
+
+# (approval number, what it approves) -> bool. Only when the user's public key is registered; else unverifiable.
+SIGNED_CHECK = ledger_check if APPROVER_KEY.exists() else None
 _FILES = None
 
 
@@ -267,6 +342,15 @@ def gate_view(g, changed=changed_since, envs=None):
     failing = "FAIL" in (v["synthetic"], v["real"], v["approval"])
     real_cov = {c for r in ev if r["level"] == "real" and record_status(r, changed, envs, g) == "PASS" for c in r["covers"]}
     covers_all = set(v["checks"]) <= real_cov
+    need_kinds = set((g or {}).get("require", []))
+    if need_kinds:
+        have = set()
+        for r in ev:
+            if r["level"] == "real" and record_status(r, changed, envs, g) == "PASS":
+                k = ARTIFACT_CHECK(*ARTIFACT.fullmatch(r["basis"]).groups(), r, accepts_of(g))
+                if isinstance(k, str):
+                    have.add(k)
+        covers_all = covers_all and need_kinds <= have      # every required kind of result is there
     approved = v["approval"] in ("PASS", "SIGNED")
     v["met"] = {
         "synthetic": not failing and v["synthetic"] == "PASS",
@@ -339,6 +423,10 @@ def structure_errors(d):
         if not isinstance(acc, dict) or not all(isinstance(k, str) and isinstance(v, list) and all(isinstance(c, str) for c in v)
                                                 for k, v in acc.items()):
             out.append("gate %r accepts must map result kinds to check lists" % g.get("id"))
+        req = g.get("require", [])
+        if not isinstance(req, list) or not all(isinstance(k, str) for k in req) or \
+                (isinstance(acc, dict) and set(req) - set(acc)) or set(acc if isinstance(acc, dict) else {}) - set(RESULT_SCOPE):
+            out.append("gate %r require must list result kinds it accepts (known kinds only)" % g.get("id"))
     return out
 
 

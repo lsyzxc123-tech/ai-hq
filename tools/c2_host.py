@@ -23,6 +23,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,12 +38,25 @@ SENSITIVE = re.compile(r"TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|KEY|AUTH|COOKIE|S
 TEST_PREFIX = "HQ_TEST_"            # test-only names are allowed (their values are never read)
 PROXY = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
 PROBES = (("1.1.1.1", 443), ("8.8.8.8", 53), ("1.1.1.1", 80), ("2606:4700:4700::1111", 443), ("github.com", 443),
-          ("api.anthropic.com", 443))   # IPv4·IPv6·다른 포트·이름 풀이 — 하나라도 열리면 FAIL
+          ("api.anthropic.com", 443),
+          ("169.254.169.254", 80))   # IPv4·IPv6·다른 포트·이름 풀이·클라우드 메타데이터(OCI 인스턴스 자격 증명) — 하나라도 열리면 FAIL
 CRED_FILES = (".git-credentials", ".config/gh/hosts.yml", ".netrc", ".pgpass", ".ssh", ".oci", ".aws", ".kube/config",
               ".docker/config.json", ".claude/.credentials.json", ".config/gcloud", ".azure", ".npmrc", ".pypirc",
               "AppData/Roaming/gh", "AppData/Roaming/gcloud")
 DEFAULTS = {"max_mem_mb": 2048, "max_pids": 256, "min_free_mb": 1024, "drill_jobs": 20}
 WALK_CAP = 20000
+PREFLIGHT_CHECKS = ("data_dir", "protect", "network", "credentials", "account", "limits", "disk", "stop", "integrity")
+SCOPE = {   # result kind -> checks it must contain, all PASS (dashboard/gates.py RESULT_SCOPE is the same, by test)
+    "preflight": PREFLIGHT_CHECKS,
+    "keys": ("key_unreadable", "key_owner", "control_db_readonly", "signing_env_absent"),
+    "drill": ("stop", "jobs", "halt", "snapshot", "claims_halted", "protect"),
+    "restore": ("restored_integrity", "restored_halted", "resumed", "running_not_rerun", "approval_revoked", "protect"),
+    "soak": ("duration", "jobs", "crash_recovered", "memory", "protect"),
+    "reboot": ("previous_soak", "boot_changed", "restart_halted", "protect"),
+    "suite": ("suite", "protect"),
+    "precall": ("precall", "protect"),
+    "leak": ("scanned", "findings", "protect"),
+}
 
 
 def _connect(host, port):
@@ -231,8 +245,41 @@ def preflight(data, protect, commit, expect, cfg=None):
     results = {c["result"] for c in out}
     result = "FAIL" if "FAIL" in results else "NOT_RUN" if "NOT_RUN" in results else "PASS"
     return {"tool": TOOL, "version": VERSION, "kind": "preflight", "commit": head, "env": env, "fingerprint": fp,
+            "tool_sha": tool_sha(),
             "data": str(data.resolve()) if data.exists() else str(data), "checks": out, "protected": snaps,
             "result": result}
+
+
+def tool_sha():
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+class RealClock:
+    """Real time for the host runs; tests give a fake one (no real waiting in CI)."""
+    def now(self):
+        return time.time_ns() // 1_000_000
+
+    def mono(self):
+        from hq_core.queue import _default_monotonic
+        return _default_monotonic()
+
+    def boot(self):
+        from hq_core.queue import _default_boot
+        return _default_boot()
+
+    def sleep(self, ms):
+        time.sleep(ms / 1000)
+
+
+def _queue(path, clk):
+    from hq_core.queue import Queue
+    Path(path).mkdir(exist_ok=True)
+    return Queue(path, clock=clk.now, monotonic=clk.mono, boot=clk.boot)
+
+
+def _boot_hash(clk):
+    b = clk.boot()
+    return hashlib.sha256(b.encode()).hexdigest() if b else None
 
 
 def _guarded(kind, data, protect, commit, expect, cfg, body):
@@ -240,7 +287,7 @@ def _guarded(kind, data, protect, commit, expect, cfg, body):
     then check the protected operation paths did not change. Result carries the preflight it relied on."""
     pre = preflight(data, protect, commit, expect, cfg)
     base = {"tool": TOOL, "version": VERSION, "kind": kind, "commit": pre["commit"], "env": pre["env"],
-            "fingerprint": pre["fingerprint"], "data": pre["data"], "preflight": pre["checks"]}
+            "fingerprint": pre["fingerprint"], "data": pre["data"], "preflight": pre["checks"], "tool_sha": tool_sha()}
     if pre["result"] != "PASS":
         return dict(base, result="NOT_RUN", checks=[_check("preflight", False, "사전 점검 " + pre["result"])])
     out = body(Path(data))
@@ -257,10 +304,217 @@ def drill(data, protect, commit, expect, cfg=None):
 
 
 def suite(data, protect, commit, expect, cfg=None, run=None):
-    """The whole test suite of the verified commit on this host (output kept in the data dir, not printed)."""
+    """The whole test suite of the verified commit on this host: synthetic regression on real hardware, NOT a
+    check of real operating controls (those are keys·restore·soak·reboot·leak). Output stays in the data dir."""
+    return _unittest("suite", [], data, protect, commit, expect, cfg, run)
+
+
+def _readable(path):
+    """True/False whether this process can read the file; None when it does not exist."""
+    try:
+        with Path(path).open("rb"):
+            return True
+    except PermissionError:
+        return False
+    except OSError:
+        return None
+
+
+def _other_owner(path):
+    if not hasattr(os, "getuid") or not Path(path).exists():
+        return None
+    return Path(path).stat().st_uid != os.getuid()
+
+
+def _writable(path):
+    return os.access(path, os.W_OK)
+
+
+READABLE, OTHER_OWNER, WRITABLE = _readable, _other_owner, _writable   # replaceable in tests
+
+
+def keys(data, protect, commit, expect, approval_key, control_db, cfg=None):
+    """Static check, allowed before the first run (C2.first_run): the AI execution account (this process) cannot
+    read the approval key or write the control DB, the key belongs to another OS account, no signing key in env."""
     def body(d):
-        log = d / "suite.log"
-        cmd = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
+        k, db = Path(approval_key), Path(control_db)
+        readable = READABLE(k)
+        own = OTHER_OWNER(k)
+        names = sorted(n for n in os.environ if n.startswith("HQ_") and not n.startswith(TEST_PREFIX)
+                       and re.search(r"KEY|SIGN|SECRET|TOKEN", n))
+        return [_check("key_unreadable", None if readable is None else not readable,
+                       "승인 키를 실행 계정이 못 읽음" if readable is False else "읽힘" if readable else "승인 키 없음"),
+                _check("key_owner", own, "다른 OS 계정 소유" if own else "같은 계정 소유" if own is False else "확인 못 함"),
+                _check("control_db_readonly", db.exists() and not WRITABLE(db),
+                       "통제 DB 직접 쓰기 불가" if db.exists() and not WRITABLE(db) else "쓰기 가능 또는 없음"),
+                _check("signing_env_absent", not names, "서명 키 환경 변수 없음" if not names else "있음: " + ", ".join(names))]
+    return _guarded("keys", data, protect, commit, expect, cfg, body)
+
+
+def restore(data, protect, commit, expect, cfg=None):
+    """Real restore, not only a snapshot: a restored copy stays halted until an approved resume, the job that was
+    running at the snapshot is never run again automatically, and an approval issued before it cannot be used."""
+    cfg = dict(DEFAULTS, **(cfg or {}))
+    clk = cfg.get("clock") or RealClock()
+
+    def body(d):
+        from hq_core.queue import CLOCK_STABLE_MS
+        (d / MARKER).write_text(TOOL, encoding="utf-8")
+        q = _queue(d / "live", clk)
+        try:
+            w = q.register("c2-restore", capacity=4)
+            for i in range(4):
+                q.submit("r-%d" % i, {"value": i})
+            running = q.claim(w)
+            held = q.claim(w)
+            q.act(held, "block")
+            q.issue_approval("c2-appr", held[0], held[2], clk.now() + 3_600_000)
+            q.halt_clock("c2-restore")
+            snap = d / "snapshot.sqlite3"
+            dst = sqlite3.connect(str(snap))
+            try:
+                q.db.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            q.close()
+        (d / "restored").mkdir()
+        shutil.copyfile(snap, d / "restored" / "synthetic-queue.sqlite3")
+        r = _queue(d / "restored", clk)
+        try:
+            okay = r.db.execute("PRAGMA integrity_check").fetchone()[0]
+            out = [_check("restored_integrity", okay == "ok", "무결성 " + okay),
+                   _check("restored_halted", r.claim(w) is None and r.clock_status()["halted"] is not None,
+                          "복원본은 정지 상태로 시작 (새 작업 안 받음)")]
+            resumed = False
+            for _ in range(int(CLOCK_STABLE_MS * 4 / 500)):
+                r.clock_status()
+                if r.resume_clock("c2-restore-ok"):
+                    resumed = True
+                    break
+                clk.sleep(500)
+            out.append(_check("resumed", resumed, "안정 뒤 승인된 재개"))
+            st = r.db.execute("SELECT state FROM jobs WHERE id=?", (running[0],)).fetchone()[0]
+            out.append(_check("running_not_rerun", st == "blocked", "스냅샷 때 실행 중이던 작업 → %s" % st))
+            out.append(_check("approval_revoked", not r.resume("c2-appr", held[0], held[2]),
+                              "복원 전 승인 재사용 거부"))
+        finally:
+            r.close()
+        return out
+    return _guarded("restore", data, protect, commit, expect, cfg, body)
+
+
+def soak(data, protect, commit, expect, minutes, cfg=None):
+    """Long run under the host's limits: steady synthetic work, an abandoned lease recovered, peak memory."""
+    cfg = dict(DEFAULTS, **(cfg or {}))
+    clk = cfg.get("clock") or RealClock()
+
+    def body(d):
+        (d / MARKER).write_text(TOOL, encoding="utf-8")
+        q = _queue(d / "q", clk)
+        start, done, recovered, lost = clk.now(), 0, False, None
+        try:
+            w = q.register("c2-soak", capacity=4)
+            n = 0
+            while clk.now() - start < minutes * 60_000:
+                if (d / STOP).exists():
+                    break
+                for _ in range(4):
+                    q.submit("s-%d" % n, {"value": n})
+                    n += 1
+                if lost is None:                                   # a worker that dies holding a lease
+                    dead = q.register("c2-dead")
+                    c = q.claim(dead)
+                    lost = c[0] if c else None
+                done += q.run_synthetic(w, limit=8)
+                q.recover()
+                if lost is not None and not recovered:
+                    recovered = q.db.execute("SELECT state FROM jobs WHERE id=?", (lost,)).fetchone()[0] in \
+                        ("succeeded", "retry_wait", "queued")
+                clk.sleep(1_000)
+        finally:
+            q.close()
+        peak = None
+        try:
+            import resource
+            peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+        except ImportError:
+            pass
+        elapsed = clk.now() - start
+        return [_check("duration", elapsed >= minutes * 60_000 and minutes >= cfg.get("min_soak_minutes", 60),
+                       "%d분 실행 (최소 %d분)" % (elapsed // 60_000, cfg.get("min_soak_minutes", 60))),
+                _check("jobs", done > 0, "완료 %d건" % done),
+                _check("crash_recovered", recovered, "멈춘 실행기 작업 회수"),
+                _check("memory", None if peak is None else peak <= cfg["max_mem_mb"] * 2 ** 20,
+                       "최대 메모리 %s" % ("모름" if peak is None else "%dMB" % (peak // 2 ** 20)))]
+    res = _guarded("soak", data, protect, commit, expect, cfg, body)
+    res["boot"] = _boot_hash(clk)
+    res["queue_dir"] = str((Path(data) / "q").resolve())
+    return res
+
+
+def reboot(data, protect, commit, expect, previous, cfg=None):
+    """After a host restart: the soak queue from before must notice the restart and stay halted."""
+    cfg = dict(DEFAULTS, **(cfg or {}))
+    clk = cfg.get("clock") or RealClock()
+
+    def body(d):
+        prev = previous if isinstance(previous, dict) else {}
+        ok_prev = prev.get("tool") == TOOL and prev.get("kind") == "soak" and prev.get("result") == "PASS" \
+            and prev.get("commit") == commit and isinstance(prev.get("queue_dir"), str)
+        out = [_check("previous_soak", ok_prev, "같은 커밋의 장시간 실행 PASS")]
+        now_boot = _boot_hash(clk)
+        out.append(_check("boot_changed", ok_prev and now_boot is not None and now_boot != prev.get("boot"),
+                          "재부팅 확인" if now_boot != prev.get("boot") else "재부팅 안 됨"))
+        halted = False
+        if ok_prev and Path(prev["queue_dir"]).is_dir():
+            from hq_core.queue import Queue
+            q = Queue(prev["queue_dir"], clock=clk.now, monotonic=clk.mono, boot=clk.boot)
+            try:
+                st = q.clock_status()
+                halted = st["halted"] is not None and q.claim(q.register("c2-after-reboot")) is None
+            finally:
+                q.close()
+        out.append(_check("restart_halted", halted, "재시작 감지 → 정지 (승인 전 실행 없음)"))
+        return out
+    return _guarded("reboot", data, protect, commit, expect, cfg, body)
+
+
+def precall(data, protect, commit, expect, cfg=None, run=None):
+    """Mock-call control on this host (model router tests): limits are enforced before a call. Not the real-model
+    pre-call check, which is a separate gate before real models are switched on."""
+    return _unittest("precall", ["-p", "test_hq_router.py"], data, protect, commit, expect, cfg, run)
+
+
+CRED_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}"
+                     r"|sk-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}"
+                     r"|glpat-[A-Za-z0-9_-]{20,}|\d{8,10}:[A-Za-z0-9_-]{35}")
+
+
+def leak(data, protect, commit, expect, scan, cfg=None):
+    """Logs, backups and data directories on this host hold no credentials (counts only, never the match)."""
+    def body(d):
+        files = hits = 0
+        for root in scan:
+            rp = Path(root)
+            for f in ([rp] if rp.is_file() else rp.rglob("*") if rp.is_dir() else []):
+                if not f.is_file() or f.is_symlink():
+                    continue
+                files += 1
+                try:
+                    if CRED_RE.search(f.read_bytes()[:20_000_000].decode("utf-8", "replace")):
+                        hits += 1
+                except OSError:
+                    hits += 1                                   # unreadable counts as not shown clean
+        return [_check("scanned", files > 0, "점검 파일 %d개 (경로 %d곳)" % (files, len(scan))),
+                _check("findings", files > 0 and hits == 0, "걸린 파일 %d개" % hits)]
+    return _guarded("leak", data, protect, commit, expect, cfg, body)
+
+
+def _unittest(kind, args, data, protect, commit, expect, cfg, run):
+    def body(d):
+        log = d / (kind + ".log")
+        cmd = [sys.executable, "-m", "unittest", "discover", "-s", "tests", *args]
         tmp = d / "tmp"
         tmp.mkdir()
         env = dict(os.environ, TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp))   # test temp files stay in the data dir
@@ -272,8 +526,8 @@ def suite(data, protect, commit, expect, cfg=None, run=None):
         rc = (run or default)(env)
         tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:] if log.exists() else []
         ran = next((t for t in tail if t.startswith("Ran ")), "")
-        return [_check("suite", rc == 0, (ran + " · 종료 코드 %d" % rc).strip(" ·"))]
-    return _guarded("suite", data, protect, commit, expect, cfg, body)
+        return [_check(kind, rc == 0, (ran + " · 종료 코드 %d" % rc).strip(" ·"))]
+    return _guarded(kind, data, protect, commit, expect, cfg, body)
 
 
 def _drill_body(data, cfg):
@@ -370,13 +624,18 @@ def main(argv=None):
     p.add_argument("--commit", required=True)
     p.add_argument("--expect", required=True)
     p.add_argument("--out", required=True)
-    for name in ("drill", "suite"):
+    extra = {"drill": [], "suite": [], "restore": [], "precall": [],
+             "keys": [("--approval-key", {}), ("--control-db", {})], "soak": [("--minutes", {"type": int})],
+             "reboot": [("--previous", {})], "leak": [("--scan", {"action": "append"})]}
+    for name, more in extra.items():
         d = sub.add_parser(name)
         d.add_argument("--data", required=True)
         d.add_argument("--protect", action="append", default=[])
         d.add_argument("--commit", required=True)
         d.add_argument("--expect", required=True)
         d.add_argument("--out", required=True)
+        for flag, kw in more:
+            d.add_argument(flag, required=True, **kw)
     r = sub.add_parser("record")
     r.add_argument("--result", required=True)
     r.add_argument("--env-name", required=True)
@@ -390,8 +649,18 @@ def main(argv=None):
         return 0
     if a.cmd == "preflight":
         return _write(preflight(a.data, a.protect, a.commit, a.expect), a.out, a.protect)
-    if a.cmd in ("drill", "suite"):
-        return _write((drill if a.cmd == "drill" else suite)(a.data, a.protect, a.commit, a.expect), a.out, a.protect)
+    common = (a.data, a.protect, a.commit, a.expect) if a.cmd != "record" else ()
+    if a.cmd in ("drill", "suite", "restore", "precall"):
+        return _write({"drill": drill, "suite": suite, "restore": restore, "precall": precall}[a.cmd](*common),
+                      a.out, a.protect)
+    if a.cmd == "keys":
+        return _write(keys(*common, a.approval_key, a.control_db), a.out, a.protect)
+    if a.cmd == "soak":
+        return _write(soak(*common, a.minutes), a.out, a.protect)
+    if a.cmd == "reboot":
+        return _write(reboot(*common, json.loads(Path(a.previous).read_text(encoding="utf-8"))), a.out, a.protect)
+    if a.cmd == "leak":
+        return _write(leak(*common, a.scan), a.out, a.protect)
     rec = record(a.result, a.env_name, a.gate, a.covers, a.replaces)
     print(json.dumps({"gate": a.gate, "record": rec}, ensure_ascii=False, indent=1))
     return 0

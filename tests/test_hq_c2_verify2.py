@@ -43,7 +43,11 @@ class GatesRound2(unittest.TestCase):
             self.assertFalse(gates.gate_view(g, NEVER, ENVS)["met"]["real"], gid)
 
     def test_result_kind_and_tool_bound_to_covers(self):
-        good = {"tool": "c2_host", "kind": "preflight", "result": "PASS", "commit": "a" * 40, "fingerprint": FP}
+        good = {"tool": "c2_host", "kind": "preflight", "result": "PASS", "commit": "a" * 40, "fingerprint": FP,
+                "tool_sha": "t" * 64, "checks": [{"id": c, "result": "PASS"} for c in gates.RESULT_SCOPE["preflight"]]}
+        p = mock.patch.object(gates, "TOOL_SHA_AT", lambda c: "t" * 64)
+        p.start()
+        self.addCleanup(p.stop)
         acc = {"preflight": ["V6"], "drill": ["V5"]}
         g = gate(checks=["V5", "V6"], ev=[dict(REAL, basis=inbox_file(self, good), covers=["V5", "V6"])], accepts=acc)
         self.assertFalse(gates.gate_view(g, NEVER, ENVS)["met"]["real"])      # a preflight never proves V5
