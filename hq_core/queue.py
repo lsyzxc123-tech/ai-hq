@@ -96,10 +96,12 @@ ROUTER_SCHEMA = (
         calls_per_window INTEGER NOT NULL CHECK(calls_per_window > 0), needs_approval INTEGER NOT NULL CHECK(needs_approval IN (0,1)),
         approved INTEGER NOT NULL CHECK(approved IN (0,1)), version INTEGER NOT NULL)""",
     """CREATE TABLE task_kinds (kind TEXT PRIMARY KEY, capabilities TEXT NOT NULL, deterministic_ok INTEGER NOT NULL
-        CHECK(deterministic_ok IN (0,1)), base_calls INTEGER NOT NULL CHECK(base_calls BETWEEN 1 AND 100))""",
+        CHECK(deterministic_ok IN (0,1)), base_calls INTEGER NOT NULL CHECK(base_calls BETWEEN 1 AND 100),
+        version INTEGER NOT NULL)""",
     """CREATE TABLE data_floor (unit TEXT NOT NULL, action TEXT NOT NULL, sensitivity INTEGER NOT NULL
         CHECK(sensitivity BETWEEN 0 AND 2), risk INTEGER NOT NULL CHECK(risk BETWEEN 1 AND 3), PRIMARY KEY(unit,action))""",
     """CREATE TABLE routes (job INTEGER PRIMARY KEY REFERENCES jobs, resource TEXT NOT NULL, resource_version INTEGER NOT NULL,
+        kind_version INTEGER NOT NULL,
         task TEXT NOT NULL, calls INTEGER NOT NULL, estimate INTEGER NOT NULL, max_cost INTEGER NOT NULL, reasons TEXT NOT NULL,
         reroutes INTEGER NOT NULL DEFAULT 0)""",
     """CREATE TABLE resource_usage (resource TEXT NOT NULL, window_start INTEGER NOT NULL, calls INTEGER NOT NULL,
@@ -399,13 +401,17 @@ class Queue:
         self.db.execute("INSERT INTO clock_log(at,kind,detail) VALUES(?,?,?)", (at, kind, detail))
 
     controlled = False  # a policy Controller sets this; see hq_core/policy.py
+    routed = False      # a Router sets this; see hq_core/router.py
+    _admitting = False  # set by Controller while it submits a checked request
 
     def _enforced(self):
         return self.db.execute("SELECT enforce FROM control_state WHERE id=1").fetchone()[0] == 1
 
     def _uncontrolled(self):
-        """True when the DB enforces policy but this connection is not a Controller: refuse to act."""
-        return not self.controlled and self._enforced()
+        """True when the DB enforces policy but this connection is not a Controller, or the DB is
+        router-owned (a resource is registered) and this connection is not a Router: refuse to act."""
+        return ((not self.controlled and self._enforced())
+                or (not self.routed and self.db.execute("SELECT 1 FROM resources LIMIT 1").fetchone() is not None))
 
     def _authorize_claim(self, row, worker, now):
         """Controller hook: return None to allow, or a reason after moving the job out of the ready set."""
@@ -510,6 +516,10 @@ class Queue:
             raise ValueError("invalid synthetic integer")
         encoded = json.dumps({"value": value}, separators=(",", ":"))
         with self.transaction():
+            if not self._admitting and (self._enforced() or self._uncontrolled()):
+                # Under enforcement only checked requests create jobs, so a request key cannot be taken
+                # in advance by an unsigned caller.
+                raise PermissionError("submit through a signed request")
             row = self.db.execute("""SELECT id,payload,coalesce(priority,0) AS priority FROM jobs
                                   LEFT JOIN task_options ON job=id WHERE request_key=?""", (key,)).fetchone()
             if row:

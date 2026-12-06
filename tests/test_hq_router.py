@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 
-from hq_core.policy import sign
+from hq_core.policy import Controller, sign
 from hq_core.router import Router, COOLDOWN_MS, MAX_REROUTES
 
 OWNER, OWNER_KEY = "owner", b"o" * 32
@@ -191,7 +191,7 @@ class ModelSwitchBypass(Base):
     def test_only_requester_reroutes_and_limit_holds(self):
         job, _ = self.req()
         with self.assertRaises(PermissionError):
-            self.reroute(job, requester=AI2)
+            self.reroute(job, requester=AI2)  # 다른 AI 는 못 함
         for _ in range(MAX_REROUTES):
             self.reroute(job)
         with self.assertRaises(PermissionError):
@@ -413,9 +413,9 @@ class VerifierRound1(Base):
 
     def test_same_key_different_task_or_max_cost_conflicts(self):
         self.req()
-        with self.assertRaises(ValueError):
+        with self.assertRaises(PermissionError):
             self.req(t=task(sensitivity=2))
-        with self.assertRaises(ValueError):
+        with self.assertRaises(PermissionError):
             self.req(max_cost=5)
 
     def test_many_failures_do_not_break_selection(self):
@@ -438,6 +438,96 @@ class VerifierRound1(Base):
         job, _ = self.req()
         self.resource("sub", kind="subscription", caps=["text", "arith"], quality=3, risk=2, data=1, cost=0)
         self.assertEqual(self.q.claim(self.w)[0], job)
+
+
+
+class VerifierRound2(Base):
+    """독립 검증 2차 결함 재발 방지 (2026-12-06)."""
+
+    def bump_sub(self, calls):
+        self.resource("sub", kind="subscription", caps=["text", "arith"], quality=3, risk=2, data=1, cost=0,
+                      calls=calls)
+
+    def test_phase2_controller_cannot_use_router_db(self):
+        job, _ = self.req()
+        ctl = Controller(self.dir, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall,
+                         monotonic=lambda: self.c.mono, boot=lambda: "b")
+        self.addCleanup(ctl.close)
+        self.assertIsNone(ctl.claim(ctl.register("old")))
+        with self.assertRaises(PermissionError):
+            ctl.request("raw", {"value": 1}, requester=AI, unit="securities", action="research", cost=0,
+                        nonce="z1", signature="x")
+        self.assertEqual(self.q.claim(self.w)[0], job)  # 라우터 작업은 멀쩡함
+
+    def test_hq_edits_do_not_strand_work(self):
+        job, _ = self.req()
+        for calls in range(50, 50 + MAX_REROUTES + 2):
+            self.bump_sub(calls)
+            self.reroute(job)  # HQ 편집 때문에 강제된 다시 고르기는 횟수에 안 셈
+        self.assertEqual(self.q.claim(self.w)[0], job)
+
+    def test_approve_refused_while_route_invalid_and_hq_can_reroute(self):
+        job, _ = self.req(t=task(quality=5, difficulty=5))  # 200 → 사람 승인
+        self.resource("api", kind="api", caps=["text", "arith"], quality=5, risk=3, data=1, cost=20, calls=99)
+        with self.assertRaises(PermissionError):
+            self.approve(job)
+        self.reroute(job, requester=OWNER)  # 요청자가 없어도 본사가 고칠 수 있음
+        self.approve(job)
+        self.assertEqual(self.q.claim(self.w)[0], job)
+
+    def test_hq_adopts_pre_router_job(self):
+        self.q._admitting = True  # 라우터 이전 Phase 2 요청을 흉내: 인가만 있고 경로 없음
+        job = self.q.submit("old", {"value": 1})
+        self.q._admitting = False
+        self.q.db.execute("""INSERT INTO authorizations(job,requester,unit,action,cost,digest,policy_version,state)
+            VALUES(?,?,?,?,?,?,?,'authorized')""", (job, AI, "securities", "research", 0, "x", 1))
+        self.assertIsNone(self.q.claim(self.w))  # 경로 없음 → 실행 안 함
+        resource, state = self.admin("adopt", job=job, task=task(), max_cost=100)
+        self.assertEqual((resource, state), ("sub", "authorized"))
+        self.assertEqual(self.q.claim(self.w)[0], job)
+
+    def test_task_kind_change_rechecked(self):
+        job, _ = self.req()
+        self.admin("task_kind", kind="summarize", capabilities=["text"], deterministic_ok=False, base_calls=50)
+        self.assertIsNone(self.q.claim(self.w))
+        self.reroute(job)
+        self.assertEqual(self.q.explain(job)["calls"], 50)
+
+    def test_reroute_keeps_human_for_rerun_after_unknown_cost(self):
+        self.resource("api2", kind="api", caps=["text"], quality=5, risk=3, data=1, cost=21)
+        job, _ = self.req(t=task(quality=5))
+        c = self.q.claim(self.w)
+        self.q.act(c, "retry")  # 비용 모름
+        g = self.q.db.execute("SELECT generation FROM reservations WHERE job=? AND state='unknown'", (job,)).fetchone()[0]
+        self.admin("reconcile", job=job, generation=g, actual=40)
+        self.approve(job)
+        self.resource("api", kind="api", caps=["text", "arith"], quality=5, risk=3, data=1, cost=20, approved=False)
+        self.assertEqual(self.reroute(job)[1], "pending")
+
+    def test_clock_reconcile_clamps_circuit(self):
+        for i in range(3):
+            self.req(f"f{i}")
+        for _ in range(3):
+            c = self.q.claim(self.w)
+            self.q.act(c, "fail", cost=0)
+            self.c.tick(10)
+        self.c.wall -= 10 * 86_400_000  # 벽시계가 10일 뒤로
+        self.q.clock_status()  # 멈춤
+        self.c.tick(1_000)
+        self.q.clock_status()  # 안정 시작
+        self.c.tick(6_000)
+        self.assertTrue(self.admin("resume_clock", request="r1"))
+        until = self.q.db.execute("SELECT open_until FROM resource_health WHERE resource='sub'").fetchone()[0]
+        self.assertLessEqual(until, self.c.wall + COOLDOWN_MS)
+
+    def test_unsigned_submit_refused_and_conflict_audited(self):
+        with self.assertRaises(PermissionError):
+            self.q.submit("squat", {"value": 9})
+        self.req("k")
+        with self.assertRaises(PermissionError):
+            self.req("k", max_cost=5)
+        self.assertTrue(self.q.db.execute("""SELECT 1 FROM audit WHERE op='request' AND decision='deny'
+            AND json_extract(detail,'$.reason')='idempotency key conflict'""").fetchone())
 
 
 if __name__ == "__main__":

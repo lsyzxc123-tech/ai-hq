@@ -395,6 +395,8 @@ class Controller(Queue):
         denial = cost = None
         with self.transaction():
             now = self._now()
+            if self._uncontrolled():
+                raise PermissionError("this DB needs a Router connection")
             try:
                 self._verify(now, requester, op, args, nonce, signature, kinds=REQUEST_KINDS)
             except PermissionError as error:
@@ -415,7 +417,11 @@ class Controller(Queue):
                                                                       "cost": cost, "reason": denial})
         if denial:
             raise PermissionError(denial)
-        job = self.submit(key, payload, **options)
+        self._admitting = True
+        try:
+            job = self.submit(key, payload, **options)
+        finally:
+            self._admitting = False
         with self.transaction():
             now = self._now()
             policy, version = self._policy()

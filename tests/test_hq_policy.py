@@ -101,7 +101,11 @@ class UnauthorizedExecution(Base):
         self.assertEqual(len(self.denied("request")), 2)
 
     def test_job_without_authorization_never_runs(self):
-        job = self.q.submit("raw", {"value": 1})  # Controller 를 거치지 않은 작업
+        with self.assertRaises(PermissionError):
+            self.q.submit("raw0", {"value": 1})  # 통제 중엔 서명 없는 제출 불가
+        self.q._admitting = True  # 서명 확인 뒤 인가 전에 멈춘 경우를 흉내 (인가 없는 작업)
+        job = self.q.submit("raw", {"value": 1})
+        self.q._admitting = False
         self.assertIsNone(self.q.claim(self.w))
         self.assertEqual(self.state(job), "blocked")
 
@@ -486,7 +490,9 @@ class VerifierFindings(Base):
         self.assertIsNone(self.q.claim(self.w))
         self.admin(OWNER, "budget", unit="securities", period=PERIOD, cap=100)
         self.assertEqual(self.q.claim(self.w)[0], a)
+        self.q._admitting = True  # 제출 뒤 인가 전 중단 흉내
         orphan = self.q.submit("o", {"value": 5})
+        self.q._admitting = False
         self.assertIsNone(self.q.claim(self.w))
         self.assertEqual(self.req("o", value=5, cost=0), (orphan, "authorized"))
         self.assertEqual(self.q.claim(self.w)[0], orphan)
@@ -652,7 +658,8 @@ class Round3Findings(Base):
         loose = Queue(self.dir, clock=lambda: self.c.wall + 40 * 86_400_000)
         self.addCleanup(loose.close)
         loose.clock_status()
-        loose.submit("raw", {"value": 1})
+        with self.assertRaises(PermissionError):
+            loose.submit("raw", {"value": 1})
         self.assertEqual(self.q.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0], floor)
 
     def _legacy_running(self):

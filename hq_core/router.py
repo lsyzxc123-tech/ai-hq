@@ -57,8 +57,9 @@ def _caps(values):
 
 
 class Router(Controller):
-    admin_ops = Controller.admin_ops + ("resource", "task_kind", "data_floor")
-    hq_only = Controller.hq_only + ("resource", "task_kind", "data_floor")
+    routed = True
+    admin_ops = Controller.admin_ops + ("resource", "task_kind", "data_floor", "adopt")
+    hq_only = Controller.hq_only + ("resource", "task_kind", "data_floor", "adopt")
     _pending_route = None
 
     # ---------- signed HQ registry ----------
@@ -98,10 +99,17 @@ class Router(Controller):
         caps = _caps(capabilities)
         if type(deterministic_ok) is not bool or not _int_in(base_calls, 1, 100):
             raise ValueError("invalid task kind")
-        self.db.execute("""INSERT INTO task_kinds VALUES(?,?,?,?) ON CONFLICT(kind) DO UPDATE SET
-            capabilities=excluded.capabilities,deterministic_ok=excluded.deterministic_ok,base_calls=excluded.base_calls""",
-                        (kind, caps, int(deterministic_ok), base_calls))
-        self._audit(now, who["id"], "task_kind", None, "allow", {"kind": kind})
+        old = self.db.execute("SELECT * FROM task_kinds WHERE kind=?", (kind,)).fetchone()
+        if old is not None and (old["capabilities"], old["deterministic_ok"], old["base_calls"]) == (
+                caps, int(deterministic_ok), base_calls):
+            return  # identical: keep the version
+        version = 1 if old is None else old["version"] + 1
+        self.db.execute("""INSERT INTO task_kinds VALUES(?,?,?,?,?) ON CONFLICT(kind) DO UPDATE SET
+            capabilities=excluded.capabilities,deterministic_ok=excluded.deterministic_ok,base_calls=excluded.base_calls,
+            version=excluded.version""", (kind, caps, int(deterministic_ok), base_calls, version))
+        self._audit(now, who["id"], "task_kind", None, "allow", {
+            "kind": kind, "capabilities": json.loads(caps), "deterministic_ok": deterministic_ok,
+            "base_calls": base_calls, "version": version})
 
     def _op_data_floor(self, now, who, unit, action, sensitivity, risk):
         identifier(unit), identifier(action)
@@ -216,7 +224,7 @@ class Router(Controller):
             if old is not None:
                 # Idempotent only for the same request: the first route stands.
                 if json.loads(old["task"]) != effective or old["max_cost"] != max_cost:
-                    raise ValueError("idempotency key conflict")
+                    raise PermissionError("idempotency key conflict")  # audited, nonce burnt
                 return old["estimate"]
             res, calls, estimate, trace = self.select(now, effective)
             if estimate > max_cost:
@@ -236,9 +244,10 @@ class Router(Controller):
         self._pending_route = None
         if self.db.execute("SELECT 1 FROM routes WHERE job=?", (job,)).fetchone():
             return
-        self.db.execute("""INSERT INTO routes(job,resource,resource_version,task,calls,estimate,max_cost,reasons)
-            VALUES(?,?,?,?,?,?,?,?)""", (job, res["id"], res["version"], canonical(task), calls, estimate, max_cost,
-                                         canonical(trace)))
+        kind_version = self.db.execute("SELECT version FROM task_kinds WHERE kind=?", (task["kind"],)).fetchone()[0]
+        self.db.execute("""INSERT INTO routes(job,resource,resource_version,kind_version,task,calls,estimate,max_cost,
+            reasons) VALUES(?,?,?,?,?,?,?,?,?)""", (job, res["id"], res["version"], kind_version, canonical(task),
+                                                    calls, estimate, max_cost, canonical(trace)))
         self._audit(now, "router", "route", job, "allow", {"resource": res["id"], "version": res["version"],
                                                           "estimate": estimate, "trace": trace})
 
@@ -249,7 +258,8 @@ class Router(Controller):
         r = self._route(job)
         if r is None:
             return None
-        return {"resource": r["resource"], "version": r["resource_version"], "calls": r["calls"],
+        return {"resource": r["resource"], "version": r["resource_version"], "kind_version": r["kind_version"],
+                "calls": r["calls"],
                 "task": json.loads(r["task"]), "max_cost": r["max_cost"]}
 
     def _extra_needs(self, job):
@@ -267,9 +277,12 @@ class Router(Controller):
                                        "task": json.loads(r["task"]), "reasons": json.loads(r["reasons"])}
 
     def reroute(self, job, *, requester, nonce, signature):
-        """Requester-signed re-selection for a job that is not running (e.g. its resource is down or was
-        withdrawn). The new route is judged by policy again; a human approval does not carry over."""
-        denial = None
+        """Re-selection for a job that is not running (e.g. its resource is down, withdrawn or changed),
+        signed by the job's requester or by an HQ human. The new route is judged by policy again; a human
+        approval does not carry over. Only voluntary reroutes count against MAX_REROUTES: a reroute
+        forced by an HQ edit that invalidated the route is free (so HQ edits cannot strand work)."""
+        identifier(requester)
+        denial = result = None
         with self.transaction():
             now = self._now()
             try:
@@ -277,7 +290,6 @@ class Router(Controller):
                              kinds=("ai", "service", "human"))
             except PermissionError as error:
                 denial = str(error)
-                result = None
             if denial is None:
                 denial, result = self._reroute(now, job, requester)
                 if denial:
@@ -286,43 +298,71 @@ class Router(Controller):
             raise PermissionError(denial)
         return result
 
-    def _reroute(self, now, job, requester):
+    def _is_hq_human(self, principal):
+        return self.db.execute("SELECT 1 FROM principals WHERE id=? AND kind='human' AND unit='hq' AND active=1",
+                               (principal,)).fetchone() is not None
+
+    def _reroute(self, now, job, signer):
         r = self._route(job)
         a = self.db.execute("SELECT * FROM authorizations WHERE job=?", (job,)).fetchone()
-        row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
         if r is None or a is None:
             return "not a routed job", None
-        if a["requester"] != requester:
-            return "only the requester may reroute", None
+        if a["requester"] != signer and not self._is_hq_human(signer):
+            return "only the requester or HQ may reroute", None
+        forced = self._route_invalid(r) is not None
+        if not forced and r["reroutes"] >= MAX_REROUTES:
+            return "reroute limit reached", None
+        return self._apply_route(now, job, a, json.loads(r["task"]), r["max_cost"], signer, "reroute",
+                                 count=not forced)
+
+    def _op_adopt(self, now, who, job, task, max_cost):
+        """HQ routes a job that was authorized before the router (Phase 2 request on this DB)."""
+        task = check_task(task)
+        if type(max_cost) is not int or max_cost < 0:
+            raise ValueError("invalid max_cost")
+        a = self.db.execute("SELECT * FROM authorizations WHERE job=?", (job,)).fetchone()
+        if a is None or self._route(job) is not None:
+            raise ValueError("only an authorized job without a route can be adopted")
+        denial, result = self._apply_route(now, job, a, task, max_cost, who["id"], "adopt", count=False)
+        if denial:
+            self._audit(now, who["id"], "adopt", job, "deny", {"reason": denial})
+            raise PermissionError(denial)
+        return result
+
+    def _apply_route(self, now, job, a, task, max_cost, actor, op, count):
+        row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
         if self._killed():
             return "emergency stop engaged", None
         if self._halted():
             return "clock halted", None
         if row["state"] not in ("queued", "retry_wait", "blocked") or a["state"] in ("revoked", "denied"):
             return "job cannot be rerouted now", None
-        if r["reroutes"] >= MAX_REROUTES:
-            return "reroute limit reached", None
-        task = self._effective(a["unit"], a["action"], json.loads(r["task"]))
+        task = self._effective(a["unit"], a["action"], task)
         try:
             res, calls, estimate, trace = self.select(now, task)
         except PermissionError as error:
             return str(error), None
-        if estimate > r["max_cost"]:
+        if estimate > max_cost:
             return "estimate above max_cost", None
-        if not self._grant_ok(requester, a["unit"], a["action"], estimate):
+        if not self._grant_ok(a["requester"], a["unit"], a["action"], estimate):
             return "no grant for unit/action/cost", None
+        kind_version = self.db.execute("SELECT version FROM task_kinds WHERE kind=?", (task["kind"],)).fetchone()[0]
+        self.db.execute("""INSERT INTO routes(job,resource,resource_version,kind_version,task,calls,estimate,max_cost,
+            reasons,reroutes) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET resource=excluded.resource,
+            resource_version=excluded.resource_version,kind_version=excluded.kind_version,task=excluded.task,
+            calls=excluded.calls,estimate=excluded.estimate,reasons=excluded.reasons,
+            reroutes=reroutes+excluded.reroutes""",
+                        (job, res["id"], res["version"], kind_version, canonical(task), calls, estimate, max_cost,
+                         canonical(trace), int(count)))
         unknown = self.db.execute("SELECT 1 FROM reservations WHERE job=? AND state='unknown'", (job,)).fetchone()
-        self.db.execute("""UPDATE routes SET resource=?,resource_version=?,task=?,calls=?,estimate=?,reasons=?,
-            reroutes=reroutes+1 WHERE job=?""", (res["id"], res["version"], canonical(task), calls, estimate,
-                                                 canonical(trace), job))
         policy, version = self._policy()
         payload = json.loads(row["payload"])
-        # A job that already ran and is held (unconfirmed or unknown cost) keeps needing a human:
-        # rerouting is never a way out of a hold that the policy thresholds did not cause.
+        # A job that already ran keeps needing a human when it is held (unconfirmed effect or unknown cost)
+        # or a human had to approve running it again: rerouting is never a way out of such a hold.
         needs = (a["action"] in policy["approval_actions"] or estimate > policy["auto_limit"]
-                 or self._extra_needs(job) or (row["attempt"] > 0 and (row["state"] == "blocked"
-                                                                        or a["state"] == "pending"))
-                 or unknown is not None)
+                 or self._extra_needs(job) or unknown is not None
+                 or (row["attempt"] > 0 and (row["state"] == "blocked" or a["state"] == "pending"
+                                             or a["approver"] is not None)))
         state = "pending" if needs else "authorized"
         self.db.execute("""UPDATE authorizations SET cost=?,digest=?,policy_version=?,approver=NULL,approval=NULL,
             expires=NULL,held=NULL,state=? WHERE job=?""",
@@ -331,7 +371,7 @@ class Router(Controller):
             self._release(row, "blocked", now, "approval required")
         elif not needs and row["state"] == "blocked":
             self._release(row, "queued", now, "rerouted")
-        self._audit(now, requester, "reroute", job, "pending" if needs else "allow",
+        self._audit(now, actor, op, job, "pending" if needs else "allow",
                     {"resource": res["id"], "estimate": estimate, "trace": trace})
         return None, (res["id"], state)
 
@@ -354,7 +394,9 @@ class Router(Controller):
         ok, until, why = self._available(res, r["calls"], now)
         if not ok:
             # Defer without consuming an attempt; the queue looks at other work meanwhile.
-            self.db.execute("UPDATE jobs SET due=max(due,?) WHERE id=?", (until, row["id"]))
+            if row["due"] < until:
+                self.db.execute("UPDATE jobs SET due=? WHERE id=?", (until, row["id"]))
+                self._event(row["id"], row["state"], row["state"], row["attempt"], now, "deferred: " + why)
             return "deferred: " + why
         reason = super()._authorize_claim(row, worker, now)
         if reason is None:
@@ -371,12 +413,32 @@ class Router(Controller):
             return "resource not approved"
         if res["version"] != r["resource_version"]:
             return "resource changed"
+        kind = self.db.execute("SELECT version FROM task_kinds WHERE kind=?",
+                               (json.loads(r["task"])["kind"],)).fetchone()
+        if kind is None or kind[0] != r["kind_version"]:
+            return "task kind changed"
         a = self.db.execute("SELECT unit,action FROM authorizations WHERE job=?", (r["job"],)).fetchone()
         task = json.loads(r["task"])
         if a is not None and self._effective(a["unit"], a["action"], task) != task:
             return "floor raised since routing"
         why = self._fits(res, task)
         return None if why is None else "route no longer fits: " + why
+
+    def _op_approve(self, now, who, job, digest, policy_version, expires):
+        r = self._route(job)
+        why = self._route_invalid(r) if r is not None else None
+        if why:
+            self._audit(now, who["id"], "approve", job, "deny", {"reason": "reroute first: " + why})
+            raise PermissionError("reroute first: " + why)
+        return super()._op_approve(now, who, job, digest, policy_version, expires)
+
+    def _clock_reconciled(self, now):
+        super()._clock_reconciled(now)
+        # Times taken under the suspect clock: never leave a resource closed or a window counted for longer
+        # than a normal cooldown or window from the reconciled time.
+        self.db.execute("UPDATE resource_health SET open_until=min(open_until,?) WHERE open_until>?",
+                        (now + COOLDOWN_MS, now))
+        self.db.execute("DELETE FROM resource_usage WHERE window_start>?", (now,))
 
     def _act_allowed(self, action, row, now):
         if not super()._act_allowed(action, row, now):
