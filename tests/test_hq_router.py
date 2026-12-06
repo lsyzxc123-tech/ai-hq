@@ -10,6 +10,7 @@ from hq_core.router import Router, COOLDOWN_MS, MAX_REROUTES
 OWNER, OWNER_KEY = "owner", b"o" * 32
 AI, AI_KEY = "agent", b"a" * 32
 AI2, AI2_KEY = "agent2", b"b" * 32
+EXEC, EXEC_KEY = "exec", b"e" * 32
 START = 1_796_000_000_000  # 2026-11
 PERIOD = "2026-11"
 
@@ -32,13 +33,14 @@ class Base(unittest.TestCase):
         self.dir = self.tmpdir()
         self.c = Clocks()
         self.nonces = itertools.count()
-        self.keys = {OWNER: OWNER_KEY, AI: AI_KEY, AI2: AI2_KEY}
+        self.keys = {OWNER: OWNER_KEY, AI: AI_KEY, AI2: AI2_KEY, EXEC: EXEC_KEY}
         self.q = self.open()
         self.q.bootstrap(OWNER, "hq")
         for who in (AI, AI2):
             self.admin("principal", id=who, kind="ai", unit="securities")
             self.admin("grant", principal=who, unit="securities", action="research", max_cost=10_000)
         self.admin("budget", unit="securities", period=PERIOD, cap=100_000)
+        self.admin("principal", id=EXEC, kind="service", unit="hq")
         self.admin("policy", approval_actions=["trade"], auto_limit=100)
         self.admin("data_floor", unit="securities", action="research", sensitivity=0, risk=1)
         self.admin("budget", unit="_all", period=PERIOD, cap=1_000_000)
@@ -47,7 +49,13 @@ class Base(unittest.TestCase):
         self.resource("calc", kind="deterministic", caps=["arith"], quality=5, risk=3, data=2, cost=0)
         self.resource("sub", kind="subscription", caps=["text", "arith"], quality=3, risk=2, data=1, cost=0)
         self.resource("api", kind="api", caps=["text", "arith"], quality=5, risk=3, data=1, cost=20)
-        self.w = self.q.register("w", capacity=8)
+        self.w = self.worker()
+
+    def worker(self, principal=EXEC, label="w", q=None):
+        q = q or self.q
+        n = self.nonce()
+        args = {"label": label, "capacity": 8}
+        return q.register_worker(principal, label, 8, n, sign(self.keys[principal], "worker", args, n, q.instance))
 
     def tmpdir(self):
         d = tempfile.TemporaryDirectory()
@@ -80,15 +88,17 @@ class Base(unittest.TestCase):
                    model=model or id, capabilities=caps, quality=quality, max_risk=risk, data_max=data,
                    cost_per_call=cost, window_ms=window_ms, calls_per_window=calls,
                    needs_approval=needs_approval, approved=approved)
+        self.admin("bind", principal=EXEC, resource=id, bound=True)  # 시험 실행기는 모든 자원을 돌림
 
-    def req(self, key="k", t=None, max_cost=1_000, requester=AI, action="research", value=1, q=None, **options):
+    def req(self, key="k", t=None, max_cost=1_000, requester=AI, action="research", value=1, q=None,
+            allow_paid=True, **options):
         q = q or self.q
         t = t or task()
         n = self.nonce()
-        args = Router.route_args(key, {"value": value}, "securities", action, t, max_cost, **options)
+        args = Router.route_args(key, {"value": value}, "securities", action, t, max_cost, allow_paid, **options)
         sig = sign(self.keys[requester], "route", args, n, q.instance)
         return q.request_model(key, {"value": value}, requester=requester, unit="securities", action=action,
-                               task=t, max_cost=max_cost, nonce=n, signature=sig, **options)
+                               task=t, max_cost=max_cost, nonce=n, signature=sig, allow_paid=allow_paid, **options)
 
     def reroute(self, job, requester=AI):
         n = self.nonce()
@@ -200,11 +210,11 @@ class ModelSwitchBypass(Base):
     def test_requester_signature_covers_task_and_max_cost(self):
         t = task()
         n = self.nonce()
-        args = Router.route_args("s", {"value": 1}, "securities", "research", t, 1_000)
+        args = Router.route_args("s", {"value": 1}, "securities", "research", t, 1_000, True)
         sig = sign(AI_KEY, "route", args, n, self.q.instance)
         with self.assertRaises(PermissionError):
             self.q.request_model("s", {"value": 1}, requester=AI, unit="securities", action="research",
-                                 task=task(quality=5), max_cost=1_000, nonce=n, signature=sig)
+                                 task=task(quality=5), max_cost=1_000, nonce=n, signature=sig, allow_paid=True)
 
 
 class ApiCost(Base):
@@ -276,7 +286,7 @@ class Duplicates(Base):
     def test_two_connections_claim_once_and_reserve_once(self):
         job, _ = self.req(t=task(quality=5))
         other = self.open()
-        w2 = other.register("w2")
+        w2 = self.worker(label="w2", q=other)
         first, second = self.q.claim(self.w), other.claim(w2)
         self.assertEqual([c for c in (first, second) if c], [first or second])
         self.assertEqual(self.q.db.execute("SELECT count(*) FROM reservations WHERE job=?", (job,)).fetchone()[0], 1)
@@ -375,7 +385,7 @@ class Regression(Base):
     def test_complete_settles_cost(self):
         job, _ = self.req(t=task(quality=5))
         c = self.q.claim(self.w)
-        self.q.act(c, "complete", 7, cost=30)
+        self.q.act(c, "complete", 7, cost=30, calls=2)
         b = self.q.budget("securities", PERIOD)
         self.assertEqual((b["reserved"], b["spent"]), (0, 30))
         self.assertTrue(self.q.verify_audit())
@@ -482,7 +492,7 @@ class VerifierRound2(Base):
         self.q.db.execute("""INSERT INTO authorizations(job,requester,unit,action,cost,digest,policy_version,state)
             VALUES(?,?,?,?,?,?,?,'authorized')""", (job, AI, "securities", "research", 0, "x", 1))
         self.assertIsNone(self.q.claim(self.w))  # 경로 없음 → 실행 안 함
-        resource, state = self.admin("adopt", job=job, task=task(), max_cost=100)
+        resource, state = self.admin("adopt", job=job, task=task(), max_cost=100, allow_paid=True)
         self.assertEqual((resource, state), ("sub", "authorized"))
         self.assertEqual(self.q.claim(self.w)[0], job)
 
