@@ -12,6 +12,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PYTHONUTF8: "1"   # Windows 기본 cp1252 로는 한국어 출력이 깨짐
+
 concurrency:
   group: hq-tests-${{ github.ref }}
   cancel-in-progress: true
