@@ -96,7 +96,8 @@
    "state": "done",
    "synthetic": true,
    "evidence": [
-    "ai-hq#116"
+    "ai-hq#116",
+    "ai-hq#118"
    ],
    "verify": {
     "tests": 547,
@@ -108,10 +109,16 @@
    "id": "P6",
    "track": "enterprise",
    "name": "통합 재무·사업 관리",
-   "state": "todo",
+   "state": "done",
    "synthetic": true,
-   "evidence": [],
-   "verify": {}
+   "evidence": [
+    "ai-hq#119"
+   ],
+   "verify": {
+    "tests": 595,
+    "independent": 2,
+    "ci": "linux,windows"
+   }
   },
   {
    "id": "P7",
@@ -277,6 +284,22 @@
    "status": "open",
    "title": "실제 계열사 저장소·토큰·보고 수집 연결",
    "doc": "docs/PHASE_5_CONNECT.md"
+  },
+  {
+   "id": "G-P6-SIGN",
+   "stage": "P6",
+   "kind": "blocker",
+   "status": "open",
+   "title": "장부 정정·수기 승인을 서명·감사 사슬에 묶고 덧붙이기 전용 저장",
+   "doc": "docs/PHASE_6_FINANCE.md"
+  },
+  {
+   "id": "G-P6-REAL",
+   "stage": "P6",
+   "kind": "approval",
+   "status": "open",
+   "title": "실제 청구서·결제·계정 자료 연결",
+   "doc": "docs/PHASE_6_FINANCE.md"
   },
   {
    "id": "G-A2",

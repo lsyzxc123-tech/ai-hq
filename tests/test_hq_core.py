@@ -147,7 +147,7 @@ os._exit(73)
         allowed = {"ctypes","os","json","re","sqlite3","time","contextlib","pathlib","tempfile","queue",
                    "hashlib","hmac",  # Phase 2 서명·감사 사슬 (표준 라이브러리, 네트워크 없음)
                    "policy",  # Phase 3 라우터가 Phase 2 통제를 이어받음 (내부 모듈)
-                   "router",  # Phase 5 Hub 가 Phase 3·4 라우터를 이어받음 (내부 모듈)
+                   "router", "connect",  # Phase 5 Hub·Phase 6 재무가 보고 계약을 씀 가 Phase 3·4 라우터를 이어받음 (내부 모듈)
                    "posixpath","unicodedata","collections","datetime","types"}  # 자율 루프 agenda.py (순수 함수, 표준 라이브러리, 네트워크 없음)
         for path in (root/"hq_core").glob("*.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf8"))):
