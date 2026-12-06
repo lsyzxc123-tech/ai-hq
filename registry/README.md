@@ -51,5 +51,7 @@
 - 증거 기록 = `level`(synthetic/real/approval)·`result`(PASS/FAIL/NOT_RUN)·`commit`(합성은 HEAD, 실제는 40자 SHA)·`env`·`method`(합성은 시험만, 실제는 시험·도구·절차 문서)·`basis`·`verifier`(승인은 user)·`recheck`(저장소 파일과 맞는 경로 패턴)·`covers`(증명하는 검증 항목)·`replaces`(대체하는 앞선 FAIL 순번 또는 null). 실제 기록은 env `이름@지문`(environments 에 등록)·basis `ai-hq-inbox:<경로>#<sha256>`, 승인 기록은 method `chat:cmsg_…` 또는 `audit:<번호>`. 실제 기록은 `python tools/c2_host.py record` 로 만든다.
 - 관문을 `closed` 로 바꾸려면 approval 은 승인 기록, blocker·verify 는 실제 PASS 기록이 먼저 있어야 한다. 합성 PASS 만으로는 못 닫는다.
 - `cutover`: 운영 전환 C1~C4. 단계의 `approval` 은 `{by: user, at: YYYY-MM-DD, ref: cmsg_…[, audit]}` 또는 null (C3·C4 는 서명 승인 audit 필요), `plan` 은 시험 계획 문서.
+- `accepts`: 관문이 받는 실제 결과 종류 → 그 종류가 증명할 수 있는 검증 항목 (없으면 실제 PASS 불가). `require`: 모두 있어야 하는 종류 (예: G-HOST = soak+reboot). suite 는 G-C2-SUITE 만.
+- 서명 승인: 공개 키 `registry/approver.pub` = `<공개 키>` 줄 + `ref <cmsg_…>` 줄(사용자가 지문을 올린 채팅 메시지, 사용자 PC 에서 `tools/approve.py keygen`, 바꾸면 보안 승인 대상), 장부 `ai-hq-inbox/approvals/signed.jsonl`. 없으면 audit 승인 UNVERIFIED. 실제 결과 파일도 사용자 서명(`approve.py attest`, what `evidence:<sha256>`)이 있어야 실제 PASS.
 - `activations`: 기능 활성화(A3·A4·REAL·LESSON·ISOLATION) `state` off/on·`after`. 승인은 줄에 적지 않고 그 기능의 승인 관문(`<id>/signed`)에. `environments`: 실제 검증 환경 이름 → 지문.
 - 확인: `python dashboard/gates.py` · 검사 `tests/test_stages.py`·`tests/test_hq_phase8.py` GateEvidence.

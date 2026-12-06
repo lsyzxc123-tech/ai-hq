@@ -262,7 +262,7 @@
    "stage": "P1",
    "kind": "blocker",
    "status": "open",
-   "title": "DB 복원·스냅샷·복제 뒤 halt→대조→resume 절차, 단일 호스트",
+   "title": "DB 정지·스냅샷·실제 복원 → 정지 상태로 시작 → 승인된 재개, 복원 전 작업·승인 재사용 차단 (단일 호스트)",
    "doc": "docs/PHASE_1B_HANDOFF.md",
    "checks": [
     "V5"
@@ -281,6 +281,21 @@
      ],
      "covers": [],
      "replaces": null
+    },
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_c2_kinds.py:Kinds.test_restore_blocks_reuse_of_jobs_and_approvals",
+     "basis": "ai-hq#124",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "tools/c2_host.py",
+      "hq_core/queue.py"
+     ],
+     "covers": [],
+     "replaces": null
     }
    ],
    "required_for": [
@@ -289,8 +304,15 @@
    "accepts": {
     "drill": [
      "V5"
+    ],
+    "restore": [
+     "V5"
     ]
-   }
+   },
+   "require": [
+    "drill",
+    "restore"
+   ]
   },
   {
    "id": "G-1B-SIDEFX",
@@ -329,7 +351,7 @@
    "stage": "P1",
    "kind": "verify",
    "status": "open",
-   "title": "실제 운영 호스트(OCI·사용자 PC) 전체 시험 PASS",
+   "title": "실제 운영 호스트 장시간·재부팅·실행기 장애·자원 한도 검증",
    "doc": "docs/PHASE_2_CONTROL.md",
    "checks": [
     "V4"
@@ -364,23 +386,45 @@
      ],
      "covers": [],
      "replaces": null
+    },
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_c2_kinds.py:Kinds.test_reboot_needs_new_boot_and_old_queue_halts",
+     "basis": "ai-hq#124",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "tools/c2_host.py",
+      "hq_core/queue.py"
+     ],
+     "covers": [],
+     "replaces": null
     }
    ],
    "required_for": [
     "C2.exit/real"
    ],
    "accepts": {
-    "suite": [
+    "soak": [
+     "V4"
+    ],
+    "reboot": [
      "V4"
     ]
-   }
+   },
+   "require": [
+    "soak",
+    "reboot"
+   ]
   },
   {
    "id": "G-P2-KEYS",
    "stage": "P2",
    "kind": "blocker",
    "status": "open",
-   "title": "승인 키·통제 프로세스를 AI 실행 계정과 분리 (비대칭 서명)",
+   "title": "승인 키·통제 프로세스를 AI 실행 계정과 분리: 실제 OS 계정·키·통제 DB 분리와 우회 차단 (호스트 keys 점검)",
    "doc": "docs/PHASE_2_CONTROL.md",
    "checks": [
     "V1",
@@ -403,6 +447,20 @@
       "V2"
      ],
      "replaces": null
+    },
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_c2_kinds.py:Kinds.test_keys_readable_key_or_writable_db_fails",
+     "basis": "ai-hq#124",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "tools/c2_host.py"
+     ],
+     "covers": [],
+     "replaces": null
     }
    ],
    "required_for": [
@@ -410,11 +468,14 @@
     "C2.first_run/real"
    ],
    "accepts": {
-    "suite": [
+    "keys": [
      "V1",
      "V2"
     ]
-   }
+   },
+   "require": [
+    "keys"
+   ]
   },
   {
    "id": "G-P2-RESTORE",
@@ -428,7 +489,7 @@
    ],
    "evidence": [],
    "required_for": [
-    "C2.exit/real"
+    "C3.entry/real"
    ]
   },
   {
@@ -457,7 +518,7 @@
    ],
    "required_for": [
     "C2.entry/synthetic",
-    "C2.exit/real"
+    "C3.entry/real"
    ]
   },
   {
@@ -478,7 +539,7 @@
    "stage": "P3",
    "kind": "verify",
    "status": "open",
-   "title": "호출 직전 한도 강제 (실행기가 호출 전에 큐에서 1건씩 받음, 보고만으로 제한하지 않음)",
+   "title": "모의 호출 경로의 호출 직전 한도 강제 (실제 호스트, 모의 실행기)",
    "doc": "docs/PHASE_4_CONSOLE.md",
    "checks": [
     "V1",
@@ -522,11 +583,29 @@
     "C2.exit/real"
    ],
    "accepts": {
-    "suite": [
+    "precall": [
      "V1",
      "V4"
     ]
-   }
+   },
+   "require": [
+    "precall"
+   ]
+  },
+  {
+   "id": "G-P3-PRECALL-LIVE",
+   "stage": "P3",
+   "kind": "verify",
+   "status": "open",
+   "title": "실제 모델 활성화 전 호출 직전 통제 검증 (모의 검증과 별개, 실제 모델 경로)",
+   "doc": "docs/PHASE_3_ROUTER.md",
+   "required_for": [
+    "REAL/real"
+   ],
+   "checks": [
+    "V1"
+   ],
+   "evidence": []
   },
   {
    "id": "G-P4-AUTH",
@@ -570,7 +649,7 @@
     }
    ],
    "required_for": [
-    "C2.exit/real"
+    "C3.entry/real"
    ]
   },
   {
@@ -652,7 +731,23 @@
    "title": "반복 UNKNOWN·회로 재개방 제한적 복구·백오프·예외 보고",
    "doc": "docs/PHASE_5_CONNECT.md",
    "checks": [],
-   "evidence": [],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_backoff.py:Backoff",
+     "basis": "ai-hq#124",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/connect.py",
+      "hq_core/router.py"
+     ],
+     "covers": [],
+     "replaces": null
+    }
+   ],
    "required_for": [
     "C3.entry/synthetic",
     "C3.exit/real"
@@ -889,7 +984,10 @@
     "preflight": [
      "V3"
     ]
-   }
+   },
+   "require": [
+    "preflight"
+   ]
   },
   {
    "id": "G-P8-LEAK",
@@ -933,11 +1031,33 @@
       "V6"
      ],
      "replaces": null
+    },
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_c2_kinds.py:Kinds.test_leak_scan_counts_only",
+     "basis": "ai-hq#124",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "tools/c2_host.py"
+     ],
+     "covers": [],
+     "replaces": null
     }
    ],
    "required_for": [
     "C2.entry/synthetic",
     "C2.exit/real"
+   ],
+   "accepts": {
+    "leak": [
+     "V6"
+    ]
+   },
+   "require": [
+    "leak"
    ]
   },
   {
@@ -991,14 +1111,13 @@
    "stage": "P8",
    "kind": "blocker",
    "status": "open",
-   "title": "C2 호스트 격리: 외부 연결 차단·운영 비밀값 없음·전용 합성 자료·자원 한도·안전 중지·기존 운영 보호",
+   "title": "C2 호스트 격리: 외부 연결·클라우드 메타데이터 차단·운영 비밀값 없음·일반 계정·전용 합성 자료·자원 한도·안전 중지·기존 운영 보호",
    "doc": "docs/C2_HOST_RUNBOOK.md",
    "required_for": [
     "C2.entry/synthetic",
     "C2.first_run/real"
    ],
    "checks": [
-    "V5",
     "V6"
    ],
    "evidence": [
@@ -1017,33 +1136,50 @@
      "covers": [
       "V6"
      ]
-    },
-    {
-     "level": "synthetic",
-     "result": "PASS",
-     "commit": "HEAD",
-     "env": "ci linux·windows",
-     "verifier": "claude 개발 + 독립 검증 에이전트",
-     "replaces": null,
-     "method": "tests/test_c2_host.py:Drill",
-     "basis": "ai-hq#122 후속",
-     "recheck": [
-      "tools/c2_host.py",
-      "hq_core/queue.py"
-     ],
-     "covers": [
-      "V5"
-     ]
     }
    ],
    "accepts": {
     "preflight": [
      "V6"
-    ],
-    "drill": [
-     "V5"
     ]
-   }
+   },
+   "require": [
+    "preflight"
+   ]
+  },
+  {
+   "id": "G-C2-SUITE",
+   "stage": "P8",
+   "kind": "verify",
+   "status": "open",
+   "title": "실제 호스트에서 같은 커밋 합성 회귀 시험 (하드웨어·OS 호환 확인, 실제 운영 통제 검증 아님)",
+   "doc": "docs/C2_HOST_RUNBOOK.md",
+   "required_for": [
+    "C2.exit/real"
+   ],
+   "checks": [],
+   "accepts": {
+    "suite": []
+   },
+   "require": [
+    "suite"
+   ],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_c2_kinds.py:Kinds.test_precall_and_suite_are_separate_kinds",
+     "basis": "ai-hq#124",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "tools/c2_host.py"
+     ],
+     "covers": [],
+     "replaces": null
+    }
+   ]
   }
  ],
  "tracks": {
@@ -1074,7 +1210,7 @@
    "covers",
    "replaces"
   ],
-  "about": "관문 required_for = 필요한 시점(C단계.entry/first_run/exit 또는 기능 활성화)/수준(synthetic·real·signed). 실제 PASS 는 결과 파일(ai-hq-inbox 지문)·등록된 환경 지문이 맞고 관문 검증 항목을 모두 덮어야 함. FAIL 은 지우지 않고 replaces 로 대체. 형식만 맞는 기록은 증명 아님. 판정 dashboard/gates.py 관문 accepts = 실제 증거로 받는 결과 종류(tools/c2_host.py preflight·drill·suite)와 그 종류가 증명할 수 있는 검증 항목. accepts 가 없는 관문은 실제 검증 도구가 아직 없어 실제 PASS 불가."
+  "about": "관문 required_for = 필요한 시점(C단계.entry/first_run/exit 또는 기능 활성화)/수준(synthetic·real·signed). 실제 PASS 는 결과 파일(ai-hq-inbox 지문)·등록된 환경 지문이 맞고 관문 검증 항목을 모두 덮어야 함. FAIL 은 지우지 않고 replaces 로 대체. 형식만 맞는 기록은 증명 아님. 판정 dashboard/gates.py 관문 accepts = 실제 증거로 받는 결과 종류(tools/c2_host.py preflight·drill·suite)와 그 종류가 증명할 수 있는 검증 항목. accepts 가 없는 관문은 실제 검증 도구가 아직 없어 실제 PASS 불가. require = 실제 PASS 로 모두 있어야 하는 결과 종류. 실제 결과는 검증 커밋의 tools/c2_host.py 가 만든 것(tool_sha)이고 그 종류의 필수 점검 항목이 모두 PASS 여야 함(gates.RESULT_SCOPE). suite 는 호스트 합성 회귀일 뿐 운영 통제 증거가 아님."
  },
  "checks": [
   {

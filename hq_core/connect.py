@@ -32,7 +32,7 @@ import re
 
 from .policy import canonical
 from .queue import identifier
-from .router import Router
+from .router import COOLDOWN_MS, Router
 
 CONTRACT = "hq.report.v1"
 REPORT_KEYS = {"contract", "unit", "run_id", "at", "state", "done", "todo", "blocked", "cost_usd", "evidence"}
@@ -41,6 +41,13 @@ MAX_TEXT = 160
 MAX_EVIDENCE = 10
 EVIDENCE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,99}#\d{1,7}")  # fullmatch only
 FAULT_LIMIT = 3
+# G-P5-BACKOFF (12-07 review): a circuit that keeps reopening (often on UNKNOWN failures nobody is proven
+# responsible for) is not probed again at the same pace. Each reopen within the window doubles the cooldown up to
+# a cap, and from ESCALATE_AFTER reopens HQ gets an exception (audit 'circuit_escalate' + console banner) instead
+# of an endless silent loop. Recovery stays limited: one probe at a time (Phase 3 half-open), nothing reset.
+BACKOFF_WINDOW_MS = 6 * 3_600_000
+BACKOFF_MAX_MS = 3_600_000
+ESCALATE_AFTER = 4
 PROBE_TURN_MS = 5_000  # half-open: how long the unit that broke the circuit waits for another unit's probe
 RECHECK_MS = 60_000  # a closed unit's waiting job is looked at again after this (never blocks other units)
 MAX_AT = 2 ** 53
@@ -445,6 +452,26 @@ class Hub(Router):
         if blame is not None:
             self._audit(now, "hub", "blame", row["id"], "hold", {"unit": unit, "blame": blame,
                                                                   "resource": r["resource"] if r else None})
+
+    def _reopens(self, resource, now):
+        return self.db.execute("""SELECT count(*) FROM audit WHERE op='circuit' AND at>?
+            AND json_extract(detail,'$.resource')=?""", (now - BACKOFF_WINDOW_MS, resource)).fetchone()[0]
+
+    def _cooldown(self, resource, now):
+        k = self._reopens(resource, now)          # earlier openings in the window (this one not yet recorded)
+        if k + 1 >= ESCALATE_AFTER:
+            causes = {b: n for b, n in self.db.execute("""SELECT blame,count(*) FROM unit_outcomes WHERE resource=?
+                AND ok=0 AND at>? AND blame IS NOT NULL GROUP BY blame""", (resource, now - BACKOFF_WINDOW_MS))}
+            self._audit(now, "hub", "circuit_escalate", None, "hold",
+                        {"resource": resource, "reopens": k + 1, "causes": causes})
+        return min(COOLDOWN_MS * 2 ** min(k, 16), BACKOFF_MAX_MS)
+
+    def circuit_alerts(self, now=None):
+        """Resources escalated within the backoff window (for the console and HQ review)."""
+        now = self._now() if now is None else now
+        rows = self.db.execute("""SELECT json_extract(detail,'$.resource') r,max(json_extract(detail,'$.reopens')) n
+            FROM audit WHERE op='circuit_escalate' AND at>? GROUP BY r ORDER BY r""", (now - BACKOFF_WINDOW_MS,))
+        return [{"resource": r, "reopens": n} for r, n in rows]
 
     def blame_summary(self, unit=None):
         """Failures by attribution kept in unit_outcomes (last 24 hours; for the console and HQ review)."""

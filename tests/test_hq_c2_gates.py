@@ -68,7 +68,7 @@ class Points(Files):
         self.assertIn("C3 서명 승인 없음", gates.readiness(d, NEVER)["cutover"][2]["blocking"])
         d["cutover"][2]["approval"] = dict(OK, audit=7)
         self.assertIn("C3 서명 승인 없음", gates.readiness(d, NEVER)["cutover"][2]["blocking"])  # 확인 못 함
-        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None: n == 7):
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None, **k: n == 7):
             self.assertTrue(gates.readiness(d, NEVER)["cutover"][2]["may_start"])
 
     def test_step_approval_ref_must_be_a_chat_message(self):
