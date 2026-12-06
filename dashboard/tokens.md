@@ -7,6 +7,7 @@
 - 실행 저장소 토큰 6개는 2026-12-02 밤 ~ 12-03 새벽에 90일로 만들었다 (사용자 보고서 "2027-03-02경"). 실제 만료일이 다르면 고친다.
 - GitHub 토큰 이름 칸은 https://github.com/settings/personal-access-tokens 목록의 이름이다 (시크릿 이름과 다름). 값이 아니라 이름만. 비어 있으면 아직 안 맞춰 본 것.
 - 2026-12-04 점검: `ais-engine-dashboard`(DASHBOARD_TOKEN) 실제 만료일은 2027-01-01 (명부에 맞춤). 아래 두 토큰은 명부 밖(외부 예약·갱신 버튼)에서 쓰이므로 지우지 않는다: `cron-dispatch`(외부 예약 서비스가 워크플로 실행), `ai-securities-dashboard-trigger`(DASHBOARD_TRIGGER_TOKEN, 증권사 사이트 '지금 갱신' 버튼). 둘 다 최근 사용됨.
+- 2026-12-06 점검 (사용자 토큰 목록 캡처, 이름만): 목록의 "Never used" 는 **API 호출만** 센다. git clone·push 로만 쓰는 토큰은 계속 Never used 로 보이니 그 표시만 보고 지우지 않는다. 워크플로에서 실제로 쓰는 것 확인: `ais-engine-read`(STATE_READ_TOKEN)·`HQ_INBOX_TOKEN`·`chart-ai-core`·`earnings-ai-core`·`swing-lab-core`(CORE_REPO_TOKEN)·`ais-engine-dashboard`(DASHBOARD_TOKEN)·`pta-pipeline-ops`(OPS_TOKEN)·`HQ_DASHBOARD_TOKEN` → **유지**. `ai-securities-dashboard-trigger` 는 A2 승인으로 폐기 (엔진 #20 뒤 쓰는 곳 없음). 명부 밖 토큰: `ai-securities-dashboard`(Never used, 분리 전 비공개 저장소 게시용으로 보임 — 공개 엔진은 `ais-engine-dashboard` 를 씀) = **폐기 후보**, `ai-securities-read`(최근 2주 사용, 쓰는 곳 미확인) = 2주 뒤 사용 표시가 사라지면 폐기 후보, `dept-read` = DEPT_READ_TOKEN 으로 보임(명부의 `ais-engine-usage-read` 는 목록에 없음 → 명부 이름 확인 필요).
 - **만료일 나누기 (`rules/repos.md` 3)**: 지금은 9개가 02-27 ~ 03-02 에 몰려 있다. 다시 만들 때 한꺼번에 하지 말고 2주 넘게 떨어지게 나눈다 (예: 본사 3개는 02-13, 증권사·부서는 02-27, 유튜브는 03-13 만료가 되게 날짜를 다르게).
 
 <!-- 명부 표 시작 (registry/units.yaml 에서 만듦, 손으로 고치지 않음) -->

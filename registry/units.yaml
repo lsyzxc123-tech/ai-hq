@@ -171,7 +171,7 @@ units:
     roadmap_section: 모멘텀 봇
     threads: [모멘텀 봇 진화 방향 제안]
     repos:
-      - {name: momentum-bot, kind: 핵심, visibility: public, roadmap: docs/로드맵.md, note: 모멘텀 봇 (v1 종료, v2 설계)}
+      - {name: momentum-bot, kind: 핵심, visibility: private, roadmap: docs/로드맵.md, note: 모멘텀 봇 (v1 종료, v2 설계) — 비공개 (GitHub 확인 2026-12-06)}
     tokens: []
 
   - id: oci
@@ -227,7 +227,7 @@ units:
     aliases: [bid-brief]
     role: 나라장터 공고를 참가자격으로 걸러 아침 메일로 보내는 서비스 (지금은 베타 신청 페이지)
     capabilities: [베타 신청 페이지]
-    status: active
+    status: archived  # 2026-12-06 저장소가 계정 저장소 목록에 없음 (사용자 확인, 삭제·이전 추정). 되살리면 active + read 줄 지우기
     claude_project: bidbrief-main
     owner: lsyzxc123-tech
     policies: [bid-brief/CLAUDE.md]
@@ -236,7 +236,7 @@ units:
     roadmap_section: 공고브리프
     threads: []
     repos:
-      - {name: bid-brief, kind: 사이트, visibility: public, roadmap: null, note: 베타 신청 페이지}
+      - {name: bid-brief, kind: 사이트, visibility: public, roadmap: null, read: false, note: "베타 신청 페이지 — 저장소 없음 (12-06)"}
     tokens: []
 
   - id: blog

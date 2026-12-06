@@ -48,7 +48,7 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 | `decisions.csv` | 사이트 버튼 결정과 처리 결과 기록 (한 줄씩 덧붙임, PR 마다 마지막 줄이 현재 상태) |
 | `승인처리.md` | 대시보드 승인·보류 버튼을 Claude 가 처리하는 순서 |
 | `orders.py` · `orders.jsonl` · `지시처리.md` | '본사에 지시' 칸: 지시 큐(한 줄씩 덧붙임, 지시마다 마지막 줄이 현재 상태: 대기·처리 중·완료·승인 필요·막힘·취소)와 처리 순서. 예약 작업이 매시 13분에 읽고, 쌓인 게 없으면 바로 끝냄 |
-| `expiry.py` | 승인 만료·버전 묶기: 승인 줄(`decisions.csv` 의 `head`·`expires`)이 72시간 지나거나 PR head 가 바뀌면 자동 무효 → 화면에 버튼이 다시 나옴, 사전 점검·처리 대상에서 빠짐. 줄은 안 고치고 계산만 함. `check`(머지 직전 확인)·`list`·`rebind`(main 합치기 뒤 다시 묶기). 재사용 방지 = 한 번 처리된 승인은 다시 못 씀 |
+| `expiry.py` | 승인 만료·버전 묶기: 승인 줄(`decisions.csv` 의 `head`·`expires`)이 72시간 지나거나 PR head 가 바뀌면 자동 무효 → 화면에 버튼이 다시 나옴, 사전 점검·처리 대상에서 빠짐. 줄은 안 고치고 계산만 함. `check`(머지 직전 확인 — 묶인 head·만료·PR 지금 head·열림 중 하나라도 확인 못 하면 막음)·`list`·`rebind`(main 합치기 커밋일 때만 다시 묶기). 화면 표시는 지난 기록을 그대로 보여 줌. 재사용 방지 = 한 번 처리된 승인은 다시 못 씀 |
 | `ledger.py` · 보관함 `ledger.jsonl` | 작업 기록판: 지시(orders.jsonl)·승인(decisions.csv)의 상태 변화를 헌장 상태(RECEIVED·QUEUED·RUNNING·AWAITING_APPROVAL·BLOCKED·COMPLETED·CANCELLED)·시각·근거 링크로 옮겨 적은 덧붙이기 전용 기록. 줄마다 앞 줄 해시를 품은 사슬이라 고치거나 지우면 `verify` 가 어느 줄에서 깨졌는지 알려 줌(깨지면 `sync` 가 멈춤). 사전 점검 회차(매시 47분 + 지시·승인 버튼 뒤)가 `sync` 로 새 줄만 덧붙임. 비공개 보관함에만 있고 화면에는 암호문으로만 감(지시 글은 첫 40자만) |
 | `precheck.py` · `../.github/workflows/hq-precheck.yml` | 1시간 예약 작업 사전 점검: 무료 Actions 가 매시 47분(예약 작업 26분 전, 그리고 지시·승인 버튼 기록 뒤)에 처리할 것을 세어 보관함 `precheck.json` 에 숫자만 씀(바뀔 때만 커밋). 예약 작업은 `precheck.py gate` 하나로 0 이면 바로 끝냄. 사전 점검이 없거나 100분 넘게 지났거나 못 읽은 저장소가 있으면 전체 확인 (`HQ_INBOX_TOKEN` 이 없으면 늘 전체 확인). `precheck.py stale` = 대기 알림(4일 넘게 기다린 승인 대기 PR, 하루 한 번, 예약 작업 안에서만) |
 | `heal.py` | 신호등 빨강·노랑 자동 복구 (gate 가 매 회차 부름): 허용 목록(`ALLOW`) 공개 저장소 워크플로만 실패 작업 재실행 1회·빠진 예약 깨우기, 나머지는 기본 거부 = 알림만. 새로 생긴 회차에만 알림(상태 파일 없음). 비공개 저장소는 Actions 안 돌림. 코드 수정 PR 은 자동 안 만듦 |
@@ -60,17 +60,16 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 - 주소(설정 뒤): https://lsyzxc123-tech.github.io/ai-hq-dashboard/ · 비밀번호로 잠김, 보기 전용
 - `.github/workflows/hq-dashboard.yml` 이 하루 2번(09:07·18:07 KST) 명부에 있는 다른 저장소를 **읽기만** 해서 `build.py` → `publish.py` → 암호화된 `index.html` 을 `ai-hq-dashboard` main 에 덮어씀
 - 공개 저장소에는 암호문만 올라감 (PBKDF2-SHA256 31만 회 + AES-GCM)
-- 사이트의 승인·보류·취소 버튼 → `hq-decision.yml` 실행 → `dashboard/decisions.csv` 에 한 줄 덧붙이고 사이트를 다시 만듦. 실제 머지는 예약 작업이 처리 (`승인처리.md`)
-- 사이트의 '본사에 지시' 보내기·취소 → `hq-order.yml` 실행 (계정 주인이 실행한 것만 받음) → `dashboard/orders.jsonl` 에 한 줄 덧붙이고 사이트를 다시 만듦. 처리는 예약 작업이 3시간마다 (`지시처리.md`)
-- 버튼용 토큰(`HQ_DECISION_TOKEN`)은 암호문 안에만 들어감. 비밀번호를 아는 사람은 이 워크플로를 실행할 수 있으므로 토큰 권한은 ai-hq 의 Actions 만으로 좁힘
+- **보기 전용 (2026-12-06)**: 사이트는 승인·보류·지시를 보내지 않고, 실행·승인 토큰을 암호문에도 넣지 않는다 (`publish.py` 가 토큰 칸이 있으면 게시를 멈춤). 승인·지시는 로그인한 본인만 쓰는 claude.ai 대시보드에서 한다.
+- 비밀번호 '기억하기' 없음. 예전에 저장된 비밀번호는 사이트를 열 때 지운다.
+- `hq-decision.yml`·`hq-order.yml` 은 남아 있지만 사이트에서 부르지 않는다. `HQ_DECISION_TOKEN` 폐기는 별도 승인 뒤 (`security/` 승인 요청서)
 
 ### 사용자가 한 번만 할 설정 (GitHub 웹)
 1. 새 저장소 `ai-hq-dashboard` (Public, 빈 저장소) → Settings → Pages → Source: Deploy from a branch, Branch: `main` / `/ (root)`
 2. 토큰 2개 (Settings → Developer settings → Fine-grained tokens, 만료 90일 권장)
    - `HQ_READ_TOKEN`: 저장소 ai-securities, ai-securities-dashboard, chart-ai, earnings-ai, swing-lab, momentum-bot, oci-auto-retry → Contents: Read, Pull requests: Read. Actions 사용량을 사이트가 직접 세려면 여기에 price-tag-atlas 저장소와 Actions: Read 를 더함 (없으면 저장소에 남은 지난 값을 보여 줌)
    - `HQ_DASHBOARD_TOKEN`: 저장소 ai-hq-dashboard 하나 → Contents: Read and write
-   - `HQ_DECISION_TOKEN`: 저장소 ai-hq 하나 → Actions: Read and write (그 외 권한 없음)
-3. ai-hq → Settings → Secrets and variables → Actions 에 `HQ_READ_TOKEN`, `HQ_DASHBOARD_TOKEN`, `HQ_DECISION_TOKEN`, `HQ_DASHBOARD_PASSWORD`(8자 이상) 추가
+3. ai-hq → Settings → Secrets and variables → Actions 에 `HQ_READ_TOKEN`, `HQ_DASHBOARD_TOKEN`, `HQ_DASHBOARD_PASSWORD`(무작위 16자 이상 권장) 추가
 4. ai-hq → Actions → "본사 대시보드 사이트" → Run workflow 로 첫 게시
 
 ## 발전 6종 (12-03)

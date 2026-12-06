@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-NAMES = ["projects", "repos", "costs", "prs", "todos", "built", "decisions", "orders", "roadmap", "roadmap_dates", "roadmap_metrics", "actions_usage", "units", "costs_daily", "runs", "alerts", "merged", "tokens", "templates", "ledger", "ledger_chain", "scorecard", "project_status"]
+NAMES = ["projects", "repos", "costs", "prs", "todos", "built", "decisions", "orders", "roadmap", "roadmap_dates", "roadmap_metrics", "actions_usage", "units", "costs_daily", "runs", "alerts", "merged", "tokens", "templates", "ledger", "ledger_chain", "scorecard", "project_status", "cost_unknown"]
 ITERATIONS = 310_000
 
 
@@ -33,8 +33,10 @@ def main():
     if len(pw) < 8:
         sys.exit("HQ_DASHBOARD_PASSWORD 가 없거나 8자 미만이라 멈춤")
     data = {n: json.loads((HERE / "data" / f"{n}.json").read_text(encoding="utf-8")) for n in NAMES}
-    # 사이트 승인 버튼용 토큰 (ai-hq 의 Actions 실행만 가능). 암호문 안에만 들어간다. 없으면 버튼이 꺼진 채로 게시
-    data["decision_token"] = os.environ.get("HQ_DECISION_TOKEN", "")
+    # 보기 전용 (2026-12-06): 실행·승인 토큰은 암호문에도 넣지 않는다. 자료에 토큰 이름 칸이 생기면 게시를 멈춘다
+    bad = [k for k in data if k.lower() == "token" or k.lower().endswith("_token")]  # 'tokens'(만료일 표)는 값이 없어 괜찮음
+    if bad:
+        sys.exit(f"자료에 토큰 칸이 있어 멈춤: {bad}")
     payload = json.dumps(encrypt(json.dumps(data, ensure_ascii=False), pw))
     page = (HERE / "page.html").read_text(encoding="utf-8")
     html = (HERE / "site_template.html").read_text(encoding="utf-8")
