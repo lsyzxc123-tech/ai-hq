@@ -72,7 +72,7 @@ handoff:
   tests_not_run: [OCI 실제 인스턴스, 실제 절전·재부팅, 여러 프로세스 동시 시계 이상, 사용자 PC Windows, 실사이트 로그인(프록시가 github.io 막음)]
   known_issues: docs/KNOWN_ISSUES.md
   pending_approvals: [운영 활성화(별도), 엔진 level4_extra.txt 라벨 머리말(4단계), 명부 밖 토큰 ai-securities-dashboard 폐기]
-  user_actions: [옛 갱신 토큰 Revoke·DASHBOARD_TRIGGER_TOKEN 삭제 (A2 승인됨)]  # HQ_READ_TOKEN 에 momentum-bot 추가 끝(12-06), bid-brief 는 저장소 없음 → 명부 보관(#107)
+  user_actions: [DASHBOARD_TRIGGER_TOKEN 시크릿 삭제 확인 (토큰 자체는 12-07 00:13 KST 사용자 삭제)]  # HQ_READ_TOKEN 에 momentum-bot 추가 끝(12-06), bid-brief 는 저장소 없음 → 명부 보관(#107)
   next_action: "#109 머지 → Phase 3 AI 모델 라우터 설계 (합성)"
   resume_conditions: 최신 main·#93 HEAD 를 다시 읽고 3절 소유 표를 지킬 것
 ```
