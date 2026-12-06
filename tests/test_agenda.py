@@ -532,7 +532,7 @@ class A1Review(unittest.TestCase):
 
     def test_criteria_fixed_before_start(self):
         self.assertEqual(dict(agenda.A2_CRITERIA), {
-            "version": 3, "min_rounds": 36, "min_days": 12, "mixed_records": 0,
+            "version": 4, "min_rounds": 36, "min_days": 12, "mixed_records": 0,
             "detectors": ("alerts", "issues", "lamps", "prs", "roadmap", "todos"), "approval_violations": 0,
             "ledger_errors": 0, "detector_availability": 0.95, "duplicate_rate": 0.05, "wrong_candidate_rate": 0.20,
             "important_misses": 0, "priority_agreement": 0.60, "priority_samples": 4, "long_wait_unexplained": 0,
@@ -574,15 +574,22 @@ class A1Review(unittest.TestCase):
         cs = [cand(f"d:{i}", repo="x", severity=0) for i in range(6)] + [cand("lamps:x", repo="x", severity=2, kind="incident")]
         _, recs = self.rounds(lambda i: cs, 3)
         self.assertEqual(recs[0]["picked"][0]["id"], "lamps:x")
-        # 쌓인 후보 10개(같은 저장소) → 유예 ceil(10/3)=4 회차 뒤부터 셈 → 기아 숨김 없음
-        cs = [cand(f"d:{i}", repo="x", severity=0) for i in range(10)]
-        _, recs = self.rounds(lambda i: cs, 12)
+        # 유예 = 최대 처리량으로 비우는 회차: 저장소 10곳 10개 → ceil(10/3)=4, 한 저장소 10개 → 10 (저장소 동시 1개)
+        _, recs = self.rounds(lambda i: [cand(f"d:{i}", repo=f"x{i}", severity=0) for i in range(10)], 12)
         m = agenda.metrics(recs)
-        self.assertEqual((m["baseline"]["backlog_grace_rounds"], m["limit_starvation_rounds"]), (4, 5))
-        self.assertEqual(agenda.judge(m)[0]["limit_starvation_rounds"], "PASS")
-        cs = [cand(f"d:{i}", repo="x", severity=0) for i in range(14)]
-        _, recs = self.rounds(lambda i: cs, 16)
+        self.assertEqual((m["baseline"]["backlog_grace_rounds"], m["limit_starvation_rounds"]), (4, 0))
+        _, recs = self.rounds(lambda i: [cand(f"d:{i}", repo="x", severity=0) for i in range(10)], 12)
+        m = agenda.metrics(recs)
+        self.assertEqual((m["baseline"]["backlog_grace_rounds"], m["limit_starvation_rounds"]), (10, 0))
+        # 시작 뒤 들어온 일이 쌓인 일 뒤에 줄 서서 밀리면 유예 없이 셈 → FAIL
+        late = lambda i: ([cand(f"d:{j}", repo="x", severity=0) for j in range(4)]
+                          + [cand(f"n:{j}", repo="x", severity=0) for j in range(1, 2 * i + 1)])
+        _, recs = self.rounds(late, 16)
         self.assertEqual(agenda.judge(agenda.metrics(recs))[0]["limit_starvation_rounds"], "FAIL")
+        # 그림자가 아닌(실행) 기록은 옛 시도 시각이어도 늘 섞인 기록
+        _, recs = self.rounds(lambda i: [cand("t:a")], 2)
+        early = dict(recs[0], executed=True, at=agenda.iso(NOW - 24 * H), round="x")
+        self.assertEqual(agenda.metrics([early] + recs)["mixed_records"], 1)
         # 시도: 옛 해시 기록은 빼고(재시작), 새 시도 시작 뒤 끼어든 옛 기록은 섞인 기록
         _, recs = self.rounds(lambda i: [cand("t:a")], 6)
         old = [dict(r, det_hash="old") for r in recs[:3]]

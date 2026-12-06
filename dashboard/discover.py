@@ -146,8 +146,10 @@ def _date(cell, now):
 
 
 def from_schedule(text, now, path="roadmap.md"):
-    """'## 일정' 표에서 날짜가 하루 넘게 지난 줄 → '지난 일정 줄 정리' 후보 (규칙: 지난 줄은 지운다)."""
-    out, inside = [], False
+    """'## 일정' 표에서 날짜가 하루 넘게 지난 줄들 → 파일당 '지난 일정 줄 정리' 후보 하나 (규칙: 지난 줄은 지운다).
+    줄마다 후보를 만들면 같은 파일 일이 한 회차에 하나씩만 돌아 기아 지표가 시작 전 정리 여부로 정해짐 (검증 6차) → 묶음.
+    다 지우면 닫히고, 다시 지난 줄이 생기면 새 세대로 다시 열림."""
+    lines, inside = [], False
     for n, line in enumerate(text.splitlines(), 1):
         if line.startswith("## "):
             inside = line.strip() == "## 일정"
@@ -160,10 +162,11 @@ def from_schedule(text, now, path="roadmap.md"):
         d = _date(cells[0], now)
         if d is None or now - d < timedelta(days=1):
             continue
-        out.append(_cand(f"roadmap:schedule:{_h(line)}", now=now, kind="docs", title="지난 일정 줄 정리",
-                         evidence=[f"{path}:{n}"], severity=0, gate="auto", ai_calls=0, minutes=5,
-                         repo="ai-hq", paths=[path]))
-    return out
+        lines.append(f"{path}:{n}")
+    if not lines:
+        return []
+    return [_cand("roadmap:schedule", now=now, kind="docs", title=f"지난 일정 줄 정리 ({len(lines)}줄)",
+                  evidence=lines[:10], severity=0, gate="auto", ai_calls=0, minutes=5, repo="ai-hq", paths=[path])]
 
 
 # ---------- 미해결 문제 (docs/KNOWN_ISSUES.md) ----------
@@ -296,6 +299,10 @@ def scan(now=None, root=HQ):
                 if name == "lamps" and any(not isinstance(r, dict) or not isinstance(r.get("repo"), str)
                                            or not isinstance(r.get("state"), str) for r in rows):
                     raise ValueError("lamps 줄 모양")
+                if name == "prs" and (not isinstance(rows, list) or any(
+                        not isinstance(r, dict) or not isinstance(r.get("repo"), str) or type(r.get("number")) is not int
+                        or not isinstance(r.get("opened"), str) for r in rows)):
+                    raise ValueError("prs 줄 모양")
                 cands += fn(rows, now)
                 ran.add(name)
             except (ValueError, TypeError, AttributeError):
@@ -360,7 +367,10 @@ def _read_jsonl(p):
     return out
 
 
-DET_FILES = ("dashboard/discover.py", "dashboard/alerts.py", "dashboard/build.py", "hq_core/agenda.py")
+# 감지 결과를 정하는 코드 전부: 후보 어댑터·경고 규칙·자료 생성(build 와 그것이 부르는 신호등·사용량·토큰·한 줄 보고·성적표·명부)·정책
+DET_FILES = ("dashboard/discover.py", "dashboard/alerts.py", "dashboard/build.py", "dashboard/runs.py",
+             "dashboard/usage.py", "dashboard/expiry.py", "dashboard/status.py", "dashboard/scorecard.py",
+             "dashboard/registry.py", "hq_core/agenda.py")
 
 
 def det_hash():

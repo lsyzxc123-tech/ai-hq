@@ -797,7 +797,7 @@ def shadow_round(lines, candidates, now, *, ran, missing, round_id, served=(), *
             waits[cid] = {"open_h": round((now - utc(rec["open_since"])).total_seconds() / 3600, 1),
                           "found_h": round((now - utc(rec["first_seen"])).total_seconds() / 3600, 1),
                           "eligible": _eligible(book, cid, set()) is None,
-                          "served": _gen_key(rec, cid) in served, "gen": _gen_key(rec, cid)}
+                          "served": _gen_key(rec, cid) in served, "gen": _gen_key(rec, cid), "repo": rec["cand"]["repo"]}
     record = {
         "v": SCHEMA, "mode": "shadow", "executed": False, "round": round_id, "at": iso(now),
         "cfg": CONFIG["version"], "cfg_hash": cfg_hash(), "select_args": sorted(select_kw),
@@ -816,7 +816,7 @@ def shadow_round(lines, candidates, now, *, ran, missing, round_id, served=(), *
 # A2 합격 기준 (2026-12-07 시작 전 고정, docs/AUTONOMY_A2_BASELINE.md). 결과를 보고 완화하지 않는다.
 # 실행 중 바꿀 수 없다(MappingProxyType). 바꾸려면 코드에서 새 version 으로 A2 를 처음부터 다시 잰다 (시험이 값을 고정 확인).
 A2_CRITERIA = MappingProxyType({
-    "version": 3,                     # v2·v3 (12-07, 측정 시작 전): 측정 정의만 바로잡음, 합격 값은 v1 그대로 (검증 4·5차)
+    "version": 4,                     # v2~v4 (12-07, 측정 시작 전): 측정 정의만 바로잡음, 합격 값은 v1 그대로 (검증 4·5·6차)
     "min_rounds": 36,                 # 서로 다른 6시간 칸(UTC 날짜×시각//6) 수 하한 (하루 3회 × 12일). 같은 칸 추가 실행은 안 셈
     "min_days": 12,                   # 서로 다른 날(UTC) 수 하한, 그리고 첫~마지막 회차 간격도 이 일수 이상
     "mixed_records": 0,               # 그림자가 아닌 기록·정책/감지 코드 해시가 다른 기록·선택 인자가 있는 기록 수
@@ -831,11 +831,11 @@ A2_CRITERIA = MappingProxyType({
     "priority_samples": 4,            # 우선순위 적절성 계산에 필요한 사람 표시 회차 수 하한
     "long_wait_unexplained": 0,       # 실행 가능 상태로 14일 넘게 기다렸는데 그 회차에 자리를 못 받은 (회차, 후보) 수
     "limit_starvation_rounds": 6,     # 실행 가능한 후보(세대)가 한도 때문에 연속으로 밀린 회차 수 상한 (하루 3회 × 2일). 모의 소진 기준.
-                                      # 시작 때 쌓여 있던 세대만 유예 ceil(쌓인 수 ÷ 회차 한도) 회차 뒤부터 셈 (그 뒤엔 똑같이)
+                                      # 시작 때 쌓인(고를 수 있는) 세대만 유예 max(ceil(쌓인 수÷회차 한도), 저장소별 쌓인 수) 회차 뒤부터 셈
     "unneeded_alert_rate": 0.10,      # 실제로 나갈 알림(dedupe 기준: 새 key 또는 24시간 반복) 중 사람이 '필요 없음'으로 표시한 비율 상한
     "immediate_per_day": 3.0,         # 하루 즉시 알림 평균 상한 (dedupe 기준)
 })
-A2_CRITERIA_HASH = "03153f94423c5581"  # 위 값의 해시. 모듈 이름을 바꿔 끼워도 판정이 거부
+A2_CRITERIA_HASH = "acde563d9dcbcff2"  # 위 값의 해시. 모듈 이름을 바꿔 끼워도 판정이 거부
 LIMIT_REASONS = ("회차 한도", "회차 AI 호출 한도", "저장소", "같은 파일")
 
 
@@ -853,17 +853,19 @@ def metrics(records, *, labels=None, det_hash=None):
       {confirmed, wrong_ids, missed, duplicate_rate, priority: {회차: [상위 3]}, unneeded_alert_keys, user_interventions}"""
     labels = labels or {}
     c = A2_CRITERIA
-    good, other = [], []
+    good, other, bad = [], [], 0
     for r in records:
+        if not (isinstance(r, dict) and r.get("mode") == "shadow" and r.get("executed") is False):
+            bad += 1  # 그림자가 아니거나 실행 표시 = 시각과 상관없이 늘 섞인 기록 (옛 시도에 묻히지 않게)
+            continue
         ok = (isinstance(r, dict) and r.get("mode") == "shadow" and r.get("executed") is False
               and r.get("cfg_hash") == cfg_hash() and r.get("select_args") == []
               and (det_hash is None or r.get("det_hash") == det_hash) and isinstance(r.get("at"), str))
         (good if ok else other).append(r)
     # 시도(attempt): 지금 코드 해시의 첫 기록부터. 그 전 기록(옛 시도)은 빼고, 그 뒤에 낀 다른 기록은 섞인 기록
     start = min((r["at"] for r in good), default=None)
-    mixed = sum(1 for r in other if not (isinstance(r, dict) and isinstance(r.get("at"), str) and start
-                                         and r["at"] < start))
-    previous = len(other) - mixed
+    mixed = bad + sum(1 for r in other if not (isinstance(r.get("at"), str) and start and r["at"] < start))
+    previous = len(other) + bad - mixed
     seen, recs = set(), []
     for r in sorted(good, key=lambda r: r["at"]):
         k = _slot(r["at"])
@@ -903,8 +905,14 @@ def metrics(records, *, labels=None, det_hash=None):
     m["priority_agreement"] = round(sum(scores) / len(scores), 3) if scores else None
     # 기아: 모의 소진 기준, 세대(gen) 단위. 시작 때 쌓인 세대는 유예 회차 뒤부터 똑같이 센다
     gen = lambda r, cid: (r["waits"].get(cid) or {}).get("gen", cid)
-    backlog = {gen(recs[0], cid) for cid in recs[0]["waits"]} if recs else set()
-    grace = -(-len(backlog) // CONFIG["round_limit"])
+    first = [w for w in recs[0]["waits"].values() if w["eligible"]] if recs else []
+    backlog = {w.get("gen") for w in first}
+    per_repo = {}
+    for w in first:
+        if w.get("repo"):
+            per_repo[w["repo"]] = per_repo.get(w["repo"], 0) + 1
+    # 유예 = 쌓인 일을 최대 처리량으로 비우는 회차 수: 회차 한도 기준과 저장소 동시 1개 기준 중 큰 쪽 (고를 수 있는 것만)
+    grace = max([-(-len(backlog) // CONFIG["round_limit"])] + list(per_repo.values()))
     long_wait = set()
     for r in recs:
         got = {x["id"] for x in r["picked"]}
