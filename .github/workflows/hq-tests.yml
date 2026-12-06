@@ -1,8 +1,7 @@
 name: 본사 PR 시험
 
 # PR·main 마다 `python -m unittest` 를 돈다. 공개 저장소라 Actions 무료. 비밀값을 쓰지 않는다.
-# hq_core(합성 실행기)는 지금 Windows 고정 볼륨 전용이라 Windows 에서만 돈다 (Phase 1B-4 에서 Linux 지원 뒤 Linux 에도 넣는다).
-# Linux 칸은 hq_core 시험(test_hq_*)을 빼고 나머지 전부를 돈다. 빠진 시험은 Windows 칸이 돈다.
+# hq_core(합성 실행기)는 Windows 고정 볼륨과 Linux ext4·xfs 로컬 볼륨만 허용한다 (Phase 1B-4). 두 칸 모두 전체 시험 + 합성 데모.
 on:
   pull_request:
   push:
@@ -28,11 +27,12 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with: { python-version: "3.12" }
-      - name: 시험 (hq_core 제외)
+      - name: 전체 시험 + 합성 데모
         run: |
           pip install -q pyyaml==6.0.2 cryptography==43.0.3
-          cd tests
-          python -m unittest -v $(ls test_*.py | grep -v '^test_hq_' | sed 's/\.py$//')
+          findmnt -T /tmp -o FSTYPE,SOURCE -n || true   # 시험 임시 폴더의 볼륨 종류를 기록
+          python -m unittest discover -s tests -v
+          python -m hq_core.synthetic
 
   windows:
     runs-on: windows-latest
