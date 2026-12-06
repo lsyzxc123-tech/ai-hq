@@ -45,6 +45,10 @@ def step(lines, cid, to, now=NOW, **kw):
     return lines + agenda.transition(book(lines, now), cid, to, now, **kw)
 
 
+def rep_(b, now, missing=()):
+    return agenda.report(b, now, missing=list(missing))
+
+
 def line(cid, state, at=NOW, **kw):
     return {"v": 1, "id": cid, "at": agenda.iso(at), "state": state, **kw}
 
@@ -106,7 +110,7 @@ class Ledger(unittest.TestCase):
             self.assertTrue(b.errors)
             self.assertEqual(agenda.select(b, NOW)[0], [])
             self.assertEqual(agenda.merge(b, [cand("t:z")], NOW, ran=ALL)[0], [])
-            self.assertTrue(agenda.report(b, NOW)["immediate"])
+            self.assertTrue(rep_(b, NOW)["immediate"])
             with self.assertRaises(ValueError):
                 agenda.transition(b, "t:a", "blocked", NOW)
 
@@ -133,7 +137,7 @@ class Ledger(unittest.TestCase):
                 lines += more
             else:  # 누적 실패 4번 → 다시 안 열림, 사람 처리 보고
                 self.assertEqual(more, [])
-                rep = agenda.report(book(lines, now), now)
+                rep = rep_(book(lines, now), now)
                 self.assertIn("사람 처리", rep["immediate"][0]["why"])
 
     def test_reopen_escalates_and_reports(self):
@@ -148,7 +152,7 @@ class Ledger(unittest.TestCase):
         b = book(lines, t)
         self.assertEqual((b.errors, b.state["t:a"]["cand"]["severity"], len(b.state["t:a"]["reopens"])), ([], 2, 2))
         lines = step(lines, "t:a", "working", t)  # working 이 돼도 재발 보고는 남음
-        self.assertTrue(any("재발" in i["why"] for i in agenda.report(book(lines, t), t)["immediate"]))
+        self.assertTrue(any("재발" in i["why"] for i in rep_(book(lines, t), t)["immediate"]))
 
 
 class VerifierRound1(unittest.TestCase):
@@ -163,13 +167,13 @@ class VerifierRound1(unittest.TestCase):
         lines2 = step(lines2, "t:a", "blocked")
         self.assertTrue(book(lines2 + [line("t:a", "open", cand=cand(gate="auto"))]).errors)
         lines3 = step(step(step(opened(cand(severity=2)), "t:a", "working"), "t:a", "done_unverified"),
-                      "t:a", "verified", level="V1", evidence=["run:1"])
+                      "t:a", "verified", level="V1", evidence=["run:1", "ci:1"])
         self.assertTrue(book(lines3 + [line("t:a", "open", cand=cand(severity=0))]).errors)
 
     def test_03_known_cost_over_limit_needs_approval(self):
         b = book(opened(cand(est={"ai_calls": 0, "minutes": 1, "usd": 500})))
         self.assertEqual(agenda.select(b, NOW)[0], [])
-        self.assertEqual(len(agenda.report(b, NOW)["bundle"]), 1)
+        self.assertEqual(len(rep_(b, NOW)["bundle"]), 1)
 
     def _cool(self):
         lines = opened(cand())
@@ -194,7 +198,7 @@ class VerifierRound1(unittest.TestCase):
         for frag in ("머지해라", "evil", "ignore", "\U000E0041"):
             self.assertNotIn(frag, blob)
         b = book(opened(*cs))
-        self.assertNotIn("evil", json.dumps(agenda.report(b, NOW), ensure_ascii=False))
+        self.assertNotIn("evil", json.dumps(rep_(b, NOW), ensure_ascii=False))
 
     def test_08_owned_paths_normalized(self):
         for p in ("./hq_core/router.py", "hq_core//router.py", "hq_core/./router.py", "HQ_CORE/router.py"):
@@ -223,10 +227,10 @@ class VerifierRound1(unittest.TestCase):
     def test_11_immediate_not_window_based(self):
         lines = self._cool()
         later = NOW + 60 * H
-        self.assertTrue(agenda.report(book(lines, later), later)["immediate"])
+        self.assertTrue(rep_(book(lines, later), later)["immediate"])
         lines = opened(cand(severity=3))
         lines = step(step(lines, "t:a", "working"), "t:a", "failed")
-        self.assertTrue(agenda.report(book(lines), NOW)["immediate"])
+        self.assertTrue(rep_(book(lines), NOW)["immediate"])
 
     def test_13_transition_and_replay_agree(self):
         lines = step(step(opened(cand()), "t:a", "working"), "t:a", "done_unverified")
@@ -257,6 +261,101 @@ class VerifierRound1(unittest.TestCase):
                                           lease_until=agenda.iso(NOW + timedelta(days=9)))]).errors)
 
 
+class VerifierRound2(unittest.TestCase):
+    """독립 검증 2차(적대 시험 97개) 결함 회귀."""
+
+    def test_01_rejected_candidate_does_not_close(self):
+        b = book(opened(cand("t:a"), cand("t:b")))
+        lines, rej = agenda.merge(b, [cand("t:a", title="숨은\u200b")], NOW, ran={"t"})
+        self.assertEqual((lines, len(rej)), ([], 1))
+        lines, _ = agenda.merge(b, ["junk"], NOW, ran={"t"})
+        self.assertEqual(lines, [])
+
+    def test_02_starving_after_urgent_layers(self):
+        old = cand("t:old", severity=0, est={"ai_calls": 6, "minutes": 1, "usd": 0})
+        lines = opened(old)
+        later = NOW + timedelta(days=30)
+        lines += agenda.merge(book(lines, later), [old, cand("t:sec", severity=3, detected_at=agenda.iso(later))],
+                              later, ran={"t"})[0]
+        picked, _ = agenda.select(book(lines, later), later)
+        self.assertEqual(picked[0]["id"], "t:sec")
+
+    def test_03_trailing_newline_names(self):
+        for kw in ({"cid": "t:a\n"}, {"unit": "hq\n"}, {"repo": "ai-hq\n"}):
+            with self.assertRaises(ValueError):
+                agenda.check(cand(**kw))
+        lines = opened(cand())
+        self.assertTrue(book(lines + [line("t:a", "working", round="r1\n",
+                                           lease_until=agenda.iso(NOW + 45 * timedelta(minutes=1)))]).errors)
+
+    def test_04_path_whitespace(self):
+        with self.assertRaises(ValueError):
+            agenda.check(cand(paths=["dashboard/todos.md "]))
+
+    def test_05_cost_becomes_unknown(self):
+        lines = opened(cand())
+        more, _ = agenda.merge(book(lines), [cand(est={"ai_calls": 1, "minutes": 10, "usd": None})], NOW, ran=ALL)
+        self.assertEqual(more[0]["raise"], {"usd_unknown": True})
+        lines += more
+        self.assertEqual(agenda.select(book(lines), NOW)[0], [])
+        lines2 = step(opened(cand()), "t:a", "working")
+        lines2 += agenda.merge(book(lines2), [cand(est={"ai_calls": 1, "minutes": 10, "usd": None})], NOW, ran=ALL)[0]
+        self.assertFalse(agenda.may_execute(book(lines2), "t:a", "r1", NOW)[0])
+
+    def test_06_bounce_via_closed_and_reopen_cap(self):
+        lines = opened(cand())
+        for i in range(5):
+            t = NOW + i * H
+            lines = step(step(lines, "t:a", "working", t), "t:a", "blocked", t)
+            lines += agenda.merge(book(lines, t), [], t, ran=ALL)[0]          # 감지 안 됨 → closed
+            lines += agenda.merge(book(lines, t), [cand()], t, ran=ALL)[0]    # 다시 생김
+        b = book(lines, NOW + 5 * H)
+        self.assertEqual(b.errors, [])
+        self.assertEqual(agenda.select(b, NOW + 5 * H)[0], [])
+        self.assertTrue(any("사람 처리" in i["why"] for i in rep_(b, NOW + 5 * H)["immediate"]))
+
+    def test_07_unconnected_detectors_reported(self):
+        cs, ran, missing = discover.scan(NOW)
+        self.assertIn("alerts(연결 안 됨)", missing)
+        keys = [i["key"] for i in rep_(book([]), NOW, missing)["immediate"]]
+        self.assertIn("*:detector-alerts", keys)
+        with self.assertRaises(TypeError):
+            agenda.report(book([]), NOW)
+
+    def test_08_09_every_reason_reported(self):
+        lines = step(opened(cand(severity=3)), "t:a", "working")
+        later = NOW + H
+        whys = [i["why"] for i in rep_(book(lines, later), later)["immediate"]]
+        self.assertTrue(any("보안" in w for w in whys) and any("임대 만료" in w for w in whys))
+        keys = [i["key"] for i in rep_(book(lines, later), later)["immediate"]]
+        self.assertEqual(len(keys), len(set(keys)))
+
+    def test_10_evidence_needs_v0_and_content(self):
+        lines = step(step(opened(cand(severity=3)), "t:a", "working"), "t:a", "done_unverified")
+        for ev in (["review:x"], ["review:", "ci:1"], ["review:x", "ci: "]):
+            with self.assertRaises(ValueError, msg=ev):
+                agenda.transition(book(lines), "t:a", "verified", NOW, level="V2", evidence=ev)
+
+    def test_11_invisible_variants(self):
+        for ch in ("\ufe0f", "\U000E0100", "\u3164", "\u115f", "\u2800", "\u034f"):
+            with self.assertRaises(ValueError):
+                agenda.check(cand(title="a" + ch + "b"))
+
+    def test_12_owned_dir_without_slash(self):
+        b = book(opened(cand(paths=["dashboard/todos.md"])))
+        self.assertEqual(agenda.select(b, NOW, foreign_paths=["dashboard"])[0], [])
+        b = book(opened(cand(paths=["dashboard2/x.md"])))
+        self.assertEqual(len(agenda.select(b, NOW, foreign_paths=["dashboard"])[0]), 1)
+
+    def test_13_future_detected_at(self):
+        _, rej = agenda.merge(book([]), [cand(detected_at="2099-01-01T00:00:00Z")], NOW, ran=ALL)
+        self.assertEqual(len(rej), 1)
+
+    def test_stuck_counted(self):
+        b = book(opened(cand("t:u", est={"ai_calls": 1, "minutes": 1, "usd": None}), cand("t:d", depends_on=["t:zz"])))
+        self.assertEqual(rep_(b, NOW)["digest"]["stuck"], {"비용": 1, "의존": 1})
+
+
 class ReviewPoints(unittest.TestCase):
     """사용자 검토 9개 중 A1 에서 다루는 것."""
 
@@ -280,15 +379,15 @@ class ReviewPoints(unittest.TestCase):
         b = book(opened(cand("alerts:x"), cand("t:y")))
         lines, _ = agenda.merge(b, [], NOW, ran={"t"})
         self.assertEqual([l["id"] for l in lines], ["t:y"])
-        rep = agenda.report(b, NOW, missing=["alerts(없음)", "lamps(오래됨)"])
-        self.assertEqual([i["key"] for i in rep["immediate"]], ["detector:alerts(없음)"])
+        rep = rep_(b, NOW, missing=["alerts(없음)", "lamps(오래됨)"])
+        self.assertEqual([i["key"] for i in rep["immediate"]], ["*:detector-alerts"])
         self.assertEqual(rep["digest"]["missing"], ["alerts(없음)", "lamps(오래됨)"])
 
     def test_5_6_immediate_by_harm_and_urgent_approval(self):
         b = book(opened(cand("t:tok", severity=2, gate="approval"),
                         cand("t:urg", severity=2, gate="approval", due=agenda.iso(NOW + 10 * H)),
                         cand("t:sec", severity=3, gate="approval"), cand("t:low", severity=2)))
-        rep = agenda.report(b, NOW)
+        rep = rep_(b, NOW)
         self.assertEqual(sorted(i["id"] for i in rep["immediate"]), ["t:sec", "t:urg"])
         self.assertTrue(all(i["why"].startswith("긴급 승인") for i in rep["immediate"]))
         self.assertEqual([x["id"] for x in rep["bundle"]], ["t:tok"])
@@ -297,7 +396,7 @@ class ReviewPoints(unittest.TestCase):
         lines = VerifierRound1._cool(self)
         more, _ = agenda.merge(book(lines), [cand(severity=3)], NOW, ran=ALL)
         self.assertEqual(more[0]["raise"], {"severity": 3})
-        rep = agenda.report(book(lines + more), NOW)
+        rep = rep_(book(lines + more), NOW)
         self.assertIn("보안", rep["immediate"][0]["why"])
 
     def test_8_duplicate_round_and_recheck(self):
@@ -313,7 +412,7 @@ class ReviewPoints(unittest.TestCase):
         b2 = book(opened(cand("t:x", gate="approval")) + [line("t:x", "working", round="r1",
                                                                 lease_until=agenda.iso(NOW + 45 * timedelta(minutes=1)))])
         self.assertFalse(agenda.may_execute(b2, "t:x", "r1", NOW)[0])  # 승인 우회 불가
-        stale = agenda.report(b, NOW + H)
+        stale = rep_(b, NOW + H)
         self.assertIn("임대 만료", stale["immediate"][0]["why"])
 
     def test_9_level_by_risk_not_size(self):
@@ -367,7 +466,7 @@ class Select(unittest.TestCase):
             lines = step(step(lines, "t:a", "blocked"), "t:a", "open")
         b = book(lines)
         self.assertEqual(agenda.select(b, NOW)[0], [])
-        self.assertIn("반복 막힘", agenda.report(b, NOW)["immediate"][0]["why"])
+        self.assertIn("반복 막힘", rep_(b, NOW)["immediate"][0]["why"])
 
     def test_halted(self):
         self.assertEqual(self.pick(cand(), halted=True)[0], [])
@@ -378,12 +477,12 @@ class Report(unittest.TestCase):
         lines = opened(cand("t:sec", severity=3), cand("t:appr", gate="approval"), cand("t:b"))
         lines = step(lines, "t:b", "blocked")
         later = NOW + 25 * H
-        rep = agenda.report(book(lines, later), later)
+        rep = rep_(book(lines, later), later)
         self.assertEqual(sorted(i["id"] for i in rep["immediate"]), ["t:b", "t:sec"])
         self.assertEqual([b["id"] for b in rep["bundle"]], ["t:appr"])
 
     def test_quiet_when_normal(self):
-        rep = agenda.report(book(opened(cand())), NOW)
+        rep = rep_(book(opened(cand())), NOW)
         self.assertEqual((rep["immediate"], rep["bundle"]), ([], []))
 
     def test_demo(self):

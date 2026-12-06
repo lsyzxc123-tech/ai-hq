@@ -38,7 +38,8 @@ LEDGER = {
     "fail_limit": 2,          # 연속 실패 2번 → 쿨다운
     "cooldown_hours": 72,
     "max_total_fails": 4,     # 누적 실패 상한. 넘으면 쿨다운이 끝나도 다시 열지 않음 → 사람 처리
-    "max_bounces": 3,         # blocked → open 반복 상한. 넘으면 고르지 않음 → 사람 처리
+    "max_bounces": 3,         # blocked → open·closed 반복 상한. 넘으면 고르지 않음 → 사람 처리
+    "max_reopens": 4,         # 다시 생김 누적 상한. 넘으면 고르지 않음 → 사람 처리
     "lease_minutes": 45,      # 한 회차가 working 을 잡는 시간. 지나면 '멈춤' 보고
     "future_skew_minutes": 5, # now 보다 이만큼 넘게 미래인 줄은 오류
 }
@@ -63,6 +64,9 @@ ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}:[A-Za-z0-9_.:#/\-]{1,200}$")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_.\-]{0,63}$")
 ROUND_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
 BAD_CATS = {"Cc", "Cf", "Zl", "Zp", "Co", "Cn", "Cs"}
+# 범주 검사로 안 잡히는 보이지 않는 글자: 이체 선택자·결합 문자 연결자·한글 채움·점자 빈칸·몽골 자유 이체 선택자
+INVISIBLE = set(range(0xFE00, 0xFE10)) | set(range(0xE0100, 0xE01F0)) | set(range(0x180B, 0x1810)) | {
+    0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800}
 
 Book = namedtuple("Book", "state errors")
 
@@ -91,7 +95,7 @@ def _text(v, limit, name):
     """한 줄 글. 제어·서식(숨은 글자·방향 바꾸기·태그 글자)·줄 구분·사용자 정의 글자 금지."""
     if not isinstance(v, str) or not v.strip() or len(v) > limit:
         raise ValueError(f"{name}: 1~{limit}자 글")
-    if any(unicodedata.category(ch) in BAD_CATS for ch in v):
+    if any(unicodedata.category(ch) in BAD_CATS or ord(ch) in INVISIBLE for ch in v):
         raise ValueError(f"{name}: 제어·숨은 글자 금지")
     return v.strip()
 
@@ -104,7 +108,7 @@ def _texts(v, limit_n, limit, name):
 
 def _path(p):
     """저장소 안 상대 경로 → 비교용 정규형(소문자, ./ // 제거). 역슬래시·절대·위로 가기 거부."""
-    if not isinstance(p, str) or not p or len(p) > 200 or "\\" in p:
+    if not isinstance(p, str) or not p or len(p) > 200 or "\\" in p or p != p.strip():
         raise ValueError("paths: 저장소 안 상대 경로")
     _text(p, 200, "paths")
     dirlike = p.endswith("/")
@@ -125,10 +129,10 @@ def check(c):
     extra = set(c) - allowed
     if extra:
         raise ValueError(f"모르는 칸: {sorted(extra)}")
-    if not isinstance(c.get("id"), str) or not ID_RE.match(c["id"]):
+    if not isinstance(c.get("id"), str) or not ID_RE.fullmatch(c["id"]):
         raise ValueError("id: '<감지기>:<대상>' 모양 (영문·숫자·_.:#/- 만)")
     for k in ("unit", "kind"):
-        if not isinstance(c.get(k), str) or not NAME_RE.match(c[k]):
+        if not isinstance(c.get(k), str) or not NAME_RE.fullmatch(c[k]):
             raise ValueError(f"{k}: 소문자 이름")
     gate = c.get("gate")
     if gate not in GATES:
@@ -142,7 +146,7 @@ def check(c):
     if usd is not None and (type(usd) not in (int, float) or not 0 <= usd < 1e6 or usd != usd):
         raise ValueError("est.usd: 0 이상 숫자 또는 null(모름)")
     deps = c.get("depends_on", [])
-    if not isinstance(deps, list) or len(deps) > 20 or any(not isinstance(d, str) or not ID_RE.match(d) for d in deps):
+    if not isinstance(deps, list) or len(deps) > 20 or any(not isinstance(d, str) or not ID_RE.fullmatch(d) for d in deps):
         raise ValueError("depends_on: 후보 id 목록")
     if c["id"] in deps:
         raise ValueError("depends_on: 자기 자신")
@@ -150,7 +154,7 @@ def check(c):
     if not isinstance(paths, list) or len(paths) > 50:
         raise ValueError("paths: 목록")
     repo = c.get("repo")
-    if repo is not None and (not isinstance(repo, str) or not NAME_RE.match(repo)):
+    if repo is not None and (not isinstance(repo, str) or not NAME_RE.fullmatch(repo)):
         raise ValueError("repo: 저장소 이름")
     if gate != "approval" and (not c["reversible"] or (usd is not None and usd >= 1)):
         gate = "approval"
@@ -194,14 +198,17 @@ def _stricter(old, new):
     out["risk"] = max(old["risk"], new["risk"])
     out["gate"] = GATES[max(GATE_RANK[old["gate"]], GATE_RANK[new["gate"]])]
     out["reversible"] = old["reversible"] and new["reversible"]
-    if not out["reversible"]:
+    ou, nu = old["est"]["usd"], new["est"]["usd"]
+    out["est"] = dict(new["est"], usd=None if ou is None or nu is None else max(ou, nu))
+    if not out["reversible"] or (out["est"]["usd"] is not None and out["est"]["usd"] >= 1):
         out["gate"] = "approval"
     return out
 
 
 def _is_stricter(old, new):
     return (new["severity"] > old["severity"] or new["risk"] > old["risk"]
-            or GATE_RANK[new["gate"]] > GATE_RANK[old["gate"]] or (old["reversible"] and not new["reversible"]))
+            or GATE_RANK[new["gate"]] > GATE_RANK[old["gate"]] or (old["reversible"] and not new["reversible"])
+            or (old["est"]["usd"] is not None and new["est"]["usd"] is None))
 
 
 # ---------- 원장 ----------
@@ -215,7 +222,7 @@ def _apply(rec, d, now):
     """줄 하나를 상태 기록에 적용한 새 기록. 틀리면 ValueError. replay·transition·merge 가 모두 이 함수로 검사한다."""
     if type(d.get("v")) is not int or d["v"] != SCHEMA:
         raise ValueError("스키마")
-    if not isinstance(d.get("id"), str) or not ID_RE.match(d["id"]):
+    if not isinstance(d.get("id"), str) or not ID_RE.fullmatch(d["id"]):
         raise ValueError("id")
     at = utc(d.get("at"))
     if at > now + timedelta(minutes=LEDGER["future_skew_minutes"]):
@@ -231,7 +238,7 @@ def _apply(rec, d, now):
         if at < utc(rec["since_any"]):
             raise ValueError("시각 역행")
         r = d["raise"]
-        if not isinstance(r, dict) or not r or set(r) - {"severity", "gate", "risk", "reversible"}:
+        if not isinstance(r, dict) or not r or set(r) - {"severity", "gate", "risk", "reversible", "usd_unknown"}:
             raise ValueError("raise 칸")
         cand = dict(rec["cand"])
         if "severity" in r:
@@ -250,6 +257,10 @@ def _apply(rec, d, now):
             if r["reversible"] is not False or not cand["reversible"]:
                 raise ValueError("raise 는 되돌릴 수 없음으로만")
             cand["reversible"], cand["gate"] = False, "approval"
+        if "usd_unknown" in r:
+            if r["usd_unknown"] is not True or cand["est"]["usd"] is None:
+                raise ValueError("raise 는 비용 모름으로만")
+            cand["est"] = dict(cand["est"], usd=None)
         out = dict(rec, cand=cand, since_any=iso(at))
         out["floor"] = _lvl(rec["floor"], required_level(cand))
         return out
@@ -287,7 +298,7 @@ def _apply(rec, d, now):
     elif reopen:
         raise ValueError("다시 열 때는 후보를 다시 담음")
     if to == "working":
-        if not isinstance(d.get("round"), str) or not ROUND_RE.match(d["round"]):
+        if not isinstance(d.get("round"), str) or not ROUND_RE.fullmatch(d["round"]):
             raise ValueError("working 에는 회차 id")
         if d.get("lease_until") != iso(at + timedelta(minutes=LEDGER["lease_minutes"])):
             raise ValueError("임대 시각")
@@ -299,8 +310,9 @@ def _apply(rec, d, now):
         ev = _texts(d.get("evidence"), 10, 300, "evidence")
         if lvl not in LEVELS or LEVELS.index(lvl) < LEVELS.index(rec["floor"]):
             raise ValueError(f"검증 수준 부족: {rec['floor']} 필요")
-        if not any(e.startswith(EVIDENCE_PREFIX[lvl]) for e in ev):
-            raise ValueError(f"{lvl} 증거 형식: {EVIDENCE_PREFIX[lvl]}")
+        for need in sorted({"V0", lvl}):  # 모든 변경은 V0(기계 검사) 증거 + 그 수준 증거
+            if not any(e.startswith(px) and e[len(px):].strip() for px in EVIDENCE_PREFIX[need] for e in ev):
+                raise ValueError(f"{lvl} 증거 형식: {need} {EVIDENCE_PREFIX[need]} 필요")
         out["verified_level"], out["evidence"] = lvl, ev
     if to == "failed":
         out["fails"], out["total_fails"] = rec["fails"] + 1, rec["total_fails"] + 1
@@ -318,7 +330,7 @@ def _apply(rec, d, now):
         if rec["total_fails"] >= LEDGER["max_total_fails"]:
             raise ValueError("누적 실패 상한 → 사람 처리")
         out["fails"], out["cooldown_until"] = 0, None
-    if to == "open" and cur == "blocked":
+    if cur == "blocked" and to in ("open", "closed"):
         out["bounces"] = rec["bounces"] + 1
     if to == "open" and cur in ("verified", "closed"):
         out["reopens"] = rec["reopens"] + [iso(at)]
@@ -386,12 +398,21 @@ def merge(book, candidates, now, *, ran, cfg=CONFIG):
     if book.errors:
         return [], [("*", "원장 오류 — merge 안 함")]
     lines, rejected, groups = [], [], {}
+    ran = set(ran)
     for raw in candidates:
         try:
             c = check(raw)
+            if utc(c["detected_at"]) > now + timedelta(minutes=LEDGER["future_skew_minutes"]):
+                raise ValueError("detected_at 미래")
         except ValueError as e:
             rid = raw.get("id") if isinstance(raw, dict) else None
-            rejected.append((rid if isinstance(rid, str) and ID_RE.match(rid) else "?", str(e)))
+            ok_id = isinstance(rid, str) and ID_RE.fullmatch(rid)
+            rejected.append((rid if ok_id else "?", str(e)))
+            # 거부가 난 감지기는 이번에 '정상으로 못 돈' 것으로 본다 → 그 감지기 후보를 닫지 않음. 감지기를 모르면 아무것도 안 닫음
+            if ok_id:
+                ran.discard(rid.split(":", 1)[0])
+            else:
+                ran = set()
             continue
         groups.setdefault(c["id"], []).append(c)
     for cid in sorted(groups):
@@ -413,6 +434,8 @@ def merge(book, candidates, now, *, ran, cfg=CONFIG):
             r = {k: merged[k] for k in ("severity", "risk", "gate") if merged[k] != rec["cand"][k]}
             if merged["reversible"] != rec["cand"]["reversible"]:
                 r = {"reversible": False, **{k: v for k, v in r.items() if k != "gate"}}
+            if merged["est"]["usd"] is None and rec["cand"]["est"]["usd"] is not None:
+                r["usd_unknown"] = True
             lines.append({**_line(cid, rec["state"], now, note="더 엄격해짐"), "raise": r})
     for cid, rec in sorted(book.state.items()):
         if rec["state"] in ("open", "blocked") and cid not in groups and cid.split(":", 1)[0] in ran:
@@ -480,7 +503,8 @@ def score(rec, now, *, blocks=0, current_stage=False, reduces_user=False, cfg=CO
 def _overlap(paths, owned):
     for p in paths:
         for o in owned:
-            if p == o or (o.endswith("/") and p.startswith(o)) or (p.endswith("/") and o.startswith(p)):
+            a, b = p.rstrip("/"), o.rstrip("/")
+            if a == b or a.startswith(b + "/") or b.startswith(a + "/"):
                 return True
     return False
 
@@ -495,6 +519,8 @@ def _eligible(book, cid, foreign):
         return "비용 모름"
     if rec["bounces"] >= LEDGER["max_bounces"]:
         return "반복 막힘 — 사람 처리"
+    if len(rec["reopens"]) >= LEDGER["max_reopens"]:
+        return "반복 재발 — 사람 처리"
     waiting = [d for d in c["depends_on"] if book.state.get(d, {}).get("state") != "verified"]
     if waiting:
         return f"의존 대기 {waiting}"
@@ -537,9 +563,10 @@ def select(book, now, *, halted=False, current_stage_units=(), reduces_user_ids=
     ranked.sort()
     # 기아 방지: starve_days 넘게 기다린 후보 중 가장 오래된 것을 맨 앞 자리로
     starving = sorted((r for r in ranked if (now - utc(r[2])).days >= cfg["starve_days"]), key=lambda r: (r[2], r[3]))
-    if starving and starving[0] is not ranked[0]:
+    if starving and starving[0][0] > 1:  # 층 0(보안·돈)·1(마감) 다음 자리로 — 그보다 앞서지 않음
         ranked.remove(starving[0])
-        ranked.insert(0, starving[0])
+        at = sum(1 for r in ranked if r[0] <= 1)
+        ranked.insert(at, starving[0])
     picked, calls, repos, paths = [], 0, set(busy_repos), set(busy_paths)
     for layer, neg, _, cid, detail in ranked:
         c = book.state[cid]["cand"]
@@ -581,16 +608,24 @@ def may_execute(book, cid, round_id, now, *, halted=False, foreign_paths=()):
 
 # ---------- 보고 분류 ----------
 
-def report(book, now, *, missing=(), cfg=CONFIG):
-    """예외 중심 보고. immediate(즉시, key 로 중복 알림 막기는 호출자 — alerts.py 방식) · bundle(하루 승인 묶음) ·
-    digest(하루 요약). 즉시 = 실제 피해·긴급성: severity 3, severity 2 + 마감 48시간, 긴급 승인, 반복 실패·멈춤·막힘."""
+def report(book, now, *, missing, cfg=CONFIG):
+    """예외 중심 보고. immediate(즉시) · bundle(하루 승인 묶음) · digest(하루 요약).
+    - 즉시 = 실제 피해·긴급성: 심각도 3, 심각도 2 + 마감 48시간, 긴급 승인, 반복 실패·멈춤·막힘·재발, 원장 오류, 핵심 감지기 못 돎.
+    - 한 후보에 이유가 여럿이면 이유마다 한 줄, key 도 이유마다 (중복 알림 막기는 호출자 — alerts.py 방식). 이유가 바뀌면 새 key.
+    - missing(못 돈 감지기)은 꼭 넘긴다(빠뜨리면 보고가 빠지므로 기본값 없음).
+    - 고를 수 없어 조용히 남는 후보(비용 모름·의존 대기·소유 파일)는 digest 의 stuck 에 이유별 수로."""
     immediate, bundle = [], []
+
+    def hit(cid, code, why):
+        immediate.append({"key": f"{cid}:{code}", "id": cid, "why": why})
+
     if book.errors:
-        immediate.append({"key": "ledger:errors", "id": "*", "why": f"원장 오류 {len(book.errors)}건 — 루프 멈춤"})
+        hit("*", "ledger", f"원장 오류 {len(book.errors)}건 — 루프 멈춤")
     for name in sorted(set(missing)):
         if name.split("(")[0] in cfg["critical_detectors"]:
-            immediate.append({"key": f"detector:{name}", "id": "*", "why": f"감지기 {name} 못 돎"})
-    digest = {"verified": 0, "failed": 0, "open": 0, "working": 0, "cooldown": 0, "missing": sorted(set(missing))}
+            hit("*", f"detector-{name.split('(')[0]}", f"감지기 {name} 못 돎")
+    digest = {"verified": 0, "failed": 0, "open": 0, "working": 0, "cooldown": 0, "missing": sorted(set(missing)),
+              "stuck": {}}
     day_ago = now - timedelta(days=1)
     for cid, rec in sorted(book.state.items()):
         c, st, since = rec["cand"], rec["state"], utc(rec["since"])
@@ -599,28 +634,33 @@ def report(book, now, *, missing=(), cfg=CONFIG):
         live = st in ACTIVE or st in ("failed", "cooldown")
         left = _hours_left(c, now)
         soon = left is not None and left <= cfg["due_hours"]
-        why = None
-        if live and c["severity"] == 3:
-            why = "긴급 승인 — 보안·돈" if (st == "open" and c["gate"] == "approval") else "보안·돈 (심각도 3)"
-        elif live and c["severity"] == 2 and soon:
-            why = "긴급 승인 — 마감 48시간 안" if (st == "open" and c["gate"] == "approval") else "마감 48시간 안"
-        elif st == "cooldown" and rec["total_fails"] >= LEDGER["max_total_fails"]:
-            why = "누적 실패 상한 — 사람 처리 필요"
-        elif st == "cooldown":
-            why = f"{LEDGER['fail_limit']}번 연속 실패 → 쿨다운"
-        elif st in ("working",) and rec["lease_until"] and now >= utc(rec["lease_until"]):
-            why = "임대 만료 — 멈춘 작업"
-        elif st == "done_unverified" and now - since >= timedelta(hours=cfg["blocked_report_hours"]):
-            why = "검증 24시간 넘게 대기"
-        elif st == "blocked" and now - since >= timedelta(hours=cfg["blocked_report_hours"]):
-            why = "24시간 넘게 막힘"
-        elif st == "open" and rec["bounces"] >= LEDGER["max_bounces"]:
-            why = "반복 막힘 — 사람 처리"
-        elif live and len([t for t in rec["reopens"] if utc(t) >= now - timedelta(days=cfg["reopen_days"])]) >= 2:
-            why = "7일 안 2번 재발"
-        if why:
-            immediate.append({"key": f"{cid}:{st}:{why.split(' ')[0]}", "id": cid, "why": why})
-        elif st == "open" and c["gate"] == "approval":
+        asking = st == "open" and c["gate"] == "approval"
+        urgent = live and (c["severity"] == 3 or (c["severity"] == 2 and soon))
+        if urgent:
+            base = "보안·돈 (심각도 3)" if c["severity"] == 3 else "마감 48시간 안"
+            hit(cid, f"{st}-urgent", ("긴급 승인 — " if asking else "") + base)
+        if st == "cooldown":
+            if rec["total_fails"] >= LEDGER["max_total_fails"]:
+                hit(cid, "total-fails", "누적 실패 상한 — 사람 처리 필요")
+            else:
+                hit(cid, f"cooldown-{rec['total_fails']}", f"{LEDGER['fail_limit']}번 연속 실패 → 쿨다운")
+        if st == "working" and now >= utc(rec["lease_until"]):
+            hit(cid, f"lease-{rec['round']}", "임대 만료 — 멈춘 작업")
+        if st == "done_unverified" and now - since >= timedelta(hours=cfg["blocked_report_hours"]):
+            hit(cid, "unverified", "검증 24시간 넘게 대기")
+        if st == "blocked" and now - since >= timedelta(hours=cfg["blocked_report_hours"]):
+            hit(cid, f"blocked-{rec['since']}", "24시간 넘게 막힘")
+        if st == "open":
+            why = _eligible(book, cid, set())
+            if why and why.endswith("사람 처리"):
+                hit(cid, "human", why)
+            elif why and not asking:
+                k = why.split(" ")[0]
+                digest["stuck"][k] = digest["stuck"].get(k, 0) + 1
+        recent = [t for t in rec["reopens"] if utc(t) >= now - timedelta(days=cfg["reopen_days"])]
+        if live and len(recent) >= 2:
+            hit(cid, f"reopen-{len(rec['reopens'])}", "7일 안 2번 재발")
+        if asking and not urgent:
             bundle.append({"id": cid, "title": c["title"], "evidence": c["evidence"][0]})
     return {"immediate": immediate, "bundle": bundle, "digest": digest}
 
@@ -646,7 +686,7 @@ def demo():
         ledger += transition(book, p["id"], "working", now, round_id="demo-1")
         book = replay(ledger, now)
     ok = all(may_execute(book, p["id"], "demo-1", now)[0] for p in picked)
-    rep = report(book, now)
+    rep = report(book, now, missing=[])
     print(json.dumps({"lines": len(ledger), "rejected": len(rej), "picked": [p["id"] for p in picked],
                       "skipped": len(skipped), "bundle": len(rep["bundle"]), "immediate": len(rep["immediate"]),
                       "may_execute": ok, "errors": len(book.errors)}, ensure_ascii=False))

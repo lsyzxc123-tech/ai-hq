@@ -84,7 +84,7 @@ def from_alerts(found, now):
         if not isinstance(key, str):
             continue
         prefix = key.split(":", 1)[0]
-        spec = ALERT_MAP.get(prefix, UNKNOWN_ALERT) if PREFIX_RE.match(prefix) else UNKNOWN_ALERT
+        spec = ALERT_MAP.get(prefix, UNKNOWN_ALERT) if PREFIX_RE.fullmatch(prefix) else UNKNOWN_ALERT
         if spec is None:
             continue
         name = prefix.replace("-", "_") if prefix in ALERT_MAP else "unknown"
@@ -102,7 +102,7 @@ def from_lamps(rows, now):
     out = []
     for r in rows or []:
         state, repo = r.get("state"), r.get("repo")
-        if not isinstance(repo, str) or not agenda.NAME_RE.match(repo):
+        if not isinstance(repo, str) or not agenda.NAME_RE.fullmatch(repo):
             continue
         if state in ("빨강", "노랑"):
             out.append(_cand(f"lamps:{repo}", now=now, kind="incident", title=f"{repo} 실행 {state} — 자동 복구 뒤에도 남음",
@@ -209,6 +209,8 @@ def from_todos(text, now, pr_state=None, path="dashboard/todos.md"):
 
 # ---------- 모으기 ----------
 
+# 돌아야 하는 감지기 전부. scan 이 못 돌린 것(아직 연결 안 된 것 포함)은 missing 으로 넘겨 보고가 빠지지 않게 한다.
+EXPECTED = ("roadmap", "issues", "todos", "lamps", "alerts", "inbox", "security")
 STALE_HOURS = 26  # dashboard/data 는 하루 2번 만든다 → 이보다 오래되면 오래된 정보로 보고 감지기 실패 처리
 
 
@@ -244,6 +246,9 @@ def scan(now=None, root=HQ):
             ran.add("lamps")
         except ValueError:
             missing.append("lamps(형식)")
+    told = {m.split("(")[0] for m in missing}
+    # A1 scan 은 네트워크·보관함을 안 읽는다: alerts·inbox·security 는 A2 에서 연결. 그 전까지는 '연결 안 됨'으로 보고된다.
+    missing += [f"{n}(연결 안 됨)" for n in EXPECTED if n not in ran and n not in told]
     return cands, ran, missing
 
 
