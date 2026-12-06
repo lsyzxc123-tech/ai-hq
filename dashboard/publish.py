@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-NAMES = ["projects", "repos", "costs", "prs", "todos", "built", "decisions", "orders", "roadmap", "roadmap_dates", "roadmap_metrics", "actions_usage", "units", "costs_daily", "runs", "alerts", "merged", "tokens", "templates", "ledger", "ledger_chain", "scorecard", "project_status", "cost_unknown"]
+NAMES = ["projects", "repos", "costs", "prs", "todos", "built", "decisions", "orders", "roadmap", "roadmap_dates", "roadmap_metrics", "actions_usage", "units", "costs_daily", "runs", "alerts", "merged", "tokens", "templates", "ledger", "ledger_chain", "scorecard", "project_status", "cost_unknown", "leaks"]
 ITERATIONS = 310_000
 
 
@@ -28,11 +28,25 @@ def encrypt(text, password):
     return {"salt": b(salt), "iv": b(iv), "ct": b(ct), "it": ITERATIONS}
 
 
+def stage_rows():
+    """단계·관문 명부(registry/stages.json) → 자료 stages·gates. build.py 는 A2 기준선 고정 파일이라 여기서 읽는다.
+    못 읽으면 빈 목록(화면은 '미수집')."""
+    try:
+        d = json.loads((HERE.parent / "registry" / "stages.json").read_text(encoding="utf-8"))
+        stages = [{**s, "evidence": " ".join(s.get("evidence", [])), "verify": json.dumps(s.get("verify", {}), ensure_ascii=False),
+                   "updated": d.get("updated", "")} for s in d["stages"]]
+        return {"stages": stages, "gates": d["gates"]}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print("단계 명부 읽기 실패:", type(e).__name__)
+        return {"stages": [], "gates": []}
+
+
 def main():
     pw = os.environ.get("HQ_DASHBOARD_PASSWORD", "")
     if len(pw) < 8:
         sys.exit("HQ_DASHBOARD_PASSWORD 가 없거나 8자 미만이라 멈춤")
     data = {n: json.loads((HERE / "data" / f"{n}.json").read_text(encoding="utf-8")) for n in NAMES}
+    data.update(stage_rows())
     # 보기 전용 (2026-12-06): 실행·승인 토큰은 암호문에도 넣지 않는다. 자료에 토큰 이름 칸이 생기면 게시를 멈춘다
     bad = [k for k in data if k.lower() == "token" or k.lower().endswith("_token")]  # 'tokens'(만료일 표)는 값이 없어 괜찮음
     if bad:

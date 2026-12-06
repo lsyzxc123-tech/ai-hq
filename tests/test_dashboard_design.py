@@ -36,5 +36,30 @@ class DesignSystem(unittest.TestCase):
         self.assertNotRegex(PAGE, r"(?i)ghp_|github_pat_|HQ_DECISION_TOKEN")
 
 
+class SharedTokens(unittest.TestCase):
+    """design/tokens.json 하나를 대시보드와 콘솔이 같이 쓴다."""
+
+    def setUp(self):
+        import json
+        self.tokens = json.loads((Path(__file__).resolve().parents[1] / "design" / "tokens.json").read_text(encoding="utf-8"))
+
+    def test_page_matches_tokens(self):
+        block = PAGE[PAGE.index(".hq{color-scheme:dark;"):]
+        block = block[:block.index("}")]
+        for name, value in self.tokens["color"].items():
+            self.assertIn(f"--ds-{name}:{value}", block, name)
+        self.assertIn("const LINES = [" + ", ".join(f"'{c}'" for c in self.tokens["categorical"]) + "]", PAGE)
+
+    def test_console_page_uses_tokens(self):
+        from hq_core.console import Console, design_tokens
+        self.assertEqual(design_tokens()["color"]["accent"], self.tokens["color"]["accent"])
+        snap = {"as_of": 0, "snapshot": "x", "viewer": "v", "scope": "hq", "banners": [], "audit_ok": True,
+                "policy_version": 1, "jobs": [], "budgets": [], "resources": [], "pending": []}
+        page = Console.render_page(snap, 0)
+        for value in self.tokens["color"].values():
+            self.assertIn(value, page)
+        self.assertNotIn("#ddd", page)
+
+
 if __name__ == "__main__":
     unittest.main()
