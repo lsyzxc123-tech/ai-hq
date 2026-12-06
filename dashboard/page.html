@@ -707,7 +707,7 @@ dash.calc('cost_by_project', {
       const k = proj[r.repo] || ('명단 밖 · ' + r.repo);
       out[k] = out[k] || { project: k, cost_usd: 0, parts: [] };
       out[k].cost_usd += Number(r.cost_usd);
-      out[k].parts.push(r.repo + ' $' + Number(r.cost_usd).toFixed(2));
+      out[k].parts.push(r.repo + ' $' + Number(r.cost_usd).toFixed(2) + (Number(r.unknown_records) > 0 ? ' + 비용 모름 ' + r.unknown_records + '건' : ''));
     }
     return Object.values(out).map((o) => ({ project: o.project, cost_usd: Math.round(o.cost_usd * 100) / 100,
       limit_usd: lim[o.project] || 5, parts: o.parts.join(' · ') })).sort((a, b) => b.cost_usd - a.cost_usd);
@@ -718,7 +718,7 @@ dash.calc('cost_by_month', {
   inputs: ['costs'],
   fn: (costs) => {
     const out = {};
-    for (const r of costs) { const o = out[r.month] = out[r.month] || { month: r.month, cost_usd: 0, parts: [] }; o.cost_usd += Number(r.cost_usd); o.parts.push(r.repo + ' $' + Number(r.cost_usd).toFixed(2)); }
+    for (const r of costs) { const o = out[r.month] = out[r.month] || { month: r.month, cost_usd: 0, parts: [] }; o.cost_usd += Number(r.cost_usd); o.parts.push(r.repo + ' $' + Number(r.cost_usd).toFixed(2) + (Number(r.unknown_records) > 0 ? ' + 비용 모름 ' + r.unknown_records + '건' : '')); }
     return Object.values(out).map((o) => ({ month: o.month, cost_usd: Math.round(o.cost_usd * 100) / 100, parts: o.parts.join(' · ') })).sort((a, b) => a.month.localeCompare(b.month));
   },
 });

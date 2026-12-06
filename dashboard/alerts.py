@@ -10,6 +10,7 @@
   - 토큰 만료 14일 안
   - 조직 명부 오류
   - 성적 정의 바뀜: 성적 기록 종류·읽는 법·건수 기준이 지난번과 다름 (보관함 scorecard_defs.json 과 비교, 처음엔 알림 없이 기록만)
+  - 비용 모름: 단가표에 없는 모델·빈 금액·못 읽은 장부 (0원으로 더하지 않음, build.py cost_unknown)
   - 성적 점검(표본·쏠림·합): 매매 부서 성적의 건수가 30건 미만이거나 0건 (scorecard.py 의 sample_warn) → 결론 아님 표시. 오래 가므로 SAMPLE_REPEAT_DAYS(7일)마다
 같은 key 는 처음 1번 보내고, 계속 남아 있으면 REPEAT_DAYS 마다 한 번 더. 풀린 key 는 기록에서 지운다.
 보낸 기록 = 비공개 보관함 ai-hq-inbox `alerts_sent.json` (공개 ai-hq 에는 안 씀).
@@ -74,6 +75,10 @@ def find(data, today):
     for td in data.get("todos") or []:
         if td.get("ref") == "registry/units.yaml" and td.get("task", "").startswith("조직 명부 오류"):
             out.append(("registry", f"📋 {td['task']}"))
+    for g in data.get("cost_unknown") or []:
+        if g.get("unknown_records") or g.get("unreadable_ledgers"):
+            out.append((f"cost-unknown:{g['repo']}:{g.get('unknown_records', 0)}:{len(g.get('unreadable_ledgers') or [])}",
+                        f"💸 {g['repo']} " + _cost_text(g)))
     sc = (data.get("scorecard") or [{}])[0] or {}
     for w in sc.get("sample_warn") or []:
         out.append((f"sample:{w['key']}", f"📉 성적 점검 경고 — {w['text']}. 결론 내리지 말 것"))
@@ -83,6 +88,15 @@ def find(data, today):
             name = "성적 기준(건수·주·설명)" if k == "_global" else k
             out.append((f"defs:{k}:{v}", f"🔀 성적 정의 바뀜 — {name}. 바뀌기 전 성적과 직접 비교하지 말 것 (기간·기준을 중간에 바꾸면 비교가 틀어짐)"))
     return out
+
+
+def _cost_text(g):
+    parts = []
+    if g.get("unknown_records"):
+        parts.append(f"비용 모름 {g['unknown_records']}건")
+    if g.get("unreadable_ledgers"):
+        parts.append(f"못 읽은 장부 {len(g['unreadable_ledgers'])}개")
+    return " · ".join(parts) + " — 비용 합계가 실제보다 작을 수 있음 (단가표·장부 확인)"
 
 
 def due(found, sent, now, repeat_days=REPEAT_DAYS):
@@ -115,7 +129,7 @@ def next_state(found, sent, sent_now, now):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     now = datetime.now(KST)
-    data = {n: _load(n) for n in ("actions_usage", "decisions", "prs", "project_status", "tokens", "todos", "scorecard")}
+    data = {n: _load(n) for n in ("actions_usage", "decisions", "prs", "project_status", "tokens", "todos", "scorecard", "cost_unknown")}
     try:
         sent = json.loads(STATE.read_text(encoding="utf-8"))
     except Exception:

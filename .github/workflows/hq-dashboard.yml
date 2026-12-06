@@ -38,7 +38,8 @@ jobs:
         run: |
           python ai-hq/dashboard/registry.py cost-ledgers | while read -r r b; do
             [ -d "$r/.git" ] || continue
-            git -C "$r" fetch -q --depth 1 origin "$b" || echo "::warning::$r $b 못 받음"
+            # 브랜치마다 자기 자리(refs/hq-ledger/<브랜치>)에 받는다 — FETCH_HEAD 는 마지막에 받은 것이라 장부가 여럿이면 섞임 (build.py ledger_ref)
+            git -C "$r" fetch -q --depth 1 origin "+refs/heads/$b:refs/hq-ledger/$b" || echo "::warning::$r $b 못 받음"
           done
       - name: 비공개 보관함 받기 (지시 큐·보고서 — 이 공개 저장소에 커밋하지 않고 암호문 안에만)
         env:
