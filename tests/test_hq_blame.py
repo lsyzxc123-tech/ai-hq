@@ -57,20 +57,22 @@ class Blame(HubBase):
         self.assertGreater(self.strikes()[1], 0)          # 회로 열림
         self.wait(COOLDOWN_MS + 1_000)
         j = self.run_job("securities", "s0", AI, "fail")  # HALF-OPEN 시험 1건 실패 → 다시 열림
-        self.assertEqual(self.blame(j), "RESOURCE")
+        self.assertEqual(self.blame(j), "UNKNOWN")        # 증거 없음 → 보류(자원 쪽), 부서 귀책 아님
+        self.assertGreater(self.strikes()[1], self.c.wall)
         self.assertEqual(self.state("media"), "connected")
         self.assertEqual(self.state("securities"), "connected")
         self.assertEqual((self.faults("media"), self.faults("securities")), (0, 0))
         self.assertTrue(self.q.verify_audit())
 
-    def test_other_unit_failure_marks_resource(self):
+    def test_one_other_unit_cannot_vouch_resource_failure(self):
         self.prove_healthy()
         self.run_job("media", "m0", MEDIA, "fail")        # 바로 앞 성공이 있어 부서 귀책 1
         j1 = self.run_job("securities", "s1", AI, "fail")  # 다른 부서 성공 증거 없음 → 보류
         self.assertEqual(self.blame(j1), "UNKNOWN")
-        j2 = self.run_job("media", "m1", MEDIA, "fail")   # 다른 부서도 같은 자원에서 실패, 그 뒤 성공 없음
-        self.assertEqual(self.blame(j2), "RESOURCE")
+        j2 = self.run_job("media", "m1", MEDIA, "fail")   # 증명 안 된 다른 부서 실패 1개로는 RESOURCE 아님
+        self.assertEqual(self.blame(j2), "UNKNOWN")
         self.assertEqual(self.faults("media"), 1)
+        self.assertEqual(self.q.db.execute("SELECT count(*) FROM unit_outcomes WHERE blame='RESOURCE'").fetchone()[0], 0)
 
     def test_half_open_runs_one_probe_and_success_closes(self):
         for i in range(FAULT_LIMIT):

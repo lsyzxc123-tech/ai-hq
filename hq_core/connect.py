@@ -282,9 +282,13 @@ class Hub(Router):
             AND blame IN ('RESOURCE','UNKNOWN') ORDER BY id DESC LIMIT 1""", (r["resource"],)).fetchone()
         if last is None or last[0] != unit:
             return None
+        if row["due"] > h[0]:
+            return None  # already yielded once in this half-open period: take the probe now (no endless yield)
         other = self.db.execute("""SELECT 1 FROM jobs j JOIN routes rt ON rt.job=j.id JOIN authorizations a ON a.job=j.id
             JOIN unit_links l ON l.unit=a.unit AND l.state='connected'
-            WHERE rt.resource=? AND a.unit!=? AND j.state IN ('queued','retry_wait') AND j.due<=? LIMIT 1""",
+            WHERE rt.resource=? AND a.unit!=? AND j.state IN ('queued','retry_wait') AND j.due<=?
+            AND NOT EXISTS (SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent
+                            WHERE d.job=j.id AND p.state!='succeeded') LIMIT 1""",
                                 (r["resource"], unit, now)).fetchone()
         return "probe turn of another unit" if other else None
 
@@ -315,8 +319,8 @@ class Hub(Router):
             if unit is not None and self._unit_closed(unit) in ("unit disconnected", "unit quarantined"):
                 # Work that was running at disconnect does not wait to run again later: drain it too.
                 self._drain(now, unit, self.links()[unit])
-        if not was_running or state not in ("succeeded", "failed", "retry_wait"):
-            return  # cancels and blocks say nothing about the unit's health
+        if not was_running or not (state in ("succeeded", "failed", "retry_wait") or lost):
+            return  # cancels and other blocks say nothing about the unit's health
         unit = self._job_unit(row["id"])
         if unit is None:
             return
@@ -346,6 +350,9 @@ class Hub(Router):
             w = self.db.execute("SELECT state FROM workers WHERE session=?", (worker,)).fetchone()
             if w is not None and w[0] == "lost":
                 return "EXECUTOR"  # the executor went silent; the work itself said nothing
+            if self._killed() or self._unit_closed(unit) or self._route_invalid(r) \
+                    or not self._executor_ok(worker, res):
+                return "UNKNOWN"  # HQ itself refused the renew (stop, closed unit, changed route or binding)
             # The executor stayed alive but the job hung: judge it like any other final failure below.
         # QUOTA is enforced before a claim (the window is reserved, the job is deferred without using an
         # attempt), so a running job cannot fail from quota; window fullness is never taken as an excuse.
@@ -355,12 +362,18 @@ class Hub(Router):
             v = self.db.execute("SELECT max(id) FROM unit_outcomes WHERE at>=? AND " + where, (since,) + args).fetchone()[0]
             return -1 if v is None else v
         RES_FAIL = "ok=0 AND coalesce(blame,'') IN ('RESOURCE','UNKNOWN')"  # failures that speak about the resource
-        # The shared resource failed for another unit too, and has not worked since.
-        other_fail = last("resource=? AND unit!=? AND " + RES_FAIL, res, unit)
-        if other_fail >= 0 and last("resource=? AND ok=1", res) < other_fail:
+        EXE_FAIL = "ok=0 AND coalesce(blame,'') IN ('EXECUTOR','RESOURCE','UNKNOWN')"  # never a unit's own fault
+        # The shared resource failed for others too and has not worked since: a proven RESOURCE failure of
+        # another unit, or unattributed failures from at least two other units (one unit cannot vouch alone).
+        ok_res = last("resource=? AND ok=1", res)
+        if last("resource=? AND unit!=? AND ok=0 AND blame='RESOURCE'", res, unit) > ok_res:
+            return "RESOURCE"
+        others = self.db.execute("SELECT count(DISTINCT unit) FROM unit_outcomes WHERE at>=? AND id>? AND resource=? "
+                                 "AND unit!=? AND " + RES_FAIL, (since, ok_res, res, unit)).fetchone()[0]
+        if others >= 2:
             return "RESOURCE"
         # The executor failed for another unit while the resource worked elsewhere.
-        worker_fail = last("worker=? AND unit!=? AND ok=0", worker, unit)
+        worker_fail = last("worker=? AND unit!=? AND " + EXE_FAIL, worker, unit)
         if worker_fail >= 0 and last("resource=? AND worker!=? AND ok=1", res, worker) >= 0 \
                 and last("worker=? AND ok=1", worker) < worker_fail:
             return "EXECUTOR"
@@ -369,7 +382,7 @@ class Hub(Router):
         res_ok = last("resource=? AND unit!=? AND ok=1", res, unit)
         exe_ok = last("worker=? AND ok=1", worker)
         if res_ok >= 0 and exe_ok >= 0 and res_ok >= last("resource=? AND unit!=? AND " + RES_FAIL, res, unit) \
-                and exe_ok >= last("worker=? AND unit!=? AND ok=0", worker, unit):
+                and exe_ok >= last("worker=? AND unit!=? AND " + EXE_FAIL, worker, unit):
             return "UNIT" if state in ("failed", "blocked") else "TASK"
         return "UNKNOWN"
 
