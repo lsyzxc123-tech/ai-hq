@@ -378,13 +378,13 @@ class ClockGuard(unittest.TestCase):
         for table in ("audit", "used_nonces", "reservations", "unit_budgets", "authorizations", "grants",
                       "principals", "control_state", "resources", "task_kinds", "data_floor", "routes",
                       "resource_usage", "resource_health", "resource_stats", "worker_principals", "bindings",
-                      "route_flags", "unit_links", "unit_reports", "unit_faults"):  # Phase 2~5 도 v3 이후라 함께 지움
+                      "route_flags", "unit_links", "unit_reports", "unit_faults", "unit_outcomes"):  # Phase 2~5 도 v3 이후라 함께 지움
             db.execute(f"DROP TABLE {table}")
         db.execute("PRAGMA user_version=3")
         db.commit()
         db.close()
         q = self.open()
-        self.assertEqual(q.db.execute("PRAGMA user_version").fetchone()[0], 8)
+        self.assertEqual(q.db.execute("PRAGMA user_version").fetchone()[0], 9)
         self.assertIsNone(q.clock_status()["halted"])
 
 

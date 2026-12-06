@@ -31,6 +31,7 @@ from .queue import identifier
 SENSITIVITY = {0: "public", 1: "internal", 2: "secret"}
 FAILURES_TO_OPEN = 3       # consecutive failures that open a resource's circuit
 COOLDOWN_MS = 60_000       # how long an open circuit stays open
+PROBE_RECHECK_MS = 5_000   # half-open: how soon a deferred job looks again while the single probe runs
 MAX_REROUTES = 3           # per job
 TASK_KEYS = {"kind", "difficulty", "risk", "quality", "sensitivity"}
 
@@ -201,6 +202,11 @@ class Router(Controller):
         health = self.db.execute("SELECT open_until FROM resource_health WHERE resource=?", (res["id"],)).fetchone()
         if health is not None and health[0] > now:
             return False, health[0], "circuit open"
+        if health is not None and health[0] > 0 and self.db.execute(
+                """SELECT 1 FROM jobs j JOIN routes r ON r.job=j.id WHERE j.state='running' AND r.resource=?""",
+                (res["id"],)).fetchone():
+            # Half-open: after the cooldown one probe runs alone; its result closes or reopens the circuit.
+            return False, now + PROBE_RECHECK_MS, "circuit half-open: probe running"
         start = now - now % res["window_ms"]
         used = self.db.execute("SELECT calls FROM resource_usage WHERE resource=? AND window_start=?",
                                (res["id"], start)).fetchone()
@@ -560,16 +566,25 @@ class Router(Controller):
             runs=runs+1,successes=successes+excluded.successes,cost_total=cost_total+excluded.cost_total""",
                         (r["resource"], kind, int(win), cost))
         if win:
+            # A success closes the circuit, including a half-open one (its probe passed). A job that was already
+            # running when the circuit opened does not close it early.
             self.db.execute("""INSERT INTO resource_health VALUES(?,0,0) ON CONFLICT(resource) DO UPDATE
-                SET failures=0""", (r["resource"],))
+                SET failures=0,open_until=CASE WHEN open_until<=? THEN 0 ELSE open_until END""", (r["resource"], now))
             return
+        if not self._circuit_counts(row, state, now):
+            return  # blamed on something other than the resource (Phase 5 hub): no circuit strike
         self.db.execute("""INSERT INTO resource_health VALUES(?,1,0) ON CONFLICT(resource) DO UPDATE
             SET failures=failures+1""", (r["resource"],))
-        h = self.db.execute("SELECT failures FROM resource_health WHERE resource=?", (r["resource"],)).fetchone()
-        if h[0] >= FAILURES_TO_OPEN:
+        h = self.db.execute("SELECT failures,open_until FROM resource_health WHERE resource=?", (r["resource"],)).fetchone()
+        half_open = 0 < h[1] <= now  # cooled down but not yet closed by a success: this failure was the probe
+        if h[0] >= FAILURES_TO_OPEN or half_open:
             self.db.execute("UPDATE resource_health SET failures=0,open_until=? WHERE resource=?",
                             (now + COOLDOWN_MS, r["resource"]))
             self._audit(now, "router", "circuit", None, "hold", {"resource": r["resource"], "until": now + COOLDOWN_MS})
+
+    def _circuit_counts(self, row, state, now):
+        """Hook: does this failed attempt count against its resource's circuit? Router: always."""
+        return True
 
     def evaluate(self):
         """Per resource and task kind: runs, success rate (per mille), average settled cost."""

@@ -47,6 +47,14 @@ class HubBase(Base):
         self.admin("link_plan", signer=signer, plan=plan, registry_version=version, base=links_digest(self.q.links()))
         return plan
 
+    def prove_healthy(self, key="healthy"):
+        """Evidence that the shared resource and the executor work: a securities job succeeds on them.
+        Without it a failure is UNKNOWN (G-P5-BLAME) and never counts against a unit."""
+        self.req_unit("securities", key, AI)
+        c = self.q.claim(self.w)
+        self.assertIsNotNone(c)
+        self.q.act(c, "complete", 1, cost=0, calls=2)
+
     def req_unit(self, unit, key, requester):
         n = self.nonce()
         args = Router.route_args(key, {"value": 1}, unit, "research", task(), 1_000, True)
@@ -168,6 +176,7 @@ class FailureIsolation(HubBase):
         self.wait(COOLDOWN_MS + 1_000)  # 자원 회로 차단(Phase 3)이 닫히게 — 부서 격리와 별개
 
     def test_repeated_failures_quarantine_only_that_unit(self):
+        self.prove_healthy()
         self.fail_jobs("media", MEDIA, FAULT_LIMIT)
         self.assertEqual(self.state("media"), "quarantined")
         self.assertEqual(self.state("securities"), "connected")
@@ -180,6 +189,7 @@ class FailureIsolation(HubBase):
         self.assertEqual([l["unit"] for l in snap_lead["links"]], ["securities"])
 
     def test_success_resets_streak(self):
+        self.prove_healthy()
         self.fail_jobs("media", MEDIA, FAULT_LIMIT - 1)
         self.req_unit("media", "ok", MEDIA)
         ok = self.q.claim(self.w)
@@ -189,6 +199,7 @@ class FailureIsolation(HubBase):
         self.assertEqual(self.state("media"), "connected")
 
     def test_reconnect_only_by_hq_and_registry_plan_cannot_lift(self):
+        self.prove_healthy()
         self.fail_jobs("media", MEDIA, FAULT_LIMIT)
         self.link([{"id": "media", "status": "active"}], version="v2")  # 계획에 바뀔 것 없음
         self.assertEqual(self.state("media"), "quarantined")

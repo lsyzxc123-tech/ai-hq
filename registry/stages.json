@@ -261,7 +261,7 @@
    "stage": "P5",
    "kind": "blocker",
    "status": "open",
-   "title": "공용 자원 장애를 부서 장애와 구분 (지금은 모든 부서 격리 가능)",
+   "title": "장애 귀책 분류: 합성 구현 끝(7유형·HALF-OPEN). 실제 실행기 증거로 운영 검증 전까지 차단 유지",
    "doc": "docs/PHASE_5_CONNECT.md"
   },
   {

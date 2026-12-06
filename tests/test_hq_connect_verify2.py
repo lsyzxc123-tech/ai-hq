@@ -1,4 +1,4 @@
-"""Phase 5 독립 검증 2차 (12-07). F1~F5 = 고친 결함의 회귀 시험, F6 = 남은 설계 한계(관문 G-P5-BLAME, 기대 실패)."""
+"""Phase 5 독립 검증 2차 (12-07). F1~F5 = 고친 결함의 회귀 시험, F6 = test_hq_blame.py 로 옮김(관문 G-P5-BLAME 해결)."""
 import unittest
 
 from hq_core.connect import FAULT_LIMIT, Hub, links_digest, plan_links
@@ -20,6 +20,7 @@ class Round1FixesHold(HubBase):
         self.assertEqual(self.q.claim(self.w)[0], job)
 
     def test_disconnect_relist_lands_in_quarantine(self):
+        self.prove_healthy()
         for i in range(FAULT_LIMIT):
             self.req_unit("media", f"f{i}", MEDIA)
             self.q.act(self.q.claim(self.w), "fail", cost=0)
@@ -36,6 +37,7 @@ class Round1FixesHold(HubBase):
         self.assertTrue(self.q.verify_audit())
 
     def test_quarantined_cannot_report_and_bad_inputs(self):
+        self.prove_healthy()
         self.assertTrue(__import__("hq_core.connect").connect.validate_report(report(at=2 ** 63)))
         self.assertTrue(__import__("hq_core.connect").connect.validate_report(report(evidence=["ai-hq#1\n"])))
         self.assertRaises(Exception, self.admin, "reconnect", unit="media", registry_version="x" * 65)
@@ -75,6 +77,7 @@ class Round2Findings(HubBase):
         self.assertTrue(self.q.verify_audit())
 
     def test_F3_reconnect_ignores_registry_pause(self):
+        self.prove_healthy()
         """Unit paused in registry, then quarantined (running job failures); reconnect -> connected although
         the registry says paused; it can take new work until the next plan."""
         js = [self.req_unit("media", f"p{i}", MEDIA)[0] for i in range(FAULT_LIMIT)]
@@ -111,19 +114,7 @@ class Round2Findings(HubBase):
         frozen = self.q.db.execute("SELECT frozen FROM unit_budgets WHERE unit='media' AND frozen IS NOT NULL").fetchone()
         self.assertIsNone(frozen)
 
-    @unittest.expectedFailure  # 운영 관문 G-P5-BLAME: 공용 자원 장애를 부서 장애와 구분하는 일은 실연결 전 설계
-    def test_F6_shared_resource_failure_quarantines_every_unit(self):
-        """Faults are charged to the unit even when the failing thing is the HQ resource/executor shared by
-        all units: one broken resource quarantines all affiliates (inverse of isolation)."""
-        for unit, who in (("media", MEDIA), ("securities", AI)):
-            for i in range(FAULT_LIMIT):
-                self.req_unit(unit, f"{unit}{i}", who)
-                c = self.q.claim(self.w)
-                self.assertIsNotNone(c)
-                self.q.act(c, "fail", cost=0)
-            self.wait(COOLDOWN_MS + 1_000)
-        self.assertFalse(self.state("media") == "quarantined" and self.state("securities") == "quarantined")
-
+    # F6(공용 자원 장애가 모든 부서를 격리)는 G-P5-BLAME 해결로 tests/test_hq_blame.py 의 정상 회귀 시험이 됨.
 
 if __name__ == "__main__":
     unittest.main()
