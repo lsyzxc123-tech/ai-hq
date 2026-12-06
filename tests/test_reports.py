@@ -25,7 +25,7 @@ class Reports(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "a.md"
             p.write_text("# 보고\n한 일: 시험\n", encoding="utf-8")
-            git = subprocess.run(["git", "hash-object", str(p)], capture_output=True, text=True).stdout.strip()
+            git = subprocess.run(["git", "hash-object", "--no-filters", str(p)], capture_output=True, text=True, check=True).stdout.strip()
             self.assertEqual(reports.blob_sha(p.read_bytes()), git)
 
     def test_new_changed_and_seen(self):

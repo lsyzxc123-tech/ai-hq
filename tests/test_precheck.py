@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 HQ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HQ / "dashboard"))
@@ -90,7 +91,13 @@ class Decisions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "decisions.csv"
             p.write_text(HEAD + body, encoding="utf-8")
-            self.assertEqual(precheck.decided_prs(p), {("ai-hq", "7")})  # 만료된 6번은 다시 알림에 잡힘
+            class FixtureClock(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return NOW.astimezone(tz)
+
+            with patch.object(precheck.expiry, "datetime", FixtureClock):
+                self.assertEqual(precheck.decided_prs(p), {("ai-hq", "7")})  # 만료된 6번은 다시 알림에 잡힘
 
     def test_real_file_reads(self):
         self.assertIsInstance(precheck.decisions_due(), int)

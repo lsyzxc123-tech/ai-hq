@@ -30,41 +30,75 @@ def identifier(value):
     return value
 
 
+def _queue_path(directory):
+    import ctypes
+    directory = Path(directory).resolve(strict=True)
+    if os.name != "nt" or str(directory).startswith(chr(92) * 2):
+        raise ValueError("verified local Windows fixed volume required")
+    volume = ctypes.create_unicode_buffer(32768)
+    kernel = ctypes.windll.kernel32
+    if not kernel.GetVolumePathNameW(str(directory), volume, len(volume)) or kernel.GetDriveTypeW(volume.value) != 3:
+        raise ValueError("local fixed volume required")
+    path = directory / "synthetic-queue.sqlite3"
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        entry = Path(str(path) + suffix)
+        if entry.is_symlink() or entry.resolve() != entry:
+            raise ValueError("redirected database")
+        try:
+            links = entry.stat().st_nlink
+        except FileNotFoundError:
+            continue
+        if links != 1:
+            raise ValueError("linked database")
+    return path
+
+
+def _publish_empty_queue(path):
+    # Windows rename publishes a complete file and fails if a competitor won.
+    import tempfile
+    fd, stage = tempfile.mkstemp(prefix=".hq-init-", dir=path.parent)
+    os.close(fd)
+    try:
+        db = sqlite3.connect(stage, isolation_level=None)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("PRAGMA application_id=1213280561")
+            for statement in SCHEMA:
+                db.execute(statement)
+            db.execute("PRAGMA user_version=1")
+            db.commit()
+            if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                raise RuntimeError("WAL unavailable")
+        finally:
+            db.close()
+        try:
+            os.rename(stage, path)
+        except FileExistsError:
+            pass
+    finally:
+        Path(stage).unlink(missing_ok=True)
+
+
 class Queue:
     def __init__(self, directory, clock=None, timeout=2):
-        path = Path(directory).resolve() / "synthetic-queue.sqlite3"
-        if path.is_symlink() or path.resolve() != path:
-            raise ValueError("redirected database")
-        if str(path).startswith(("//", chr(92) * 2)):
-            raise ValueError("local filesystem required")
+        path = _queue_path(directory)
+        if not path.exists():
+            _publish_empty_queue(path)
         self.clock = clock if clock is not None else lambda: time.time_ns() // 1_000_000
-        self.db = sqlite3.connect(path, isolation_level=None, timeout=timeout)
+        self.db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None, timeout=timeout)
         self.db.row_factory = sqlite3.Row
         try:
             self.db.execute("PRAGMA foreign_keys=ON")
-            application = self.db.execute("PRAGMA application_id").fetchone()[0]
-            if application != 1213280561 and (application or self.db.execute(
-                    "SELECT 1 FROM sqlite_master LIMIT 1").fetchone()):
-                raise ValueError("unrecognized database")
-            if os.name == "nt":
-                import ctypes
-                volume = ctypes.create_unicode_buffer(32768)
-                kernel = ctypes.windll.kernel32
-                if not kernel.GetVolumePathNameW(str(path), volume, len(volume)) or kernel.GetDriveTypeW(volume.value) != 3:
-                    raise ValueError("local fixed volume required")
-                if self.db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
-                    raise RuntimeError("WAL unavailable")
-            elif self.db.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
-                raise ValueError("unverified WAL volume")
             with self.transaction():
-                version = self.db.execute("PRAGMA user_version").fetchone()[0]
-                if version == 0:
-                    self.db.execute("PRAGMA application_id=1213280561")
-                    for statement in SCHEMA:
-                        self.db.execute(statement)
-                    self.db.execute("PRAGMA user_version=1")
-                elif version != 1:
+                if self.db.execute("PRAGMA application_id").fetchone()[0] != 1213280561:
+                    raise ValueError("unrecognized database")
+                if self.db.execute("PRAGMA user_version").fetchone()[0] != 1:
                     raise ValueError("unsupported schema version")
+                actual = {row[0] for row in self.db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")}
+                if actual != {sql for sql in SCHEMA if sql.startswith("CREATE")}:
+                    raise ValueError("invalid queue schema")
+                if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                    raise ValueError("unexpected journal mode")
         except BaseException:
             self.db.close()
             raise
