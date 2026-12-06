@@ -36,12 +36,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.HQ_READ_TOKEN }}
         run: |
+          # gh repo clone 은 그 순간에만 인증을 붙인다 → 뒤의 fetch·ls-remote 도 같은 읽기 토큰(GH_TOKEN)으로 인증 (전역 설정은 안 바꿈)
+          g() { git -C "$1" -c credential.helper= -c 'credential.helper=!gh auth git-credential' "${@:2}"; }
           python ai-hq/dashboard/registry.py cost-ledgers | while read -r r b; do
             [ -d "$r/.git" ] || continue
             # 브랜치마다 자기 자리(refs/hq-ledger/<브랜치>)에 받는다 — FETCH_HEAD 는 마지막에 받은 것이라 장부가 여럿이면 섞임 (build.py ledger_ref)
-            git -C "$r" fetch -q --depth 1 origin "+refs/heads/$b:refs/hq-ledger/$b" || { echo "::warning::$r $b 못 받음"; continue; }
+            g "$r" fetch -q --depth 1 origin "+refs/heads/$b:refs/hq-ledger/$b" || { echo "::warning::$r $b 못 받음"; continue; }
             # 받은 커밋이 지금 원격 브랜치 끝과 같은지 확인 (다르면 그 장부를 지워 '못 읽음'으로 표시 — 0원으로 보이지 않게)
-            remote="$(git -C "$r" ls-remote origin "refs/heads/$b" | cut -f1)"
+            remote="$(g "$r" ls-remote origin "refs/heads/$b" | cut -f1)"
             local_sha="$(git -C "$r" rev-parse "refs/hq-ledger/$b")"
             [ -n "$remote" ] && [ "$remote" = "$local_sha" ] || { echo "::warning::$r $b 받은 커밋이 원격과 다름"; git -C "$r" update-ref -d "refs/hq-ledger/$b"; }
           done
