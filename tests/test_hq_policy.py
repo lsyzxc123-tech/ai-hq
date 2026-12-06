@@ -41,7 +41,7 @@ class Base(unittest.TestCase):
         self.w = self.q.register("w", capacity=8)
 
     def open(self, keys=None):
-        q = Controller(self.dir, keys=keys or self.keys, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
+        q = Controller(self.dir, keys=keys or self.keys, owner=OWNER, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
                        boot=lambda: "b")
         self.addCleanup(q.close)
         return q
@@ -502,7 +502,7 @@ class Round2Findings(Base):
 
     def test_guardless_controller_refused(self):
         with self.assertRaises(ValueError):
-            Controller(self.dir, keys=self.keys, clock=lambda: self.c.wall)
+            Controller(self.dir, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall)
 
     def test_guardless_plain_queue_honours_shared_halt(self):
         with tempfile.TemporaryDirectory() as d:
@@ -523,7 +523,7 @@ class Round2Findings(Base):
             job = plain.submit("legacy", {"value": 1})
             claim = plain.claim(plain.register("pw"))
             plain.act(claim, "block")
-            q = Controller(d, keys=self.keys, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
+            q = Controller(d, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
                            boot=lambda: "b")
             self.addCleanup(q.close)
             q.bootstrap(OWNER, "hq")
@@ -611,7 +611,7 @@ class Round2Findings(Base):
 
     def test_signature_from_other_instance_rejected(self):
         with tempfile.TemporaryDirectory() as d:
-            other = Controller(d, keys=self.keys, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
+            other = Controller(d, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
                                boot=lambda: "b")
             self.addCleanup(other.close)
             other.bootstrap(OWNER, "hq")
@@ -637,3 +637,78 @@ class Round2Findings(Base):
         with self.assertRaises(PermissionError):
             self.admin(SEC_LEAD, "resume_clock", request="r0")  # 부서 사람은 못 함
         self.assertTrue(self.resume("r"))
+
+
+class Round3Findings(Base):
+    """독립 검증 3차 결함·설계 위험 재발 방지 (2026-12-06)."""
+
+    def test_guardless_connection_cannot_move_queue_time(self):
+        floor = self.q.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0]
+        loose = Queue(self.dir, clock=lambda: self.c.wall + 40 * 86_400_000)
+        self.addCleanup(loose.close)
+        loose.clock_status()
+        loose.submit("raw", {"value": 1})
+        self.assertEqual(self.q.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0], floor)
+
+    def _legacy_running(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        plain = Queue(d.name, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono, boot=lambda: "b")
+        self.addCleanup(plain.close)
+        job = plain.submit("legacy", {"value": 1})
+        claim = plain.claim(plain.register("pw"))
+        q = Controller(d.name, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall,
+                       monotonic=lambda: self.c.mono, boot=lambda: "b")
+        self.addCleanup(q.close)
+        q.bootstrap(OWNER, "hq")
+        self.admin(OWNER, "principal", q=q, id=AI, kind="ai", unit="securities")
+        self.admin(OWNER, "grant", q=q, principal=AI, unit="securities", action="research", max_cost=500)
+        self.admin(OWNER, "budget", q=q, unit="securities", period=PERIOD, cap=1_000)
+        return q, job, claim
+
+    def test_legacy_running_lease_not_blessed_or_extended(self):
+        q, job, claim = self._legacy_running()
+        self.assertFalse(q.act(claim, "renew"))  # 인가 없는 옛 임대는 연장 안 됨
+        j, state = self.req("legacy", cost=10, q=q)
+        self.assertEqual(state, "pending")
+        with self.assertRaises(PermissionError):
+            self.approve(OWNER, job, q=q)  # 옛 임대로 도는 중엔 승인 불가
+
+    def test_legacy_running_cost_freezes_unit(self):
+        q, job, claim = self._legacy_running()
+        self.req("legacy", cost=10, q=q)
+        q.act(claim, "complete", 2, cost=5_000)
+        self.assertTrue(q.budget("securities", PERIOD)["frozen"])
+
+    def test_hq_lowering_keeps_grant_provenance(self):
+        self.admin(OWNER, "grant", principal=SEC_LEAD, unit="securities", action="approve", max_cost=1_000)
+        self.admin(SEC_LEAD, "grant", principal=AI, unit="securities", action="scan", max_cost=900)
+        self.admin(OWNER, "grant", principal=AI, unit="securities", action="scan", max_cost=800)
+        job, _ = self.req("s", cost=300, action="scan")
+        with self.assertRaises(PermissionError):
+            self.approve(SEC_LEAD, job)
+
+    def test_only_configured_owner_bootstraps(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = Controller(d, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall,
+                           monotonic=lambda: self.c.mono, boot=lambda: "b")
+            self.addCleanup(q.close)
+            with self.assertRaises(PermissionError):
+                q.bootstrap(AI, "hq")
+            q.bootstrap(OWNER, "hq")
+
+    def test_request_options_are_signed(self):
+        n = self.nonce()
+        args = Controller.request_args("o", {"value": 1}, "securities", "research", 10)
+        sig = sign(AI_KEY, "request", args, n, self.q.instance)
+        with self.assertRaises(PermissionError):
+            self.q.request("o", {"value": 1}, requester=AI, unit="securities", action="research", cost=10,
+                           nonce=n, signature=sig, priority=9)
+
+    def test_nonce_namespace_is_per_signer(self):
+        n = "hq-op-1"
+        args = Controller.request_args("p", {"value": 1}, "securities", "research", 10)
+        self.q.request("p", {"value": 1}, requester=AI, unit="securities", action="research", cost=10,
+                       nonce=n, signature=sign(AI_KEY, "request", args, n, self.q.instance))
+        pol = {"approval_actions": ["trade"], "auto_limit": 50}
+        self.q.admin(OWNER, "policy", pol, n, sign(OWNER_KEY, "policy", pol, n, self.q.instance))

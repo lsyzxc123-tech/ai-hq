@@ -53,11 +53,12 @@ class Controller(Queue):
     _report_cost = None
     _last_now = 0
 
-    def __init__(self, directory, *, keys, **kwargs):
+    def __init__(self, directory, *, keys, owner, **kwargs):
         if not isinstance(keys, dict) or not all(isinstance(k, str) and isinstance(v, bytes) and len(v) >= 16
                                                   for k, v in keys.items()):
             raise ValueError("verifier keys must map principal ids to secrets of at least 16 bytes")
         self._keys = dict(keys)
+        self._owner = identifier(owner)  # host config names the one principal allowed to bootstrap
         super().__init__(directory, **kwargs)
         if not self.guard:
             # A Controller must observe the clocks itself (the halt flag alone is not enough to keep
@@ -105,7 +106,7 @@ class Controller(Queue):
         if not good:
             self._audit(now, str(signer), op, None, "deny", {"reason": "bad signature or signer"})
             raise PermissionError("signature rejected")
-        if self.db.execute("INSERT OR IGNORE INTO used_nonces VALUES(?,?)", (nonce, now)).rowcount == 0:
+        if self.db.execute("INSERT OR IGNORE INTO used_nonces VALUES(?,?,?)", (signer, nonce, now)).rowcount == 0:
             self._audit(now, signer, op, None, "deny", {"reason": "replayed nonce"})
             raise PermissionError("nonce already used")
         return who
@@ -136,8 +137,8 @@ class Controller(Queue):
         """First human owner on an empty control plane; turns enforcement on. Only possible once."""
         identifier(owner)
         identifier(unit)
-        if owner not in self._keys:
-            raise ValueError("owner key must be configured")
+        if owner != self._owner or owner not in self._keys:
+            raise PermissionError("only the configured owner may bootstrap")
         with self.transaction():
             now = self._now()
             if self.db.execute("SELECT count(*) FROM principals").fetchone()[0]:
@@ -342,8 +343,10 @@ class Controller(Queue):
         p = self.db.execute("SELECT managed_by FROM principals WHERE id=?", (requester,)).fetchone()
         g = self.db.execute("SELECT granted_by FROM grants WHERE principal=? AND unit=? AND action=?",
                             (requester, unit, action)).fetchone()
-        audit = self.db.execute("""SELECT 1 FROM audit WHERE actor=? AND op='principal' AND decision='allow'
-            AND json_extract(detail,'$.id')=?""", (signer, requester)).fetchone()
+        audit = self.db.execute("""SELECT 1 FROM audit WHERE actor=? AND decision='allow' AND (
+            (op='principal' AND json_extract(detail,'$.id')=?) OR
+            (op='grant' AND json_extract(detail,'$.principal')=? AND json_extract(detail,'$.unit')=?
+             AND json_extract(detail,'$.action')=?))""", (signer, requester, requester, unit, action)).fetchone()
         return (g is not None and g["granted_by"] == signer) or audit is not None or p is None
 
     def _grant_ok(self, principal, unit, action, cost):
@@ -352,9 +355,11 @@ class Controller(Queue):
         return g is not None and cost <= g["max_cost"]
 
     @staticmethod
-    def request_args(key, payload, unit, action, cost):
-        """What a requester signs (op 'request')."""
-        return {"key": key, "payload": payload, "unit": unit, "action": action, "cost": cost}
+    def request_args(key, payload, unit, action, cost, **options):
+        """What a requester signs (op 'request'), job options (priority, depends_on, max_attempts) included."""
+        if "depends_on" in options:
+            options["depends_on"] = sorted(options["depends_on"])
+        return {"key": key, "payload": payload, "unit": unit, "action": action, "cost": cost, "options": options}
 
     def request(self, key, payload, *, requester, unit, action, cost, nonce, signature, **options):
         """Submit work on behalf of a principal, who proves its identity by signing request_args() with
@@ -367,7 +372,7 @@ class Controller(Queue):
         with self.transaction():
             now = self._now()
             try:
-                self._verify(now, requester, "request", self.request_args(key, payload, unit, action, cost),
+                self._verify(now, requester, "request", self.request_args(key, payload, unit, action, cost, **options),
                              nonce, signature, kinds=REQUEST_KINDS)
             except PermissionError as error:
                 denial = str(error)
@@ -426,6 +431,8 @@ class Controller(Queue):
             reason = "not awaiting approval"
         elif a["requester"] == who["id"]:
             reason = "self-approval"
+        elif self.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()[0] == "running":
+            reason = "job still running under a lease taken before this approval"
         elif a["digest"] != digest or policy_version != version:
             reason = "target or policy changed"
         elif self._halted():
@@ -522,7 +529,19 @@ class Controller(Queue):
     def _released(self, row, state, now, reason):
         r = self.db.execute("SELECT * FROM reservations WHERE job=? AND generation=? AND state='reserved'",
                             (row["id"], row["attempt"])).fetchone()
-        if r is None or row["state"] != "running":
+        if row["state"] != "running":
+            return
+        if r is None:
+            cost = self._report_cost
+            a = self.db.execute("SELECT unit FROM authorizations WHERE job=?", (row["id"],)).fetchone()
+            if (a is not None and (cost is None or cost > 0)) or (a is None and cost):
+                # A lease that never reserved budget (taken before enforcement) ended with a cost that
+                # nothing settles: freeze the unit until HQ reconciles.
+                unit = a["unit"] if a else "unassigned"
+                self.db.execute("INSERT OR IGNORE INTO reservations VALUES(?,?,?,?,?,?,'unknown')",
+                                (row["id"], row["attempt"], unit, _period(now), 0, cost))
+                self._freeze(unit, _period(now), "unreserved cost")
+                self._audit(now, "engine", "settle", row["id"], "hold", {"actual": cost, "frozen": "unreserved cost"})
             return
         if state == "succeeded":
             self._settle(row, r, now)
@@ -556,7 +575,7 @@ class Controller(Queue):
             return False
         a = self.db.execute("SELECT * FROM authorizations WHERE job=?", (row["id"],)).fetchone()
         if a is None:
-            return True  # uncontrolled legacy job (before enforcement)
+            return False  # a lease taken before enforcement is not extended; it expires and is held
         return (a["state"] == "authorized" and (a["policy_version"] == self._policy()[1] or self._still_auto(a))
                 and (a["expires"] is None or a["expires"] > now)
                 and self._grant_ok(a["requester"], a["unit"], a["action"], a["cost"])

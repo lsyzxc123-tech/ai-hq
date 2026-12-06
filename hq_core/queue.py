@@ -78,7 +78,7 @@ CONTROL_SCHEMA = (
     """CREATE TABLE reservations (job INTEGER NOT NULL REFERENCES jobs, generation INTEGER NOT NULL, unit TEXT NOT NULL,
         period TEXT NOT NULL, amount INTEGER NOT NULL, actual INTEGER,
         state TEXT NOT NULL CHECK(state IN ('reserved','settled','unknown','released')), PRIMARY KEY(job,generation))""",
-    "CREATE TABLE used_nonces (nonce TEXT PRIMARY KEY, at INTEGER NOT NULL)",
+    "CREATE TABLE used_nonces (signer TEXT NOT NULL, nonce TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(signer,nonce))",
     """CREATE TABLE audit (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, op TEXT NOT NULL,
         job INTEGER, decision TEXT NOT NULL, detail TEXT NOT NULL, prev TEXT NOT NULL, hash TEXT NOT NULL)""",
     """CREATE TRIGGER audit_append_only_u BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'audit is append-only'); END""",
@@ -316,6 +316,10 @@ class Queue:
         if self._observe(wall) if self.guard else self._halted():
             # Halted (seen here or by any other connection): queue time stays frozen, so a suspect
             # forward jump never poisons the floor.
+            return self.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0]
+        if not self.guard and self._enforced():
+            # Under enforcement only guarded connections may move queue time: an unchecked wall clock
+            # pushed forward would expire approvals and leases and shift the budget month.
             return self.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0]
         # Never resurrect an observed expired lease after a clock adjustment.
         return self.db.execute("UPDATE clock_floor SET last_ms=max(last_ms,?) RETURNING last_ms",
