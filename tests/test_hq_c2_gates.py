@@ -33,7 +33,7 @@ def reg(gs, steps=None, acts=None, envs=None, checks=()):
 
 class Files(unittest.TestCase):
     def setUp(self):
-        p = mock.patch.object(gates, "ARTIFACT_CHECK", lambda path, digest: True)
+        p = mock.patch.object(gates, "ARTIFACT_CHECK", lambda *a: True)
         p.start()
         self.addCleanup(p.stop)
 

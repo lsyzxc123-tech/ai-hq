@@ -48,20 +48,32 @@ NEED = ("synthetic", "real", "signed")
 DATE = re.compile(r"20\d\d-\d\d-\d\d")
 SHA = re.compile(r"[0-9a-f]{40}")
 ENV = re.compile(r"([a-z0-9][a-z0-9-]{1,40})@([0-9a-f]{64})")
-ARTIFACT = re.compile(r"ai-hq-inbox:([A-Za-z0-9_./-]{1,200})#([0-9a-f]{64})")
+ARTIFACT = re.compile(r"ai-hq-inbox:([A-Za-z0-9_-][A-Za-z0-9_./-]{0,199})#([0-9a-f]{64})")
 APPROVAL_METHOD = re.compile(r"chat:cmsg_[A-Za-z0-9]{8,64}|audit:[1-9]\d{0,11}")
 CMSG = re.compile(r"cmsg_[A-Za-z0-9]{8,64}")
 METHOD = re.compile(r"(tests/test_[a-z0-9_]+\.py)(?::([A-Za-z0-9_]+)(?:\.([A-Za-z0-9_]+))?)?|(dashboard/[a-z0-9_]+\.py)|(docs/[A-Za-z0-9_.-]+\.md)|(tools/[a-z0-9_/]+\.py)")
 
 
-def verify_artifact(path, digest):
-    """A real result file in the private inbox exists and has this sha256 (False when it cannot be checked)."""
-    if ".." in path.split("/"):
+def verify_artifact(path, digest, record=None):
+    """A real result file in the private inbox exists, has this sha256 and says what the record says (result,
+    commit, environment fingerprint). False when any of that cannot be checked."""
+    if ".." in path.split("/") or path.startswith("/"):
         return False
-    f = INBOX / path
     try:
-        return f.is_file() and hashlib.sha256(f.read_bytes()).hexdigest() == digest
-    except OSError:
+        root = INBOX.resolve()
+        f = (INBOX / path).resolve()
+        if root not in f.parents or not f.is_file():
+            return False
+        raw = f.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != digest:
+            return False
+        if record is None:
+            return True
+        res = json.loads(raw)
+        fp = ENV.fullmatch(record["env"]).group(2)
+        return (isinstance(res, dict) and res.get("result") == record["result"] and res.get("commit") == record["commit"]
+                and res.get("fingerprint") == fp)
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return False
 
 
@@ -189,16 +201,19 @@ def stale(r, changed=changed_since):
     return any(fnmatch.fnmatch(f, pat) for f in files for pat in r["recheck"])
 
 
-def effective(records):
-    """Valid records minus FAILs that a later valid PASS of the same level names in `replaces` (history kept)."""
-    rs = valid(records)
+def effective(records, verified=lambda r: True):
+    """Valid records minus FAILs that a later valid and verified PASS of the same level names in `replaces`
+    (history kept). Takes the raw evidence list once: indices in `replaces` refer to it."""
+    if not isinstance(records, list):
+        return []
+    ok = [not record_errors(r) for r in records]
     replaced = set()
-    for i, r in enumerate(records if isinstance(records, list) else []):
-        if r in rs and r["result"] == "PASS" and r["replaces"] is not None and r["replaces"] < i:
-            old = records[r["replaces"]]
-            if old in rs and old["result"] == "FAIL" and old["level"] == r["level"]:
-                replaced.add(r["replaces"])
-    return [r for i, r in enumerate(records) if r in rs and i not in replaced]
+    for i, r in enumerate(records):
+        if ok[i] and r["result"] == "PASS" and r["replaces"] is not None and r["replaces"] < i and verified(r):
+            j = r["replaces"]
+            if ok[j] and records[j]["result"] == "FAIL" and records[j]["level"] == r["level"]:
+                replaced.add(j)
+    return [r for i, r in enumerate(records) if ok[i] and i not in replaced]
 
 
 def record_status(r, changed=changed_since, envs=None):
@@ -207,10 +222,11 @@ def record_status(r, changed=changed_since, envs=None):
         return r["result"]
     if r["level"] == "real":
         name, fp = ENV.fullmatch(r["env"]).groups()
-        if (envs or {}).get(name, {}).get("fingerprint") != fp:
+        known = (envs if isinstance(envs, dict) else {}).get(name)
+        if not isinstance(known, dict) or known.get("fingerprint") != fp:
             return "RECHECK"          # the environment changed (or is unknown) since the check
         path, digest = ARTIFACT.fullmatch(r["basis"]).groups()
-        if not ARTIFACT_CHECK(path, digest):
+        if not ARTIFACT_CHECK(path, digest, r):
             return "UNVERIFIED"       # no result file to back the claim
         if stale(r, changed):
             return "RECHECK"
@@ -220,8 +236,9 @@ def record_status(r, changed=changed_since, envs=None):
     return "PASS"
 
 
-def level_status(records, level, changed=changed_since, envs=None):
-    rs = [r for r in effective(records) if r["level"] == level]
+def level_status(ev, level, changed=changed_since, envs=None):
+    """ev = effective(...) records (never re-filtered here: replaces indices refer to the raw list)."""
+    rs = [r for r in ev if r["level"] == level]
     states = [record_status(r, changed, envs) for r in rs]
     for s in ("FAIL", "SIGNED", "PASS", "RECHECK", "UNVERIFIED"):
         if s in states:
@@ -230,7 +247,7 @@ def level_status(records, level, changed=changed_since, envs=None):
 
 
 def gate_view(g, changed=changed_since, envs=None):
-    ev = effective(g.get("evidence", []))
+    ev = effective(g.get("evidence", []), lambda r: record_status(r, changed, envs) in ("PASS", "SIGNED"))
     v = {"id": g.get("id"), "kind": g.get("kind"), "status": g.get("status"), "required_for": list(g.get("required_for", [])),
          "checks": list(g.get("checks", [])), "synthetic": level_status(ev, "synthetic", changed, envs),
          "real": level_status(ev, "real", changed, envs), "approval": level_status(ev, "approval", changed, envs),
@@ -283,8 +300,10 @@ def structure_errors(d):
     for key in ("gates", "checks", "cutover", "activations"):
         if not isinstance(d.get(key), list) or not all(isinstance(x, dict) for x in d[key]):
             out.append(key + " must be a list of objects")
-    if not isinstance(d.get("environments", {}), dict):
-        out.append("environments must be an object")
+    envs = d.get("environments", {})
+    if not isinstance(envs, dict) or not all(isinstance(v, dict) and isinstance(v.get("fingerprint"), str)
+                                             for v in envs.values()):
+        out.append("environments must map names to {fingerprint: sha256}")
     if out:
         return out
     for g in d["gates"]:
@@ -292,6 +311,8 @@ def structure_errors(d):
                 or g.get("status") not in ("open", "closed") or not isinstance(g.get("evidence", []), list) \
                 or not isinstance(g.get("checks", []), list) or not isinstance(g.get("required_for", []), list):
             out.append("gate %r needs id, kind, status and list evidence/checks/required_for" % g.get("id"))
+        elif not all(isinstance(x, str) for x in g.get("checks", []) + g.get("required_for", [])):
+            out.append("gate %r checks/required_for must be strings" % g.get("id"))
     for c in d["checks"]:
         if not isinstance(c.get("id"), str):
             out.append("check needs an id")
@@ -316,7 +337,8 @@ def errors(d=None, changed=changed_since):
             errs = record_errors(r)
             if not errs and set(r["covers"]) - set(g.get("checks", [])):
                 errs = ["covers a check this gate does not carry"]
-            if not errs and r["replaces"] is not None and not (r["replaces"] < i and ev[r["replaces"]].get("result") == "FAIL"):
+            if not errs and r["replaces"] is not None and not (r["replaces"] < i and isinstance(ev[r["replaces"]], dict)
+                                                                   and ev[r["replaces"]].get("result") == "FAIL"):
                 errs = ["replaces must name an earlier FAIL record"]
             out += ["%s evidence %d: %s" % (g["id"], i, e) for e in errs]
         reqs = g.get("required_for", [])
@@ -324,6 +346,10 @@ def errors(d=None, changed=changed_since):
             at, need = _parse(req)
             if at not in targets or need not in NEED:
                 out.append("%s required_for %r is not <step.point|activation>/<synthetic|real|signed>" % (g["id"], req))
+        acts_named = [r for r in reqs if _parse(r)[0] in {a["id"] for a in d["activations"]}]
+        if g["kind"] == "approval" and acts_named and len(reqs) != 1:
+            out.append("%s: an approval gate approves one thing (activation approvals never double as step approvals)"
+                       % g["id"])
         if g["kind"] == "blocker" and not any(_parse(r)[0] in targets and _parse(r)[0][:1] == "C" for r in reqs):
             out.append("%s is a blocker but blocks no cutover point" % g["id"])   # 미해결 차단 0
         for c in g.get("checks", []):

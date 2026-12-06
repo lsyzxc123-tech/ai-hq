@@ -371,7 +371,7 @@ class GateEvidence(unittest.TestCase):
                     basis="ai-hq-inbox:c2/r.json#" + "e" * 64)
         envs = {"oci-host": {"fingerprint": fp}}
         self.assertEqual(gates.gate_view(dict(g, evidence=[real]), never, envs)["real"], "UNVERIFIED")  # 결과 파일 없음
-        with mock.patch.object(gates, "ARTIFACT_CHECK", lambda p, d: True):
+        with mock.patch.object(gates, "ARTIFACT_CHECK", lambda *a: True):
             self.assertTrue(gates.gate_view(dict(g, evidence=[real]), never, envs)["closable"])
             self.assertEqual(gates.gate_view(dict(g, evidence=[real]), never, {})["real"], "RECHECK")  # 환경 바뀜
             changed = lambda c: ["hq_core/queue.py"]

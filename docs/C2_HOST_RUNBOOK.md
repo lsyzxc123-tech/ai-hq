@@ -26,23 +26,26 @@
 ## 2. 실행 (격리된 셸 안에서)
 
 ```
-python tools/c2_host.py fingerprint --data DATA                      # 환경 지문 (OS·런타임·DB·파일 시스템·런타임 지문)
-python tools/c2_host.py preflight --data DATA --protect 운영경로 ... --commit SHA --expect 지문 --out preflight.json
-python tools/c2_host.py drill --data DATA --preflight preflight.json --out drill.json
-python -m unittest discover -s tests                                 # 같은 커밋 전체 시험 (호스트에서)
+python tools/c2_host.py fingerprint --data DATA/fp                    # 환경 지문 (OS·런타임·DB·파일 시스템·런타임 지문)
+python tools/c2_host.py preflight --data DATA/1 --protect 운영경로 ... --commit SHA --expect 지문 --out preflight.json
+python tools/c2_host.py drill     --data DATA/2 --protect 운영경로 ... --commit SHA --expect 지문 --out drill.json
+python tools/c2_host.py suite     --data DATA/3 --protect 운영경로 ... --commit SHA --expect 지문 --out suite.json
 ```
 
-- `preflight` 검사: 전용 폴더 · 기존 운영 경로 분리 · 외부 연결 차단(연결 시도만) · 운영 비밀값 없음(이름만) · 자원 한도 · 디스크 · 중지 파일 · 커밋·변경·런타임 지문.
-- `drill`: 같은 환경의 preflight PASS 가 없으면 거부. 합성 작업 → 중지 파일(`DATA/STOP`) 확인 → 정지 → 스냅샷·무결성·작업 수 대조 → 정지 중 새 작업 안 받음 → 기존 운영 경로 변화 없음.
-- 언제든 멈추기: `DATA/STOP` 파일을 만든다. 그다음 정지·재개는 `hq_core` 승인 절차(`resume_clock`)만.
+- 명령마다 **새 빈 폴더**(DATA/1·2·3). drill·suite 는 파일을 믿지 않고 시작 직전에 그 폴더로 사전 점검을 다시 돌려 PASS 일 때만 실행하고, 끝나면 보호 경로가 그대로인지 다시 본다.
+- `preflight` 검사: 전용 빈 폴더 · 보호 경로(있어야 하고, 2만 파일 넘으면 더 좁게) 분리 · 저장소 밖 · 외부 연결 차단(IPv4·IPv6·여러 포트·이름 풀이, 연결 시도만) · 운영 비밀값 없음(이름만: TOKEN·KEY·SECRET·AUTH·DATABASE_URL 등) · 자원 한도 · 디스크 · 중지 파일 · 커밋·작업 트리 깨끗함·런타임 지문.
+- `drill`: 합성 작업 → 중지 파일(`DATA/2/STOP`) 확인 → 정지 → 스냅샷·무결성·작업 수 대조 → 정지 중 새 작업 안 받음.
+- `suite`: 같은 커밋 전체 시험. 출력은 그 폴더 `suite.log` 에만 (화면에 안 냄). 시험 임시 폴더도 격리되도록 `TMPDIR`(Windows `TEMP`)을 전용 폴더로.
+- 언제든 멈추기: 그 폴더에 `STOP` 파일. 그다음 정지·재개는 `hq_core` 승인 절차(`resume_clock`)만.
 - 결과 하나라도 FAIL·NOT_RUN 이면 멈추고 보고. 고친 뒤 다시 돌린 PASS 는 `replaces` 로 그 FAIL 을 대체(FAIL 기록은 남김).
 
 ## 3. 증거 남기기
 
 1. 결과 파일을 비공개 보관함 `ai-hq-inbox/c2/<날짜>/` 에 커밋 (공개 저장소에 올리지 않음).
 2. `python tools/c2_host.py record --result ../ai-hq-inbox/c2/<날짜>/preflight.json --env-name c2-<호스트> --gate G-C2-ISOLATION --covers V6` → 나온 기록을 `stages.json` 그 관문 `evidence` 에 붙임.
-3. `stages.json` `environments` 에 `{"c2-<호스트>": {"fingerprint": "<지문>", "about": "..."}}` 등록. 운영 환경(OS·Python·SQLite·파일 시스템·런타임)이 바뀌면 지문이 달라져 RECHECK.
-4. `python dashboard/gates.py` 로 최초 실행·종료 남은 항목 확인. 결과 파일이 없거나 지문이 다르면 PASS 로 안 센다.
+3. 결과 파일의 result·commit·fingerprint 가 기록과 같아야 PASS 로 센다 (판정기가 파일 내용까지 대조).
+4. `stages.json` `environments` 에 `{"c2-<호스트>": {"fingerprint": "<지문>", "about": "..."}}` 등록. 운영 환경(OS·Python·SQLite·파일 시스템·런타임)이 바뀌면 지문이 달라져 RECHECK.
+5. `python dashboard/gates.py` 로 최초 실행·종료 남은 항목 확인. 결과 파일이 없거나 지문이 다르면 PASS 로 안 센다.
 
 ## 4. 하지 않는 것
 

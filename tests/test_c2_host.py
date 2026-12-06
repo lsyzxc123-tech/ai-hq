@@ -111,28 +111,38 @@ class Preflight(Host):
 
 
 class Drill(Host):
-    def test_refused_without_passing_preflight_on_same_environment(self):
-        pre = self.pre()
-        self.assertEqual(c2_host.drill(self.data, dict(pre, result="NOT_RUN"))["result"], "NOT_RUN")
-        self.assertEqual(c2_host.drill(self.data, dict(pre, fingerprint="0" * 64))["result"], "NOT_RUN")
-        self.assertFalse((self.data / "synthetic-queue.sqlite3").exists())
+    def drill(self, jobs=5):
+        return c2_host.drill(self.data, [self.ops], SHA, self.digest, {"drill_jobs": jobs})
 
     def test_synthetic_drill_halts_snapshots_and_leaves_operations_alone(self):
-        res = c2_host.drill(self.data, self.pre(), {"drill_jobs": 12})
+        res = self.drill(12)
         self.assertEqual(res["result"], "PASS", res["checks"])
         self.assertTrue((self.data / "snapshot.sqlite3").is_file())
         self.assertEqual(self.check(res, "claims_halted"), "PASS")
+        self.assertEqual(res["data"], str(self.data.resolve()))
 
-    def test_stop_file_stops_the_drill(self):
-        pre = self.pre()
+    def test_stop_file_present_refuses_to_start(self):
         (self.data / c2_host.STOP).write_text("")
-        res = c2_host.drill(self.data, pre, {"drill_jobs": 5})
+        self.assertEqual(self.drill()["result"], "NOT_RUN")
+
+    def test_stop_file_during_run_stops(self):
+        orig = c2_host._drill_body
+
+        def body(data, cfg):
+            (data / c2_host.STOP).write_text("")
+            return orig(data, cfg)
+        with mock.patch.object(c2_host, "_drill_body", body):
+            res = self.drill(5)
         self.assertIn("0건에서 멈춤", next(c for c in res["checks"] if c["id"] == "stop")["detail"])
 
     def test_touched_operations_fail(self):
-        pre = self.pre()
-        (self.ops / "new.log").write_text("x")
-        res = c2_host.drill(self.data, pre, {"drill_jobs": 3})
+        orig = c2_host._drill_body
+
+        def body(data, cfg):
+            (self.ops / "new.log").write_text("x")
+            return orig(data, cfg)
+        with mock.patch.object(c2_host, "_drill_body", body):
+            res = self.drill(3)
         self.assertEqual((self.check(res, "protect"), res["result"]), ("FAIL", "FAIL"))
 
 
@@ -141,6 +151,7 @@ class Record(Host):
         inbox = Path(self.tmp.name) / "ai-hq-inbox"
         (inbox / "c2").mkdir(parents=True)
         res = self.pre()
+        res["commit"] = SHA
         f = inbox / "c2" / "preflight.json"
         f.write_text(json.dumps(res), encoding="utf-8")
         rec = c2_host.record(f, "c2-host", "G-C2-ISOLATION", ["V6"], inbox=inbox)
@@ -149,11 +160,11 @@ class Record(Host):
         # judged as real PASS only with the registered fingerprint and the file present
         g = {"id": "G", "kind": "blocker", "status": "open", "checks": ["V6"], "required_for": [], "evidence": [rec]}
         envs = {"c2-host": {"fingerprint": res["fingerprint"]}}
-        with mock.patch.object(gates, "ARTIFACT_CHECK", lambda p, d: True), \
+        with mock.patch.object(gates, "ARTIFACT_CHECK", lambda *a: True), \
                 mock.patch.object(gates, "record_errors", lambda r: []):
             self.assertEqual(gates.gate_view(g, lambda c: [], envs)["real"], "PASS")
             self.assertEqual(gates.gate_view(g, lambda c: [], {})["real"], "RECHECK")
-        with mock.patch.object(gates, "ARTIFACT_CHECK", lambda p, d: False), \
+        with mock.patch.object(gates, "ARTIFACT_CHECK", lambda *a: False), \
                 mock.patch.object(gates, "record_errors", lambda r: []):
             self.assertEqual(gates.gate_view(g, lambda c: [], envs)["real"], "UNVERIFIED")
 

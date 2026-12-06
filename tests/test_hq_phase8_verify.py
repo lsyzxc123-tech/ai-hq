@@ -38,7 +38,7 @@ def setUpModule():
     # real result files are not on CI: count them present here; UNVERIFIED handling is tested in test_hq_c2_gates
     global _saved
     _saved = gates.ARTIFACT_CHECK
-    gates.ARTIFACT_CHECK = lambda path, digest: True
+    gates.ARTIFACT_CHECK = lambda *a: True
 
 
 def tearDownModule():

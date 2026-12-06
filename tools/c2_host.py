@@ -8,7 +8,8 @@ docs/C2_HOST_RUNBOOK.md. 네트워크에 연결하지 않고(차단 확인용 �
 
   python tools/c2_host.py fingerprint --data DIR
   python tools/c2_host.py preflight --data DIR --protect PATH [--protect PATH] --commit SHA --expect DIGEST --out FILE
-  python tools/c2_host.py drill --data DIR --preflight FILE --out FILE
+  python tools/c2_host.py drill --data DIR --protect PATH ... --commit SHA --expect DIGEST --out FILE
+  python tools/c2_host.py suite --data DIR --protect PATH ... --commit SHA --expect DIGEST --out FILE
   python tools/c2_host.py record --result ai-hq-inbox/<경로> --env-name NAME --gate G --covers V3 [--replaces N]
 """
 import argparse
@@ -32,10 +33,11 @@ TOOL = "c2_host"
 VERSION = 1
 MARKER = ".c2-synthetic"
 STOP = "STOP"
-SENSITIVE = re.compile(r"TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|API_?KEY|ACCESS_?KEY|AUTH|COOKIE|SESSION", re.I)
+SENSITIVE = re.compile(r"TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|KEY|AUTH|COOKIE|SESSION|DATABASE_URL|DSN|WEBHOOK", re.I)
 TEST_PREFIX = "HQ_TEST_"            # test-only names are allowed (their values are never read)
 PROXY = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
-PROBES = (("1.1.1.1", 443), ("8.8.8.8", 53), ("github.com", 443), ("api.anthropic.com", 443))
+PROBES = (("1.1.1.1", 443), ("8.8.8.8", 53), ("1.1.1.1", 80), ("2606:4700:4700::1111", 443), ("github.com", 443),
+          ("api.anthropic.com", 443))   # IPv4·IPv6·다른 포트·이름 풀이 — 하나라도 열리면 FAIL
 CRED_FILES = (".git-credentials", ".config/gh/hosts.yml", ".netrc", ".ssh/id_rsa", ".ssh/id_ed25519",
               ".ssh/id_ecdsa", ".oci/config", ".aws/credentials", ".docker/config.json")
 DEFAULTS = {"max_mem_mb": 2048, "max_pids": 256, "min_free_mb": 1024, "drill_jobs": 20}
@@ -111,9 +113,11 @@ def _snapshot(path):
     if not p.exists():
         return {"exists": False}
     n = size = newest = 0
+    truncated = False
     items = [p] if p.is_file() else (x for x in p.rglob("*"))
     for x in items:
         if n >= WALK_CAP:
+            truncated = True   # too large to compare: the protect check fails (name a narrower path)
             break
         try:
             st = x.lstat()
@@ -122,7 +126,7 @@ def _snapshot(path):
         n += 1
         size += st.st_size
         newest = max(newest, st.st_mtime_ns)
-    return {"exists": True, "files": n, "bytes": size, "newest": newest}
+    return {"exists": True, "files": n, "bytes": size, "newest": newest, "truncated": truncated}
 
 
 def _git(*args):
@@ -150,11 +154,14 @@ def preflight(data, protect, commit, expect, cfg=None):
         fresh = not extra and (marker or not any(data.iterdir()))
         out.append(_check("data_dir", fresh, "전용 빈 폴더" if fresh else "다른 파일 있음: %d개" % len(extra)))
     # 2 existing operations are out of reach
+    snaps = {str(p): _snapshot(p) for p in protect}
     bad = [str(p) for p in protect if _inside(data, p) or _inside(p, data)] + \
-          ([str(ROOT)] if data.exists() and _inside(data, ROOT) else [])
+          ([str(ROOT)] if data.exists() and _inside(data, ROOT) else []) + \
+          ["없음 " + k for k, v in snaps.items() if not v["exists"]] + \
+          ["너무 큼 " + k for k, v in snaps.items() if v.get("truncated")]
     out.append(_check("protect", bool(protect) and not bad,
                       "보호 경로 %d개와 분리" % len(protect) if protect and not bad else
-                      "보호 경로를 하나 이상 지정" if not protect else "겹침: " + ", ".join(bad)))
+                      "보호 경로를 하나 이상 지정" if not protect else "문제: " + ", ".join(bad)))
     # 3 outbound network blocked (connection attempts only; nothing is sent)
     proxies = [k for k in PROXY if os.environ.get(k)]
     reached = ["%s:%d" % hp for hp in PROBES if CONNECT(*hp)]
@@ -181,7 +188,7 @@ def preflight(data, protect, commit, expect, cfg=None):
                       "중지 파일 %s 로 멈춤" % (data / STOP)))
     # 7 integrity: the verified commit and runtime files are what runs here
     head = _git("rev-parse", "HEAD")
-    dirty = _git("status", "--porcelain", "--", "hq_core", "tools")
+    dirty = _git("status", "--porcelain")
     digest = integrity.manifest_digest(integrity.manifest(ROOT))
     out.append(_check("integrity", head == commit and dirty == "" and digest == expect,
                       "커밋 %s · 변경 %s · 지문 %s" % ("일치" if head == commit else "다름",
@@ -190,18 +197,45 @@ def preflight(data, protect, commit, expect, cfg=None):
     results = {c["result"] for c in out}
     result = "FAIL" if "FAIL" in results else "NOT_RUN" if "NOT_RUN" in results else "PASS"
     return {"tool": TOOL, "version": VERSION, "kind": "preflight", "commit": head, "env": env, "fingerprint": fp,
-            "checks": out, "protected": {str(p): _snapshot(p) for p in protect}, "result": result}
+            "data": str(data.resolve()) if data.exists() else str(data), "checks": out, "protected": snaps,
+            "result": result}
 
 
-def drill(data, pre, cfg=None):
-    """Synthetic-only drill on the isolated host: jobs → stop check → halt → snapshot → compare → protected
-    paths untouched. Refuses unless the preflight on this host passed with the same fingerprint."""
+def _guarded(kind, data, protect, commit, expect, cfg, body):
+    """Run body only right after a passing preflight of this same directory on this host (never trusts a file),
+    then check the protected operation paths did not change. Result carries the preflight it relied on."""
+    pre = preflight(data, protect, commit, expect, cfg)
+    base = {"tool": TOOL, "version": VERSION, "kind": kind, "commit": pre["commit"], "env": pre["env"],
+            "fingerprint": pre["fingerprint"], "data": pre["data"], "preflight": pre["checks"]}
+    if pre["result"] != "PASS":
+        return dict(base, result="NOT_RUN", checks=[_check("preflight", False, "사전 점검 " + pre["result"])])
+    out = body(Path(data))
+    moved = [p for p, snap in pre["protected"].items() if _snapshot(p) != snap]
+    out.append(_check("protect", not moved, "기존 운영 경로 변화 없음" if not moved else "바뀜: " + ", ".join(moved)))
+    results = {c["result"] for c in out}
+    return dict(base, checks=out, result="FAIL" if "FAIL" in results else "NOT_RUN" if "NOT_RUN" in results else "PASS")
+
+
+def drill(data, protect, commit, expect, cfg=None):
+    """Synthetic-only drill: jobs → stop check → halt → snapshot → compare → protected paths untouched."""
     cfg = dict(DEFAULTS, **(cfg or {}))
-    data = Path(data)
-    env, fp = fingerprint(data)
-    if pre.get("result") != "PASS" or pre.get("fingerprint") != fp or pre.get("tool") != TOOL:
-        return {"tool": TOOL, "version": VERSION, "kind": "drill", "result": "NOT_RUN", "fingerprint": fp,
-                "checks": [_check("preflight", False, "같은 환경의 사전 점검 PASS 없음")]}
+    return _guarded("drill", data, protect, commit, expect, cfg, lambda d: _drill_body(d, cfg))
+
+
+def suite(data, protect, commit, expect, cfg=None, run=None):
+    """The whole test suite of the verified commit on this host (output kept in the data dir, not printed)."""
+    def body(d):
+        log = d / "suite.log"
+        cmd = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
+        rc = (run or (lambda: subprocess.run(cmd, cwd=str(ROOT), stdout=log.open("wb"), stderr=subprocess.STDOUT,
+                                             timeout=3600).returncode))()
+        tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:] if log.exists() else []
+        ran = next((t for t in tail if t.startswith("Ran ")), "")
+        return [_check("suite", rc == 0, (ran + " · 종료 코드 %d" % rc).strip(" ·"))]
+    return _guarded("suite", data, protect, commit, expect, cfg, body)
+
+
+def _drill_body(data, cfg):
     from hq_core.queue import Queue
     out = []
     (data / MARKER).write_text(TOOL, encoding="utf-8")
@@ -239,11 +273,7 @@ def drill(data, pre, cfg=None):
         out.append(_check("claims_halted", q.claim(w) is None, "정지 중 새 작업 안 받음"))
     finally:
         q.close()
-    moved = [p for p, s in pre.get("protected", {}).items() if _snapshot(p) != s]
-    out.append(_check("protect", not moved, "기존 운영 경로 변화 없음" if not moved else "바뀜: " + ", ".join(moved)))
-    results = {c["result"] for c in out}
-    return {"tool": TOOL, "version": VERSION, "kind": "drill", "commit": pre.get("commit"), "env": env,
-            "fingerprint": fp, "checks": out, "result": "FAIL" if "FAIL" in results else "PASS"}
+    return out
 
 
 def record(result_path, env_name, gate, covers, replaces=None, inbox=None, verifier="claude + 사용자 호스트"):
@@ -254,7 +284,9 @@ def record(result_path, env_name, gate, covers, replaces=None, inbox=None, verif
         raise ValueError("result file must be stored in ai-hq-inbox")
     raw = p.read_bytes()
     res = json.loads(raw)
-    if res.get("tool") != TOOL or res.get("result") not in ("PASS", "FAIL", "NOT_RUN"):
+    if not isinstance(res, dict) or res.get("tool") != TOOL or res.get("result") not in ("PASS", "FAIL", "NOT_RUN") \
+            or not isinstance(res.get("fingerprint"), str) or not re.fullmatch(r"[0-9a-f]{64}", res["fingerprint"]) \
+            or not isinstance(res.get("commit"), str) or not re.fullmatch(r"[0-9a-f]{40}", res["commit"]):
         raise ValueError("not a c2_host result")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", env_name):
         raise ValueError("environment name")
@@ -283,10 +315,13 @@ def main(argv=None):
     p.add_argument("--commit", required=True)
     p.add_argument("--expect", required=True)
     p.add_argument("--out", required=True)
-    d = sub.add_parser("drill")
-    d.add_argument("--data", required=True)
-    d.add_argument("--preflight", required=True)
-    d.add_argument("--out", required=True)
+    for name in ("drill", "suite"):
+        d = sub.add_parser(name)
+        d.add_argument("--data", required=True)
+        d.add_argument("--protect", action="append", default=[])
+        d.add_argument("--commit", required=True)
+        d.add_argument("--expect", required=True)
+        d.add_argument("--out", required=True)
     r = sub.add_parser("record")
     r.add_argument("--result", required=True)
     r.add_argument("--env-name", required=True)
@@ -300,8 +335,8 @@ def main(argv=None):
         return 0
     if a.cmd == "preflight":
         return _write(preflight(a.data, a.protect, a.commit, a.expect), a.out)
-    if a.cmd == "drill":
-        return _write(drill(a.data, json.loads(Path(a.preflight).read_text(encoding="utf-8"))), a.out)
+    if a.cmd in ("drill", "suite"):
+        return _write((drill if a.cmd == "drill" else suite)(a.data, a.protect, a.commit, a.expect), a.out)
     rec = record(a.result, a.env_name, a.gate, a.covers, a.replaces)
     print(json.dumps({"gate": a.gate, "record": rec}, ensure_ascii=False, indent=1))
     return 0
