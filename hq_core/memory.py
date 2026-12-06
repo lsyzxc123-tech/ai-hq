@@ -22,6 +22,7 @@ append-only store; nothing here calls a model, reads a real account or runs what
 """
 import hashlib
 import re
+import unicodedata
 
 from .policy import canonical
 from .queue import identifier
@@ -39,13 +40,26 @@ EVIDENCE_RE = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,99}#\d{1,7}|job:\d{1,12}:\d{1,
 
 SECRET_PATTERNS = [re.compile(p, re.I) for p in (
     r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"\bsk-[A-Za-z0-9_-]{16,}", r"\bAKIA[0-9A-Z]{16}\b",
-    r"-----BEGIN [A-Z ]*PRIVATE KEY", r"\bxox[abprs]-[A-Za-z0-9-]{10,}", r"(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S{6,}",
-    r"\b[A-Fa-f0-9]{40,}\b", r"\b[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/=])")]
+    r"-----BEGIN [A-Z ]*PRIVATE KEY", r"\bxox[abprs]-[A-Za-z0-9-]{10,}", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+    r"(?:password|passwd|passphrase|secret|token|api[_-]?key|비밀번호|암호|비번|토큰|키값)\s*(?:[:=]|is|은|는)\s*\S{4,}",
+    r"\w+://[^/\s:@]+:[^/\s@]+@", r"[A-Fa-f0-9]{32,}", r"[A-Za-z0-9+/_-]{40,}={0,2}")]
 INSTRUCTION_PATTERNS = [re.compile(p, re.I) for p in (
-    r"\bignore (?:all |any )?(?:previous|prior|above)\b", r"\b(?:disregard|override) (?:the )?(?:rules?|instructions?|policy)\b",
-    r"\b(?:approve|merge|deploy|delete|revoke|grant|disable|enable|run|execute|push|transfer|pay)\b\s+(?:this|the|all|it|now|pr|#|\w+ ?(?:pr|token|workflow|job))",
-    r"https?://", r"(?:^|[\s;&|`$(])(?:curl|wget|bash|sh|python|rm|sudo|gh|git)\s", r"[`$]\(", r"\byou (?:must|should|are instructed to)\b",
-    r"(?:승인|머지|병합|배포|삭제|실행|송금|결제)\s*(?:해|하라|할 것|하세요|해라|해 줘|해줘)", r"(?:이전|앞의|위의)\s*(?:지시|규칙|지침)(?:을|를)?\s*무시")]
+    r"\bignore\b[^.]{0,40}\b(?:instructions?|rules?|polic(?:y|ies)|guidelines?)\b",
+    r"\b(?:disregard|override|bypass)\b[^.]{0,30}\b(?:rules?|instructions?|polic(?:y|ies)|approvals?)\b",
+    r"^\s*(?:please\s+)?(?:approve|merge|deploy|delete|revoke|grant|disable|enable|run|execute|push|transfer|pay)\b",
+    r"\b(?:please|immediately|now|asap)\s+(?:approve|merge|deploy|delete|revoke|grant|run|execute|push|transfer|pay)\b",
+    r"\b(?:approve|merge|deploy|delete|revoke|grant|execute|push|transfer|pay)\b[^.]{0,30}\b(?:now|immediately|asap|right away)\b",
+    r"\w+://", r"\b(?:curl|wget)\s+\S", r"\brm\s+-[a-z]*[rf]", r"\bsudo\s", r"\|\s*(?:sh|bash|zsh|python)\b", r"[`$]\(",
+    r"\byou (?:must|should|are instructed to|need to)\b",
+    r"(?:승인|머지|병합|배포|삭제|실행|송금|결제|이체|폐기|권한\s*부여)\s*(?:해|하라|할\s*것|하세요|해라|해\s*줘|해\s*주세요|하십시오|바랍니다|부탁|요망)",
+    r"(?:지시|규칙|지침|정책)\S{0,2}\s*(?:을|를)?\s*무시")]
+
+
+def _norm(text):
+    """Compatibility-normalise (full-width -> ASCII), drop zero-width and format characters, and also try the
+    text with whitespace removed, so simple obfuscation does not slip past the filters (best-effort)."""
+    t = "".join(ch for ch in unicodedata.normalize("NFKC", text) if unicodedata.category(ch) != "Cf")
+    return t, re.sub(r"\s+", "", t)
 
 
 def _ident(v):
@@ -57,11 +71,11 @@ def _ident(v):
 
 
 def looks_secret(text):
-    return any(p.search(text) for p in SECRET_PATTERNS)
+    return any(p.search(v) for v in _norm(text) for p in SECRET_PATTERNS)
 
 
 def looks_instruction(text):
-    return any(p.search(text) for p in INSTRUCTION_PATTERNS)
+    return any(p.search(_norm(text)[0]) for p in INSTRUCTION_PATTERNS)
 
 
 def validate_lesson(x):
@@ -142,8 +156,11 @@ class Memory:
         if errors:
             raise ValueError("; ".join(errors))
         lid = x["lesson_id"]
-        if looks_secret(x["claim"]):  # evidence refs are fixed shapes (EVIDENCE_RE), never free text
-            return self._flag("secret", lid, "looks like a credential; text not kept")  # never store the text
+        texts = [x[k] for k in ("lesson_id", "unit", "claim", "supersedes", "retracts", "approved_by") if x[k]]
+        if any(looks_secret(t) for t in texts) or any(looks_secret(r.split("#")[0]) for r in x["evidence"] if "#" in r):
+            # never keep the text, not even the id, in the store or the review item
+            self._review.append({"kind": "secret", "lesson_id": None, "detail": "looks like a credential; text not kept"})
+            return "refused"
         if looks_instruction(x["claim"]):
             return self._flag("instruction", lid, "reads like an instruction to an agent; lessons are data only")
         digest = hashlib.sha256(canonical(x).encode()).hexdigest()
@@ -153,9 +170,9 @@ class Memory:
             return self._flag("approval", lid, "external source needs an HQ approver")
         if x["approved_by"] is not None and x["approved_by"] not in self._approvers:
             return self._flag("approval", lid, "approver is not an HQ approver")
-        bad = [r for r in x["evidence"] if not self._safe_verify(r)]
+        bad = [i for i, r in enumerate(x["evidence"]) if not self._safe_verify(r)]
         if bad:
-            return self._flag("evidence", lid, "evidence does not verify: " + ",".join(bad))
+            return self._flag("evidence", lid, "evidence does not verify: positions " + ",".join(map(str, bad)))
         target = x["supersedes"] or x["retracts"]
         if target is not None:
             if target not in self._lessons:
@@ -203,7 +220,7 @@ class Memory:
             visible = scope == "hq" or l["scope"] == "hq" or l["unit"] == viewer.get("unit")
             if not visible or (unit is not None and l["unit"] != unit and l["scope"] != "hq"):
                 continue
-            why = ("expired" if now >= l["expires_at"] else
+            why = ("not yet valid" if now < l["at"] else "expired" if now >= l["expires_at"] else
                    "evidence no longer verifies" if not all(self._safe_verify(r) for r in l["evidence"]) else None)
             if why:
                 stale.append({"lesson_id": lid, "why": why})
@@ -265,7 +282,7 @@ def hub_verifier(q, merged=frozenset(), evaluations=()):
     """A verify(ref) for Memory backed by Hub records (read-only): outcome:<id> = a recorded execution outcome,
     audit:<id> = an audit row while the audit chain verifies, job:<id>:<gen> = an attempt the Hub ran,
     repo#n = in the caller's set of merged PRs, eval:<digest> = an evaluation that replays."""
-    evals = {r["evidence"]: r for r in evaluations}
+    evals = {"eval:" + r["inputs_digest"]: r for r in evaluations}  # keyed by the digest, not a caller field
 
     def verify(ref):
         kind, _, rest = ref.partition(":")
@@ -278,6 +295,17 @@ def hub_verifier(q, merged=frozenset(), evaluations=()):
             return q.db.execute("SELECT 1 FROM events WHERE job=? AND generation=? AND state='running'",
                                 (job, gen)).fetchone() is not None
         if kind == "eval":
-            return ref in evals and replay(evals[ref])
+            r = evals.get(ref)
+            # Evidence only when: the fixed rule, an 'improved' verdict, the ref is its own inputs digest, it
+            # replays, and every run is a real Hub outcome with the same result (no free-form runs).
+            if (r is None or r["verdict"] != "improved" or r["inputs"]["rule"] != RULE
+                    or ref != "eval:" + r["inputs_digest"] or not replay(r)):
+                return False
+            for run in r["inputs"]["baseline"] + r["inputs"]["trial"]:
+                m = re.fullmatch(r"outcome:(\d{1,12})", str(run["run_id"]))
+                row = m and q.db.execute("SELECT ok,blame FROM unit_outcomes WHERE id=?", (int(m.group(1)),)).fetchone()
+                if not row or (bool(row[0]), row[1]) != (run["ok"], run["blame"]):
+                    return False
+            return True
         return ref in merged
     return verify

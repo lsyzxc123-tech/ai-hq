@@ -160,9 +160,10 @@ class HubEvidence(HubBase):
         audit = self.q.db.execute("SELECT max(id) FROM audit").fetchone()[0]
         r = evaluate("p1", runs("b", 20, 14), runs("t", 20, 18))
         verify = hub_verifier(self.q, merged={"ai-hq#118"}, evaluations=[r])
-        for ref in (f"outcome:{out}", f"audit:{audit}", f"job:{job}:{c[2]}", "ai-hq#118", r["evidence"]):
+        for ref in (f"outcome:{out}", f"audit:{audit}", f"job:{job}:{c[2]}", "ai-hq#118"):
             self.assertTrue(verify(ref), ref)
-        for ref in ("outcome:99999", "audit:99999", f"job:{job}:99", "ai-hq#1", "eval:" + "0" * 64):
+        # 실행 기록(outcome:<id>)에 묶이지 않은 평가는 근거가 못 됨 (1차 검증 수정)
+        for ref in ("outcome:99999", "audit:99999", f"job:{job}:99", "ai-hq#1", "eval:" + "0" * 64, r["evidence"]):
             self.assertFalse(verify(ref), ref)
         m = Memory(["owner"], verify)
         self.assertEqual(m.add(lesson("x", unit="media", evidence=(f"outcome:{out}",), source="incident"), HQ), "stored")
