@@ -208,12 +208,15 @@ def aggregate(ledger, period, viewer):
     rows = {}
     dup = ledger.duplicates()
     invoiced = {}
+    hub_cats = set(HUB_CATEGORIES) | {e["category"] for e in ledger.live()
+                                       if e["source"] == "hub_settlement" and period_of(e["at"]) == period}
     for e in ledger.live():
         if period_of(e["at"]) != period or not _visible(e["unit"], viewer):
             continue
-        if e["source"] == "vendor_invoice":
-            # An invoice is evidence for spend already booked (Hub settlement), not more spend: it is shown
-            # beside the totals and compared in reconcile(), never added to them.
+        if e["source"] == "vendor_invoice" and e["category"] in hub_cats:
+            # An invoice for spend the Hub settles is evidence for spend already booked, not more spend: it is
+            # shown beside the totals and compared in reconcile(), never added to them. An invoice in a category
+            # the Hub never settles (e.g. a subscription) is independent spend and counts below (no undercount).
             v = invoiced.setdefault(e["category"], {"known": 0, "unknown": 0, "entries": []})
             if e["amount"] is None:
                 v["unknown"] += 1

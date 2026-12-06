@@ -125,7 +125,7 @@
    "id": "P7",
    "track": "enterprise",
    "name": "장기 기억·검증 기반 개선",
-   "state": "todo",
+   "state": "active",
    "synthetic": true,
    "evidence": [],
    "verify": {}
@@ -341,6 +341,22 @@
    "doc": "docs/PHASE_5_CONNECT.md"
   },
   {
+   "id": "G-P5-EVIDENCE",
+   "stage": "P5",
+   "kind": "verify",
+   "status": "open",
+   "title": "귀책 증거 비교 가능성(업무 종류·모델 버전·실행기·입력 규모·제한 시간) 실제 자료로 검증",
+   "doc": "docs/PHASE_5_CONNECT.md"
+  },
+  {
+   "id": "G-P5-BACKOFF",
+   "stage": "P5",
+   "kind": "verify",
+   "status": "open",
+   "title": "반복 UNKNOWN·회로 재개방 제한적 복구·백오프·예외 보고",
+   "doc": "docs/PHASE_5_CONNECT.md"
+  },
+  {
    "id": "G-P6-SIGN",
    "stage": "P6",
    "kind": "blocker",
@@ -355,6 +371,30 @@
    "status": "open",
    "title": "실제 청구서·결제·계정 자료 연결",
    "doc": "docs/PHASE_6_FINANCE.md"
+  },
+  {
+   "id": "G-P6-TIME",
+   "stage": "P6",
+   "kind": "verify",
+   "status": "open",
+   "title": "공급자 청구 기간·결제 시각 보존, 예약·사용·정산·결제 시각 차이 대조",
+   "doc": "docs/PHASE_6_FINANCE.md"
+  },
+  {
+   "id": "G-P7-STORE",
+   "stage": "P7",
+   "kind": "blocker",
+   "status": "open",
+   "title": "교훈 저장소 덧붙이기 전용 영속화·추가/정정 서명·감사",
+   "doc": "docs/PHASE_7_MEMORY.md"
+  },
+  {
+   "id": "G-P7-APPLY",
+   "stage": "P7",
+   "kind": "approval",
+   "status": "open",
+   "title": "교훈을 실제 작업 지시·프롬프트에 자동 반영",
+   "doc": "docs/PHASE_7_MEMORY.md"
   },
   {
    "id": "G-A2",

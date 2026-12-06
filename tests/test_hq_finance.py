@@ -95,6 +95,19 @@ class Totals(unittest.TestCase):
         self.assertRaises(PermissionError, reconcile, self.l, [], "2026-11", LEAD)
 
 
+class InvoiceScope(unittest.TestCase):
+    def test_hub_overlap_vs_independent_invoice(self):
+        """Hub 정산과 겹치는 청구서는 근거로만, Hub 밖 독립 비용 청구서는 합계에 (과소 집계 방지, 사용자 12-07)."""
+        l = Ledger()
+        l.add(entry("h", amount=20, source="hub_settlement", ref="job:1:1"))
+        l.add(entry("i1", amount=20, source="vendor_invoice", ref="inv-api"))
+        l.add(entry("i2", amount=9, category="subscription", source="vendor_invoice", ref="inv-sub"))
+        agg = aggregate(l, "2026-11", HQ)
+        self.assertEqual(agg["known_total"], 29)
+        self.assertEqual(agg["invoiced"]["model_api"]["entries"], ["i1"])
+        self.assertNotIn("subscription", agg["invoiced"])
+
+
 class Reconcile(unittest.TestCase):
     def test_mismatches_are_review_items(self):
         l = Ledger(approvers={"owner"})
