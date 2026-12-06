@@ -7,22 +7,23 @@
 <title>AI 본사 대시보드</title>
 <style>
 /* claude.ai 대시보드와 같은 화면(page.html)을 쓰고, 그 화면이 기대하는 색·글자 값만 여기서 정한다 */
-:root{color-scheme:light dark;
---color-fg:light-dark(#1f1e1d,#ecebe6);--color-fg-muted:light-dark(#6b6966,#a3a19b);--color-bg:light-dark(#faf9f5,#1a1918);
---color-panel:light-dark(#ffffff,#242321);--color-border-line:light-dark(#e5e2da,#3a3835);
---color-ok:light-dark(#2f7d4f,#6fcf97);--color-warn:light-dark(#a5670a,#e3b35c);--color-bad:light-dark(#c0392b,#ff7b6b);
---font-anthropic-sans:system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans CJK KR",sans-serif;--font-anthropic-serif:Georgia,"Noto Serif CJK KR",serif;
---cds-font-size-caption:13px;--cds-font-size-body:15px;--cds-font-size-heading:18px;--cds-font-weight-medium:600;
---cds-gap-xs:4px;--cds-gap-sm:8px;--cds-gap-md:16px;--cds-gap-lg:28px;--cds-pad-lg:20px;--cds-radius:10px;
---cds-chart-grid:light-dark(#ecebe6,#33312e);--cds-chart-reference:var(--color-fg);--cds-chart-status-critical:var(--color-bad);--accent:light-dark(#3b6fd8,#7aa2f7)}
+:root{color-scheme:dark;
+/* 디자인 시스템 v1 (docs/DESIGN_SYSTEM.md): 어두운 바탕 고정. page.html 의 .hq 가 같은 값을 다시 정함 */
+--color-fg:#e8ecf3;--color-fg-muted:#8a93a6;--color-bg:#0a0d13;
+--color-panel:#10141c;--color-border-line:#212838;
+--color-ok:#3ccf91;--color-warn:#f2b441;--color-bad:#ff6b6b;
+--font-anthropic-sans:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;--font-anthropic-serif:var(--font-anthropic-sans);
+--cds-font-size-caption:12px;--cds-font-size-body:14px;--cds-font-size-heading:15px;--cds-font-weight-medium:600;
+--cds-gap-xs:4px;--cds-gap-sm:8px;--cds-gap-md:12px;--cds-gap-lg:20px;--cds-pad-lg:16px;--cds-radius:8px;
+--cds-chart-grid:#1b2230;--cds-chart-reference:#b4bccb;--cds-chart-status-critical:var(--color-bad);--accent:#4d8dff}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 var(--font-anthropic-sans);padding:24px max(16px,4vw) 48px}
+body{margin:0;background:var(--color-bg);color:var(--color-fg);font:14px/1.5 var(--font-anthropic-sans);padding:16px max(8px,2vw) 48px}
 .wrap{max-width:1240px;margin:0 auto}
 .gate{max-width:360px;margin:12vh auto;display:grid;gap:12px}
-.gate h1{font:400 32px/1.1 var(--font-anthropic-serif);margin:0}
+.gate h1{font:700 24px/1.2 var(--font-anthropic-sans);margin:0}
 .gate input[type=password]{font:inherit;font-size:16px;padding:10px 12px;border-radius:8px;border:1px solid var(--color-border-line);background:var(--color-panel);color:var(--color-fg)}
-.gate button,.bar button{font:inherit;min-height:44px;border-radius:999px;border:1px solid var(--color-fg);background:var(--color-fg);color:var(--color-bg);cursor:pointer}
+.gate button,.bar button{font:inherit;min-height:44px;border-radius:6px;border:1px solid #2f6fe8;background:#2f6fe8;color:#fff;font-weight:600;cursor:pointer}
 .gate label{display:flex;gap:8px;align-items:center;color:var(--color-fg-muted);font-size:14px}
 .err{color:var(--color-bad);min-height:1.4em;margin:0}
 .bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;font-size:13px;color:var(--color-fg-muted);margin-bottom:16px}
