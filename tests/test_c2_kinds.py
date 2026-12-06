@@ -215,6 +215,20 @@ class Kinds(Host):
         bad = {c["id"] for c in r["checks"] if c["result"] != "PASS"}
         self.assertTrue({"control_db_readonly", "key_unreadable"} <= bad, r["checks"])
 
+    def test_preflight_requires_separation_from_operations(self):
+        """#124 검토: 기존 운영 시스템과 C2 환경 완전 분리 — 보관함 체크아웃·운영 AI 설정이 있으면 FAIL."""
+        self.assertEqual(self.check(self.pre(), "separation"), "PASS")
+        (self.home / "work" / "ai-hq-inbox").mkdir(parents=True)
+        self.assertEqual(self.check(self.pre(data=self.fresh("p1")), "separation"), "FAIL")
+        (self.home / "work" / "ai-hq-inbox").rmdir()
+        repo = self.home / "copy" / ".git"
+        repo.mkdir(parents=True)
+        (repo / "config").write_text('[remote "origin"]\n\turl = https://github.com/x/ai-hq-inbox.git\n')
+        self.assertEqual(self.check(self.pre(data=self.fresh("p2")), "separation"), "FAIL")
+        (repo / "config").write_text("")
+        (self.home / ".claude").mkdir()
+        self.assertEqual(self.check(self.pre(data=self.fresh("p3")), "separation"), "FAIL")
+
     def test_tool_sha_ignores_crlf(self):
         self.assertEqual(c2_host.norm_sha(b"a\r\nb\n"), c2_host.norm_sha(b"a\nb\n"))
 

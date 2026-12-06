@@ -46,7 +46,7 @@ class GatesRound2(unittest.TestCase):
         good = {"tool": "c2_host", "kind": "preflight", "result": "PASS", "commit": "a" * 40, "fingerprint": FP,
                 "tool_sha": "t" * 64, "checks": [{"id": c, "result": "PASS"} for c in gates.RESULT_SCOPE["preflight"]]}
         for p in (mock.patch.object(gates, "TOOL_SHA_AT", lambda c: "t" * 64),
-                  mock.patch.object(gates, "ATTEST_CHECK", lambda d: True)):
+                  mock.patch.object(gates, "ATTEST_CHECK", lambda *a, **k: True)):
             p.start()
             self.addCleanup(p.stop)
         acc = {"preflight": ["V6"], "drill": ["V5"]}
@@ -69,12 +69,12 @@ class GatesRound2(unittest.TestCase):
         steps = [{"id": s, "name": s, "state": "todo", "approval": None} for s in ("C1", "C2", "C3", "C4")]
         d = reg([gate("G-P8", "approval", ["C4.entry/signed"], [sig]), gate("G-A3", "approval", ["A3/signed"], [sig])],
                 steps=steps, acts=[{"id": "A3", "name": "a", "state": "off", "after": []}])
-        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None: n == 7):
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None, **k: n == 7):
             self.assertTrue(any("more than one" in e for e in gates.errors(d, NEVER)))
             self.assertFalse(gates.readiness(d, NEVER)["activations"][0]["may_activate"])
         seen = []
         g = gate("G-A3", "approval", ["A3/signed"], [sig])
-        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None: seen.append(w) or w == "G-A3"):
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None, **k: seen.append(w) or w == "G-A3"):
             self.assertTrue(gates.gate_view(g, NEVER)["met"]["signed"])
         self.assertEqual(seen, ["G-A3"] * len(seen))                          # the check knows what is approved
 

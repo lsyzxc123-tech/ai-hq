@@ -59,7 +59,7 @@ class GatesRound1(unittest.TestCase):
         ok = {"tool": "c2_host", "kind": "suite", "result": "PASS", "commit": REAL["commit"], "fingerprint": FP,
               "tool_sha": "t" * 64, "checks": [{"id": "suite", "result": "PASS"}, {"id": "protect", "result": "PASS"}]}
         for p in (mock.patch.object(gates, "TOOL_SHA_AT", lambda c: "t" * 64),
-                  mock.patch.object(gates, "ATTEST_CHECK", lambda d: True)):
+                  mock.patch.object(gates, "ATTEST_CHECK", lambda *a, **k: True)):
             p.start()
             self.addCleanup(p.stop)
         self.assertEqual(judge(ok), "PASS")

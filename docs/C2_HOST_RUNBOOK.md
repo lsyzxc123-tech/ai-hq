@@ -8,12 +8,13 @@
 
 | 시점 | 필요한 것 | 수준 |
 |---|---|---|
-| 진입 전 | C1 완료 · 이 절차서(`plan`) · 진입 관문 합성 PASS · **호스트 승인**(사용자, cmsg 기록) | 합성 + 승인 |
+| 진입 전 | C1 완료 · 이 절차서(`plan`) · 진입 관문 합성 PASS · **호스트 승인**(사용자, cmsg 기록, 승인 `env` = 등록된 그 호스트 환경 이름) | 합성 + 승인 |
 | 최초 실행 전 | 그 호스트에서 **정적 점검만**: `preflight`(G-C2-ISOLATION·G-P8-INTEGRITY) · `keys`(G-P2-KEYS) 실제 PASS | 실제 |
 | C2 종료 전 | 실행 점검: `drill`+`restore`(G-1B-RESTORE) · `soak`+`reboot`(G-HOST) · `precall`(G-P3-PRECALL) · `leak`(G-P8-LEAK) · `suite`(G-C2-SUITE) 실제 PASS | 실제 |
 | C3 진입 전 | G-P2-RESTORE(외부 단조 기준점)·G-P2-MIGRATE·G-P4-SINGLE — 실제 검증 도구 아직 없음, C3 전 개발 | 실제 |
 
 - 최초 실행 전 관문은 **작업을 돌리지 않는 점검**(preflight·keys)만 요구 → drill·suite 같은 실행 점검이 자기 자신을 막는 순환이 없다 (시험 tests/test_hq_c2_trust.py).
+- **증거는 환경을 섞지 않는다**: 단계 승인의 `env` 한 곳에서 나온 실제 PASS 만 그 단계에 센다. 관문 하나도 검사 항목·종류를 한 환경이 모두 채워야 한다 (PC 결과 + OCI 결과를 합쳐 PASS 불가). 기능 활성화는 관문들의 실제 증거 환경이 같아야 한다.
 - 진입에는 실제 증거가 필요 없다 (실제 증거는 그 호스트에서만 나오므로). 실제 증거 요구 수준은 낮추지 않는다.
 - **suite(같은 커밋 전체 합성 시험)는 G-C2-SUITE 만 증명한다.** suite PASS 로 G-P2-KEYS·G-P3-PRECALL 을 닫지 않는다 — 각 관문은 자기 전용 점검 종류만 받는다(`accepts`)·모두 있어야 한다(`require`).
 
@@ -25,6 +26,12 @@
 - 7일 동안 CPU·네트워크·메모리 사용이 20% 미만이면 Oracle 이 회수할 수 있음 → C2 는 기간을 정해 몰아서 돌리고, 회수돼도 운영 영향 없음(합성 자료만).
 - 격리: 인스턴스 메타데이터(169.254.169.254)·IAM: 인스턴스 주체(동적 그룹·정책) **만들지 않음**, 메타데이터는 호스트 방화벽에서 시험 계정 차단(`iptables -A OUTPUT -m owner --uid-owner <시험계정> -j REJECT` — 나가는 연결 전체 거부에 포함). 보안 목록은 들어오는 SSH(사용자 IP 만)만, 나가는 것은 OS 패키지 설치 끝나면 거부. preflight 가 169.254.169.254:80 연결 시도로 확인.
 - OCI 콘솔 계정·API 키·`~/.oci` 는 그 서버에 두지 않는다 (preflight 가 이름으로 확인).
+
+**기존 운영과 완전 분리 (preflight `separation`·`credentials`·`network`·`protect` 가 확인).**
+- C2 호스트는 지금 운영(예약 작업·대시보드 게시·보관함·계열사 실행)이 도는 기계·계정이 아니다. OCI 서버엔 운영을 올리지 않는다.
+- 시험 계정 홈에 비공개 보관함 체크아웃(또는 보관함을 원격으로 둔 저장소)·운영 AI 설정(`~/.claude` 등)·운영 자격 증명이 있으면 FAIL.
+- 공유 폴더·네트워크 드라이브·동기화 폴더(OneDrive·Dropbox 등)를 쓰지 않는다. 결과 파일은 사용자가 직접 옮겨 보관함에 커밋한다.
+- 같은 기계에서 사전 시험을 할 때(PC 대안) 운영 경로는 모두 `--protect` 로 적는다.
 
 **대안: 사용자 PC 격리 사전 시험** (자리가 끝내 안 나면). Linux ext4·xfs (WSL2 아님). Windows 는 preflight·drill·suite 만 되고 keys(소유자)·soak(메모리)·reboot(부팅 식별자)를 확인 못 해 C2 를 끝낼 수 없다. **PC 결과는 PC 환경 지문으로 기록되고 OCI 실제 검증을 대신하지 않는다** — OCI 로 옮기면 지문이 달라 RECHECK, 같은 절차를 다시 돌린다.
 
@@ -77,17 +84,20 @@ python tools/c2_host.py leak      --data DATA/9 $C --scan 저장소 --scan 로�
 
 1. 결과 파일을 비공개 보관함 `ai-hq-inbox/c2/<날짜>/` 에 커밋 (공개 저장소에 올리지 않음).
 2. `python tools/c2_host.py record --result ../ai-hq-inbox/c2/<날짜>/keys.json --env-name c2-<호스트> --gate G-P2-KEYS --covers V1 V2` → 나온 기록을 `stages.json` 그 관문 `evidence` 에 붙임.
-3. **사용자 서명**: 호스트에서 직접 돌린 결과 파일마다 `python tools/approve.py attest --private … --seq N --at … --ref cmsg_… ~/c2/*.json` → 줄을 `ai-hq-inbox/approvals/signed.jsonl` 에. 서명 없는 결과 파일은 실제 PASS 로 안 센다 (보관함에 쓸 수 있는 누구든 결과 파일을 손으로 쓸 수 있으므로).
-4. 판정기가 확인하는 것: 사용자 서명 · 결과 파일 지문·내용(result·commit·fingerprint) · 결과 종류가 관문 `accepts` 에 있음 · covers ⊆ 그 종류가 증명할 수 있는 항목 · 그 종류의 검사 항목 전부 PASS · 생성 도구 지문 · 환경 지문 등록 · 관문 `require` 종류 전부.
+3. **사용자 서명** (사용자 장치에서): 호스트에서 직접 돌린 결과 파일마다 `python tools/approve.py attest --private … --seq N --env c2-<호스트> --until YYYY-MM-DD --at YYYY-MM-DD --ref cmsg_… --ledger ai-hq-inbox/approvals/signed.jsonl ~/c2/*.json` → 출력 줄을 그 장부 끝에. 서명은 그 결과 파일 지문·환경·검증 커밋·만료일에 묶인다. 서명 없는(또는 다른 환경·커밋·만료된) 결과 파일은 실제 PASS 로 안 센다.
+4. 판정기가 확인하는 것: 사용자 서명(환경·커밋·만료) · 결과 파일 지문·내용(result·commit·fingerprint) · 결과 종류가 관문 `accepts` 에 있음 · covers ⊆ 그 종류가 증명할 수 있는 항목 · 그 종류의 검사 항목 전부 PASS · 생성 도구 지문 · 환경 지문 등록 · 관문 `require` 종류 전부.
 5. `stages.json` `environments` 에 `{"c2-<호스트>": {"fingerprint": "<지문>", "about": "..."}}` 등록. 운영 환경이 바뀌면 지문이 달라져 RECHECK.
 6. `python dashboard/gates.py` 로 최초 실행·종료 남은 항목 확인.
 
 ## 3-1. 서명 승인 (C3·C4·기능 활성화)
 
 hq_core 감사 서명은 대칭 키(HMAC)라 사용자 승인 증명으로 못 쓴다. 사용자 Ed25519 키로 서명한 승인만 `audit:<번호>` 로 인정(`dashboard/gates.py ledger_check`).
-1. 사용자 PC(저장소 체크아웃, `pip install cryptography`)에서 한 번: `python tools/approve.py keygen --private 안전한경로/approver.key` → 출력된 공개 키와 지문을 채팅에 올림. `registry/approver.pub` = `<공개 키>` + 줄바꿈 + `ref <그 메시지 cmsg_…>`. 이 파일을 바꾸는 것은 보안 승인 대상이고, `python dashboard/gates.py` 가 매번 지문을 출력하므로 채팅의 지문과 같은지 본다. **사용자가 직접** 저장소 변수 `HQ_APPROVER_FP`(Settings → Secrets and variables → Actions → Variables)에 그 지문 16자를 넣으면, 사이트 게시 때 다른 키면 서명 확인을 끈다. 개인 키는 Claude·저장소·보관함·채팅 어디에도 올리지 않는다.
-2. 승인할 때: `python tools/approve.py sign --private … --seq N --what C3 --at YYYY-MM-DD --ref cmsg_…` → 한 줄을 `ai-hq-inbox/approvals/signed.jsonl` 끝에 덧붙임. 한 번호 = 한 결정(`--what`), 단계 승인의 날짜·메시지와 서명 줄이 같아야 함. 사용자 키로 서명이 확인된 줄만 센다 — 위조·변조·깨진 줄은 무시하고 판정기가 개수를 보고, 사용자가 같은 번호를 두 번 서명하면 그 번호는 무효. `--ledger` 로 장부를 주면 도구가 쓴 번호를 거부한다.
-3. 공개 키가 없으면 서명 승인은 UNVERIFIED (C3·C4·활성화 불가).
+1. **개인 키는 사용자 장치에서만.** 사용자 PC(저장소 체크아웃, `pip install cryptography`)에서 한 번: `python tools/approve.py keygen --private <개인 폴더>/approver.key` (저장소·보관함 안이면 도구가 거부, 파일 권한 소유자만). 출력된 공개 키와 지문을 채팅에 올림. `registry/approver.pub` = `<공개 키>` + 줄바꿈 + `ref <그 메시지 cmsg_…>` (이 파일 변경 = 보안 승인 대상). 개인 키는 Claude·저장소·보관함·채팅·C2 호스트 어디에도 두지 않는다.
+2. **지문 고정 (필수).** 사용자가 직접 저장소 변수 `HQ_APPROVER_FP`(Settings → Secrets and variables → Actions → Variables)에 지문 16자를 넣는다. 판정기는 이 고정값이 **없거나** 공개 키와 다르면 서명 승인·실제 증거를 하나도 인정하지 않는다. 로컬 확인: `HQ_APPROVER_FP=<지문> python dashboard/gates.py`.
+3. 승인할 때: `python tools/approve.py version --what C3` 로 대상의 지금 버전을 보고, `python tools/approve.py sign --private … --seq N --what C3 --scope c2-<호스트> --version <버전> --until YYYY-MM-DD --at YYYY-MM-DD --ref cmsg_… --ledger ai-hq-inbox/approvals/signed.jsonl` → 한 줄을 그 장부 끝에. 단계 승인 `approval` = `{by: user, at, ref, env: c2-<호스트>, audit: N}`.
+   - 대상(`what`) 하나 · 범위(`scope` = 그 단계 승인의 환경, 관문 승인처럼 호스트와 무관하면 `-`) · 버전(대상 정의와 절차서의 지문 — 승인 뒤 정의·절차서가 바뀌면 무효, 다시 승인) · 만료(`until`, 서명일부터 최대 90일) · 날짜·채팅 메시지가 모두 맞아야 인정.
+   - 사용자 키로 서명이 확인된 줄만 센다 — 위조·변조·깨진 줄은 무시하고 판정기가 개수를 보고, 같은 번호를 두 번 서명하면 그 번호는 무효. `--ledger` 는 필수이고 이미 쓴 번호를 거부한다.
+4. 공개 키·지문 고정이 없으면 서명 승인은 UNVERIFIED (C3·C4·활성화 불가, 실제 PASS 없음).
 
 ## 4. 하지 않는 것
 

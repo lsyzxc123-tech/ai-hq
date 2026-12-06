@@ -25,8 +25,8 @@ def gate(gid="G", kind="blocker", req=("C2.first_run/real",), ev=(), checks=(), 
 
 def reg(gs, steps=None, acts=None, envs=None, checks=()):
     steps = steps or [{"id": "C1", "name": "a", "state": "done", "approval": OK},
-                      {"id": "C2", "name": "b", "state": "todo", "approval": OK},
-                      {"id": "C3", "name": "c", "state": "todo", "approval": OK}]
+                      {"id": "C2", "name": "b", "state": "todo", "approval": dict(OK, env="host")},
+                      {"id": "C3", "name": "c", "state": "todo", "approval": dict(OK, env="host")}]
     return {"gates": gs, "checks": [{"id": c} for c in checks], "cutover": steps, "activations": acts or [],
             "environments": {"host": {"fingerprint": FP}} if envs is None else envs}
 
@@ -66,7 +66,7 @@ class Points(Files):
         d = reg([])
         d["cutover"][1]["state"] = "done"
         self.assertIn("C3 서명 승인 없음", gates.readiness(d, NEVER)["cutover"][2]["blocking"])
-        d["cutover"][2]["approval"] = dict(OK, audit=7)
+        d["cutover"][2]["approval"] = dict(OK, audit=7, env="host")
         self.assertIn("C3 서명 승인 없음", gates.readiness(d, NEVER)["cutover"][2]["blocking"])  # 확인 못 함
         with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None, **k: n == 7):
             self.assertTrue(gates.readiness(d, NEVER)["cutover"][2]["may_start"])
@@ -110,6 +110,56 @@ class RealEvidence(Files):
         self.assertEqual(gates.gate_view(cross, NEVER, envs)["synthetic"], "FAIL")
 
 
+class EnvironmentBinding(Files):
+    """#124 검토: 서로 다른 환경의 PASS 증거를 섞지 않음, 단계 승인은 한 환경에 묶임."""
+    FP2 = "9" * 64
+
+    def envs(self):
+        return {"host": {"fingerprint": FP}, "pc": {"fingerprint": self.FP2}}
+
+    def test_one_gate_never_mixes_environments(self):
+        a = dict(REAL, covers=["V1"])
+        b = dict(REAL, env="pc@" + self.FP2, covers=["V2"])
+        g = gate(checks=["V1", "V2"], ev=[a, b], accepts={"suite": ["V1", "V2"]})
+        v = gates.gate_view(g, NEVER, self.envs())
+        self.assertFalse(v["met"]["real"])                       # V1 은 host, V2 는 pc — 합쳐서 PASS 아님
+        g["evidence"].append(dict(a, covers=["V1", "V2"]))
+        v = gates.gate_view(g, NEVER, self.envs())
+        self.assertEqual((v["met"]["real"], v["real_envs"]), (True, ["host"]))
+
+    def test_step_counts_only_evidence_from_its_approved_host(self):
+        d = reg([gate(req=["C2.first_run/real"], ev=[dict(REAL, env="pc@" + self.FP2)])], envs=self.envs())
+        c2 = gates.readiness(d, NEVER)["cutover"][1]
+        self.assertEqual(c2["first_run_blocking"], ["G"])        # 승인은 host, 증거는 pc
+        d["cutover"][1]["approval"]["env"] = "pc"
+        self.assertTrue(gates.readiness(d, NEVER)["cutover"][1]["may_run"])
+        d["cutover"][1]["approval"]["env"] = "nowhere"
+        self.assertIn("C2 승인 환경 미지정·미등록", gates.readiness(d, NEVER)["cutover"][1]["blocking"])
+        del d["cutover"][1]["approval"]["env"]
+        self.assertIn("C2 승인 환경 미지정·미등록", gates.readiness(d, NEVER)["cutover"][1]["blocking"])
+
+    def test_activation_blocked_when_its_gates_passed_on_different_hosts(self):
+        acts = [{"id": "REAL", "name": "r", "state": "off", "after": []}]
+        sig = dict(APPR, method="audit:3")
+        d = reg([gate("X", req=["REAL/real"], ev=[REAL]),
+                 gate("Y", req=["REAL/real"], ev=[dict(REAL, env="pc@" + self.FP2)]),
+                 gate("G-R", "approval", ["REAL/signed"], [sig])], acts=acts, envs=self.envs())
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None, **k: True):
+            r = gates.readiness(d, NEVER)["activations"][0]
+            self.assertIn("REAL 실제 증거 환경이 서로 다름", r["blocking"])
+
+    def test_signed_step_approval_bound_to_host_and_version(self):
+        d = reg([])
+        d["cutover"][1]["state"] = "done"
+        d["cutover"][2]["approval"] = dict(OK, audit=7, env="host")
+        seen = []
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None, **k: seen.append(k) or True):
+            gates.readiness(d, NEVER)
+        self.assertEqual(seen[0]["scope"], "host")
+        self.assertEqual(seen[0]["version"], gates.definition_version(d["cutover"][2]))
+        self.assertEqual((seen[0]["at"], seen[0]["ref"]), (OK["at"], OK["ref"]))
+
+
 class Approvals(Files):
     def test_chat_approval_is_real_level_but_not_signed(self):
         g = gate(kind="approval", req=["A3/signed"], ev=[APPR])
@@ -121,9 +171,9 @@ class Approvals(Files):
     def test_audit_approval_signed_only_when_checked(self):
         g = gate(kind="approval", req=["A3/signed"], ev=[dict(APPR, method="audit:12")])
         self.assertEqual(gates.gate_view(g, NEVER)["approval"], "UNVERIFIED")
-        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None: n == 12):
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None, **k: n == 12):
             self.assertTrue(gates.gate_view(g, NEVER)["met"]["signed"])
-        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None: False):
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None, **k: False):
             self.assertFalse(gates.gate_view(g, NEVER)["met"]["real"])
 
 
@@ -148,7 +198,7 @@ class Activations(Files):
                 acts=self.acts())
         r = {a["id"]: a for a in gates.readiness(d, NEVER)["activations"]}
         self.assertFalse(r["A3"]["may_activate"])                              # 서명 확인 안 됨
-        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None: True):
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None, **k: True):
             r = {a["id"]: a for a in gates.readiness(d, NEVER)["activations"]}
             self.assertTrue(r["A3"]["may_activate"])
             self.assertIn("A3 먼저", r["A4"]["blocking"])                       # 순서
@@ -157,7 +207,7 @@ class Activations(Files):
 
     def test_c4_approval_does_not_switch_on_activations(self):
         d = reg([gate("G-P8", "approval", ["C4.entry/signed"], [dict(APPR, method="audit:1")])], acts=self.acts())
-        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None: True):
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None, **k: True):
             self.assertTrue(all(not a["may_activate"] for a in gates.readiness(d, NEVER)["activations"]))
 
 
