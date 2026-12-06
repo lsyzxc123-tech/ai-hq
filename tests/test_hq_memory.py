@@ -48,7 +48,7 @@ class Intake(Base):
 
     def test_secrets_never_stored(self):
         for claim in ("토큰은 ghp_" + "a" * 36 + " 이다", "password = hunter2hunter2", "키 sk-" + "x" * 24,
-                      "-----BEGIN RSA PRIVATE KEY-----", "AKIA" + "A" * 16 + " 로 접속"):
+                      "-----BEGIN " + "RSA PRIVATE KEY-----", "AKIA" + "A" * 16 + " 로 접속"):
             self.assertEqual(self.m.add(lesson("s", claim=claim), HQ), "refused", claim)
             item = self.m.review[-1]
             self.assertEqual(item["kind"], "secret")

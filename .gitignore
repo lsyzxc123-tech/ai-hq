@@ -6,3 +6,11 @@ __pycache__/
 dashboard/data/*.json
 !dashboard/data/actions_usage.json
 !dashboard/data/leaks.json
+
+# 비밀값·로컬 상태 (Phase 8 유출 방지)
+.env
+.env.*
+*.pem
+*.key
+*.db
+*.sqlite

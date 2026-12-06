@@ -1,5 +1,5 @@
 {
- "version": 1,
+ "version": 2,
  "updated": "2026-12-07",
  "about": "단계 상태와 운영 관문의 단일 원본. 대시보드 '개발 단계'·'자율 운영' 칸은 이 파일만 읽는다 (로드맵 글자 추측 안 함). 공개 저장소: 이름·상태·근거 링크만. 고치는 법 registry/README.md '단계·관문'. 검사 tests/test_stages.py",
  "states": {
@@ -141,7 +141,7 @@
    "track": "enterprise",
    "name": "전체 검증·운영 전환",
    "state": "active",
-   "synthetic": false,
+   "synthetic": true,
    "evidence": [],
    "verify": {}
   },
@@ -256,7 +256,25 @@
    "kind": "blocker",
    "status": "open",
    "title": "DB 복원·스냅샷·복제 뒤 halt→대조→resume 절차, 단일 호스트",
-   "doc": "docs/PHASE_1B_HANDOFF.md"
+   "doc": "docs/PHASE_1B_HANDOFF.md",
+   "required_by": "C3",
+   "checks": [
+    "V5"
+   ],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_clock.py:ClockGuard.test_manual_halt_for_restore",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/queue.py"
+     ]
+    }
+   ]
   },
   {
    "id": "G-1B-SIDEFX",
@@ -264,7 +282,25 @@
    "kind": "blocker",
    "status": "open",
    "title": "외부 부작용 작업은 멱등키·결과 확인 뒤에만 연결",
-   "doc": "docs/PHASE_1B_HANDOFF.md"
+   "doc": "docs/PHASE_1B_HANDOFF.md",
+   "required_by": "C3",
+   "checks": [
+    "V5"
+   ],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_phase8.py:V5EmergencyStop.test_stop_running_recover_settle_resume",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/*.py"
+     ]
+    }
+   ]
   },
   {
    "id": "G-HOST",
@@ -272,7 +308,37 @@
    "kind": "verify",
    "status": "open",
    "title": "실제 운영 호스트(OCI·사용자 PC) 전체 시험 PASS",
-   "doc": "docs/PHASE_2_CONTROL.md"
+   "doc": "docs/PHASE_2_CONTROL.md",
+   "required_by": "C3",
+   "checks": [
+    "V4"
+   ],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_phase8.py:V4LongRunFairness",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/*.py"
+     ]
+    },
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_processes.py",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/*.py"
+     ]
+    }
+   ]
   },
   {
    "id": "G-P2-KEYS",
@@ -280,7 +346,27 @@
    "kind": "blocker",
    "status": "open",
    "title": "승인 키·통제 프로세스를 AI 실행 계정과 분리 (비대칭 서명)",
-   "doc": "docs/PHASE_2_CONTROL.md"
+   "doc": "docs/PHASE_2_CONTROL.md",
+   "required_by": "C2",
+   "checks": [
+    "V1",
+    "V2"
+   ],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_phase8.py:V2KeyRotation",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/policy.py",
+      "hq_core/router.py"
+     ]
+    }
+   ]
   },
   {
    "id": "G-P2-RESTORE",
@@ -288,7 +374,12 @@
    "kind": "blocker",
    "status": "open",
    "title": "DB 밖 단조 기준점·감사 머리 외부 보관 (복원·변조 탐지)",
-   "doc": "docs/PHASE_2_CONTROL.md"
+   "doc": "docs/PHASE_2_CONTROL.md",
+   "required_by": "C3",
+   "checks": [
+    "V5"
+   ],
+   "evidence": []
   },
   {
    "id": "G-P2-MIGRATE",
@@ -296,7 +387,10 @@
    "kind": "blocker",
    "status": "open",
    "title": "마이그레이션 백업·복원 절차서, 무결성 점검·디스크 경보",
-   "doc": "docs/PHASE_2_CONTROL.md"
+   "doc": "docs/PHASE_2_CONTROL.md",
+   "required_by": "C2",
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-P3-MODEL",
@@ -304,7 +398,10 @@
    "kind": "approval",
    "status": "open",
    "title": "실제 모델 호출 경로 연결·비용 승인",
-   "doc": "docs/PHASE_3_ROUTER.md"
+   "doc": "docs/PHASE_3_ROUTER.md",
+   "required_by": "C3",
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-P3-PRECALL",
@@ -312,7 +409,38 @@
    "kind": "verify",
    "status": "open",
    "title": "호출 직전 한도 강제 (실행기가 호출 전에 큐에서 1건씩 받음, 보고만으로 제한하지 않음)",
-   "doc": "docs/PHASE_4_CONSOLE.md"
+   "doc": "docs/PHASE_4_CONSOLE.md",
+   "required_by": "C3",
+   "checks": [
+    "V1",
+    "V4"
+   ],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_phase8.py:V1ExecutionPaths",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/*.py"
+     ]
+    },
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_phase8.py:V4LongRunFairness",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/*.py"
+     ]
+    }
+   ]
   },
   {
    "id": "G-P4-AUTH",
@@ -320,7 +448,10 @@
    "kind": "approval",
    "status": "open",
    "title": "실제 인증·사설 호스팅 (보기 토큰 대체, 인증 신뢰 경계 검증)",
-   "doc": "docs/PHASE_4_CONSOLE.md"
+   "doc": "docs/PHASE_4_CONSOLE.md",
+   "required_by": "C3",
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-P4-SINGLE",
@@ -328,7 +459,25 @@
    "kind": "blocker",
    "status": "open",
    "title": "구형·신규 실행기 중복 운영 금지 (한 작업 종류 = 한 실행기)",
-   "doc": "docs/PHASE_2_CONTROL.md"
+   "doc": "docs/PHASE_2_CONTROL.md",
+   "required_by": "C3",
+   "checks": [
+    "V1"
+   ],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_phase8.py:V1ExecutionPaths.test_every_entry_point_is_classified",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/*.py"
+     ]
+    }
+   ]
   },
   {
    "id": "G-P5-BLAME",
@@ -336,7 +485,24 @@
    "kind": "blocker",
    "status": "open",
    "title": "장애 귀책 분류: 합성 구현 끝(7유형·HALF-OPEN). 실제 실행기 증거로 운영 검증 전까지 차단 유지",
-   "doc": "docs/PHASE_5_CONNECT.md"
+   "doc": "docs/PHASE_5_CONNECT.md",
+   "required_by": "C3",
+   "checks": [],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_blame.py",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/connect.py",
+      "hq_core/router.py"
+     ]
+    }
+   ]
   },
   {
    "id": "G-P5-REAL",
@@ -344,7 +510,10 @@
    "kind": "approval",
    "status": "open",
    "title": "실제 계열사 저장소·토큰·보고 수집 연결",
-   "doc": "docs/PHASE_5_CONNECT.md"
+   "doc": "docs/PHASE_5_CONNECT.md",
+   "required_by": "C3",
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-P5-EVIDENCE",
@@ -352,7 +521,10 @@
    "kind": "verify",
    "status": "open",
    "title": "귀책 증거 비교 가능성(업무 종류·모델 버전·실행기·입력 규모·제한 시간) 실제 자료로 검증",
-   "doc": "docs/PHASE_5_CONNECT.md"
+   "doc": "docs/PHASE_5_CONNECT.md",
+   "required_by": "C4",
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-P5-BACKOFF",
@@ -360,7 +532,10 @@
    "kind": "verify",
    "status": "open",
    "title": "반복 UNKNOWN·회로 재개방 제한적 복구·백오프·예외 보고",
-   "doc": "docs/PHASE_5_CONNECT.md"
+   "doc": "docs/PHASE_5_CONNECT.md",
+   "required_by": "C3",
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-P6-SIGN",
@@ -368,7 +543,10 @@
    "kind": "blocker",
    "status": "open",
    "title": "장부 정정·수기 승인을 서명·감사 사슬에 묶고 덧붙이기 전용 저장",
-   "doc": "docs/PHASE_6_FINANCE.md"
+   "doc": "docs/PHASE_6_FINANCE.md",
+   "required_by": "C3",
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-P6-REAL",
@@ -376,7 +554,10 @@
    "kind": "approval",
    "status": "open",
    "title": "실제 청구서·결제·계정 자료 연결",
-   "doc": "docs/PHASE_6_FINANCE.md"
+   "doc": "docs/PHASE_6_FINANCE.md",
+   "required_by": "C3",
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-P6-TIME",
@@ -384,7 +565,10 @@
    "kind": "verify",
    "status": "open",
    "title": "공급자 청구 기간·결제 시각 보존, 예약·사용·정산·결제 시각 차이 대조",
-   "doc": "docs/PHASE_6_FINANCE.md"
+   "doc": "docs/PHASE_6_FINANCE.md",
+   "required_by": "C4",
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-P7-STORE",
@@ -392,7 +576,38 @@
    "kind": "blocker",
    "status": "open",
    "title": "교훈 저장소 덧붙이기 전용 영속화·추가/정정 서명·감사",
-   "doc": "docs/PHASE_7_MEMORY.md"
+   "doc": "docs/PHASE_7_MEMORY.md",
+   "required_by": "C3",
+   "checks": [
+    "V8"
+   ],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_phase8.py:V8MemoryIntegrity",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/memory.py",
+      "hq_core/connect.py"
+     ]
+    },
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_memory_verify.py",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/memory.py"
+     ]
+    }
+   ]
   },
   {
    "id": "G-P7-APPLY",
@@ -400,7 +615,10 @@
    "kind": "approval",
    "status": "open",
    "title": "교훈을 실제 작업 지시·프롬프트에 자동 반영",
-   "doc": "docs/PHASE_7_MEMORY.md"
+   "doc": "docs/PHASE_7_MEMORY.md",
+   "required_by": null,
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-A2",
@@ -408,7 +626,23 @@
    "kind": "approval",
    "status": "closed",
    "title": "그림자 모드 예약 내용 변경 승인 (조건부, 12-07)",
-   "doc": "docs/AUTONOMY_LOOP.md"
+   "doc": "docs/AUTONOMY_LOOP.md",
+   "required_by": null,
+   "checks": [],
+   "evidence": [
+    {
+     "level": "approval",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "채팅",
+     "method": "docs/AUTONOMY_LOOP.md",
+     "basis": "사용자 12-07 그림자 모드 조건부 승인",
+     "verifier": "user",
+     "recheck": [
+      "docs/AUTONOMY_LOOP.md"
+     ]
+    }
+   ]
   },
   {
    "id": "G-A2-JUDGE",
@@ -416,7 +650,10 @@
    "kind": "verify",
    "status": "open",
    "title": "A2 기준선 판정 PASS (36회차·13일, 사용자 표본 확인 포함)",
-   "doc": "docs/AUTONOMY_A2_BASELINE.md"
+   "doc": "docs/AUTONOMY_A2_BASELINE.md",
+   "required_by": null,
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-A3",
@@ -424,7 +661,10 @@
    "kind": "approval",
    "status": "open",
    "title": "반자동 예약 동작 변경 승인 (A2 기준선 2주 뒤)",
-   "doc": "docs/AUTONOMY_LOOP.md"
+   "doc": "docs/AUTONOMY_LOOP.md",
+   "required_by": null,
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-A3-TOCTOU",
@@ -432,7 +672,10 @@
    "kind": "blocker",
    "status": "open",
    "title": "실행 직전 확인과 실제 실행 사이 틈: 원장 push 성공을 부작용 조건으로",
-   "doc": "docs/KNOWN_ISSUES.md"
+   "doc": "docs/KNOWN_ISSUES.md",
+   "required_by": null,
+   "checks": [],
+   "evidence": []
   },
   {
    "id": "G-A4-SIGN",
@@ -440,7 +683,101 @@
    "kind": "blocker",
    "status": "open",
    "title": "자율 루프 원장 서명 (hq_core 감사로 이전)",
-   "doc": "docs/AUTONOMY_LOOP.md"
+   "doc": "docs/AUTONOMY_LOOP.md",
+   "required_by": null,
+   "checks": [],
+   "evidence": []
+  },
+  {
+   "id": "G-P8-INTEGRITY",
+   "stage": "P8",
+   "kind": "blocker",
+   "status": "open",
+   "title": "실제 호스트가 검증 커밋의 실행 파일 지문과 다르면 시작 거부",
+   "doc": "docs/PHASE_8_VERIFY.md",
+   "required_by": "C2",
+   "checks": [
+    "V3"
+   ],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_phase8.py:V3Integrity",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "hq_core/*.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "G-P8-LEAK",
+   "stage": "P8",
+   "kind": "blocker",
+   "status": "open",
+   "title": "전체 저장소·로그·화면·백업 유출 점검 (실제 호스트·백업 포함)",
+   "doc": "docs/PHASE_8_VERIFY.md",
+   "required_by": "C2",
+   "checks": [
+    "V6"
+   ],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_phase8.py:V6LeakPrevention",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "**"
+     ]
+    },
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "dashboard/numleak.py",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "**"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "G-P8-ALERT",
+   "stage": "P8",
+   "kind": "verify",
+   "status": "open",
+   "title": "감시 장애 탐지 예약 연결·중요 알림 실제 전달 확인",
+   "doc": "docs/PHASE_8_VERIFY.md",
+   "required_by": "C3",
+   "checks": [
+    "V7"
+   ],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "method": "tests/test_hq_phase8.py:V7Watchdog",
+     "basis": "ai-hq#122",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "recheck": [
+      "dashboard/watchdog.py",
+      "dashboard/alerts.py"
+     ]
+    }
+   ]
   },
   {
    "id": "G-P8",
@@ -448,12 +785,102 @@
    "kind": "approval",
    "status": "open",
    "title": "운영 전환 승인 (위 차단 조건 전부 닫힌 뒤)",
-   "doc": "docs/HQ_DEVELOPMENT_ROADMAP.md"
+   "doc": "docs/HQ_DEVELOPMENT_ROADMAP.md",
+   "required_by": "C4",
+   "checks": [],
+   "evidence": []
   }
  ],
  "tracks": {
   "enterprise": "기반 구축: 기업 운영 기반·통제 (Phase 0~8)",
   "autonomy": "기반 구축: 검증 기반 자율 운영 (A1~A4)",
   "growth": "사업 성장: 향후 계획만 (Phase 9~14). 실제 매출·순이익·현금 흐름·위험 대비 성과·투자 수익률로 평가. KPI·진입·종료 기준은 실제 사업 자료 확보 뒤 확정 (사용자 12-07)"
- }
+ },
+ "evidence_rules": {
+  "levels": {
+   "synthetic": "합성 검증 (CI 가 매 커밋 다시 돌림, commit=HEAD)",
+   "real": "실제 운영 환경 검증 (40자 SHA·실제 호스트)",
+   "approval": "사용자 승인 기록"
+  },
+  "results": {
+   "PASS": "통과",
+   "FAIL": "실패",
+   "NOT_RUN": "안 돌림 (PASS 아님)"
+  },
+  "fields": [
+   "level",
+   "result",
+   "commit",
+   "env",
+   "method",
+   "basis",
+   "verifier",
+   "recheck"
+  ],
+  "about": "관문을 닫으려면 approval 관문은 승인 기록, blocker·verify 관문은 실제 PASS. 합성 PASS 만으로는 못 닫음. recheck 경로가 실제 검증 커밋 뒤 바뀌면 재검증. 판정 dashboard/gates.py"
+ },
+ "checks": [
+  {
+   "id": "V1",
+   "title": "모든 실행 경로의 보안·승인·예산 우회 차단"
+  },
+  {
+   "id": "V2",
+   "title": "계정·토큰·키 교체 및 권한 회수"
+  },
+  {
+   "id": "V3",
+   "title": "검증 커밋과 실제 배포본의 무결성"
+  },
+  {
+   "id": "V4",
+   "title": "장시간 운영·동시 실행·자원 독점"
+  },
+  {
+   "id": "V5",
+   "title": "긴급 중단·실행 중 작업·복구·정산"
+  },
+  {
+   "id": "V6",
+   "title": "전체 저장소·로그·화면·백업 데이터 유출 방지"
+  },
+  {
+   "id": "V7",
+   "title": "감시 시스템 장애 및 중요 알림 전달"
+  },
+  {
+   "id": "V8",
+   "title": "장기 기억 오염·평가 조작·근거 부서 대조"
+  }
+ ],
+ "cutover": [
+  {
+   "id": "C1",
+   "name": "합성 통합 검증",
+   "state": "active",
+   "approval": "사용자 12-07 Phase 8 합성 검증 지시",
+   "about": "검증 8개 전부 합성 PASS, 합성 FAIL 0"
+  },
+  {
+   "id": "C2",
+   "name": "실제 호스트 격리 검증",
+   "state": "todo",
+   "approval": null,
+   "about": "실제 호스트에서 실데이터·실모델·외부 연결 없이. 시작 = C1 끝 + required_by C2 관문 닫힘 + 사용자 승인"
+  },
+  {
+   "id": "C3",
+   "name": "제한적 시범 운영",
+   "state": "todo",
+   "approval": null,
+   "about": "한 부서·낮은 한도·실제 연결 일부. 시작 = C2 끝 + required_by C3 관문 닫힘 + 사용자 승인"
+  },
+  {
+   "id": "C4",
+   "name": "최종 운영 전환",
+   "state": "todo",
+   "approval": null,
+   "about": "필수 관문 전부 PASS·미해결 차단 0·사용자 승인 (G-P8)"
+  }
+ ]
 }

@@ -44,3 +44,11 @@
 경고: 핵심이 공개인 옛 구조 · 토큰 만료일이 2주 안에 몰림.
 
 게시 때 오류가 있으면 대시보드 '내가 할 일' 맨 위에 올라간다. 공개 점검은 명부에 없는 공개 저장소도 찾는다.
+
+## 단계·관문 (`registry/stages.json`)
+- `stages`: 단계 id·트랙·상태(`states`)·근거 PR·검증 기록. 완료는 근거 필요. 성장 트랙(P9~14)은 계획만.
+- `gates`: 운영 관문. `kind`(approval 승인 / blocker 운영 차단 / verify 운영 전 검증)·`status`·`required_by`(닫혀야 시작할 수 있는 운영 전환 단계)·`checks`(Phase 8 검증 항목)·`evidence`(증거 기록).
+- 증거 기록 = `level`(synthetic/real/approval)·`result`(PASS/FAIL/NOT_RUN)·`commit`(합성은 HEAD, 실제는 40자 SHA)·`env`·`method`(있는 시험·도구·문서)·`basis`·`verifier`(승인은 user)·`recheck`(경로 패턴).
+- 관문을 `closed` 로 바꾸려면 approval 은 승인 기록, blocker·verify 는 실제 PASS 기록이 먼저 있어야 한다. 합성 PASS 만으로는 못 닫는다.
+- `cutover`: 운영 전환 C1~C4. 단계의 `approval` 은 사용자 승인 기록(채팅·날짜)만 넣는다.
+- 확인: `python dashboard/gates.py` · 검사 `tests/test_stages.py`·`tests/test_hq_phase8.py` GateEvidence.

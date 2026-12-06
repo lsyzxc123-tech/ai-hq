@@ -501,7 +501,7 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 <div class='ds-kpis' data-draw='dsKpis' data-source='prs todos cost_total costs cost_month roadmap_total'></div>
 <div class='ds-grid'>
 <section class='hq-card'><div class='hq-h'><h2>긴급한 문제</h2><p class='hq-small'>위험 먼저 · 최대 6건</p></div><div data-draw='urgent' data-source='alerts runs leaks actions_usage tokens prs costs built'></div></section>
-<section class='hq-card'><div class='hq-h'><h2>개발 단계</h2><p class='hq-small'>AI Enterprise OS · 칸 = 완료 항목 비율</p></div><div data-draw='phases' data-source='stages gates built'></div></section>
+<section class='hq-card'><div class='hq-h'><h2>개발 단계</h2><p class='hq-small'>AI Enterprise OS · 칸 = 완료 항목 비율</p></div><div data-draw='phases' data-source='stages gates cutover built'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>자율 운영</h2><p class='hq-small'>단계별 상태와 실제 결과</p></div><div data-draw='autonomy' data-source='stages gates built'></div></section>
 <section class='hq-card ds-span2'><div class='hq-h'><h2>부서 상태</h2><p class='hq-small'>줄을 누르면 그 부서만 봄 · 부서는 명부에서</p></div><div data-draw='matrix' data-source='units runs repos project_status roadmap_projects costs prs built'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>지시</h2><p class='hq-small'>통합 채팅 입구</p></div><div class='ds-chat' data-draw='chatEntry' data-source='orders built'></div></section>
@@ -1862,7 +1862,7 @@ const dsState = (id) => {
   const age = at ? (Date.now() - at) / 3600e3 : null;
   return { state: age == null ? 'unknown' : age > STALE_H ? 'stale' : f.partial ? 'partial' : 'ok', age, partial: f.partial || 0 };
 };
-const DS_NAME = { runs: '실행 신호등', leaks: '공개 점검', actions_usage: 'Actions 사용량', project_status: '한 줄 보고', alerts: '알림', tokens: '토큰', prs: 'PR', costs: '비용 기록', units: '명부', roadmap_projects: '로드맵', stages: '단계 명부', gates: '관문 명부', orders: '지시', todos: '할 일' };
+const DS_NAME = { runs: '실행 신호등', leaks: '공개 점검', actions_usage: 'Actions 사용량', project_status: '한 줄 보고', alerts: '알림', tokens: '토큰', prs: 'PR', costs: '비용 기록', units: '명부', roadmap_projects: '로드맵', stages: '단계 명부', gates: '관문 명부', cutover: '운영 전환', orders: '지시', todos: '할 일' };
 const prov = (src, kind, ids) => {
   const f = mk('div', 'ds-prov'); const [c, l] = KINDS[kind] || KINDS.real;
   f.append(mk('span', 'ds-badge ' + c, l), mk('span', null, '출처 ' + src));
@@ -1953,6 +1953,7 @@ const ST_CLS = { done: 'ok', active: 'warn', blocked: 'bad', todo: '' };
 const ST_KO = { done: '완료', active: '진행 중', blocked: '막힘', todo: '시작 전' };
 const GK_KO = { approval: '승인', blocker: '차단 조건', verify: '운영 전 검증' };
 const verifyText = (s) => { let v = {}; try { v = JSON.parse(s.verify || '{}'); } catch (e) { return '검증 기록 못 읽음'; } const p = []; if (v.tests) p.push('시험 ' + v.tests); if (v.independent) p.push('독립 검증 ' + v.independent + '회'); if (v.ci && v.ci !== 'n/a') p.push('CI ' + v.ci); if (v.review) p.push('검토 ' + v.review); return p.join(' · ') || '검증 기록 없음'; };
+const gateEv = (g) => g.syn ? ' [합성 ' + g.syn + ' · 실제 ' + g.real + ']' : '';
 hq('phases', (el) => {
   const st = dget('stages'), gt = dget('gates') || [];
   const rows = (st || []).filter((s) => s.track === 'enterprise');
@@ -1963,18 +1964,20 @@ hq('phases', (el) => {
     const r = mk('div', 'ds-ph ' + p.state + (p.state === 'active' ? ' cur' : ''));
     const tr = mk('div', 'tr'); const i = mk('i'); i.style.width = p.state === 'done' ? '100%' : p.state === 'active' ? '50%' : '0%'; tr.append(i);
     if (open.length) { const g = mk('b', 'gate'); g.style.width = Math.min(40, open.length * 10) + '%'; tr.append(g); }
-    r.title = verifyText(p) + (gs.length ? '\n' + gs.map((g) => (g.status === 'open' ? '○ ' : '✓ ') + GK_KO[g.kind] + ': ' + g.title).join('\n') : '');
+    r.title = verifyText(p) + (gs.length ? '\n' + gs.map((g) => (g.status === 'open' ? '○ ' : '✓ ') + GK_KO[g.kind] + ': ' + g.title + gateEv(g)).join('\n') : '');
     const tag = p.synthetic && p.state === 'done' ? '합성 완료' : ST_KO[p.state] || p.state;
     r.append(mk('span', 'n', p.id), tr, mk('span', 'p', tag), mk('span', 'lb', p.name + (open.length ? ' · 남은 관문 ' + open.length : '') + (p.state === 'done' ? ' · ' + verifyText(p) : '')));
     box.append(r);
   }
   const openG = gt.filter((g) => g.status === 'open' && rows.some((p) => p.id === g.stage));
   const gl = mk('ul', 'ds-list');
-  for (const k of ['blocker', 'approval', 'verify']) for (const g of openG.filter((x) => x.kind === k).slice(0, 3)) { const li = mk('li'); li.append(mk('span', 'dot ' + (k === 'blocker' ? 'bad' : 'warn')), mk('span', 't', g.stage + ' ' + g.title), mk('span', 'm', GK_KO[k])); gl.append(li); }
+  for (const k of ['blocker', 'approval', 'verify']) for (const g of openG.filter((x) => x.kind === k).slice(0, 3)) { const li = mk('li'); li.append(mk('span', 'dot ' + (k === 'blocker' ? 'bad' : 'warn')), mk('span', 't', g.stage + ' ' + g.title), mk('span', 'm', GK_KO[k])); li.title = g.title + gateEv(g); gl.append(li); }
   const more = openG.length - gl.childElementCount;
   const growth = (st || []).filter((s) => s.track === 'growth');
   const gw = growth.length ? [mk('p', 'hq-small', '사업 성장 트랙 (향후 계획, KPI 미확정): ' + growth.map((s) => s.id + ' ' + s.name).join(' · '))] : [];
-  el.replaceChildren(box, mk('p', 'hq-small', '막대 = 개발 상태 · 빗금 = 열린 운영 관문 (승인·차단 조건·운영 전 검증, 개발과 따로) · 열린 관문 ' + openG.length + '개'), gl, ...gw, ...(more > 0 ? [mk('p', 'hq-small', '그 밖에 관문 ' + more + '개 (줄에 마우스를 올리면 전체)')] : []), prov('registry/stages.json', 'real', ['stages', 'gates']), goBtn('로드맵 전체', 'road'));
+  const co = dget('cutover') || [];
+  const cot = co.length ? [mk('p', 'hq-small', '운영 전환: ' + co.map((c) => c.step + ' ' + c.name + '(' + (ST_KO[c.state] || c.state) + (c.blocking ? ', 막힘 ' + c.blocking : '') + ')').join(' → ') + ' · 합성 PASS 는 실제 PASS 아님')] : [];
+  el.replaceChildren(box, ...cot, mk('p', 'hq-small', '막대 = 개발 상태 · 빗금 = 열린 운영 관문 (승인·차단 조건·운영 전 검증, 개발과 따로) · 열린 관문 ' + openG.length + '개'), gl, ...gw, ...(more > 0 ? [mk('p', 'hq-small', '그 밖에 관문 ' + more + '개 (줄에 마우스를 올리면 전체)')] : []), prov('registry/stages.json', 'real', ['stages', 'gates']), goBtn('로드맵 전체', 'road'));
 });
 
 // ---- 자율 운영: 단계 명부의 A1~A4 실제 상태·검증 결과 + 관문 ----

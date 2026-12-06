@@ -35,10 +35,17 @@ def stage_rows():
         d = json.loads((HERE.parent / "registry" / "stages.json").read_text(encoding="utf-8"))
         stages = [{**s, "evidence": " ".join(s.get("evidence", [])), "verify": json.dumps(s.get("verify", {}), ensure_ascii=False),
                    "updated": d.get("updated", "")} for s in d["stages"]]
-        return {"stages": stages, "gates": d["gates"]}
+        import gates as gatecheck  # Phase 8: 관문별 합성·실제 증거 판정 (같은 폴더)
+        views = {v["id"]: v for v in (gatecheck.gate_view(g) for g in d["gates"])}
+        rows = [{k: v for k, v in g.items() if k not in ("evidence", "checks")} | {
+            "syn": views[g["id"]]["synthetic"], "real": views[g["id"]]["real"], "checks": " ".join(g.get("checks", []))}
+            for g in d["gates"]]
+        cutover = [{"step": c["step"], "name": c["name"], "state": c["state"], "may_start": c["may_start"],
+                    "blocking": len(c["blocking"]), "exit_gaps": len(c["exit_gaps"])} for c in gatecheck.readiness(d)]
+        return {"stages": stages, "gates": rows, "cutover": cutover}
     except (OSError, ValueError, KeyError, TypeError) as e:
         print("단계 명부 읽기 실패:", type(e).__name__)
-        return {"stages": [], "gates": []}
+        return {"stages": [], "gates": [], "cutover": []}
 
 
 def main():
