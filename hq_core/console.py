@@ -4,8 +4,8 @@ One read model for both the chat answer and the dashboard page, so the same job 
 reasons everywhere, and one approval flow that never holds a signing key.
 
 - snapshot(): a single read-only SQLite transaction over the Router DB (WAL gives a consistent view).
-  Every item carries the same `as_of` (queue time) and `snapshot` id (audit head + as_of), so two
-  screens rendered from one snapshot cannot disagree, and two snapshots can be compared.
+  Every item carries the same `as_of` (queue time) and `snapshot` id (a hash of everything shown to that viewer), so
+  two screens rendered from one snapshot cannot disagree, and equal ids mean equal content.
 - Who sees what: the viewer proves identity with a short-lived signed view token (key from trusted host
   config, like the Controller). HQ humans see everything. A unit human sees its own unit. An AI or
   service sees only the jobs it requested. Restricted fields (payload, route reasons, audit details,
@@ -19,6 +19,7 @@ reasons everywhere, and one approval flow that never holds a signing key.
   Router checks it again, so an intent built from an old snapshot is refused ("stale").
 """
 import hashlib
+import html
 import hmac
 import json
 import re
@@ -71,6 +72,7 @@ class Console:
 
     def snapshot(self, viewer, at, signature):
         """Consistent, permission-filtered state. Raises PermissionError or Unavailable."""
+        identifier(viewer)
         db = self._connect()
         try:
             db.execute("BEGIN")
@@ -85,6 +87,8 @@ class Console:
                 db.execute("COMMIT")
         except sqlite3.Error as error:
             raise Unavailable("read failed: " + type(error).__name__)
+        except (TypeError, ValueError, KeyError, IndexError) as error:
+            raise Unavailable("unexpected contents: " + type(error).__name__)
         finally:
             db.close()
 
@@ -140,17 +144,23 @@ class Console:
                       "open_until": r["open_until"]}
                      for r in db.execute("""SELECT r.id,r.kind,r.approved,h.open_until FROM resources r
                          LEFT JOIN resource_health h ON h.resource=r.id ORDER BY r.id""")]
-        return {"as_of": floor, "snapshot": hashlib.sha256(f"{st['audit_head']}|{floor}".encode()).hexdigest()[:16],
-                "viewer": who["id"], "scope": scope, "banners": banners, "audit_ok": audit_ok,
+        out = {"as_of": floor, "viewer": who["id"], "scope": scope, "banners": banners, "audit_ok": audit_ok,
                 "policy_version": st["policy_version"], "jobs": jobs, "budgets": budgets, "resources": resources,
                 "pending": [j["job"] for j in jobs if j["authorization"] == "pending"]}
+        # The id covers everything shown, so equal ids mean equal content for this viewer.
+        out["snapshot"] = hashlib.sha256(canonical(out).encode()).hexdigest()[:16]
+        return out
 
     @staticmethod
     def _audit_ok(db, st):
         prev, count = "", 0
         for r in db.execute("SELECT * FROM audit ORDER BY id"):
+            try:
+                detail = json.loads(r["detail"])
+            except (TypeError, ValueError):
+                return False  # a record that does not parse is tampering, not a crash
             body = canonical({"at": r["at"], "actor": r["actor"], "op": r["op"], "job": r["job"],
-                              "decision": r["decision"], "detail": json.loads(r["detail"]), "prev": prev})
+                              "decision": r["decision"], "detail": detail, "prev": prev})
             if r["prev"] != prev or hashlib.sha256(body.encode()).hexdigest() != r["hash"]:
                 return False
             prev, count = r["hash"], count + 1
@@ -202,7 +212,7 @@ class Console:
 
     @staticmethod
     def render_unavailable(reason):
-        return f"[unavailable] {reason} — state unknown; do not act on an older screen"
+        return f"[unavailable] {html.escape(str(reason))} — state unknown; do not act on an older screen"
 
     # ---------- chat intents ----------
     COMMANDS = re.compile(r"^\s*(승인|approve|상태|status|대기|pending|중단|stop)(?:\s+#?([A-Za-z0-9_-]{1,64}))?\s*$")

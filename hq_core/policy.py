@@ -87,8 +87,12 @@ class Controller(Queue):
         """True only if every record chains to the previous one and the head/count match."""
         prev, count = "", 0
         for r in self.db.execute("SELECT * FROM audit ORDER BY id"):
+            try:
+                detail = json.loads(r["detail"])
+            except (TypeError, ValueError):
+                return False  # a record that does not parse is tampering, not a crash
             body = canonical({"at": r["at"], "actor": r["actor"], "op": r["op"], "job": r["job"],
-                              "decision": r["decision"], "detail": json.loads(r["detail"]), "prev": prev})
+                              "decision": r["decision"], "detail": detail, "prev": prev})
             if r["prev"] != prev or hashlib.sha256(body.encode()).hexdigest() != r["hash"]:
                 return False
             prev, count = r["hash"], count + 1

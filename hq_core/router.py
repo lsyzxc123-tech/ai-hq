@@ -408,11 +408,12 @@ class Router(Controller):
             return str(error), None
         if estimate > max_cost:
             return "estimate above max_cost", None
+        if not self._grant_ok(a["requester"], a["unit"], a["action"], estimate):
+            return "no grant for unit/action/cost", None
+        # Written only once nothing below can refuse, so a denied reroute/adopt changes no state.
         self.db.execute("""INSERT INTO route_flags VALUES(?,?,?) ON CONFLICT(job) DO UPDATE
             SET allow_paid=excluded.allow_paid,paid_fallback=excluded.paid_fallback""",
                         (job, int(allow_paid), int(trace["paid_fallback"])))
-        if not self._grant_ok(a["requester"], a["unit"], a["action"], estimate):
-            return "no grant for unit/action/cost", None
         kind_version = self.db.execute("SELECT version FROM task_kinds WHERE kind=?", (task["kind"],)).fetchone()[0]
         self.db.execute("""INSERT INTO routes(job,resource,resource_version,kind_version,task,calls,estimate,max_cost,
             reasons,reroutes) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET resource=excluded.resource,
@@ -513,7 +514,9 @@ class Router(Controller):
         if not super()._act_allowed(action, row, now):
             return False
         r = self._route(row["id"]) if action == "renew" else None
-        return r is None or self._route_invalid(r) is None
+        # A lease is only extended while the route is still valid and the executor is still bound and
+        # active; an unbound executor may still report what it already did (complete/fail).
+        return r is None or (self._route_invalid(r) is None and self._executor_ok(row["worker"], r["resource"]))
 
     def act(self, claim, action, result=None, *, cost=None, calls=None):
         """Like Controller.act; a routed 'complete' must also report how many calls the executor made.

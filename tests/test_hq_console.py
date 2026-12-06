@@ -1,4 +1,5 @@
 """Phase 4 통합 콘솔·실행기 결합 시험 (합성) (Claude, 2026-12-06)."""
+import json
 import os
 import sqlite3
 import unittest
@@ -260,6 +261,87 @@ class FreeToPaid(ConsoleBase):
         self.assertTrue(self.q.explain(b)["reasons"]["paid_fallback"])
         c, state = self.req("c", allow_paid=False)
         self.assertEqual((self.route(c), state), ("sub", "authorized"))  # 유료 금지면 무료를 기다림
+
+
+def _raw(test):
+    return sqlite3.connect(os.path.join(test.dir, "synthetic-queue.sqlite3"))
+
+
+class VerifierPhase4Round1(ConsoleBase):
+    """Findings of the independent Phase 4 verification, kept as regressions."""
+
+    def test_unbound_or_deactivated_executor_cannot_renew(self):
+        self.req("a")
+        c = self.q.claim(self.w)
+        self.admin("bind", principal=EXEC, resource="sub", bound=False)
+        self.assertFalse(self.q.act(c, "renew"))
+        self.assertTrue(self.q.act(c, "complete", 1, cost=0, calls=2))  # what it already did is still reported
+
+    def test_deactivated_executor_cannot_renew(self):
+        self.req("a")
+        c = self.q.claim(self.w)
+        self.admin("principal", id=EXEC, kind="service", unit="hq", active=False)
+        self.assertFalse(self.q.act(c, "renew"))
+
+    def _tamper_audit(self):
+        db = _raw(self)
+        db.execute("DROP TRIGGER audit_append_only_u")
+        db.execute("UPDATE audit SET detail='{' WHERE id=1")
+        db.commit(); db.close()
+
+    def test_unparsable_audit_record_shows_integrity_banner(self):
+        self._tamper_audit()
+        s = self.snap()
+        self.assertFalse(s["audit_ok"])
+        self.assertIn("integrity: audit chain broken", s["banners"])
+        self.assertFalse(self.q.verify_audit())
+
+    def test_unexpected_contents_are_unavailable(self):
+        for sql in ("DELETE FROM clock_floor", "DELETE FROM control_state"):
+            with self.subTest(sql=sql):
+                db = _raw(self)
+                db.execute(sql)
+                db.commit(); db.close()
+                with self.assertRaises(Unavailable):
+                    self.console.snapshot(OWNER, 0, "x")
+                self.setUp()
+
+    def test_unparsable_payload_is_unavailable(self):
+        self.req("a")
+        db = _raw(self)
+        db.execute("UPDATE jobs SET payload='not json'")
+        db.commit(); db.close()
+        with self.assertRaises(Unavailable):
+            self.snap()
+
+    def test_denied_reroute_changes_nothing(self):
+        self.resource("sub", kind="subscription", caps=["text", "arith"], quality=3, risk=2, data=1, cost=0, calls=2)
+        self.req("a")
+        self.q.claim(self.w)  # free window used up
+        b, state = self.req("b")
+        self.assertEqual((self.route(b), state), ("api", "pending"))
+        before = tuple(self.q.db.execute("SELECT * FROM route_flags WHERE job=?", (b,)).fetchone())
+        self.resource("sub", kind="subscription", caps=["text", "arith"], quality=3, risk=2, data=1, cost=0, calls=2,
+                      approved=False)
+        self.admin("grant", principal=AI, unit="securities", action="research", max_cost=1)
+        with self.assertRaises(PermissionError):
+            self.reroute(b)
+        self.assertEqual(tuple(self.q.db.execute("SELECT * FROM route_flags WHERE job=?", (b,)).fetchone()), before)
+        a = self.q.db.execute("SELECT * FROM authorizations WHERE job=?", (b,)).fetchone()
+        payload = json.loads(self.q.db.execute("SELECT payload FROM jobs WHERE id=?", (b,)).fetchone()[0])
+        self.assertEqual(self.q._digest(a["unit"], a["action"], a["cost"], payload, b), a["digest"])
+
+    def test_snapshot_id_changes_with_content(self):
+        self.resource("sub", kind="subscription", caps=["text", "arith"], quality=3, risk=2, data=1, cost=0, calls=2)
+        self.req("a", allow_paid=False)
+        self.req("b", allow_paid=False)
+        self.q.claim(self.w)
+        s1 = self.snap()
+        self.assertIsNone(self.q.claim(self.w))  # deferral: event only, same clock and audit head
+        s2 = self.snap()
+        self.assertNotEqual(s1["jobs"], s2["jobs"])
+        self.assertNotEqual(s1["snapshot"], s2["snapshot"])
+        self.assertEqual(self.snap()["snapshot"], s2["snapshot"])  # same content, same id
 
 
 if __name__ == "__main__":
