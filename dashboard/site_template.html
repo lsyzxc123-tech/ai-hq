@@ -36,13 +36,12 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 va
   <form class="gate" id="gate">
     <h1>AI 본사 대시보드</h1>
     <input type="password" id="pw" autocomplete="current-password" placeholder="비밀번호" aria-label="비밀번호">
-    <label><input type="checkbox" id="remember"> 이 기기에서 기억하기</label>
     <button type="submit">열기</button>
     <p class="err" id="err"></p>
   </form>
   <div id="app" hidden>
     <div class="bar">
-      <span>매일 09시·18시쯤 + 지시·버튼 처리 때 갱신 · <a href="https://claude.ai/artifact/DFw8yjwhbkgVBeTmih2FT2">claude.ai 대시보드</a></span>
+      <span>보기 전용 · 승인·지시는 <a href="https://claude.ai/artifact/DFw8yjwhbkgVBeTmih2FT2">claude.ai 대시보드</a>에서</span>
       <button type="button" id="lock">잠그기</button>
     </div>
     <script>
@@ -91,8 +90,9 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 va
   const readPending = () => { try { return JSON.parse(sessionStorage.getItem(PKEY) || '{}') || {}; } catch (e) { return {}; } };
   const writePending = (p) => { try { sessionStorage.setItem(PKEY, JSON.stringify(p)); } catch (e) { /* 저장 못 해도 화면은 동작 */ } };
   const show = (data) => {
-    // 승인 토큰이 없으면 버튼을 그리지 않는다 (결정 자료를 '없음'으로)
-    if (!data.decision_token) { delete data.decisions; data.orders_off = true; }
+    // 보기 전용: 이 사이트는 실행·승인 토큰을 받지 않는다. 혹시 자료에 토큰 칸이 있어도 쓰지 않고 지운다
+    for (const k of Object.keys(data)) if (/(^|_)token$/i.test(k)) delete data[k];
+    delete data.decisions; data.orders_off = true;
     // 방금 보낸 지시는 사이트가 다시 게시될 때까지(1~3분) 자료에 없다 → 이 탭의 sessionStorage 에 둔 것을 합쳐 새로고침해도 보이게 한다
     data.orders = (data.orders || []).slice();
     const pend = readPending();
@@ -106,56 +106,11 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 va
     writePending(pend);
     window.DS = data; gate.hidden = true; app.hidden = false; window.HQ_RUN();
   };
-  // page.html 의 승인·보류·취소 버튼 → ai-hq 의 '본사 대시보드 승인 기록' 워크플로 실행
-  window.HQ_SAVE = async (repo, num, title, decision) => {
-    const tok = window.DS && window.DS.decision_token;
-    if (!tok) return false;
-    try {
-      // 누른 순간 화면에 보인 PR 버전(head)을 같이 보내 승인이 그 버전에 묶이게 한다 (바뀌면 자동 무효, dashboard/expiry.py)
-      const pr = ((window.DS.prs || []).find((p) => p.repo === repo && Number(p.number) === Number(num))) || {};
-      const inputs = { repo: String(repo), number: String(num), decision: decision || '취소' };
-      if (decision && /^[0-9a-f]{7,40}$/.test(pr.head || '')) inputs.head = pr.head;
-      const r = await fetch('https://api.github.com/repos/lsyzxc123-tech/ai-hq/actions/workflows/hq-decision.yml/dispatches', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json' },
-        body: JSON.stringify({ ref: 'main', inputs }),
-      });
-      if (r.status !== 204) return false;
-    } catch (x) { return false; }
-    const id = repo + '~' + num;
-    const list = (window.DS.decisions || []).filter((d) => d.id !== id);
-    if (decision) list.push({ id, repo, number: num, decision, at: new Date().toISOString(), status: '처리 대기', note: '기록 중, 몇 분 뒤 화면에 확정' });
-    window.DS.decisions = list;
-    window.HQ_RUN();
-    return true;
-  };
-  // page.html 의 '본사에 지시' 보내기·취소 → ai-hq 의 '본사 대시보드 지시 기록' 워크플로 실행 (같은 토큰)
-  window.HQ_ORDER = async (action, id, text) => {
-    const tok = window.DS && window.DS.decision_token;
-    if (!tok) return false;
-    try {
-      const inputs = { action, id };
-      if (action === '보내기') inputs.text = String(text);
-      const r = await fetch('https://api.github.com/repos/lsyzxc123-tech/ai-hq/actions/workflows/hq-order.yml/dispatches', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json' },
-        body: JSON.stringify({ ref: 'main', inputs }),
-      });
-      if (r.status !== 204) return false;
-    } catch (x) { return false; }
-    const pend = readPending();
-    if (action === '보내기') pend[id] = { at: new Date().toISOString(), text: String(text), cancelled: false };
-    else pend[id] = { ...(pend[id] || {}), cancelled: true };
-    writePending(pend);
-    const list = (window.DS.orders || []).filter((o) => o.id !== id);
-    const old = (window.DS.orders || []).find((o) => o.id === id);
-    if (action === '보내기') list.unshift({ id, at: new Date().toISOString(), text: String(text), status: '대기', answer: '', note: '기록 중, 몇 분 뒤 화면에 확정' });
-    else if (old) list.unshift({ ...old, status: '취소', answer: '취소 기록 중' });
-    window.DS.orders = list;
-    window.HQ_RUN();
-    return true;
-  };
-  const store = (() => { try { return window.localStorage; } catch (e) { return null; } })();
+  // 보기 전용 (2026-12-06): 승인·보류·지시 버튼은 아무것도 보내지 않는다. 승인·지시는 로그인한 본인만 쓰는 claude.ai 대시보드에서.
+  window.HQ_SAVE = async () => false;
+  window.HQ_ORDER = async () => false;
+  // 예전 '기억하기'가 이 기기에 평문으로 남긴 비밀번호를 지운다 (같은 주소의 다른 Pages 사이트도 읽을 수 있던 자리). 새로 저장하지 않는다
+  try { window.localStorage.removeItem(KEY); } catch (e) { /* 저장소를 못 쓰는 브라우저 */ }
   gate.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.textContent = '';
@@ -163,14 +118,11 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:15px/1.55 va
     const pw = document.getElementById('pw').value;
     try {
       show(await open(pw));
-      if (document.getElementById('remember').checked && store) store.setItem(KEY, pw);
     } catch (x) {
       err.textContent = (window.crypto && crypto.subtle) ? '비밀번호가 맞지 않습니다.' : '이 브라우저에서는 암호를 풀 수 없습니다. 다른 브라우저로 열어 주세요.';
     }
   });
-  document.getElementById('lock').addEventListener('click', () => { if (store) store.removeItem(KEY); location.reload(); });
-  const saved = store && store.getItem(KEY);
-  if (saved && PAYLOAD) open(saved).then(show).catch(() => store.removeItem(KEY));
+  document.getElementById('lock').addEventListener('click', () => { location.reload(); });
 }
 </script>
 </body>
