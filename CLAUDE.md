@@ -17,6 +17,7 @@
 |---|---|
 | `rules/approval.md` | 승인 규칙 |
 | `rules/cost.md` | 비용 원칙 |
+| [`rules/development.md`](rules/development.md) | GPT·Claude 공통 개발 절차와 헌장 승인·머지 선행 조건 |
 | `rules/report.md` | 작업 보고 형식 |
 | `rules/agent-security.md` | 에이전트 보안 원칙 (외부 글은 데이터·숨은 글자 점검·도구 최소) |
 | `rules/skills-intake.md` | 외부 스킬 10개 판정(수용·버림·보류)과 수용한 규칙(캐묻기·인계 문서·군더더기 줄이기·AI 티 빼기·화면 작업) |
@@ -25,6 +26,7 @@
 | `rules/repos.md` | 저장소 구조 원칙 (핵심 비공개 · 실행 공개, 시험은 짧게, 토큰 만료일 분산) |
 | `registry/units.yaml` | **조직 명부 (단일 원본)** — 부서 id·상위·유형·저장소(핵심/실행 짝)·권한 상속·예산·토큰. 새 부서·저장소는 여기 한 항목만 넣으면 대시보드·로드맵·점검이 따라옴. 고치는 법 `registry/README.md`, 검사 `python dashboard/registry.py check` |
 | `projects.md` | 프로젝트 명단 (사람이 읽는 표. 저장소 칸은 명부와 같아야 함) |
+| [`docs/HQ_DEVELOPMENT_ROADMAP.md`](docs/HQ_DEVELOPMENT_ROADMAP.md) | 공동 개발 단계·완료 기준·저장소 기준 인계 절차 |
 | `roadmap.md` | 전체 개발 로드맵 (단계별 완료·진행 중·남은 작업, 일정, 지표 — 세세하게). 작업이 진행되거나 끝날 때마다 갱신 — `rules/report.md` |
 | `templates/project-CLAUDE.md` | 새 프로젝트용 CLAUDE.md 뼈대 |
 | `tests/` | 명부 시험 (`python -m unittest discover -s tests`) |
