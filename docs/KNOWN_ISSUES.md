@@ -9,4 +9,10 @@
 | 2026-12-06 | 지시 큐 `처리 중` 상태에 소유자·임대 정보가 없다 | 예약 회차가 여럿이 되면 같은 지시를 두 번 처리할 수 있음 | 미배정 (Phase 2 큐로 옮길 때) | |
 | 2026-12-06 | AI가 사용자 계정 권한으로 저장소에 쓰기 때문에, GitHub 기록만으로는 사람 승인과 AI 기록을 완전히 구분할 수 없다 | 승인 사칭 가능성 | 설계만 (AI 전용 계정 분리, 승인 필요) | |
 | 2026-12-06 | `rules/development.md`·`CLAUDE.md` 가 "GPT·Claude"만 적고 있어, 이후 승인된 AI가 빠져 있다 | 헌장 변경과 문구 불일치 | #93 끝난 뒤 | |
+| 2026-12-06 | `hq_core` 첫 DB 게시가 Windows rename 동작에 기대, Linux에선 이미 게시된 DB를 덮을 수 있다 | Linux 이식 시 자료 유실 | Claude 제안 (#93 위) | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) (Draft, #93 처리 대기) |
+| 2026-12-06 | 등록 안 된 워커 이름으로도 `claim` 이 된다 | 용량·상태·heartbeat 검사 우회 | Claude 제안 (#93 위) | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) (Draft) |
+| 2026-12-06 | 부모 실패·취소 때 `retry_wait`·`blocked` 자손이 남는다 (지금 API로는 도달 경로 없음 → 방어 수정) | 고아 작업 | Claude 제안 (#93 위) | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) (Draft) |
+| 2026-12-06 | 대시보드 게시가 비공개 장부 브랜치를 인증 없이 받아 못 읽고, 그 비용이 0원처럼 보였다 | 비용 과소 표시 | Claude | [#95](https://github.com/lsyzxc123-tech/ai-hq/pull/95)·[#98](https://github.com/lsyzxc123-tech/ai-hq/pull/98) 해결 (run 47650847442 경고 사라짐) |
+| 2026-12-06 | 사이트 게시가 `bid-brief`·`momentum-bot` 을 못 받는다 (읽기 토큰 범위) | 두 부서 칸이 '모름' | 사용자 (토큰 범위, 권한 변경이라 승인 대상) | |
+| 2026-12-06 | 증권사 공개 대시보드 자료에 새로고침용 실행 토큰이 들어 있다 | 비밀번호를 아는 사람·같은 주소 사이트가 실행 요청 가능 | Claude 안 작성 → 사용자 승인 | |
 | 2026-12-06 | ai-hq에 PR 시험 워크플로가 없다. 시험은 직접 실행한 결과뿐이다 | 필수 CI NOT_RUN | 미배정 (공개 저장소라 무료로 추가 가능) | |

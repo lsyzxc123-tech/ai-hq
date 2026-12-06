@@ -7,7 +7,7 @@ Claude, ChatGPT/Codex, 그리고 이후 승인된 AI가 이 저장소에서 서�
 1. 최신 `main` HEAD, 내 작업 브랜치의 base SHA
 2. 열린 PR 전체: 누가(어느 AI) 어떤 파일을 고치는지. **다른 AI가 고치는 파일은 건드리지 않는다**
 3. 현재 단계와 남은 일: [roadmap.md](roadmap.md)의 AI 본사 칸, [공동 개발 로드맵](docs/HQ_DEVELOPMENT_ROADMAP.md)
-4. 최신 인수인계: `docs/PHASE_*_HANDOFF.md` 중 가장 최근 것 (공통 `docs/HANDOFF.md` 는 Phase 1B 끝난 뒤 합칠 예정)
+4. 최신 인수인계: [docs/HANDOFF.md](docs/HANDOFF.md) (지금 상태·파일 소유·다음 작업). 단계 상세는 `docs/PHASE_*_HANDOFF.md`
 5. 승인 상태와 범위: [승인 규칙](rules/approval.md), 열린 승인 요청
 6. 기존 시험 결과와 미해결 문제: [KNOWN_ISSUES](docs/KNOWN_ISSUES.md), 각 PR 본문의 시험 칸
 7. 기술 결정: [DECISIONS](docs/DECISIONS.md)
@@ -27,7 +27,7 @@ Claude, ChatGPT/Codex, 그리고 이후 승인된 AI가 이 저장소에서 서�
 | 입구·규칙 링크 | 이 파일, [CLAUDE.md](CLAUDE.md) |
 | 로드맵·진행률 | [roadmap.md](roadmap.md) (대시보드가 읽음), 단계 기준은 [HQ_DEVELOPMENT_ROADMAP](docs/HQ_DEVELOPMENT_ROADMAP.md) |
 | 아키텍처 | 단계별 설계 문서 `docs/PHASE_*`, 실행 엔진 코드 `hq_core/`, 조직 명부 [registry/units.yaml](registry/units.yaml) |
-| 인수인계 | `docs/PHASE_*_HANDOFF.md` → Phase 1B 뒤 `docs/HANDOFF.md` 로 통합 |
+| 인수인계 | 공통 [docs/HANDOFF.md](docs/HANDOFF.md) (항상 최신), 단계 상세 `docs/PHASE_*_HANDOFF.md` |
 | 기술 결정 | [docs/DECISIONS.md](docs/DECISIONS.md) |
 | 시험 결과 | 각 PR 본문의 "시험" 칸 (대상 SHA, 직접 실행 여부, NOT_RUN 표시) |
 | 미해결 문제 | [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) |
@@ -35,7 +35,7 @@ Claude, ChatGPT/Codex, 그리고 이후 승인된 AI가 이 저장소에서 서�
 
 ## 4. 끝날 때
 - PR 본문에 다음을 남긴다: 대상 SHA, 바뀐 파일, 직접 실행한 시험과 결과, 인용한 결과(누가 돌렸는지), NOT_RUN과 그 이유, 남은 일, 승인이 필요한 것.
-- 단계 작업이면 인수인계 문서를 갱신한다(아래 규격). 새로 생긴 미해결 문제는 KNOWN_ISSUES에, 결정은 DECISIONS에 한 줄씩 추가한다.
+- [docs/HANDOFF.md](docs/HANDOFF.md) 의 상태표·소유 표·다음 작업을 고친다. 단계 작업이면 단계 인수인계 문서도 갱신한다(아래 규격). 새로 생긴 미해결 문제는 KNOWN_ISSUES에, 결정은 DECISIONS에 한 줄씩 추가한다.
 
 ```yaml
 handoff:
