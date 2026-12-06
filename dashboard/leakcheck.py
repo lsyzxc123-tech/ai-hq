@@ -112,7 +112,7 @@ def config():
         import registry
         rs = registry.repos(registry.load())
         cfg["private"] = [r["name"] for r in rs if r["visibility"] == "private"]
-        cfg["known"] = [r["name"] for r in rs if r["visibility"] == "public"]
+        cfg["known"] = [r["name"] for r in rs if r["visibility"] == "public" and r["status"] != "archived"]  # 보관(저장소 없음 포함)은 점검 안 함
         cfg["registered"] = True
     except Exception:  # 명부를 못 읽으면 설정 파일 값(있으면)으로
         cfg.setdefault("private", [])

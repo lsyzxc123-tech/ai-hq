@@ -8,7 +8,7 @@
 | AI 증권사 | lsyzxc123-tech/ai-securities, lsyzxc123-tech/ai-securities-engine, lsyzxc123-tech/chart-ai, lsyzxc123-tech/chart-ai-engine, lsyzxc123-tech/earnings-ai, lsyzxc123-tech/earnings-ai-engine, lsyzxc123-tech/swing-lab, lsyzxc123-tech/swing-lab-engine, lsyzxc123-tech/ai-securities-dashboard | 진행 중 | $10 | 수리 PR #107 → #108 → #109 승인, 3차 재점검 기준 고정 (12-06 까지) | 섀도 매매로 수익률을 검증 (낙폭이 SPY 의 2.5배를 넘으면 중지). 부서: 차트·실적·스윙 | 2026-11-29 |
 | AI 블로그 | | 진행 중 | | | | |
 | Price Tag Atlas (유튜브) | lsyzxc123-tech/price-tag-atlas, lsyzxc123-tech/price-tag-atlas-pipeline, lsyzxc123-tech/price-tag-atlas-site | 진행 중 | $50 (Claude Pro $20 포함, 저장소 SYSTEM_SPEC 에서 오너 승인한 상한) | 12-09 뒤 첫 지표 판정 | 공공 통계로 생활 물가를 해설하는 유튜브 채널을 자동 운영 | 2026-12-02 |
-| 공고브리프 | lsyzxc123-tech/bid-brief | 진행 중 | | 방문 집계 PR #4 승인 여부, 12-03 신청 중간 집계 | 나라장터 공고를 참가자격으로 걸러 아침 메일로 보내는 서비스 (지금은 베타 신청 페이지) | 2026-12-02 |
+| 공고브리프 | lsyzxc123-tech/bid-brief | 보관 (12-06 저장소 없음) | | 방문 집계 PR #4 승인 여부, 12-03 신청 중간 집계 | 나라장터 공고를 참가자격으로 걸러 아침 메일로 보내는 서비스 (지금은 베타 신청 페이지) | 2026-12-02 |
 | Bybit 선물 봇 | 없음 | 아이디어 | | | | |
 | 초단타 봇 | 없음 | 아이디어 | | | | |
 | 주식 분석 AI | 없음 | 아이디어 | | | | |
