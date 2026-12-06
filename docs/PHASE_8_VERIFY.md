@@ -3,8 +3,8 @@
 사용자 12-07 지시 "Phase 7 독립 검토 및 Phase 8 검증 방향". 범위: **합성 검증만**. 실제 서버 배포·모델 호출·외부 연결·비용·권한 확대는 미승인이고, 운영 전환도 미승인이다.
 
 ## 1. 관문 증거 (단일 원본 = registry/stages.json)
-- 관문마다 `evidence`(증거 기록 목록)·`checks`(담당 검증 항목)·`required_by`(그 관문이 닫혀야 시작할 수 있는 운영 전환 단계).
-- 증거 기록 칸: `level`(synthetic 합성 / real 실제 / approval 사용자 승인) · `result`(PASS/FAIL/NOT_RUN) · `commit` · `env` · `method` · `basis` · `verifier` · `recheck` · `covers`(이 기록이 증명하는 검증 항목 — 그 관문이 맡은 항목만).
+- 관문마다 `evidence`(증거 기록 목록)·`checks`(담당 검증 항목)·`required_for`(필요한 시점/수준 목록, 8절).
+- 증거 기록 칸: `level`(synthetic 합성 / real 실제 / approval 사용자 승인) · `result`(PASS/FAIL/NOT_RUN) · `commit` · `env` · `method` · `basis` · `verifier` · `recheck` · `covers`(이 기록이 증명하는 검증 항목 — 그 관문이 맡은 항목만) · `replaces`(고친 뒤 PASS 가 대체하는 앞선 FAIL 순번, 없으면 null).
 - 판정 `dashboard/gates.py` (읽기만):
   - NOT_RUN 은 PASS 가 아님. FAIL 이 하나라도 있으면 그 수준은 FAIL.
   - 합성과 실제는 따로 셈. **합성 PASS 만으로는 관문을 못 닫음**: approval 관문은 승인 기록, blocker·verify 관문은 실제 PASS 필요. 증거 없이 `closed` 면 시험 실패.
@@ -44,15 +44,14 @@
 - 한 부서의 대기열이 실행기를 독점(먼저 넣은 순서만 봄) → Hub 공평 분배: 대기 작업이 있는 부서 중 가장 오래 못 받은 부서부터(작업 보존: 그 부서 작업이 못 돌면 원래 순서). 비용은 최근 5,000 기록만 읽어 일정.
 - 감시 자료가 멈추면 경고도 멈춤 → watchdog (alerts.py 는 A2 고정이라 안 건드림).
 
-## 5. 점진적 운영 전환 (registry/stages.json `cutover`)
-| 단계 | 내용 | 시작 조건 |
+## 5. 점진적 운영 전환 (registry/stages.json `cutover`) — 12-07 검토로 8절에서 시점 분리
+| 단계 | 내용 | 상태 |
 |---|---|---|
-| C1 합성 통합 검증 | 지금. 검증 8개 합성 PASS, 합성 FAIL 0 | 사용자 지시(12-07) |
-| C2 실제 호스트 격리 검증 | 실제 호스트, 실데이터·실모델·외부 연결 없음 | C1 끝 + required_by C2 관문(G-P2-KEYS·G-P2-MIGRATE·G-P8-INTEGRITY·G-P8-LEAK) 실제 PASS + 사용자 승인 |
-| C3 제한적 시범 운영 | 한 부서·낮은 한도·실제 연결 일부 | C2 끝 + required_by C3 관문 전부 닫힘 + 사용자 승인 |
-| C4 최종 운영 전환 | 필수 관문 전부 PASS·미해결 차단 0 | C3 끝 + 나머지 관문 + G-P8 승인 |
-- 자율 루프 관문은 자기 단계 순서를 따로 유지(A2 기준선·A3/A4 승인 조건 그대로). 단 차단 조건(G-A3-TOCTOU·G-A4-SIGN)은 C4(미해결 차단 0) 전에 닫혀야 함. 성장 트랙 P9~14 는 계획만.
-- 확인: `python dashboard/gates.py` (C2~C4 는 실제 증거·승인이 없어 '대기' 로만 나옴 — 시험으로 고정).
+| C1 합성 통합 검증 | 검증 8개 합성 PASS, 합성 FAIL 0 | 완료 (#122 + 후속) |
+| C2 실제 호스트 격리 검증 | 실제 호스트, 합성 자료만 | 진입은 사용자 호스트 승인만 남음 |
+| C3 제한적 시범 운영 | 한 부서·낮은 한도·실제 연결 일부 (자동 격리는 제한) | 대기 |
+| C4 최종 운영 전환 | 필수 관문 전부 PASS·미해결 차단 0·서명 승인 | 대기 |
+- 확인: `python dashboard/gates.py`.
 
 ## 6. 독립 검증
 - 1차: 결함 9개 수정 — 판정기가 형식 틀린 기록·가짜 승인(false·빈 값)·모르는 단계 이름을 셈, 빈 재검증 목록, 검사 안 한 커밋 값이 git 옵션으로 들어감, 합성 근거에 문서 허용, 이상한 입력에 멈춤 / 기준 기간을 본 뒤 고르기, 다른 부서 감사 기록 인용, 반박된 주장 재등록. 추가: 재시도 작업 양쪽 계산, 보존 기간을 기록 시각 기준으로, 합성 FAIL 이 있으면 못 닫음, 단계 상태 검사, 게시 차단·기억 격리 시험을 동작·구조 검사로 강화. 재현은 `tests/test_hq_phase8_verify.py`.
@@ -60,3 +59,24 @@
 
 ## 7. 하지 않은 것
 실제 호스트·모델·계정·알림 전달 시험, 운영 전환, 예약 변경, A2 고정 파일 변경(alerts.py 는 읽기만).
+
+## 8. 독립 검토(12-07) 반영: 시점·수준 분리, 판정 보강, C2 준비
+사용자 판정: 합성 통합 PASS, 운영 전환 설계 CONDITIONAL PASS, 실제 전환 미승인.
+
+**시점 분리 (순환 의존 제거).** 관문 `required_for` = `"<시점>/<수준>"`. 시점 = `C2.entry`·`C2.first_run`·`C2.exit`(C3·C4 같음) 또는 기능 활성화 `A3`·`A4`·`REAL`(실제 모델·계열사·청구 연결)·`LESSON`(교훈 자동 반영)·`ISOLATION`(자동 부서 격리 전체 범위). 수준 = `synthetic`(합성 PASS) / `real`(실제 PASS 또는 승인 기록) / `signed`(서명 승인까지 확인).
+- 이전 설계는 C2 진입에 실제 PASS 를 요구했는데 실제 증거는 C2 호스트에서만 나옴 → 순환. 지금: 진입 = 시험 계획(`plan` docs/C2_HOST_RUNBOOK.md)·호스트 승인·진입 관문 합성 PASS / 최초 실행 = 격리·무결성·키 실제 PASS / 종료 = 보안·복원·부하·유출 실제 PASS. 실제 증거 요구 수준은 그대로(옮겼을 뿐 낮추지 않음).
+- 기능 관문은 그 기능이 켜지기 전: G-A3-TOCTOU → A3 와 C4, G-A4-SIGN → A4 와 C4, G-P5-EVIDENCE·G-P5-BLAME → ISOLATION, G-P7-STORE·G-P7-APPLY → LESSON, G-P3-MODEL·G-P5-REAL·G-P6-REAL → REAL. 기능마다 서명 승인 관문(G-A3·G-A4·G-P5-ISOLATE·G-P7-APPLY·실연결 3개)이 있어야 켬 — C4 승인(G-P8)으로 켜지지 않음 (시험 고정).
+- 자동 부서 격리 범위 제한: `Hub.ISOLATION = "limited"` — 자동 격리는 새 작업만 막고 기다리는 작업 회수·실행 중 임대 종료는 안 함(일시 정지처럼). 전체 범위("full")는 ISOLATION 활성화(귀책 증거 비교 가능성 실제 검증 + G-P5-ISOLATE 승인) 뒤. 본사 서명 연결 끊기는 그대로 회수. 시험 tests/test_hq_isolation_scope.py.
+
+**판정 보강 (필요한 것만).**
+1. 실제 PASS 는 관문의 검증 항목(`checks`)을 실제 기록 `covers` 가 모두 덮어야 함.
+2. 승인 기록: method `chat:cmsg_…`(사용자 채팅 원문 id) 또는 `audit:<번호>`(hq_core 서명 승인). 단계 승인 ref 도 `cmsg_…`. C3·C4 단계 승인과 기능 활성화는 서명 승인(`audit`)이 확인돼야 함 — 확인 수단(`SIGNED_CHECK`)은 운영 DB 가 생기면 연결, 지금은 UNVERIFIED.
+3. FAIL 은 지우지 않음. 고친 뒤 같은 수준의 PASS 가 `replaces` 로 그 FAIL 을 대체해야 해소(대시보드에 실패 이력 수 표시).
+4. 코드 밖 운영 환경 변경: 실제 기록 env = `환경이름@지문`(tools/c2_host.py fingerprint: OS·Python·SQLite·파일 시스템·런타임 지문). `environments` 에 등록된 지문과 다르면 RECHECK.
+5. C2·C3 종료 증거와 `exit_gaps` 명시 (`readiness` 가 entry·first_run·exit 를 따로 냄).
+6. 증거 자체 신뢰성: 실제 기록 basis = `ai-hq-inbox:<경로>#<sha256>` — 비공개 보관함의 결과 파일이 있고 지문이 맞아야 PASS, 아니면 UNVERIFIED. 형식만 맞는 기록은 실제 시험·사용자 승인의 증명으로 안 셈.
+
+**C2 준비 (합성 범위).** 절차서 [C2_HOST_RUNBOOK](C2_HOST_RUNBOOK.md), 도구 `tools/c2_host.py`(preflight·drill·fingerprint·record), 합성 시험 tests/test_c2_host.py(CI Linux·Windows). 새 관문 G-C2-ISOLATION(외부 연결 차단·운영 비밀값 없음·전용 합성 자료·자원 한도·안전 중지·기존 운영 보호). 실제 호스트 실행은 C2 승인 뒤.
+
+**독립 검증 (PR #123).** 1차 결함 15개, 2차 11개 수정 — FAIL 대체 색인 이중 적용, 검증 안 된 PASS 로 FAIL 대체, 보관함 밖 근거, 결과 파일 내용 미대조, 승인 관문 겸용, drill 이 손으로 쓴 사전 점검을 믿음·다른 폴더에서 실행, 없는/너무 큰 보호 경로, 비밀값 이름 누락, 이상 입력 / 검증 항목 없는 관문을 아무 결과로 충족(→ 관문 `accepts`: 받는 결과 종류와 증명 가능 항목, 없으면 실제 PASS 불가), 결과 종류·도구 미대조, 대체 PASS 가 실패 항목 재시험 안 함, 같은 서명 승인 재사용(→ 한 승인 한 결정, SIGNED_CHECK 에 승인 대상 전달), 표시 파일 링크, `--out` 위치, 이름 바꿈·권한 변경 놓침, 자격 증명 파일 목록·$HOME 바꿔 숨기기, 관리자 계정, 시험 임시 폴더. 재현 tests/test_hq_c2_verify.py·test_hq_c2_verify2.py.
+

@@ -1975,8 +1975,9 @@ hq('phases', (el) => {
   const more = openG.length - gl.childElementCount;
   const growth = (st || []).filter((s) => s.track === 'growth');
   const gw = growth.length ? [mk('p', 'hq-small', '사업 성장 트랙 (향후 계획, KPI 미확정): ' + growth.map((s) => s.id + ' ' + s.name).join(' · '))] : [];
-  const co = dget('cutover') || [];
-  const cot = co.length ? [mk('p', 'hq-small', '운영 전환: ' + co.map((c) => c.step + ' ' + c.name + '(' + (ST_KO[c.state] || c.state) + (c.blocking ? ', 막힘 ' + c.blocking : '') + (c.exit_gaps ? ', 남은 검증 ' + c.exit_gaps : '') + ')').join(' → ') + ' · 합성 PASS 는 실제 PASS 아님' + (co[0].registry_errors ? ' · ⚠ 관문 명부 오류 ' + co[0].registry_errors + '건' : ''))] : [];
+  const co = (dget('cutover') || []).filter((c) => c.kind !== 'activation'), ac = (dget('cutover') || []).filter((c) => c.kind === 'activation');
+  const cot = co.length ? [mk('p', 'hq-small', '운영 전환: ' + co.map((c) => c.step + ' ' + c.name + '(' + (ST_KO[c.state] || c.state) + (c.state !== 'done' && c.blocking ? ', 진입 전 ' + c.blocking : '') + (c.state !== 'done' && c.first_run ? ', 최초 실행 전 ' + c.first_run : '') + (c.state !== 'done' && c.exit_gaps ? ', 종료 전 ' + c.exit_gaps : '') + ')').join(' → ') + ' · 합성 PASS 는 실제 PASS 아님' + (co[0].registry_errors ? ' · ⚠ 관문 명부 오류 ' + co[0].registry_errors + '건' : ''))] : [];
+  if (ac.length) cot.push(mk('p', 'hq-small', '기능 활성화 (각자 서명 승인): ' + ac.map((a) => a.step + ' ' + (a.state === 'on' ? '켬' : a.may_start ? '켤 수 있음' : '꺼짐 · 남은 ' + a.blocking)).join(' · ')));
   el.replaceChildren(box, ...cot, mk('p', 'hq-small', '막대 = 개발 상태 · 빗금 = 열린 운영 관문 (승인·차단 조건·운영 전 검증, 개발과 따로) · 열린 관문 ' + openG.length + '개'), gl, ...gw, ...(more > 0 ? [mk('p', 'hq-small', '그 밖에 관문 ' + more + '개 (줄에 마우스를 올리면 전체)')] : []), prov('registry/stages.json', 'real', ['stages', 'gates']), goBtn('로드맵 전체', 'road'));
 });
 
