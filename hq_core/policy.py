@@ -161,6 +161,10 @@ class Controller(Queue):
             raise ValueError("unknown operation")
         return self._signed(signer, op, args, nonce, signature)[2]
 
+    def _unit_closed(self, unit):
+        """Why a unit may not take new work now (Phase 5 hub: not connected). None = open."""
+        return None
+
     def _owner_check(self, who, unit):
         # A human may administer its own unit; the HQ unit ('hq') administers every unit.
         if who["unit"] not in ("hq", unit):
@@ -409,6 +413,8 @@ class Controller(Queue):
                 pass
             elif self._killed():
                 denial = "emergency stop engaged"
+            elif self._unit_closed(unit):
+                denial = self._unit_closed(unit)  # a closed unit gets no new work (Phase 5 hub)
             else:
                 try:
                     cost = plan(now)  # the declared cost, or the router's estimate for the chosen resource

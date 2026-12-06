@@ -31,7 +31,7 @@ from .queue import _queue_path, identifier
 STALE_MS = 60_000             # a snapshot older than this (in queue time) is shown as stale
 VIEW_TOKEN_MS = 5 * 60_000    # how long a signed view token is accepted
 APPROVAL_DEFAULT_MS = 3_600_000
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def view_args(viewer, at):
@@ -138,6 +138,12 @@ class Console:
         for f in frozen:
             if scope == "hq" or f["unit"] == who["unit"]:
                 banners.append(f"budget frozen: {f['unit']} ({f['frozen']})")
+        links = []
+        for l in db.execute("SELECT unit,state,since,reason FROM unit_links ORDER BY unit"):
+            if scope == "hq" or l["unit"] == who["unit"]:
+                links.append(dict(l))
+                if l["state"] == "quarantined":
+                    banners.append(f"unit quarantined: {l['unit']} ({l['reason']})")
         jobs = []
         for j in db.execute("""SELECT j.id,j.state,j.attempt,j.payload,j.due,a.requester,a.unit,a.action,a.cost,
                 a.state AS auth,a.approver,a.expires,a.digest,a.policy_version,a.held,
@@ -170,7 +176,7 @@ class Console:
                      for r in db.execute("""SELECT r.id,r.kind,r.approved,h.open_until FROM resources r
                          LEFT JOIN resource_health h ON h.resource=r.id ORDER BY r.id""")]
         out = {"as_of": floor, "viewer": who["id"], "scope": scope, "banners": banners, "audit_ok": audit_ok,
-                "policy_version": st["policy_version"], "jobs": jobs, "budgets": budgets, "resources": resources,
+                "policy_version": st["policy_version"], "jobs": jobs, "budgets": budgets, "links": links, "resources": resources,
                 "pending": [j["job"] for j in jobs if j["authorization"] == "pending"]}
         # The id covers everything shown, so equal ids mean equal content for this viewer.
         out["snapshot"] = hashlib.sha256(canonical(out).encode()).hexdigest()[:16]

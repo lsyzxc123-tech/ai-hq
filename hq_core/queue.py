@@ -121,6 +121,18 @@ EXECUTOR_SCHEMA = (
 )
 
 
+# Phase 5: units (affiliates) connected from the registry, their reports under one data contract, and faults.
+CONNECT_SCHEMA = (
+    """CREATE TABLE unit_links (unit TEXT PRIMARY KEY, state TEXT NOT NULL
+        CHECK(state IN ('connected','paused','disconnected','quarantined')),
+        registry_version TEXT NOT NULL, since INTEGER NOT NULL, reason TEXT)""",
+    """CREATE TABLE unit_reports (unit TEXT NOT NULL, run_id TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL,
+        digest TEXT NOT NULL, received INTEGER NOT NULL, PRIMARY KEY(unit,run_id))""",
+    """CREATE TABLE unit_faults (unit TEXT PRIMARY KEY, consecutive INTEGER NOT NULL, total INTEGER NOT NULL,
+        last_reason TEXT)""",
+)
+
+
 def _default_monotonic():
     # Linux CLOCK_BOOTTIME keeps counting through suspend, so a sleep is not mistaken for a jump.
     boottime = getattr(time, "CLOCK_BOOTTIME", None)
@@ -283,7 +295,7 @@ class Queue:
                 if self.db.execute("PRAGMA application_id").fetchone()[0] != 1213280561:
                     raise ValueError("unrecognized database")
                 version = self.db.execute("PRAGMA user_version").fetchone()[0]
-                if version not in (1, 2, 3, 4, 5, 6, 7):
+                if version not in (1, 2, 3, 4, 5, 6, 7, 8):
                     raise ValueError("unsupported schema version")
                 actual = {row[0] for row in self.db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")}
                 expected = {sql for sql in SCHEMA if sql.startswith("CREATE")}
@@ -299,6 +311,8 @@ class Queue:
                     expected.update(ROUTER_SCHEMA)
                 if version >= 7:
                     expected.update(EXECUTOR_SCHEMA)
+                if version >= 8:
+                    expected.update(CONNECT_SCHEMA)
                 if actual != expected:
                     raise ValueError("invalid queue schema")
                 if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
@@ -333,6 +347,10 @@ class Queue:
                     for statement in EXECUTOR_SCHEMA:
                         self.db.execute(statement)
                     self.db.execute("PRAGMA user_version=7")
+                if version < 8:
+                    for statement in CONNECT_SCHEMA:
+                        self.db.execute(statement)
+                    self.db.execute("PRAGMA user_version=8")
         except BaseException:
             self.db.close()
             raise
@@ -417,6 +435,7 @@ class Queue:
 
     controlled = False  # a policy Controller sets this; see hq_core/policy.py
     routed = False      # a Router sets this; see hq_core/router.py
+    linked = False      # a Hub sets this; see hq_core/connect.py
     _admitting = False  # set by Controller while it submits a checked request
 
     def _enforced(self):
@@ -424,9 +443,11 @@ class Queue:
 
     def _uncontrolled(self):
         """True when the DB enforces policy but this connection is not a Controller, or the DB is
-        router-owned (a resource is registered) and this connection is not a Router: refuse to act."""
+        router-owned (a resource is registered) and this connection is not a Router, or units are connected
+        (Phase 5) and this connection is not a Hub: refuse to act."""
         return ((not self.controlled and self._enforced())
-                or (not self.routed and self.db.execute("SELECT 1 FROM resources LIMIT 1").fetchone() is not None))
+                or (not self.routed and self.db.execute("SELECT 1 FROM resources LIMIT 1").fetchone() is not None)
+                or (not self.linked and self.db.execute("SELECT 1 FROM unit_links LIMIT 1").fetchone() is not None))
 
     def _authorize_claim(self, row, worker, now):
         """Controller hook: return None to allow, or a reason after moving the job out of the ready set."""
