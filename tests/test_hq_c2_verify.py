@@ -58,9 +58,10 @@ class GatesRound1(unittest.TestCase):
                 return gates.gate_view(gate(ev=[rec]), NEVER, ENVS)["real"]
         ok = {"tool": "c2_host", "kind": "suite", "result": "PASS", "commit": REAL["commit"], "fingerprint": FP,
               "tool_sha": "t" * 64, "checks": [{"id": "suite", "result": "PASS"}, {"id": "protect", "result": "PASS"}]}
-        p = mock.patch.object(gates, "TOOL_SHA_AT", lambda c: "t" * 64)
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (mock.patch.object(gates, "TOOL_SHA_AT", lambda c: "t" * 64),
+                  mock.patch.object(gates, "ATTEST_CHECK", lambda d: True)):
+            p.start()
+            self.addCleanup(p.stop)
         self.assertEqual(judge(ok), "PASS")
         self.assertEqual(judge(dict(ok, tool_sha="0" * 64)), "UNVERIFIED")                     # 다른 도구가 만듦
         self.assertEqual(judge(dict(ok, checks=[{"id": "suite", "result": "PASS"}])), "UNVERIFIED")  # 범위 빠짐
@@ -131,10 +132,19 @@ class HostRound1(Host):
         self.assertEqual(self.drill(Path(self.tmp.name) / "nope")["result"], "NOT_RUN")
 
     def test_suite_result_and_output_stay_in_data_dir(self):
-        res = c2_host.suite(self.data, [self.ops], SHA, self.digest, run=lambda env: 0)
+        res = c2_host.suite(self.data, [self.ops], SHA, self.digest, run=ok_run("suite"))
         self.assertEqual((res["result"], res["kind"], res["commit"]), ("PASS", "suite", SHA))
-        self.assertEqual(c2_host.suite(Path(self.tmp.name) / "x", [self.ops], SHA, self.digest, run=lambda env: 0)["result"],
+        self.assertEqual(c2_host.suite(Path(self.tmp.name) / "x", [self.ops], SHA, self.digest, run=ok_run("suite"))["result"],
                          "NOT_RUN")
+
+
+def ok_run(name, seen=None):
+    def run(env):
+        if seen is not None:
+            seen.update(env)
+        Path(env["TMPDIR"]).parent.joinpath(name + ".log").write_text("Ran 5 tests in 1s\n\nOK\n")
+        return 0
+    return run
 
 
 if __name__ == "__main__":

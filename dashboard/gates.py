@@ -77,7 +77,7 @@ def tool_sha_at(commit):
                              timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
-    return hashlib.sha256(out.stdout).hexdigest() if out.returncode == 0 else None
+    return hashlib.sha256(out.stdout.replace(b"\r\n", b"\n")).hexdigest() if out.returncode == 0 else None
 
 
 TOOL_SHA_AT = tool_sha_at   # replaceable in tests
@@ -114,12 +114,31 @@ def verify_artifact(path, digest, record=None, accepts=None):
             got = {c.get("id"): c.get("result") for c in res.get("checks", []) if isinstance(c, dict)}
             if any(got.get(c) != "PASS" for c in RESULT_SCOPE[kind]):
                 return False
+        # anyone who can write to the inbox can write such a file: it counts only when the user signed this exact
+        # file (approval ledger line what = "evidence:<sha256>") after running the tool on the host
+        if ATTEST_CHECK is None or ATTEST_CHECK(digest) is not True:
+            return False
         return kind
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return False
 
 
 ARTIFACT_CHECK = verify_artifact   # replaceable in tests
+
+
+def result_field(path, field):
+    """One field of an inbox result file (already verified by ARTIFACT_CHECK), or None."""
+    try:
+        f = (INBOX / path).resolve()
+        if INBOX.resolve() not in f.parents:
+            return None
+        res = json.loads(f.read_bytes())
+        return res.get(field) if isinstance(res, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+RESULT_FIELD = result_field
 APPROVER_KEY = ROOT / "registry" / "approver.pub"        # the user's Ed25519 public key (public by design)
 APPROVALS = INBOX / "approvals" / "signed.jsonl"         # signed approvals, one JSON line each, append-only
 
@@ -130,34 +149,87 @@ def approval_message(seq, what, at, ref):
                       separators=(",", ":"), ensure_ascii=False).encode()
 
 
-def ledger_check(n, what, key_path=None, ledger=None):
-    """Signed approval number n approves exactly `what`: a ledger line verifies under the user's public key.
-    The AI never holds the private key, so it cannot make such a line (unlike the HMAC audit keys today)."""
-    key_path, ledger = Path(key_path or APPROVER_KEY), Path(ledger or APPROVALS)
+def approver_key(key_path=None):
+    """(public key bytes, cmsg ref) from registry/approver.pub: line 1 base64 Ed25519 key, line 2 `ref cmsg_…` = the
+    chat message where the user posted this key's fingerprint. Changing the file is a security approval item."""
+    import base64
+    lines = Path(key_path or APPROVER_KEY).read_text(encoding="ascii").split()
+    if len(lines) != 3 or lines[1] != "ref" or not CMSG.fullmatch(lines[2]):
+        raise ValueError("approver.pub: <base64 key> ref <cmsg_…>")
+    raw = base64.b64decode(lines[0], validate=True)
+    if len(raw) != 32:
+        raise ValueError("approver.pub: not an Ed25519 key")
+    return raw, lines[2]
+
+
+def approver_fingerprint(key_path=None):
     try:
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-        from cryptography.exceptions import InvalidSignature
-        import base64
-        pub = Ed25519PublicKey.from_public_bytes(base64.b64decode(key_path.read_text(encoding="ascii").strip()))
-        seen = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except (ImportError, OSError, ValueError):
-        return False
-    lines = [x for x in seen if isinstance(x, dict) and x.get("seq") == n]
-    if len(lines) != 1 or [x.get("seq") for x in seen].count(n) != 1:
-        return False                                   # missing or ambiguous number
-    x = lines[0]
-    if x.get("what") != what or not (isinstance(x.get("at"), str) and DATE.fullmatch(x["at"])) \
-            or not (isinstance(x.get("ref"), str) and CMSG.fullmatch(x["ref"])):
+        raw, ref = approver_key(key_path)
+    except (OSError, ValueError):
+        return None
+    return hashlib.sha256(raw).hexdigest()[:16], ref
+
+
+def _ledger(key_path, ledger):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    pub = Ed25519PublicKey.from_public_bytes(approver_key(key_path)[0])
+    seen = []
+    for line in Path(ledger).read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            seen.append(json.loads(line))
+    return pub, [x for x in seen if isinstance(x, dict)], len(seen)
+
+
+def _verified(pub, x):
+    from cryptography.exceptions import InvalidSignature
+    import base64
+    n = x.get("seq")
+    if type(n) is not int or not isinstance(x.get("what"), str) \
+            or not (isinstance(x.get("at"), str) and DATE.fullmatch(x["at"])) \
+            or not (isinstance(x.get("ref"), str) and CMSG.fullmatch(x["ref"])) or not isinstance(x.get("sig"), str):
         return False
     try:
-        pub.verify(base64.b64decode(x.get("sig", "")), approval_message(n, what, x["at"], x["ref"]))
+        pub.verify(base64.b64decode(x["sig"], validate=True), approval_message(n, x["what"], x["at"], x["ref"]))
         return True
     except (InvalidSignature, ValueError, TypeError):
         return False
 
 
+def ledger_check(n, what, key_path=None, ledger=None, at=None, ref=None):
+    """Signed approval number n approves exactly `what` (and, when given, on date `at` citing chat `ref`): a ledger
+    line verifies under the user's public key. The AI never holds the private key, so it cannot make such a line
+    (unlike the HMAC audit keys today). Any malformed line makes the whole ledger untrusted (fails closed)."""
+    try:
+        pub, seen, total = _ledger(key_path or APPROVER_KEY, ledger or APPROVALS)
+    except (ImportError, OSError, ValueError, TypeError):
+        return False
+    if len(seen) != total:
+        return False
+    lines = [x for x in seen if x.get("seq") == n]
+    if len(lines) != 1:
+        return False                                   # missing or ambiguous number
+    x = lines[0]
+    if x.get("what") != what or (at is not None and x.get("at") != at) or (ref is not None and x.get("ref") != ref):
+        return False
+    return _verified(pub, x)
+
+
+def attest_check(digest, key_path=None, ledger=None):
+    """The user signed exactly one ledger line for this result file (what = "evidence:<sha256>")."""
+    try:
+        pub, seen, total = _ledger(key_path or APPROVER_KEY, ledger or APPROVALS)
+    except (ImportError, OSError, ValueError, TypeError):
+        return False
+    if len(seen) != total:
+        return False
+    lines = [x for x in seen if x.get("what") == "evidence:" + digest]
+    nums = [x.get("seq") for x in seen]
+    return len(lines) == 1 and nums.count(lines[0].get("seq")) == 1 and _verified(pub, lines[0])
+
+
 # (approval number, what it approves) -> bool. Only when the user's public key is registered; else unverifiable.
 SIGNED_CHECK = ledger_check if APPROVER_KEY.exists() else None
+ATTEST_CHECK = attest_check if APPROVER_KEY.exists() else None     # digest -> bool; None = no real PASS possible
 _FILES = None
 
 
@@ -342,14 +414,21 @@ def gate_view(g, changed=changed_since, envs=None):
     failing = "FAIL" in (v["synthetic"], v["real"], v["approval"])
     real_cov = {c for r in ev if r["level"] == "real" and record_status(r, changed, envs, g) == "PASS" for c in r["covers"]}
     covers_all = set(v["checks"]) <= real_cov
-    need_kinds = set((g or {}).get("require", []))
+    req = (g or {}).get("require", [])
+    need_kinds = set(req) if isinstance(req, list) and all(isinstance(k, str) for k in req) else {None}
     if need_kinds:
-        have = set()
+        have, digests = set(), {}
         for r in ev:
             if r["level"] == "real" and record_status(r, changed, envs, g) == "PASS":
-                k = ARTIFACT_CHECK(*ARTIFACT.fullmatch(r["basis"]).groups(), r, accepts_of(g))
+                path, digest = ARTIFACT.fullmatch(r["basis"]).groups()
+                k = ARTIFACT_CHECK(path, digest, r, accepts_of(g))
                 if isinstance(k, str):
                     have.add(k)
+                    digests.setdefault(k, set()).add((path, digest))
+        if "reboot" in need_kinds and "soak" in need_kinds:    # the reboot must follow one of these soak results
+            soaks = {d for _, d in digests.get("soak", ())}
+            if not any(RESULT_FIELD(p, "previous_sha256") in soaks for p, _ in digests.get("reboot", ())):
+                have.discard("reboot")
         covers_all = covers_all and need_kinds <= have      # every required kind of result is there
     approved = v["approval"] in ("PASS", "SIGNED")
     v["met"] = {
@@ -372,7 +451,8 @@ def approval_ok(a, signed=False, what=None):
         return False
     if not signed:
         return True
-    return type(a.get("audit")) is int and SIGNED_CHECK is not None and SIGNED_CHECK(a["audit"], what) is True
+    return type(a.get("audit")) is int and SIGNED_CHECK is not None and \
+        SIGNED_CHECK(a["audit"], what, at=a["at"], ref=a["ref"]) is True      # the signed line is this approval
 
 
 def _targets(d):
@@ -582,6 +662,9 @@ def main(argv=None):
         return 1 if out["errors"] else 0
     for e in out["errors"]:
         print("오류:", e)
+    fp = approver_fingerprint()
+    print("서명 승인 공개 키: %s" % ("없음 (서명 승인·실제 증거 확인 불가)" if fp is None else
+                                 "지문 %s · 사용자 등록 %s — 채팅의 지문과 같은지 사용자가 확인" % fp))
     print("관문 | 종류 | 상태 | 합성 | 실제 | 승인 | 필요 시점")
     for v in views:
         print(" | ".join([v["id"], v["kind"], v["status"], v["synthetic"], v["real"], v["approval"],

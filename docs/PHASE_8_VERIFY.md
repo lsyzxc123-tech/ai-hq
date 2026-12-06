@@ -106,3 +106,6 @@ G-P2-RESTORE(외부 단조 기준점)·G-P2-MIGRATE·G-P4-SINGLE 은 실제 검�
 **G-P5-BACKOFF (합성 구현).** 회로가 6시간 안에 다시 열릴 때마다 쿨다운 2배(상한 1시간), 4번째부터 감사 `circuit_escalate`(자원·재개방 수·귀책 원인 수) + 콘솔 hq 범위 경고. Router `_cooldown` 훅을 Hub 가 덮어씀. 시험 tests/test_hq_backoff.py. 실제 검증(G-P5-BACKOFF real)은 C3 진입 전.
 
 **C2 도구.** tools/c2_host.py 종류 preflight·keys·drill·restore·soak·reboot·precall·suite·leak, 합성 시험 tests/test_c2_kinds.py. 호스트: OCI A1 오사카 우선(무료분 = 2 OCPU·12GB·홈 리전), 메타데이터·IAM·외부 연결 차단, PC 사전 시험은 OCI 검증을 대신하지 않음(지문이 달라 RECHECK). 상세 [C2_HOST_RUNBOOK](C2_HOST_RUNBOOK.md).
+
+**독립 검증 1차 (PR #124).** 결함 10개 수정: 재부팅 없이 G-HOST 통과(soak 결과의 boot·queue_dir 를 믿음 → 큐에 남은 부팅 식별자·사유 restart·soak 폴더의 큐·판정기가 reboot↔soak 지문 연결), 복원 점검이 도구 자신의 정지로 통과(→ 운영 중 큐 스냅샷, 자체 감지 여부 기록, 운영자 정지는 절차로 명시), 손으로 쓴 결과 파일이 실제 PASS(→ 사용자 서명 `evidence:<sha>`, tool_sha 는 위조 방지 아님으로 문서 정정), 공개 키 교체·단계 승인 날짜/메시지 불일치(→ approver.pub 에 사용자 등록 메시지, 지문 출력, at·ref 대조), keys·leak 대상 미기록·폴더 쓰기 가능(→ 경로 기록·폴더·저널 확인·경로별 파일 수), precall 이 시험 파일 전체(→ 호출 직전 통제 시험만, 0개 실행 FAIL), Windows 줄바꿈으로 도구 지문 불일치(→ 줄바꿈 통일·.gitattributes, Windows 는 C2 종료 불가 명시), 깨진 장부 줄·require 로 판정기 중단, 큰 백업 통째로 읽음.
+

@@ -24,7 +24,8 @@ class Evidence(unittest.TestCase):
     def setUp(self):
         self.inbox = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.inbox, True)
-        for p in (mock.patch.object(gates, "INBOX", self.inbox), mock.patch.object(gates, "TOOL_SHA_AT", lambda c: "t" * 64)):
+        for p in (mock.patch.object(gates, "INBOX", self.inbox), mock.patch.object(gates, "TOOL_SHA_AT", lambda c: "t" * 64),
+                  mock.patch.object(gates, "ATTEST_CHECK", lambda d: True)):
             p.start()
             self.addCleanup(p.stop)
 
@@ -53,6 +54,33 @@ class Evidence(unittest.TestCase):
         self.assertFalse(gates.gate_view(g, NEVER, ENVS)["met"]["real"])
         g = self.restore_gate(self.result("d.json", "drill"), self.result("r2.json", "restore", tool_sha="0" * 64))
         self.assertFalse(gates.gate_view(g, NEVER, ENVS)["met"]["real"])
+
+    def test_unsigned_result_file_is_not_real_evidence(self):
+        """검증 1차 #3: 보관함에 손으로 쓴 결과 파일은 사용자 서명(evidence:<sha>) 없으면 PASS 아님."""
+        both = self.restore_gate(self.result("d.json", "drill"), self.result("r.json", "restore"))
+        with mock.patch.object(gates, "ATTEST_CHECK", None):
+            self.assertFalse(gates.gate_view(both, NEVER, ENVS)["met"]["real"])
+        with mock.patch.object(gates, "ATTEST_CHECK", lambda d: False):
+            self.assertEqual(gates.gate_view(both, NEVER, ENVS)["real"], "UNVERIFIED")
+
+    def test_reboot_must_follow_a_soak_of_this_gate(self):
+        soak = self.result("s.json", "soak")
+        sd = soak["basis"].rsplit("#", 1)[1]
+        acc = {"soak": ["V4"], "reboot": ["V4"]}
+
+        def host(*recs):
+            return gate(checks=["V4"], ev=[dict(r, covers=["V4"]) for r in recs], accepts=acc,
+                        req=["C2.exit/real"]) | {"require": ["soak", "reboot"]}
+        lone = self.result("rb.json", "reboot", previous_sha256="0" * 64)
+        self.assertFalse(gates.gate_view(host(soak, lone), NEVER, ENVS)["met"]["real"])
+        linked = self.result("rb2.json", "reboot", previous_sha256=sd)
+        self.assertTrue(gates.gate_view(host(soak, linked), NEVER, ENVS)["met"]["real"])
+
+    def test_malformed_require_never_met_and_never_crashes(self):
+        drill = self.result("d.json", "drill")
+        for bad in (5, None, "drill", [["x"]]):
+            g = self.restore_gate(drill) | {"require": bad}
+            self.assertFalse(gates.gate_view(g, NEVER, ENVS)["met"]["real"], bad)
 
 
 class Placement(unittest.TestCase):
@@ -90,7 +118,7 @@ class SignedApprovals(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.priv = self.dir / "approver.key"
         self.pub = self.dir / "approver.pub"
-        self.pub.write_text(approve.keygen(self.priv))
+        self.pub.write_text(approve.keygen(self.priv) + "\nref cmsg_0123456789pub\n")
         self.ledger = self.dir / "signed.jsonl"
 
     def add(self, line):
@@ -120,6 +148,33 @@ class SignedApprovals(unittest.TestCase):
         self.add(good)
         self.add(approve.sign(self.priv, 1, "G-A3", "2026-12-20", "cmsg_0123456789abc"))  # 같은 번호 두 번
         self.assertFalse(self.check(1, "C3"))
+
+    def test_signed_line_must_match_step_date_and_message(self):
+        """검증 1차 #4: 다른 채팅 메시지를 근거로 한 서명 줄로 이 단계 승인을 대신 못 함."""
+        self.add(approve.sign(self.priv, 1, "C3", "2026-12-20", "cmsg_AAAAAAAAAAAA"))
+        self.assertTrue(gates.ledger_check(1, "C3", self.pub, self.ledger, at="2026-12-20", ref="cmsg_AAAAAAAAAAAA"))
+        self.assertFalse(gates.ledger_check(1, "C3", self.pub, self.ledger, at="2026-12-20", ref="cmsg_BBBBBBBBBBBB"))
+        self.assertFalse(gates.ledger_check(1, "C3", self.pub, self.ledger, at="2026-12-21", ref="cmsg_AAAAAAAAAAAA"))
+
+    def test_public_key_needs_user_message_and_malformed_ledger_fails_closed(self):
+        self.add(approve.sign(self.priv, 1, "C3", "2026-12-20", "cmsg_0123456789abc"))
+        bare = self.dir / "bare.pub"
+        bare.write_text(self.pub.read_text().split()[0])
+        self.assertFalse(gates.ledger_check(1, "C3", bare, self.ledger))      # 사용자 등록 메시지 없는 키
+        self.assertIsNotNone(gates.approver_fingerprint(self.pub))
+        self.add("[1, 2]")                                                     # 객체 아닌 줄: 죽지 않고 거부
+        self.assertFalse(self.check(1, "C3"))
+
+    def test_attestation_binds_one_result_file(self):
+        f = self.dir / "keys.json"
+        f.write_text('{"kind": "keys"}')
+        digest = __import__("hashlib").sha256(f.read_bytes()).hexdigest()
+        self.assertFalse(gates.attest_check(digest, self.pub, self.dir / "none.jsonl"))
+        self.add(approve.attest(self.priv, 5, [str(f)], "2026-12-20", "cmsg_0123456789abc"))
+        self.assertTrue(gates.attest_check(digest, self.pub, self.ledger))
+        self.assertFalse(gates.attest_check("0" * 64, self.pub, self.ledger))
+        self.add(approve.sign(self.priv, 6, "evidence:" + digest, "2026-12-20", "cmsg_0123456789abc"))
+        self.assertFalse(gates.attest_check(digest, self.pub, self.ledger))   # 같은 파일 두 줄 = 모호
 
     def test_no_public_key_means_unverifiable(self):
         self.assertFalse(gates.ledger_check(1, "C3", self.dir / "none.pub", self.ledger))

@@ -1,6 +1,8 @@
 """C2 실제 운영 통제 검증 종류 (#123 검토 12-07): keys·restore·soak·reboot·precall·leak 합성 시험.
 실제 호스트 결과만 실제 PASS 로 인정된다 — 여기 PASS 는 도구가 맞게 판정하는지에 대한 합성 PASS."""
+import json
 import os
+import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -43,6 +45,7 @@ class Kinds(Host):
         self.assertEqual(res["result"], "PASS", res["checks"])
         self.scope_ok(res)
         self.assertEqual(len(res["tool_sha"]), 64)
+        self.assertIs(res["self_detected"], False)     # 같은 부팅 복원은 아직 자체 감지 못 함 (G-P2-RESTORE, C3)
 
     def test_soak_needs_full_duration_and_recovers_lost_lease(self):
         res = self.run_kind(c2_host.soak, 2, cfg={"clock": FakeClock(), "min_soak_minutes": 2})
@@ -51,8 +54,14 @@ class Kinds(Host):
         short = c2_host.soak(self.fresh("s2"), [self.ops], SHA, self.digest, 1, cfg={"clock": FakeClock()})
         self.assertEqual(next(c for c in short["checks"] if c["id"] == "duration")["result"], "FAIL")  # 60분 미만
 
+    def save(self, name, obj):
+        f = Path(self.tmp.name) / name
+        f.write_text(json.dumps(obj))
+        return str(f)
+
     def test_reboot_needs_new_boot_and_old_queue_halts(self):
-        soak = self.run_kind(c2_host.soak, 2, cfg={"clock": FakeClock("boot-a"), "min_soak_minutes": 2})
+        soak_res = self.run_kind(c2_host.soak, 2, cfg={"clock": FakeClock("boot-a"), "min_soak_minutes": 2})
+        soak = self.save("soak.json", soak_res)
         d2 = Path(self.tmp.name) / "r"
         d2.mkdir()
         same = c2_host.reboot(d2, [self.ops], SHA, self.digest, soak, cfg={"clock": FakeClock("boot-a")})
@@ -62,11 +71,32 @@ class Kinds(Host):
         after = c2_host.reboot(d3, [self.ops], SHA, self.digest, soak, cfg={"clock": FakeClock("boot-b")})
         self.assertEqual(after["result"], "PASS", after["checks"])
         self.scope_ok(after)
+        self.assertEqual(len(after["previous_sha256"]), 64)
         d4 = Path(self.tmp.name) / "r4"
         d4.mkdir()
-        forged = c2_host.reboot(d4, [self.ops], SHA, self.digest, dict(soak, result="FAIL"),
+        forged = c2_host.reboot(d4, [self.ops], SHA, self.digest, self.save("f.json", dict(soak_res, result="FAIL")),
                                 cfg={"clock": FakeClock("boot-c")})
         self.assertNotEqual(forged["result"], "PASS")
+
+    def test_reboot_ignores_forged_boot_and_other_halted_queue(self):
+        """검증 1차 #1: 결과 파일의 boot·queue_dir 를 고쳐 재부팅 없이 PASS 못 함."""
+        clk = FakeClock("boot-a")
+        soak_res = self.run_kind(c2_host.soak, 2, cfg={"clock": clk, "min_soak_minutes": 2})
+        restored = c2_host.restore(self.fresh("rs"), [self.ops], SHA, self.digest, cfg={"clock": FakeClock("boot-a")})
+        other = str(Path(restored["data"]) / "live")            # 도구가 만든 다른 큐
+        for name, forged in (("b.json", dict(soak_res, boot="0" * 64)),
+                             ("q.json", dict(soak_res, boot="0" * 64, queue_dir=other))):
+            r = c2_host.reboot(self.fresh("x" + name[0]), [self.ops], SHA, self.digest, self.save(name, forged),
+                               cfg={"clock": FakeClock("boot-a")})
+            self.assertNotEqual(r["result"], "PASS", r["checks"])
+        # 같은 부팅에서 큐를 손으로 정지시켜도 사유가 재시작이 아니면 PASS 아님
+        db = sqlite3.connect(str(Path(soak_res["queue_dir"]) / "synthetic-queue.sqlite3"))
+        db.execute("UPDATE clock_guard SET halted='manual:x', boot='boot-z'")
+        db.commit()
+        db.close()
+        r = c2_host.reboot(self.fresh("xm"), [self.ops], SHA, self.digest, self.save("m.json", soak_res),
+                           cfg={"clock": FakeClock("boot-b")})
+        self.assertEqual(next(c for c in r["checks"] if c["id"] == "restart_halted")["result"], "FAIL")
 
     def fresh(self, name):
         d = Path(self.tmp.name) / name
@@ -114,11 +144,38 @@ class Kinds(Host):
         d3.mkdir()
         self.assertEqual(c2_host.leak(d3, [self.ops], SHA, self.digest, [str(Path(self.tmp.name) / "none")])["result"],
                          "FAIL")                                # 아무것도 안 봤으면 PASS 아님
+        (logs / "b.log").unlink()
+        mixed = c2_host.leak(self.fresh("l4"), [self.ops], SHA, self.digest, [str(logs), str(Path(self.tmp.name) / "none")])
+        self.assertEqual(mixed["result"], "FAIL")              # 검증 1차 #5: 빈 경로가 하나라도 있으면 PASS 아님
+        self.assertEqual(sorted(mixed["scanned_roots"].values()), [0, 1])
 
     def test_precall_and_suite_are_separate_kinds(self):
-        p = c2_host.precall(self.data, [self.ops], SHA, self.digest, run=lambda env: 0)
+        def ran(n, last="OK"):
+            def run(env):
+                Path(env["TMPDIR"]).parent.joinpath("precall.log").write_text("....\n" + "-" * 10 + "\nRan %d tests in 1s\n\n%s\n" % (n, last))
+                return 0
+            return run
+        p = c2_host.precall(self.data, [self.ops], SHA, self.digest, run=ran(12))
         self.assertEqual((p["kind"], p["result"]), ("precall", "PASS"))
         self.scope_ok(p)
+        zero = c2_host.precall(self.fresh("p0"), [self.ops], SHA, self.digest, run=ran(0, "NO TESTS RAN"))
+        self.assertEqual(zero["result"], "FAIL")              # 검증 1차: 시험 0개 실행은 PASS 아님
+        self.assertTrue(all(t.startswith("tests.test_hq_router.") for t in c2_host.PRECALL_TESTS))
+
+    def test_keys_records_targets_and_checks_folder(self):
+        key = Path(self.tmp.name) / "approver.key"
+        key.write_text("k")
+        db = Path(self.tmp.name) / "control.sqlite3"
+        db.write_text("")
+        with mock.patch.object(c2_host, "READABLE", lambda p: False), \
+                mock.patch.object(c2_host, "OTHER_OWNER", lambda p: True), \
+                mock.patch.object(c2_host, "WRITABLE", lambda p: Path(p) == db.parent):
+            r = c2_host.keys(self.fresh("kf"), [self.ops], SHA, self.digest, str(key), str(db))
+        self.assertEqual(next(c for c in r["checks"] if c["id"] == "control_db_readonly")["result"], "FAIL")
+        self.assertEqual(r["targets"]["control_db"], str(db.resolve()))
+
+    def test_tool_sha_ignores_crlf(self):
+        self.assertEqual(c2_host.norm_sha(b"a\r\nb\n"), c2_host.norm_sha(b"a\nb\n"))
 
     def test_every_kind_has_a_scope_and_judge_agrees(self):
         sys.path.insert(0, str(ROOT / "dashboard"))

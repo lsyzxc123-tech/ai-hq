@@ -6,9 +6,13 @@ C3·C4 단계 승인과 기능 활성화(A3·A4·실연결·교훈 반영·자�
 
 이 도구는 **사용자 PC 에서** 돌린다. 개인 키는 Claude·저장소·보관함·채팅 어디에도 올리지 않는다.
 
-  python tools/approve.py keygen --private 경로/approver.key      # 한 번. 공개 키를 출력 → registry/approver.pub
+  python tools/approve.py keygen --private 경로/approver.key      # 한 번. 공개 키와 지문을 출력
+        # → 공개 키·지문을 채팅에 올린다. 그 메시지 id 와 함께 registry/approver.pub = "<공개 키>\nref <cmsg_…>"
+        #   (이 파일 변경 = 보안 승인 대상. 판정기가 지문을 늘 출력하니 채팅의 지문과 같은지 본다)
   python tools/approve.py sign --private 경로/approver.key --seq 1 --what C3 --at 2026-12-20 --ref cmsg_…
         # 출력된 한 줄을 ai-hq-inbox/approvals/signed.jsonl 끝에 덧붙인다. --what = 단계 id(C3·C4) 또는 승인 관문 id
+  python tools/approve.py attest --private 경로/approver.key --seq 2 --at 2026-12-20 --ref cmsg_… 결과.json …
+        # 호스트에서 직접 돌린 실제 결과 파일마다 한 줄 (what = evidence:<sha256>). 없으면 실제 PASS 로 안 센다
 """
 import argparse
 import base64
@@ -46,6 +50,15 @@ def sign(private, seq, what, at, ref):
                       ensure_ascii=False, sort_keys=True)
 
 
+def attest(private, seq, files, at, ref):
+    """One signed line per result file the user ran on the host: what = evidence:<sha256 of the file>."""
+    import hashlib
+    out = []
+    for i, f in enumerate(files):
+        out.append(sign(private, seq + i, "evidence:" + hashlib.sha256(Path(f).read_bytes()).hexdigest(), at, ref))
+    return "\n".join(out)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="approve")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -57,8 +70,22 @@ def main(argv=None):
     s.add_argument("--what", required=True)
     s.add_argument("--at", required=True)
     s.add_argument("--ref", required=True)
+    t = sub.add_parser("attest")
+    t.add_argument("--private", required=True)
+    t.add_argument("--seq", type=int, required=True)
+    t.add_argument("--at", required=True)
+    t.add_argument("--ref", required=True)
+    t.add_argument("files", nargs="+")
     a = ap.parse_args(argv)
-    print(keygen(a.private) if a.cmd == "keygen" else sign(a.private, a.seq, a.what, a.at, a.ref))
+    if a.cmd == "keygen":
+        import hashlib
+        pub = keygen(a.private)
+        print(pub)
+        print("지문", hashlib.sha256(base64.b64decode(pub)).hexdigest()[:16])
+    elif a.cmd == "attest":
+        print(attest(a.private, a.seq, a.files, a.at, a.ref))
+    else:
+        print(sign(a.private, a.seq, a.what, a.at, a.ref))
     return 0
 
 

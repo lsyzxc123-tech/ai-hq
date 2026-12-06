@@ -26,7 +26,7 @@
 - 격리: 인스턴스 메타데이터(169.254.169.254)·IAM: 인스턴스 주체(동적 그룹·정책) **만들지 않음**, 메타데이터는 호스트 방화벽에서 시험 계정 차단(`iptables -A OUTPUT -m owner --uid-owner <시험계정> -j REJECT` — 나가는 연결 전체 거부에 포함). 보안 목록은 들어오는 SSH(사용자 IP 만)만, 나가는 것은 OS 패키지 설치 끝나면 거부. preflight 가 169.254.169.254:80 연결 시도로 확인.
 - OCI 콘솔 계정·API 키·`~/.oci` 는 그 서버에 두지 않는다 (preflight 가 이름으로 확인).
 
-**대안: 사용자 PC 격리 사전 시험** (자리가 끝내 안 나면). Linux ext4·xfs 또는 Windows 고정 디스크(WSL2 아님). **PC 결과는 PC 환경 지문으로 기록되고 OCI 실제 검증을 대신하지 않는다** — OCI 로 옮기면 지문이 달라 RECHECK, 같은 절차를 다시 돌린다.
+**대안: 사용자 PC 격리 사전 시험** (자리가 끝내 안 나면). Linux ext4·xfs (WSL2 아님). Windows 는 preflight·drill·suite 만 되고 keys(소유자)·soak(메모리)·reboot(부팅 식별자)를 확인 못 해 C2 를 끝낼 수 없다. **PC 결과는 PC 환경 지문으로 기록되고 OCI 실제 검증을 대신하지 않는다** — OCI 로 옮기면 지문이 달라 RECHECK, 같은 절차를 다시 돌린다.
 
 공통 준비:
 1. 운영 중인 것과 **다른 OS 사용자 계정**(관리자·root 아님). 승인 키(`--approval-key`)와 제어 DB(`--control-db`)는 다른 계정 소유로, 시험 계정은 읽기만(제어 DB)/못 읽음(키) — `keys` 가 확인.
@@ -49,7 +49,7 @@ python tools/c2_host.py drill     --data DATA/3 $C --out ~/c2/drill.json
 python tools/c2_host.py restore   --data DATA/4 $C --out ~/c2/restore.json
 python tools/c2_host.py soak      --data DATA/5 $C --minutes 60 --out ~/c2/soak.json
 #   (호스트 재부팅)
-python tools/c2_host.py reboot    --data DATA/6 $C --previous ~/c2/soak.json --out ~/c2/reboot.json
+python tools/c2_host.py reboot    --data DATA/6 $C --previous ~/c2/soak.json --out ~/c2/reboot.json   # soak 결과 파일 그대로
 python tools/c2_host.py precall   --data DATA/7 $C --out ~/c2/precall.json
 python tools/c2_host.py suite     --data DATA/8 $C --out ~/c2/suite.json
 python tools/c2_host.py leak      --data DATA/9 $C --scan 저장소 --scan 로그폴더 --scan 백업폴더 --out ~/c2/leak.json
@@ -58,18 +58,18 @@ python tools/c2_host.py leak      --data DATA/9 $C --scan 저장소 --scan 로�
 | 종류 | 확인하는 것 (모두 PASS 여야 그 종류 PASS) | 관문 |
 |---|---|---|
 | preflight | 전용 빈 폴더·보호 경로 분리·저장소 밖·외부 연결 차단(메타데이터 포함)·운영 비밀값 없음·자원 한도·디스크·중지 파일·커밋·작업 트리·런타임 지문 | G-C2-ISOLATION, G-P8-INTEGRITY |
-| keys | 승인 키 못 읽음·키 소유자가 다른 계정·제어 DB 쓰기 불가·서명 환경 변수 없음 | G-P2-KEYS |
+| keys | 승인 키 못 읽음·키 소유자가 다른 계정·제어 DB 와 그 폴더·저널 파일 쓰기 불가·서명 환경 변수 없음. 확인한 실제 경로를 결과에 남김(서명 전 사용자가 봄) | G-P2-KEYS |
 | drill | 합성 작업 → 중지 파일 → 정지 → 스냅샷·무결성·작업 수 → 정지 중 새 작업 거부 | G-1B-RESTORE |
-| restore | 실제 복원: 스냅샷을 새 위치에 열어 무결성·정지 유지·승인 재개 뒤에만 실행·실행 중이던 작업 재실행 안 함·과거 승인 무효 | G-1B-RESTORE |
+| restore | 정지 안 한 운영 중 큐의 스냅샷을 새 위치에 실제 복원 → 절차대로 운영자 정지 → 정지 유지·승인 재개·실행 중이던 작업 재실행 안 함·과거 승인 무효. 같은 부팅 복원의 **자체 감지는 아직 못 함**(`self_detected` 기록, G-P2-RESTORE·C3) | G-1B-RESTORE |
 | soak | 최소 60분 연속·작업 처리·죽은 실행기 임대 회수·메모리 상한 | G-HOST |
-| reboot | 같은 커밋 soak PASS 뒤·부팅 식별자 바뀜·재부팅 뒤 큐가 정지 상태로 시작 (예외: 앞 soak 의 큐를 연다) | G-HOST |
-| precall | 모의 호출 사전 통제 시험(실제 모델 호출 없음). 실제 모델 켜기 전 호출 통제는 G-P3-PRECALL-LIVE(REAL 활성화 전) 별도 | G-P3-PRECALL |
-| suite | 같은 커밋 전체 합성 시험 (출력은 폴더 `suite.log` 에만) | G-C2-SUITE |
-| leak | 지정 경로의 자격 증명 모양 문자열 — 파일 수·발견 수만 기록, 찾은 글자는 남기지 않음 | G-P8-LEAK |
+| reboot | 그 soak 결과 파일(같은 커밋 PASS)의 큐만 연다 · 큐에 남은 부팅 식별자와 지금이 다름 · 큐가 **스스로** 재시작 감지해 정지(사유 restart). 결과에 soak 파일 지문 → 판정기가 같은 관문의 soak 증거와 연결 | G-HOST |
+| precall | 호출 직전 통제 시험만(승인 자원·비용 한도·민감도 하한·재시도 상한, 모의 실행기·실제 모델 호출 없음), 0개 실행은 FAIL. 실제 모델 켜기 전 통제는 G-P3-PRECALL-LIVE(REAL 활성화 전) 별도 | G-P3-PRECALL |
+| suite | 같은 커밋 전체 합성 시험 (출력은 폴더 `suite.log` 에만), 0개 실행은 FAIL | G-C2-SUITE |
+| leak | `--scan` 경로마다(저장소·로그·백업 각각) 파일이 1개 이상이어야 하고, 자격 증명 모양 문자열 — 경로별 파일 수·발견 수만 기록, 찾은 글자는 남기지 않음. 압축 백업은 풀어서 지정 | G-P8-LEAK |
 
 - `--out` 은 저장소·보호 경로·자료 폴더 밖의 새 파일. 관리자·root 계정이면 FAIL.
 - preflight 외 종류는 파일을 믿지 않고 시작 직전에 그 폴더로 사전 점검을 다시 돌려 PASS 일 때만 실행하고, 끝나면 보호 경로가 그대로인지 다시 본다. 시험 임시 폴더(TMPDIR·TEMP·TMP)는 전용 폴더 안.
-- 결과 파일에 생성 도구 지문(`tool_sha` = 그 커밋의 tools/c2_host.py)이 들어간다. 판정기는 그 커밋의 도구 지문과 같아야 PASS 로 센다 (다른 도구·고친 도구로 만든 결과 거부).
+- 결과 파일에 생성 도구 지문(`tool_sha` = 그 커밋의 tools/c2_host.py, 줄바꿈 통일)이 들어간다. 다른 커밋·실수로 바뀐 도구의 결과를 거르는 용도일 뿐 **위조 방지는 아니다** (누구나 그 값을 적을 수 있음). 위조 방지 = 3절 사용자 서명.
 - 언제든 멈추기: 그 폴더에 `STOP` 파일. 그다음 정지·재개는 `hq_core` 승인 절차(`resume_clock`)만.
 - 결과 하나라도 FAIL·NOT_RUN 이면 멈추고 보고. 고친 뒤 다시 돌린 PASS 는 `replaces` 로 그 FAIL 을 대체(FAIL 기록은 남김).
 
@@ -77,15 +77,16 @@ python tools/c2_host.py leak      --data DATA/9 $C --scan 저장소 --scan 로�
 
 1. 결과 파일을 비공개 보관함 `ai-hq-inbox/c2/<날짜>/` 에 커밋 (공개 저장소에 올리지 않음).
 2. `python tools/c2_host.py record --result ../ai-hq-inbox/c2/<날짜>/keys.json --env-name c2-<호스트> --gate G-P2-KEYS --covers V1 V2` → 나온 기록을 `stages.json` 그 관문 `evidence` 에 붙임.
-3. 판정기가 확인하는 것: 결과 파일 지문·내용(result·commit·fingerprint) · 결과 종류가 관문 `accepts` 에 있음 · covers ⊆ 그 종류가 증명할 수 있는 항목 · 그 종류의 검사 항목 전부 PASS · 생성 도구 지문 · 환경 지문 등록 · 관문 `require` 종류 전부.
-4. `stages.json` `environments` 에 `{"c2-<호스트>": {"fingerprint": "<지문>", "about": "..."}}` 등록. 운영 환경이 바뀌면 지문이 달라져 RECHECK.
-5. `python dashboard/gates.py` 로 최초 실행·종료 남은 항목 확인.
+3. **사용자 서명**: 호스트에서 직접 돌린 결과 파일마다 `python tools/approve.py attest --private … --seq N --at … --ref cmsg_… ~/c2/*.json` → 줄을 `ai-hq-inbox/approvals/signed.jsonl` 에. 서명 없는 결과 파일은 실제 PASS 로 안 센다 (보관함에 쓸 수 있는 누구든 결과 파일을 손으로 쓸 수 있으므로).
+4. 판정기가 확인하는 것: 사용자 서명 · 결과 파일 지문·내용(result·commit·fingerprint) · 결과 종류가 관문 `accepts` 에 있음 · covers ⊆ 그 종류가 증명할 수 있는 항목 · 그 종류의 검사 항목 전부 PASS · 생성 도구 지문 · 환경 지문 등록 · 관문 `require` 종류 전부.
+5. `stages.json` `environments` 에 `{"c2-<호스트>": {"fingerprint": "<지문>", "about": "..."}}` 등록. 운영 환경이 바뀌면 지문이 달라져 RECHECK.
+6. `python dashboard/gates.py` 로 최초 실행·종료 남은 항목 확인.
 
 ## 3-1. 서명 승인 (C3·C4·기능 활성화)
 
 hq_core 감사 서명은 대칭 키(HMAC)라 사용자 승인 증명으로 못 쓴다. 사용자 Ed25519 키로 서명한 승인만 `audit:<번호>` 로 인정(`dashboard/gates.py ledger_check`).
-1. 사용자 PC(저장소 체크아웃, `pip install cryptography`)에서 한 번: `python tools/approve.py keygen --private 안전한경로/approver.key` → 출력 공개 키를 `registry/approver.pub` 에 (PR). 개인 키는 Claude·저장소·보관함·채팅 어디에도 올리지 않는다.
-2. 승인할 때: `python tools/approve.py sign --private … --seq N --what C3 --at YYYY-MM-DD --ref cmsg_…` → 한 줄을 `ai-hq-inbox/approvals/signed.jsonl` 끝에 덧붙임. 한 번호 = 한 결정(`--what`), 번호 재사용·위조·변조 줄은 무효.
+1. 사용자 PC(저장소 체크아웃, `pip install cryptography`)에서 한 번: `python tools/approve.py keygen --private 안전한경로/approver.key` → 출력된 공개 키와 지문을 채팅에 올림. `registry/approver.pub` = `<공개 키>` + 줄바꿈 + `ref <그 메시지 cmsg_…>`. 이 파일을 바꾸는 것은 보안 승인 대상이고, `python dashboard/gates.py` 가 매번 지문을 출력하므로 채팅의 지문과 같은지 본다. 개인 키는 Claude·저장소·보관함·채팅 어디에도 올리지 않는다.
+2. 승인할 때: `python tools/approve.py sign --private … --seq N --what C3 --at YYYY-MM-DD --ref cmsg_…` → 한 줄을 `ai-hq-inbox/approvals/signed.jsonl` 끝에 덧붙임. 한 번호 = 한 결정(`--what`), 단계 승인의 날짜·메시지와 서명 줄이 같아야 함. 번호 재사용·위조·변조 줄·형식이 깨진 줄은 무효(장부 전체 거부).
 3. 공개 키가 없으면 서명 승인은 UNVERIFIED (C3·C4·활성화 불가).
 
 ## 4. 하지 않는 것

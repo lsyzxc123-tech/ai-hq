@@ -45,9 +45,10 @@ class GatesRound2(unittest.TestCase):
     def test_result_kind_and_tool_bound_to_covers(self):
         good = {"tool": "c2_host", "kind": "preflight", "result": "PASS", "commit": "a" * 40, "fingerprint": FP,
                 "tool_sha": "t" * 64, "checks": [{"id": c, "result": "PASS"} for c in gates.RESULT_SCOPE["preflight"]]}
-        p = mock.patch.object(gates, "TOOL_SHA_AT", lambda c: "t" * 64)
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (mock.patch.object(gates, "TOOL_SHA_AT", lambda c: "t" * 64),
+                  mock.patch.object(gates, "ATTEST_CHECK", lambda d: True)):
+            p.start()
+            self.addCleanup(p.stop)
         acc = {"preflight": ["V6"], "drill": ["V5"]}
         g = gate(checks=["V5", "V6"], ev=[dict(REAL, basis=inbox_file(self, good), covers=["V5", "V6"])], accepts=acc)
         self.assertFalse(gates.gate_view(g, NEVER, ENVS)["met"]["real"])      # a preflight never proves V5
@@ -148,10 +149,19 @@ class HostRound2(Host):
 
     def test_suite_temp_files_confined_to_data_dir(self):
         seen = {}
-        res = c2_host.suite(self.data, [self.ops], SHA, self.digest, run=lambda env: seen.update(env) or 0)
+        res = c2_host.suite(self.data, [self.ops], SHA, self.digest, run=ok_run("suite", seen))
         self.assertEqual(res["result"], "PASS")
         for k in ("TMPDIR", "TEMP", "TMP"):
             self.assertTrue(Path(seen[k]).resolve().is_relative_to(self.data.resolve()), k)
+
+
+def ok_run(name, seen=None):
+    def run(env):
+        if seen is not None:
+            seen.update(env)
+        Path(env["TMPDIR"]).parent.joinpath(name + ".log").write_text("Ran 5 tests in 1s\n\nOK\n")
+        return 0
+    return run
 
 
 ORIG_HOMES = c2_host._homes
