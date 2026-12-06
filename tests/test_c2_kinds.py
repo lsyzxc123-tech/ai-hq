@@ -191,7 +191,12 @@ class Kinds(Host):
             r = c2_host.keys(self.fresh("kf"), [self.ops], SHA, self.digest, str(key), str(db))
         self.assertEqual(next(c for c in r["checks"] if c["id"] == "control_db_readonly")["result"], "FAIL")
         self.assertEqual(r["targets"]["control_db"], str(db.resolve()))
-        top = db.resolve().parents[1]                         # 검증 2차: 상위 폴더로 폴더째 바꿔치기 가능
+        nest = Path(self.tmp.name) / "a" / "b"
+        nest.mkdir(parents=True)
+        key, db = nest / "approver.key", nest / "control.sqlite3"
+        key.write_text("k")
+        db.write_text("")
+        top = nest.parent.resolve()                           # 검증 2차: 상위 폴더로 폴더째 바꿔치기 가능
         with mock.patch.object(c2_host, "READABLE", lambda p: False), \
                 mock.patch.object(c2_host, "OTHER_OWNER", lambda p: True), \
                 mock.patch.object(c2_host, "WRITABLE", lambda p: Path(p) == top):
