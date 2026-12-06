@@ -262,6 +262,73 @@ class ClockGuard(unittest.TestCase):
         owners = self.q.db.execute("SELECT id,count(DISTINCT worker) FROM jobs WHERE state='running' GROUP BY id").fetchall()
         self.assertTrue(all(n == 1 for _, n in owners))
 
+    # --- 독립 검증(별도 에이전트)에서 찾은 결함의 회귀 시험 ---
+    def test_forward_jump_does_not_poison_queue_time(self):
+        w = self.worker()
+        a = self.q.submit("a", {"value": 1})
+        self.q.claim(w)
+        self.q.clock_status()
+        floor = self.q.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0]
+        self.c.tick(1_000, wall=86_400_000)  # 하루 앞으로 튐
+        self.q.clock_status()
+        self.assertEqual(self.q.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0], floor)
+        self.c.tick(1_000, wall=-86_400_000 + 1_000)  # 바로 잡힘
+        self.q.clock_status()
+        self.c.tick(1_000)
+        self.q.clock_status()
+        self.c.tick(queue.CLOCK_STABLE_MS + 1)
+        self.assertTrue(self.q.resume_clock("r"))
+        self.assertEqual(self.q.db.execute("SELECT state FROM jobs WHERE id=?", (a,)).fetchone()[0], "blocked")
+        self.q.submit("b", {"value": 2})
+        w2 = self.worker()
+        c = self.q.claim(w2)
+        self.c.tick(31_000)  # 실제 시간으로 임대가 끝나면 회수됨 (하루 동안 얼지 않음)
+        self.assertEqual(self.q.recover(), 1)
+        self.assertEqual(self.q.db.execute("SELECT state FROM jobs WHERE id=?", (c[0],)).fetchone()[0], "retry_wait")
+
+    def test_backward_jump_resume_honours_real_expiry(self):
+        w = self.worker()
+        a = self.q.submit("a", {"value": 1})
+        c = self.q.claim(w)
+        self.q.act(c, "block")
+        self.q.issue_approval("before", a, c[2], self.c.wall + 10_000)
+        self.c.tick(1_000, wall=-3_600_000)
+        self.q.clock_status()
+        self.c.tick(1_000)
+        self.q.clock_status()
+        self.c.tick(queue.CLOCK_STABLE_MS + 1)
+        self.assertTrue(self.q.resume_clock("r"))
+        self.assertFalse(self.q.resume("before", a, c[2]))  # 의심 시계에서 낸 승인은 재개 때 무효
+        self.q.issue_approval("after", a, c[2], self.c.wall + 10_000)  # 실제 시각 기준 만료로 다시 냄
+        self.c.tick(11_000)
+        self.assertFalse(self.q.resume("after", a, c[2]))  # 실제 10초 뒤 만료
+
+    def test_fast_clock_during_stabilization_is_not_stable(self):
+        self.q.clock_status()
+        self.c.tick(1_000, wall=3_600_000)
+        self.q.clock_status()
+        for _ in range(60):
+            self.c.tick(100, wall=2_099)  # 한 번에는 2초 안, 합치면 크게 빠름
+            self.q.clock_status()
+        self.assertFalse(self.q.resume_clock("r"))
+
+    def test_resume_request_id_matched_exactly(self):
+        self.halt_and_stabilize()
+        self.assertTrue(self.q.resume_clock("rA1"))
+        self.halt_and_stabilize()
+        self.assertTrue(self.q.resume_clock("r_1"))
+
+    def test_no_write_during_halt(self):
+        w = self.worker()
+        a = self.q.submit("a", {"value": 1})
+        old = self.q.claim(w)
+        self.q.clock_status()
+        self.c.tick(1_000, wall=-600_000)  # 역행: 시계 바닥 때문에 임대는 살아 보임
+        for action in ("renew", "complete", "retry", "fail", "block"):
+            self.assertFalse(self.q.act(old, action, 7))
+        self.assertEqual(self.q.db.execute("SELECT state FROM jobs WHERE id=?", (a,)).fetchone()[0], "running")
+        self.assertEqual(self.q.db.execute("SELECT count(*) FROM results").fetchone()[0], 0)
+
     def test_invalid_observation_fails_closed(self):
         q = Queue(self.dir, clock=lambda: self.c.wall, monotonic=lambda: 1.5, boot=lambda: None)
         self.addCleanup(q.close)

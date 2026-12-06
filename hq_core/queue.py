@@ -234,8 +234,9 @@ class Queue:
 
     def _now(self):
         wall = self.clock()
-        if self.guard:
-            self._observe(wall)
+        if self.guard and self._observe(wall):
+            # Halted: queue time stays frozen, so a suspect forward jump never poisons the floor.
+            return self.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0]
         # Never resurrect an observed expired lease after a clock adjustment.
         return self.db.execute("UPDATE clock_floor SET last_ms=max(last_ms,?) RETURNING last_ms",
                                (wall,)).fetchone()[0]
@@ -265,11 +266,10 @@ class Queue:
                 gap = mono - g["mono_ms"]
                 if abs((wall - g["wall_ms"]) - gap) > max(CLOCK_SKEW_MS, gap // CLOCK_DRIFT_PER_MS):
                     anomaly = "clock jump"
-                elif halted is None and abs((wall - mono) - ref_offset) > max(CLOCK_SKEW_MS,
-                                                                              (mono - ref_mono) // CLOCK_DRIFT_PER_MS):
-                    anomaly = "clock drift"
-        if g["wall_ms"] is None:
-            ref_offset, ref_mono = wall - mono, mono
+                elif abs((wall - mono) - ref_offset) > max(CLOCK_SKEW_MS, (mono - ref_mono) // CLOCK_DRIFT_PER_MS):
+                    anomaly = "clock drift"  # also during stabilization: a fast clock is not "stable"
+        if g["wall_ms"] is None or anomaly:
+            ref_offset, ref_mono = wall - mono, mono  # drift is measured again from this point
         if anomaly:
             if halted is None:
                 halted = anomaly
@@ -279,6 +279,7 @@ class Queue:
             stable = mono
         self.db.execute("""UPDATE clock_guard SET boot=?,wall_ms=?,mono_ms=?,ref_offset=?,ref_mono=?,
             halted=?,stable_since=? WHERE id=1""", (boot, wall, mono, ref_offset, ref_mono, halted, stable))
+        return halted is not None
 
     def _clock_log(self, at, kind, detail):
         self.db.execute("INSERT INTO clock_log(at,kind,detail) VALUES(?,?,?)", (at, kind, detail))
@@ -314,8 +315,10 @@ class Queue:
 
         Clock stability alone does not decide: every running lease taken under the suspect clock is
         moved to 'blocked' (its external effect is unconfirmed, so it is never re-run automatically;
-        it needs the usual versioned approval), old generations can no longer write, live workers get
-        a fresh heartbeat, and the drift reference restarts from this observation.
+        it needs the usual versioned approval), old generations can no longer write, approvals issued
+        under the suspect clock are revoked, queue time is re-based on the now-stable wall clock
+        (no lease is left to resurrect), due times are clamped to it, live workers get a fresh
+        heartbeat, and the drift reference restarts from this observation.
         """
         identifier(request)
         with self.transaction():
@@ -325,17 +328,21 @@ class Queue:
                     or g["mono_ms"] - g["stable_since"] < CLOCK_STABLE_MS):
                 return False
             rows = self.db.execute("SELECT * FROM jobs WHERE state='running' ORDER BY id").fetchall()
-            if self.db.execute("SELECT 1 FROM clock_log WHERE kind='resume' AND detail LIKE ?",
-                               ('{"request":"' + request + '",%',)).fetchone():
+            if self.db.execute("SELECT 1 FROM clock_log WHERE kind='resume' AND json_extract(detail,'$.request')=?",
+                               (request,)).fetchone():
                 return False  # a resume request is used once
             for row in rows:
                 self._release(row, "cancelled" if self._cancel_requested(row["id"]) else "blocked", now,
                               "clock reconcile")
+            revoked = self.db.execute("UPDATE approvals SET consumed=2 WHERE consumed=0").rowcount
+            now = g["wall_ms"]
+            self.db.execute("UPDATE clock_floor SET last_ms=?", (now,))
+            self.db.execute("UPDATE jobs SET due=min(due,?) WHERE state IN ('queued','retry_wait')", (now,))
             self.db.execute("UPDATE workers SET heartbeat=? WHERE state IN ('active','draining')", (now,))
             self.db.execute("""UPDATE clock_guard SET halted=NULL,stable_since=NULL,
                 ref_offset=wall_ms-mono_ms,ref_mono=mono_ms WHERE id=1""")
-            self._clock_log(now, "resume", json.dumps({"request": request, "was": g["halted"], "reconciled": len(rows)},
-                                                      separators=(",", ":")))
+            self._clock_log(now, "resume", json.dumps({"request": request, "was": g["halted"], "reconciled": len(rows),
+                                                       "revoked": revoked}, separators=(",", ":")))
             return True
 
     def _event(self, job, previous, state, generation, now, reason):
@@ -504,6 +511,8 @@ class Queue:
         job, worker, generation, _ = claim
         with self.transaction():
             now = self._now()
+            if self._halted():
+                return False  # no write is trusted under a suspect clock; reconcile decides
             stale = self.db.execute("""SELECT 1 FROM workers WHERE session=?
                 AND (state IN ('stopped','lost') OR heartbeat<=?)""", (worker,now-WORKER_TTL)).fetchone()
             if stale:
