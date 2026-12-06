@@ -131,6 +131,11 @@ CONNECT_SCHEMA = (
     """CREATE TABLE unit_faults (unit TEXT PRIMARY KEY, consecutive INTEGER NOT NULL, total INTEGER NOT NULL,
         last_reason TEXT)""",
 )
+BLAME_SCHEMA = (
+    """CREATE TABLE unit_outcomes (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, job INTEGER NOT NULL, unit TEXT NOT NULL,
+    resource TEXT, worker TEXT, ok INTEGER NOT NULL CHECK(ok IN (0,1)), blame TEXT CHECK(blame IS NULL OR blame IN
+    ('RESOURCE','EXECUTOR','UNIT','TASK','QUOTA','CONTROL','UNKNOWN')))""",
+    """CREATE INDEX unit_outcomes_at ON unit_outcomes(at)""")
 
 
 def _default_monotonic():
@@ -295,7 +300,7 @@ class Queue:
                 if self.db.execute("PRAGMA application_id").fetchone()[0] != 1213280561:
                     raise ValueError("unrecognized database")
                 version = self.db.execute("PRAGMA user_version").fetchone()[0]
-                if version not in (1, 2, 3, 4, 5, 6, 7, 8):
+                if version not in (1, 2, 3, 4, 5, 6, 7, 8, 9):
                     raise ValueError("unsupported schema version")
                 actual = {row[0] for row in self.db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")}
                 expected = {sql for sql in SCHEMA if sql.startswith("CREATE")}
@@ -313,6 +318,8 @@ class Queue:
                     expected.update(EXECUTOR_SCHEMA)
                 if version >= 8:
                     expected.update(CONNECT_SCHEMA)
+                if version >= 9:
+                    expected.update(BLAME_SCHEMA)
                 if actual != expected:
                     raise ValueError("invalid queue schema")
                 if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
@@ -351,6 +358,10 @@ class Queue:
                     for statement in CONNECT_SCHEMA:
                         self.db.execute(statement)
                     self.db.execute("PRAGMA user_version=8")
+                if version < 9:
+                    for statement in BLAME_SCHEMA:
+                        self.db.execute(statement)
+                    self.db.execute("PRAGMA user_version=9")
         except BaseException:
             self.db.close()
             raise

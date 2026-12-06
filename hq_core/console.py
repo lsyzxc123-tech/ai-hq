@@ -31,7 +31,7 @@ from .queue import _queue_path, identifier
 STALE_MS = 60_000             # a snapshot older than this (in queue time) is shown as stale
 VIEW_TOKEN_MS = 5 * 60_000    # how long a signed view token is accepted
 APPROVAL_DEFAULT_MS = 3_600_000
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 def view_args(viewer, at):

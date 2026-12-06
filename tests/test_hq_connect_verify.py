@@ -104,16 +104,16 @@ if __name__ == "__main__":
 
 
 class Migration(HubBase):
-    def test_v7_to_v8(self):
+    def test_v7_to_v9(self):
         import sqlite3
         self.q.close()
         db = sqlite3.connect(self.dir + "/synthetic-queue.sqlite3", isolation_level=None)
-        for t in ("unit_links", "unit_reports", "unit_faults"):
+        for t in ("unit_links", "unit_reports", "unit_faults", "unit_outcomes"):
             db.execute("DROP TABLE " + t)
         db.execute("PRAGMA user_version=7")
         db.close()
         self.q = self.open()
-        self.assertEqual(self.q.db.execute("PRAGMA user_version").fetchone()[0], 8)
+        self.assertEqual(self.q.db.execute("PRAGMA user_version").fetchone()[0], 9)
         self.assertEqual(self.q.links(), {})
         self.assertRaisesRegex(PermissionError, "no units connected", self.req_unit, "media", "z", MEDIA)
         self.assertTrue(self.q.verify_audit())

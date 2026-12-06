@@ -41,9 +41,14 @@ MAX_TEXT = 160
 MAX_EVIDENCE = 10
 EVIDENCE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,99}#\d{1,7}")  # fullmatch only
 FAULT_LIMIT = 3
+PROBE_TURN_MS = 5_000  # half-open: how long the unit that broke the circuit waits for another unit's probe
 RECHECK_MS = 60_000  # a closed unit's waiting job is looked at again after this (never blocks other units)
 MAX_AT = 2 ** 53
 AT_SKEW_MS = 10 * 60_000  # a report may not claim a time further ahead than this
+BLAME_WINDOW_MS = 10 * 60_000  # evidence window for failure attribution
+BLAMES = ("RESOURCE", "EXECUTOR", "UNIT", "TASK", "QUOTA", "CONTROL", "UNKNOWN")
+COUNTS_FOR_UNIT = ("UNIT",)                  # unit quarantine streak
+COUNTS_FOR_CIRCUIT = ("RESOURCE", "UNKNOWN")  # resource circuit (unknown = safe hold of the shared resource)
 LINK_OF = {"active": "connected", "paused": "paused"}  # every other registry status -> disconnected
 LINK_STATES = ("connected", "paused", "disconnected", "quarantined")
 
@@ -254,7 +259,38 @@ class Hub(Router):
                     self.db.execute("UPDATE jobs SET due=? WHERE id=?", (until, row["id"]))
                     self._event(row["id"], row["state"], row["state"], row["attempt"], now, "deferred: " + why)
                 return "deferred: " + why
+            why = self._probe_turn(row, unit, now)
+            if why:
+                until = now + PROBE_TURN_MS
+                if row["due"] < until:
+                    self.db.execute("UPDATE jobs SET due=? WHERE id=?", (until, row["id"]))
+                    self._event(row["id"], row["state"], row["state"], row["attempt"], now, "deferred: " + why)
+                return "deferred: " + why
         return super()._authorize_claim(row, worker, now)
+
+    def _probe_turn(self, row, unit, now):
+        """Half-open probe rotation: the unit whose unattributed failure last hit the resource does not take
+        the probe while another connected unit has work waiting there. One unit's backlog therefore cannot
+        keep a shared circuit open for everyone (its probe failures would be judged on no new evidence)."""
+        r = self._route(row["id"])
+        if r is None:
+            return None
+        h = self.db.execute("SELECT open_until FROM resource_health WHERE resource=?", (r["resource"],)).fetchone()
+        if h is None or not 0 < h[0] <= now:
+            return None
+        last = self.db.execute("""SELECT unit FROM unit_outcomes WHERE resource=? AND ok=0
+            AND blame IN ('RESOURCE','UNKNOWN') ORDER BY id DESC LIMIT 1""", (r["resource"],)).fetchone()
+        if last is None or last[0] != unit:
+            return None
+        if row["due"] > h[0]:
+            return None  # already yielded once in this half-open period: take the probe now (no endless yield)
+        other = self.db.execute("""SELECT 1 FROM jobs j JOIN routes rt ON rt.job=j.id JOIN authorizations a ON a.job=j.id
+            JOIN unit_links l ON l.unit=a.unit AND l.state='connected'
+            WHERE rt.resource=? AND a.unit!=? AND j.state IN ('queued','retry_wait') AND j.due<=?
+            AND NOT EXISTS (SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent
+                            WHERE d.job=j.id AND p.state!='succeeded') LIMIT 1""",
+                                (r["resource"], unit, now)).fetchone()
+        return "probe turn of another unit" if other else None
 
     def _act_allowed(self, action, row, now):
         if not super()._act_allowed(action, row, now):
@@ -267,17 +303,108 @@ class Hub(Router):
 
     def _released(self, row, state, now, reason):
         was_running = row["state"] == "running"
-        super()._released(row, state, now, reason)
+        lost = was_running and state == "blocked" and reason == "expired"  # lease lost (Phase 2 blocks it)
+        failed = was_running and (state in ("failed", "retry_wait") or lost)
+        saved = getattr(self, "_blame", None)
+        self._blame = self._attribute(row, state, now, reason) if failed else None
+        try:
+            super()._released(row, state, now, reason)  # Router consults _circuit_counts() for the circuit
+            blame = self._blame
+        finally:
+            self._blame = saved
+        if was_running and (state in ("succeeded", "failed", "retry_wait") or lost):
+            self._outcome(row, state, now, blame)
         if was_running and state in ("retry_wait", "blocked"):
             unit = self._job_unit(row["id"])
             if unit is not None and self._unit_closed(unit) in ("unit disconnected", "unit quarantined"):
                 # Work that was running at disconnect does not wait to run again later: drain it too.
                 self._drain(now, unit, self.links()[unit])
-        if not was_running or state not in ("succeeded", "failed", "retry_wait"):
-            return  # cancels and blocks say nothing about the unit's health
+        if not was_running or not (state in ("succeeded", "failed", "retry_wait") or lost):
+            return  # cancels and other blocks say nothing about the unit's health
         unit = self._job_unit(row["id"])
-        if unit is not None:
-            self._fault(now, unit, None if state == "succeeded" else "job " + ("failed" if state == "failed" else "retry"))
+        if unit is None:
+            return
+        if state == "succeeded":
+            self._fault(now, unit, None)
+        elif blame in COUNTS_FOR_UNIT:
+            self._fault(now, unit, "job failed (UNIT)")
+        elif blame == "CONTROL":
+            # Common-control integrity is broken: stop everything (the safe direction); HQ releases it.
+            self.db.execute("""UPDATE control_state SET kill_reason='control_integrity',kill_by='hub',kill_at=?
+                WHERE id=1 AND kill_at IS NULL""", (now,))
+            self._audit(now, "hub", "kill", row["id"], "allow", {"reason": "control integrity", "unit": unit})
+
+    # ---------- failure attribution (G-P5-BLAME) ----------
+    def _circuit_counts(self, row, state, now):
+        return getattr(self, "_blame", None) in COUNTS_FOR_CIRCUIT
+
+    def _attribute(self, row, state, now, reason):
+        """Who a failed attempt is blamed on, from execution records only (never from the failure text or an
+        executor's own claim). Deterministic; anything not proven is UNKNOWN (held, blamed on nobody's unit)."""
+        unit = self._job_unit(row["id"])
+        r = self._route(row["id"])
+        if unit is None or r is None:
+            return "CONTROL"  # every Hub job is authorized and routed before it can run
+        res, worker, since = r["resource"], row["worker"], now - BLAME_WINDOW_MS
+        if reason == "expired":
+            w = self.db.execute("SELECT state FROM workers WHERE session=?", (worker,)).fetchone()
+            if w is not None and w[0] == "lost":
+                return "EXECUTOR"  # the executor went silent; the work itself said nothing
+            if self._killed() or self._unit_closed(unit) or self._route_invalid(r) \
+                    or not self._executor_ok(worker, res):
+                return "UNKNOWN"  # HQ itself refused the renew (stop, closed unit, changed route or binding)
+            # The executor stayed alive but the job hung: judge it like any other final failure below.
+        # QUOTA is enforced before a claim (the window is reserved, the job is deferred without using an
+        # attempt), so a running job cannot fail from quota; window fullness is never taken as an excuse.
+
+        def last(where, *args):
+            # Order by record id (insertion order), not time: several outcomes can share one clock reading.
+            v = self.db.execute("SELECT max(id) FROM unit_outcomes WHERE at>=? AND " + where, (since,) + args).fetchone()[0]
+            return -1 if v is None else v
+        RES_FAIL = "ok=0 AND coalesce(blame,'') IN ('RESOURCE','UNKNOWN')"  # failures that speak about the resource
+        EXE_FAIL = "ok=0 AND coalesce(blame,'') IN ('EXECUTOR','RESOURCE','UNKNOWN')"  # never a unit's own fault
+        # The shared resource failed for others too and has not worked since: a proven RESOURCE failure of
+        # another unit, or unattributed failures from at least two other units (one unit cannot vouch alone).
+        ok_res = last("resource=? AND ok=1", res)
+        if last("resource=? AND unit!=? AND ok=0 AND blame='RESOURCE'", res, unit) > ok_res:
+            return "RESOURCE"
+        others = self.db.execute("SELECT count(DISTINCT unit) FROM unit_outcomes WHERE at>=? AND id>? AND resource=? "
+                                 "AND unit!=? AND " + RES_FAIL, (since, ok_res, res, unit)).fetchone()[0]
+        if others >= 2:
+            return "RESOURCE"
+        # The executor failed for another unit while the resource worked elsewhere.
+        worker_fail = last("worker=? AND unit!=? AND " + EXE_FAIL, worker, unit)
+        if worker_fail >= 0 and last("resource=? AND worker!=? AND ok=1", res, worker) >= 0 \
+                and last("worker=? AND ok=1", worker) < worker_fail:
+            return "EXECUTOR"
+        # Both proven healthy: the resource worked for another unit and the executor worked, each after its
+        # last failure. Then the attempt is the unit's (final failure) or the task's (a retry is left).
+        res_ok = last("resource=? AND unit!=? AND ok=1", res, unit)
+        exe_ok = last("worker=? AND ok=1", worker)
+        if res_ok >= 0 and exe_ok >= 0 and res_ok >= last("resource=? AND unit!=? AND " + RES_FAIL, res, unit) \
+                and exe_ok >= last("worker=? AND unit!=? AND " + EXE_FAIL, worker, unit):
+            return "UNIT" if state in ("failed", "blocked") else "TASK"
+        return "UNKNOWN"
+
+    def _outcome(self, row, state, now, blame):
+        r = self._route(row["id"])
+        unit = self._job_unit(row["id"])
+        if unit is None:
+            return
+        self.db.execute("DELETE FROM unit_outcomes WHERE at<?", (now - 24 * 3_600_000,))
+        self.db.execute("INSERT INTO unit_outcomes(at,job,unit,resource,worker,ok,blame) VALUES(?,?,?,?,?,?,?)",
+                        (now, row["id"], unit, r["resource"] if r else None, row["worker"], int(state == "succeeded"),
+                         blame))
+        if blame is not None:
+            self._audit(now, "hub", "blame", row["id"], "hold", {"unit": unit, "blame": blame,
+                                                                  "resource": r["resource"] if r else None})
+
+    def blame_summary(self, unit=None):
+        """Failures by attribution kept in unit_outcomes (last 24 hours; for the console and HQ review)."""
+        q = "SELECT unit,blame,count(*) n FROM unit_outcomes WHERE ok=0"
+        rows = self.db.execute(q + (" AND unit=?" if unit else "") + " GROUP BY unit,blame ORDER BY unit,blame",
+                               (unit,) if unit else ()).fetchall()
+        return [dict(r) for r in rows]
 
     # ---------- faults (isolation) ----------
     def _fault(self, now, unit, reason):
