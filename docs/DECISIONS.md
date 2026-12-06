@@ -23,3 +23,5 @@
 | 2026-12-06 | Phase 2 통제는 큐와 같은 SQLite 트랜잭션 안에서 판정(요청·실행 직전·임대 연장 3번). 서명은 HMAC + 1회용 nonce(서명자별) + 배치 id, 검증 키는 DB 밖 | [#109](https://github.com/lsyzxc123-tech/ai-hq/pull/109) |
 | 2026-12-06 | 비용 모름·초과·임대 유실은 0원 처리하지 않고 계열사 신규 실행을 얼림. 본사 서명 정산으로만 풂 | [#109](https://github.com/lsyzxc123-tech/ai-hq/pull/109) |
 | 2026-12-06 | 요청자도 자기 키로 서명. 계열사 승인자는 자기가 만들거나 권한 준 주체의 요청을 승인 못 함. 계열사는 본사 결정을 낮추기·끄기만 가능 | [#109](https://github.com/lsyzxc123-tech/ai-hq/pull/109) |
+| 2026-12-06 | Phase 3 라우터: 모델 이름은 코드가 아니라 본사 서명 명부의 자료. 정형 코드로 되는 업무는 모델을 쓰지 않음. 고른 자원·버전·업무를 승인 digest 에 넣어 모델 바꿔치기 차단 | [#110](https://github.com/lsyzxc123-tech/ai-hq/pull/110) |
+| 2026-12-06 | 자료 등급·위험 하한이 없으면 비밀·위험 3(fail closed). 돈 드는 경로는 그 달 본사 전체 한도 줄이 있어야 실행 | [#110](https://github.com/lsyzxc123-tech/ai-hq/pull/110) |
