@@ -3,7 +3,7 @@
 Claude·ChatGPT(Codex)·이후 승인된 AI가 **지금 상태에서 바로 이어받기** 위한 한 장. 단계별 상세는 `docs/PHASE_*_HANDOFF.md`, 규칙 입구는 [AGENTS.md](../AGENTS.md).
 이 문서의 SHA·PR 상태는 적은 시각 기준이다. 이어받는 AI는 먼저 `git log origin/main -1` 과 열린 PR 목록으로 다시 확인한다.
 
-- 마지막 갱신: 2026-12-06 23:10 KST (Claude). 기준 main: 이 문서를 넣은 PR 의 머지 커밋 (`git log origin/main -1`).
+- 마지막 갱신: 2026-12-07 02:30 KST (Claude). 기준 main: 이 문서를 넣은 PR 의 머지 커밋 (`git log origin/main -1`).
 - **담당 (12-06 22:33 KST 사용자 지시)**: 개발·기술 운영은 Claude 로 일원화. Codex 담당 #93 을 Claude 가 인수. ChatGPT 는 자문·설계 검토·보고서 분석만. 다른 AI 신규 개발 참여는 별도 지시 전까지 중단.
 
 ## 1. 목표
@@ -22,6 +22,8 @@ AI Enterprise OS: 본사가 여러 AI·계열사를 한 곳에서 목표 중심�
 | 증권사 대시보드 | 완료: 비밀번호 기억 제거 엔진 #19 `35773a5`, 갱신 버튼·토큰 경로 제거 + 게시 전 토큰 칸 검사 엔진 #20 `6ac7bfc`, 엔진 머리말 #21 `8c391ef` (사용자 A1 승인, 12-06). 게시 run 47655332161 성공 확인. 옛 토큰 폐기는 **사용자** | 아래 4절 |
 | 헌장 멀티 AI 문구 | 완료 | inbox #3 (`5b10075`) |
 | 2 이후 | 시작 전 | 1B 완료·승인 뒤 |
+| 2 합성 통제 · 3 모델 라우터 | 머지 (합성, 운영 연결 없음) | #109 `a89d673` · #110 `e4a3d9c` |
+| 4 통합 콘솔·대시보드 | 합성 구현 + 독립 검증 2회 + 디자인 시스템 v1, PR 진행 | [#114](https://github.com/lsyzxc123-tech/ai-hq/pull/114), `docs/PHASE_4_CONSOLE.md`, `docs/DESIGN_SYSTEM.md` |
 | 자율 운영 루프 | A1 합성 구현·독립 검증 2회 완료 (운영 연결 없음). A2 그림자 = 승인 필요 | docs/AUTONOMY_LOOP.md 13절, `hq_core/agenda.py`, `dashboard/discover.py`, `tests/test_agenda.py` |
 
 ### 보안 조치 (사용자가 직접, 12-06 확인)
@@ -41,6 +43,7 @@ AI Enterprise OS: 본사가 여러 AI·계열사를 한 곳에서 목표 중심�
 3. (끝) #109 머지 `a89d673` (사용자 승인, 12-06).
 4. (끝) Phase 3 모델 라우터 합성 — [#110](https://github.com/lsyzxc123-tech/ai-hq/pull/110) 머지 `e4a3d9c`, 설계 `docs/PHASE_3_ROUTER.md`. 다음 = Phase 4 설계. 실제 모델 호출·유료 API·비용은 미승인.
 4-1. **자율 운영 루프** ([AUTONOMY_LOOP](AUTONOMY_LOOP.md)): A1 합성 끝(독립 검증 2회). 다음 = A2 그림자 모드 승인 묶음(예약 내용 변경·`hq-precheck.yml` 감시 key, 비용 0). A3 전에 '바뀔 파일 목록 필수'. A4 차단 조건에 원장 서명 추가.
+4-2. **Phase 4** ([PHASE_4_CONSOLE](PHASE_4_CONSOLE.md)): 콘솔·실행기 결합·호출 한도·무료→유료 통제·대시보드 디자인 시스템 v1 — [#114](https://github.com/lsyzxc123-tech/ai-hq/pull/114). 다음 = 콘솔 화면 토큰 맞추기, Phase 5 연결 인터페이스. 실제 인증·호스팅·모델 연결은 미승인.
 5. Phase 2 운영 차단 조건(승인 키 분리 등)은 계정·권한이 걸려 승인 대상 — 설계만.
 6. **증권사 대시보드 실행 토큰**: 코드 경로 제거 끝(엔진 #20 `6ac7bfc`, 게시 전 토큰 칸 검사 포함). 남은 위험 = 12-02 이전 게시본의 옛 갱신 토큰이 아직 유효할 수 있음 → 폐기 승인됨(A2), **사용자가 직접** GitHub 토큰 Revoke + `ai-securities`(·엔진) 시크릿 `DASHBOARD_TRIGGER_TOKEN` 삭제. 어디서도 안 쓰여 영향 없음.
 7. **사이트 게시 읽기 범위 (A4)**: `HQ_READ_TOKEN` 에 `momentum-bot` 추가 끝(사용자, 12-06). `bid-brief` 는 계정에 저장소가 없어 명부에서 보관 처리(#107). 다음 게시에서 momentum-bot 칸이 '모름'에서 바뀌는지 확인.
@@ -59,22 +62,22 @@ Linux: 1B-4 뒤 우회 없이 지원 환경(ext4·xfs 로컬 볼륨)에서 실�
 
 ```yaml
 handoff:
-  current_phase: Phase 2 머지(a89d673) / Phase 3 라우터 합성 머지(e4a3d9c)
-  objective: Phase 3 머지 후 Phase 4 통합 채팅·대시보드 설계
+  current_phase: Phase 4 합성 (#114) / Phase 2·3 머지(a89d673·e4a3d9c)
+  objective: Phase 4 합성 콘솔·대시보드 디자인 시스템 머지 → 콘솔 토큰 맞추기 → Phase 5 인터페이스
   owner: Claude (#93 인수·#99·문서). Codex 참여 중단 (12-06)
   base_commit: fae2b2f (#107)
-  current_commit: "#110 head (claude/project-thread-1ao9fz-phase3)"
-  working_branch: claude/project-thread-1ao9fz-phase3 (#110, base main a89d673. #93 브랜치 921877e 보존)
-  pull_request: "#110 (Phase 3)"
+  current_commit: "#114 head (claude/project-thread-1ao9fz-phase4)"
+  working_branch: claude/project-thread-1ao9fz-phase4 (#114, base main d7311df. #93 브랜치 921877e 보존)
+  pull_request: "#114 (Phase 4)"
   owned_files: 위 3절 표
   completed_tasks: [Phase 0, 1A, 1B-1~1B-4 (#99 머지 191c04b), Phase 2 합성 통제 (#109 머지 a89d673), Phase 3 라우터 합성 (#110), P0 #94 #95 #96 #98, 공통 문서 #97, 헌장 inbox #3, PR 시험 CI #107]
   remaining_tasks: 위 4절
-  tests_passed: "#110 로컬 360 OK · 모의 실행 python -m hq_core.router · 독립 검증 적대 시험 48·23개 (결함 14개 수정) | #109 로컬 315 OK · CI linux·windows PASS · 독립 검증 2·3차 적대 시험 51·42개 (결함 수정 뒤 보안 시험 전부 통과) | #99 CI linux 251 PASS (ext4, 실제) · windows 251 PASS (고정 볼륨, 실제) · 합성 데모 42 · 시계 시험 30 · 볼륨 시험 10 · 독립 검증 적대 시험 44 (찾은 결함 8개 수정)"
+  tests_passed: "#114 로컬 460 OK · 독립 검증 적대 시험 14·15개 (결함 5·4개 수정) · 대시보드 PC 1440·폰 390 렌더 콘솔 오류 0 | #110 로컬 360 OK · 모의 실행 python -m hq_core.router · 독립 검증 적대 시험 48·23개 (결함 14개 수정) | #109 로컬 315 OK · CI linux·windows PASS · 독립 검증 2·3차 적대 시험 51·42개 (결함 수정 뒤 보안 시험 전부 통과) | #99 CI linux 251 PASS (ext4, 실제) · windows 251 PASS (고정 볼륨, 실제) · 합성 데모 42 · 시계 시험 30 · 볼륨 시험 10 · 독립 검증 적대 시험 44 (찾은 결함 8개 수정)"
   tests_failed: []
   tests_not_run: [OCI 실제 인스턴스, 실제 절전·재부팅, 여러 프로세스 동시 시계 이상, 사용자 PC Windows, 실사이트 로그인(프록시가 github.io 막음)]
   known_issues: docs/KNOWN_ISSUES.md
   pending_approvals: [운영 활성화(별도), 엔진 level4_extra.txt 라벨 머리말(4단계), 명부 밖 토큰 ai-securities-dashboard 폐기]
   user_actions: []  # A2 끝: 토큰 삭제 + ai-securities 시크릿 없음 확인 (12-07 00:13 KST)  # HQ_READ_TOKEN 에 momentum-bot 추가 끝(12-06), bid-brief 는 저장소 없음 → 명부 보관(#107)
-  next_action: "Phase 4 통합 채팅·대시보드 설계 (합성)"
+  next_action: "#114 CI 확인·머지 → 콘솔 render_page 디자인 토큰 → Phase 5 연결 인터페이스"
   resume_conditions: 최신 main·#93 HEAD 를 다시 읽고 3절 소유 표를 지킬 것
 ```

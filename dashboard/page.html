@@ -354,6 +354,129 @@
 .hq .stack td::before{content:attr(data-l);color:var(--color-fg-muted);font-size:var(--cds-font-size-caption)}
 .hq .stack td.n{text-align:left}
 }
+/* ===== HQ 디자인 시스템 v1 (2026-12-07, 계열사 공용 — 원본 docs/DESIGN_SYSTEM.md) =====
+   어두운 바탕 + 절제된 파랑 강조 하나. 상태색(초록·노랑·빨강)은 상태 표시에만, 합성 자료는 보라 점선 표시.
+   숫자는 고정폭 숫자(tabular), 장식용 움직임 없음 (불러오는 중 표시만). 호스트 토큰은 .hq 안에서만 덮어쓴다 */
+.hq{color-scheme:dark;
+--ds-bg:#0a0d13;--ds-surface:#10141c;--ds-surface-2:#151b26;--ds-line:#212838;--ds-line-2:#2c3547;
+--ds-fg:#e8ecf3;--ds-fg-2:#b4bccb;--ds-fg-3:#8a93a6;
+--ds-accent:#4d8dff;--ds-accent-strong:#2f6fe8;/* 흰 글자 위 버튼 바탕은 strong(대비 4.6:1), 글자·선 강조는 accent(바탕 대비 5.8:1) */--ds-accent-soft:rgba(77,141,255,.14);
+--ds-ok:#3ccf91;--ds-warn:#f2b441;--ds-bad:#ff6b6b;--ds-syn:#b39dff;
+--ds-r:8px;--ds-r-lg:12px;--ds-gap:12px;--ds-pad:16px;
+--ds-font:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
+--ds-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+--color-bg:var(--ds-bg);--color-panel:var(--ds-surface);--color-fg:var(--ds-fg);--color-fg-muted:var(--ds-fg-3);--color-border-line:var(--ds-line);
+--color-ok:var(--ds-ok);--color-warn:var(--ds-warn);--color-bad:var(--ds-bad);--color-bg-hover:var(--ds-surface-2);
+--font-anthropic-sans:var(--ds-font);--font-anthropic-serif:var(--ds-font);
+--cds-font-size-caption:12px;--cds-font-size-body:14px;--cds-font-size-heading:15px;--cds-font-weight-medium:600;
+--cds-gap-xs:4px;--cds-gap-sm:8px;--cds-gap-md:12px;--cds-gap-lg:20px;--cds-pad-lg:16px;--cds-radius:var(--ds-r);
+--cds-chart-grid:#1b2230;--cds-chart-reference:var(--ds-fg-2);--cds-chart-status-critical:var(--ds-bad);--accent:var(--ds-accent);
+background:var(--ds-bg);color:var(--ds-fg);font:14px/1.5 var(--ds-font);padding:16px;border-radius:var(--ds-r-lg);min-height:100%;
+font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
+.hq ::selection{background:var(--ds-accent-soft)}
+.hq-title{font-weight:700;font-size:clamp(20px,3cqi,24px);letter-spacing:-.01em}
+.hq h2{font-size:14px;font-weight:600;color:var(--ds-fg);letter-spacing:-.005em}
+.hq-card,.hq-unit,.hq-repo,.hq-kpis{background:var(--ds-surface);border-color:var(--ds-line);border-radius:var(--ds-r)}
+.hq-card{padding:14px 16px;gap:12px}
+.hq-card:hover,.hq-unit:hover{border-color:var(--ds-line-2)}
+.hq-kpi .v,.hq-rbig,.hq-st .pct,.hq-line>summary .big,.hq-bchip b{font-family:var(--ds-font);font-weight:650;letter-spacing:-.02em}
+.hq-kpi .v{font-size:24px}
+.hq-btn{background:var(--ds-accent-strong);border-color:var(--ds-accent-strong);color:#fff;font-weight:600;border-radius:6px}
+.hq-btn:hover{background:#2559c4;border-color:#2559c4}
+.hq-btn.ghost{background:transparent;color:var(--ds-fg);border-color:var(--ds-line-2)}
+.hq-btn.ghost:hover{background:var(--ds-surface-2)}
+.hq-btn.busy::after{border-color:#fff;border-top-color:transparent}
+.hq-pill,.hq-ext,.hq-fn,.hq-bchip{border-radius:6px;border-color:var(--ds-line-2)}
+.hq-pill.on,.hq-fn.root{background:var(--ds-accent-soft);color:var(--ds-fg);border-color:var(--ds-accent)}
+.hq-tab.on{color:var(--ds-accent)}
+.hq-tab.on::before{background:var(--ds-accent)}
+.hq-unit.on{border-color:var(--ds-accent);box-shadow:0 0 0 1px var(--ds-accent)}
+.hq-tag{border-radius:4px;padding:0 6px;line-height:18px;border-color:var(--ds-line-2);color:var(--ds-fg-2)}
+.hq-rbar i,.hq-rings{background:var(--ds-accent)}
+.hq-ring{background:conic-gradient(var(--ds-accent) calc(var(--p,0)*1%),var(--cds-chart-grid) 0)}
+.hq-toast{background:var(--ds-surface-2);color:var(--ds-fg);border:1px solid var(--ds-line-2)}
+.hq a{color:var(--ds-fg)}
+.hq a:hover{color:var(--ds-accent)}
+.hq :focus-visible{outline:2px solid var(--ds-accent)!important;outline-offset:2px}
+.hq-nav{background:var(--ds-surface);border-color:var(--ds-line)}
+.hq-rmine{background:color-mix(in srgb,var(--ds-warn) 9%,var(--ds-surface))}
+.hq-st .box{background:var(--ds-surface-2)}
+.hq th{color:var(--ds-fg-3);font-weight:500}
+.hq td,.hq th{border-color:var(--ds-line)}
+/* 장식용 움직임 끔 (불러오는 중 표시만 남김) */
+.hq *,.hq *::before,.hq *::after{animation:none!important;transition:none!important}
+.hq-btn.busy::after,.hq-ptr.spin::after{animation:hq-spin .7s linear infinite!important}
+/* ---- 첫 화면 개요 ---- */
+.ds-status{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:12px 16px;border:1px solid var(--ds-line);border-left:3px solid var(--ds-fg-3);border-radius:var(--ds-r);background:var(--ds-surface)}
+.ds-status.ok{border-left-color:var(--ds-ok)}.ds-status.warn{border-left-color:var(--ds-warn)}.ds-status.bad{border-left-color:var(--ds-bad)}
+.ds-status .lv{font-weight:700;font-size:16px;white-space:nowrap}
+.ds-status.ok .lv{color:var(--ds-ok)}.ds-status.warn .lv{color:var(--ds-warn)}.ds-status.bad .lv{color:var(--ds-bad)}
+.ds-status .why{color:var(--ds-fg-2);font-size:13px}
+.ds-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ds-gap)}
+.ds-kpi{display:grid;gap:4px;align-content:start;text-align:left;font:inherit;color:inherit;padding:12px 14px;background:var(--ds-surface);border:1px solid var(--ds-line);border-radius:var(--ds-r);cursor:pointer;min-height:96px}
+.ds-kpi:hover{border-color:var(--ds-line-2)}
+.ds-kpi .l{font-size:12px;color:var(--ds-fg-3)}
+.ds-kpi .v{font-size:26px;font-weight:650;letter-spacing:-.02em;line-height:1.15;white-space:nowrap}
+.ds-kpi .v small{font-size:13px;font-weight:500;color:var(--ds-fg-3);margin-left:4px;letter-spacing:0}
+.ds-kpi .s{font-size:12px;color:var(--ds-fg-2)}
+.ds-kpi .v.warn{color:var(--ds-warn)}.ds-kpi .v.bad{color:var(--ds-bad)}.ds-kpi .v.na{color:var(--ds-fg-3)}
+.ds-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--ds-gap);align-items:start}
+.ds-span2{grid-column:span 2}.ds-all{grid-column:1/-1}
+.ds-prov{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:center;font-size:11px;color:var(--ds-fg-3);border-top:1px solid var(--ds-line);padding-top:8px;margin-top:2px}
+.ds-badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;line-height:16px;padding:0 6px;border-radius:4px;border:1px solid var(--ds-line-2);color:var(--ds-fg-2);white-space:nowrap}
+.ds-badge.real::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--ds-ok)}
+.ds-badge.syn{border-style:dashed;border-color:var(--ds-syn);color:var(--ds-syn)}
+.ds-badge.est{border-style:dashed;color:var(--ds-warn);border-color:color-mix(in srgb,var(--ds-warn) 60%,transparent)}
+.ds-badge.stale{color:var(--ds-warn);border-color:var(--ds-warn)}
+.ds-badge.miss{color:var(--ds-fg-3)}
+.ds-list{list-style:none;margin:0;padding:0;display:grid}
+.ds-list li{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:2px 10px;align-items:baseline;padding:8px 0;border-top:1px solid var(--ds-line)}
+.ds-list li:first-child{border-top:0;padding-top:0}
+.ds-list .dot{width:8px;height:8px;border-radius:50%;background:var(--ds-fg-3);align-self:center}
+.ds-list .dot.bad{background:var(--ds-bad)}.ds-list .dot.warn{background:var(--ds-warn)}.ds-list .dot.ok{background:var(--ds-ok)}
+.ds-list .t{font-size:13px}
+.ds-list .m{font-size:12px;color:var(--ds-fg-3);white-space:nowrap}
+.ds-list a.go{font-size:12px;color:var(--ds-accent);white-space:nowrap}
+/* 단계 줄 (Gantt 형): 칸 = 단계, 채움 = 완료 항목 비율 */
+.ds-phases{display:grid;gap:8px}
+.ds-ph{display:grid;grid-template-columns:4.2em minmax(0,1fr) 3.2em;gap:8px;align-items:center;font-size:12px}
+.ds-ph .n{color:var(--ds-fg-2);white-space:nowrap}
+.ds-ph .tr{height:8px;border-radius:2px;background:var(--cds-chart-grid);overflow:hidden}
+.ds-ph .tr i{display:block;height:100%;background:var(--ds-accent)}
+.ds-ph.done .tr i{background:color-mix(in srgb,var(--ds-accent) 55%,var(--ds-surface))}
+.ds-ph.cur .n{color:var(--ds-fg);font-weight:600}
+.ds-ph.cur .tr{outline:1px solid var(--ds-accent);outline-offset:1px}
+.ds-ph .p{text-align:right;color:var(--ds-fg-3);font-variant-numeric:tabular-nums}
+.ds-ph.cur .p{color:var(--ds-fg)}
+.ds-ph .tr{display:flex}
+.ds-ph .tr i{flex:none}
+.ds-ph .tr b.gate{margin-left:auto;height:100%;background:repeating-linear-gradient(135deg,var(--ds-warn) 0 2px,transparent 2px 5px);opacity:.7}
+.ds-ph .lb{grid-column:2/-1;font-size:12px;color:var(--ds-fg-3);margin-top:-4px}
+.ds-ph.cur .lb{color:var(--ds-fg-2)}
+.ds-list li.hq-empty{display:block}
+/* 상태 매트릭스: 행 = 부서(명부), 열 = 점검 항목 */
+.ds-mx{width:100%;border-collapse:collapse;font-size:13px}
+.ds-mx th{font-size:11px;font-weight:500;color:var(--ds-fg-3);text-align:center;padding:4px 6px;border-bottom:1px solid var(--ds-line);white-space:nowrap}
+.ds-mx th:first-child{text-align:left}
+.ds-mx td{padding:7px 6px;border-bottom:1px solid var(--ds-line);text-align:center;vertical-align:middle}
+.ds-mx td:first-child{text-align:left;white-space:nowrap}
+.ds-mx tr:last-child td{border-bottom:0}
+.ds-mx tbody tr{cursor:pointer}
+.ds-mx tbody tr:hover td{background:var(--ds-surface-2)}
+.ds-cell{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ds-fg-2);white-space:nowrap}
+.ds-cell::before{content:'';width:8px;height:8px;border-radius:2px;background:var(--ds-line-2)}
+.ds-cell.ok::before{background:var(--ds-ok)}.ds-cell.warn::before{background:var(--ds-warn)}.ds-cell.bad::before{background:var(--ds-bad)}
+.ds-cell.na{color:var(--ds-fg-3)}
+.ds-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--ds-fg-3)}
+.ds-chat{display:grid;gap:8px}
+.ds-chat .q{font-size:13px;color:var(--ds-fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ds-more{font:inherit;font-size:12px;color:var(--ds-accent);background:none;border:0;padding:0;cursor:pointer;justify-self:start}
+.ds-detail>summary{font-size:13px;color:var(--ds-fg-2)}
+@container (max-width:1000px){.ds-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ds-span2{grid-column:1/-1}}
+@container (max-width:640px){.hq{padding:12px}.ds-grid{grid-template-columns:minmax(0,1fr)}.ds-span2,.ds-all{grid-column:auto}
+.ds-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.ds-kpi{min-height:84px;padding:10px 12px}.ds-kpi .v{font-size:22px}
+.ds-status{grid-template-columns:auto minmax(0,1fr)}.ds-status .ds-badge{grid-column:1/-1;justify-self:start}
+.ds-mx .opt{display:none}}
 </style>
 
 <div class='hq'>
@@ -372,21 +495,21 @@
 </div>
 
 <section class='hq-view' data-view='summary'>
-<div class='hq-brief' data-draw='brief' data-source='todos prs cost_total'></div>
-<div class='hq-kpis' id='kpis'>
-  <div class='hq-kpi' id='kpi-wait'><div class='v dash-skeleton' data-draw='kWait' data-source='pr_waiting'>—</div><div class='l'>승인 기다리는 PR</div></div>
-  <div class='hq-kpi' id='kpi-cost'><div class='v dash-skeleton' data-draw='kTotal' data-source='cost_total'>—</div><div class='l'><span data-draw='month' data-source='cost_month'>—</span> AI 비용</div></div>
-  <div class='hq-kpi' id='kpi-over'><div class='v dash-skeleton' data-draw='kOver' data-source='over_count'>—</div><div class='l'>월 한도 넘은 프로젝트</div></div>
-  <div class='hq-kpi' id='kpi-unlisted'><div class='v dash-skeleton' data-draw='unlistedN' data-source='unlisted_count'>—</div><div class='l'>명단에 없는 저장소</div></div>
+<div class='ds-status' role='status' data-draw='opsStatus' data-source='built alerts runs leaks actions_usage tokens prs costs'></div>
+<div class='ds-kpis' data-draw='dsKpis' data-source='prs todos cost_total costs cost_month roadmap_total'></div>
+<div class='ds-grid'>
+<section class='hq-card'><div class='hq-h'><h2>긴급한 문제</h2><p class='hq-small'>위험 먼저 · 최대 6건</p></div><div data-draw='urgent' data-source='alerts runs leaks actions_usage tokens prs costs built'></div></section>
+<section class='hq-card'><div class='hq-h'><h2>개발 단계</h2><p class='hq-small'>AI Enterprise OS · 칸 = 완료 항목 비율</p></div><div data-draw='phases' data-source='roadmap built'></div></section>
+<section class='hq-card'><div class='hq-h'><h2>자율 운영</h2><p class='hq-small'>단계별 상태와 실제 결과</p></div><div data-draw='autonomy' data-source='roadmap built'></div></section>
+<section class='hq-card ds-span2'><div class='hq-h'><h2>부서 상태</h2><p class='hq-small'>줄을 누르면 그 부서만 봄 · 부서는 명부에서</p></div><div data-draw='matrix' data-source='units runs project_status roadmap_projects costs prs built'></div></section>
+<section class='hq-card'><div class='hq-h'><h2>지시</h2><p class='hq-small'>통합 채팅 입구</p></div><div class='ds-chat' data-draw='chatEntry' data-source='orders built'></div></section>
 </div>
-<section class='hq-sec'>
-  <div class='hq-h'><h2>부서</h2><p class='hq-small'>카드를 누르면 그 부서만 봅니다 · 진행률 = 로드맵, 비용 = 이번 달 기록</p></div>
-  <div class='hq-units' data-draw='unitGrid' data-source='units roadmap_projects costs prs'></div>
-</section>
 <section class='hq-card'>
   <div class='hq-h'><h2>가장 오래 기다린 승인</h2><p class='hq-small'>색 = 기다린 날수</p></div>
   <div class='hq-scroll'><table class='stack prt'><thead><tr><th>PR</th><th>부서</th><th>대기</th><th>결정</th></tr></thead><tbody data-draw='prTop' data-source='prs units'></tbody></table></div>
 </section>
+<details class='hq-fold ds-detail'><summary>세부: 저장소별 실행 · 프로젝트 보고 · 최근 활동</summary>
+<div class='hq-folds'>
 <section class='hq-card'>
   <div class='hq-h'><h2>실행 신호등</h2><p class='hq-small'>저장소별 GitHub Actions 최근 실행 · 초록 정상 · 노랑 마지막 실행 실패 · 막힘 무료 한도 초과로 시작 못 함(코드 오류 아님) · 빨강 예약이 안 돔 · 모름 = 못 읽음</p></div>
   <ul class='hq-lamps' data-draw='runLamps' data-source='runs units'></ul>
@@ -399,6 +522,8 @@
   <div class='hq-h'><h2>최근 활동</h2><p class='hq-small'>머지·승인·보류·지시·답 시간순 (알림은 기록이 없어 빠짐)</p></div>
   <ul class='hq-tl' data-draw='timeline' data-source='merged decisions orders alerts'></ul>
 </section>
+</div>
+</details>
 </section>
 
 <section class='hq-view' data-view='orders'>
@@ -482,6 +607,10 @@
 </section>
 
 <section class='hq-view' data-view='org'>
+<section class='hq-sec'>
+  <div class='hq-h'><h2>부서 카드</h2><p class='hq-small'>카드를 누르면 그 부서만 봅니다 · 진행률 = 로드맵, 비용 = 이번 달 기록</p></div>
+  <div class='hq-units' data-draw='unitGrid' data-source='units roadmap_projects costs prs'></div>
+</section>
 <section class='hq-sec' id='org'>
   <div class='hq-h'><h2>조직도</h2><p class='hq-small'>원본 ai-hq <code>registry/units.yaml</code> · 위는 가계도(이름만), 아래는 상세 · 건강 = 저장소 상태·토큰 만료·공개 점검 중 가장 나쁜 것</p></div>
   <div class='hq-org' data-draw='orgTree' data-source='units'></div>
@@ -617,7 +746,7 @@ const HQM = (() => {
     const txt = el.textContent, m = /-?\d[\d,]*\.?\d*/.exec(txt);
     if (!m || rolled.get(key) === txt) return;
     rolled.set(key, txt);
-    if (reduce.matches) return;
+    if (reduce.matches || true) return;  // 디자인 시스템 v1: 숫자 굴리기 끔 (장식용 움직임 없음)
     const to = parseFloat(m[0].replace(/,/g, ''));
     if (!isFinite(to)) return;
     const dec = (m[0].split('.')[1] || '').length, pre = txt.slice(0, m.index), suf = txt.slice(m.index + m[0].length);
@@ -878,7 +1007,7 @@ dash.draw('rmBar', (el) => {
 });
 
 // 노선 색: 프로젝트 순서대로 (지하철 노선도처럼 노선마다 한 색)
-const LINES = ['#e6261f', '#0a5cff', '#d98a00', '#00a05a', '#8a3ffc', '#00a3b4'];
+const LINES = ['#4d8dff', '#2ec4b6', '#f2b441', '#b39dff', '#ff8fa3', '#7fd1ff'];  // 디자인 시스템 v1: 파랑 먼저, 빨강은 상태색이라 범주색에서 뺌
 const lineOf = (i) => LINES[i % LINES.length];
 const split = (v) => String(v || '').split('\n').filter(Boolean);
 // 항목 끝의 '(너)' 는 떼어 '너' 표시로 바꾼다
@@ -1702,5 +1831,184 @@ hq('actLine', (el) => {
   const ymax = niceMax(Math.max(top, ...refs.map((r) => r.y)) * 1.05);
   el.replaceChildren(lineChart([{ name: F.unit ? '선택한 부서' : '비공개 저장소 합계', color: LINES[0], ys }], { x0, x1: e1, ymax, fmt: (v) => Math.round(v).toLocaleString('ko-KR') + '분', refs, label: '이번 달 Actions 누적 사용 분' }));
 });
+// ================= 디자인 시스템 v1 첫 화면 개요 (2026-12-07): 운영 상태 · KPI · 긴급 · 개발 단계 · 자율 운영 · 부서 상태 표 · 지시 =================
+// 원칙: 모르는 값은 0·정상으로 그리지 않는다(미수집·모름), 카드마다 출처·갱신 시각·실제/합성/추정 표시, 같은 자료를 두 번 그리지 않는다
+const dget = (id) => { const d = dash.data(id); return d.status === 'ok' && d.data != null ? d.data : null; };
+const builtRow = () => { const b = dget('built'); return b && b[0] ? b[0] : null; };
+const builtAgeH = () => {
+  const b = builtRow(); if (!b || !b.built_kst) return null;
+  const t = Date.parse(String(b.built_kst).replace(' ', 'T') + ':00+09:00');
+  return isFinite(t) ? (Date.now() - t) / 3600e3 : null;
+};
+const STALE_H = 14;  // 하루 2번 게시 → 14시간 넘으면 오래됨
+const KINDS = { real: ['real', '실제'], syn: ['syn', '합성'], est: ['est', '추정'], miss: ['miss', '미수집'] };
+const prov = (src, kind, at) => {
+  const f = mk('div', 'ds-prov'); const [c, l] = KINDS[kind] || KINDS.real;
+  f.append(mk('span', 'ds-badge ' + c, l), mk('span', null, '출처 ' + src));
+  const b = builtRow(), age = builtAgeH();
+  f.append(mk('span', null, '· ' + (at || (b ? '자료 ' + b.built_kst + ' KST' : '갱신 시각 모름'))));
+  if (!at && (age == null || age > STALE_H)) f.append(mk('span', 'ds-badge stale', age == null ? '갱신 시각 모름' : '오래됨 ' + Math.round(age) + '시간'));
+  return f;
+};
+const goBtn = (label, view) => { const b = mk('button', 'ds-more', label + ' →'); b.type = 'button'; b.onclick = () => { setView(view); window.scrollTo(0, 0); }; return b; };
+const unknownCost = () => { const c = dget('costs'); if (!c) return null; const m = c.reduce((a, r) => (r.month > a ? r.month : a), ''); return c.filter((r) => r.month === m).reduce((s, r) => s + (Number(r.unknown_records) || 0), 0); };
+
+// ---- 문제 목록 (운영 상태 띠와 긴급 카드가 같이 씀) ----
+const issues = () => {
+  const out = [];  // {lv:'bad'|'warn', text, meta, view}
+  const al = dget('alerts');
+  const alertRepos = new Set();
+  if (al) for (const a of al) { alertRepos.add(String(a.repo)); out.push({ lv: /빨강|유출|만료|실패/.test(a.text) ? 'bad' : 'warn', text: String(a.repo) + ' — ' + String(a.text).split(' — ').slice(0, 2).join(' — '), meta: String(a.kind || '경보'), view: 'summary' }); }
+  const runs = dget('runs');
+  if (runs) for (const r of runs) if ((r.state === '빨강' || r.state === '노랑') && !alertRepos.has(String(r.repo))) out.push({ lv: r.state === '빨강' ? 'bad' : 'warn', text: String(r.repo) + ' — ' + String(r.note), meta: '실행 신호등', view: 'summary' });
+  const lk = dget('leaks'), l0 = lk && lk[0];
+  if (l0 && Number(l0.red) > 0) out.push({ lv: 'bad', text: '공개 저장소 점검 빨강 ' + l0.red + '건', meta: '공개 점검 ' + l0.checked_kst, view: 'org' });
+  if (l0 && Number(l0.missed) > 0) out.push({ lv: 'warn', text: '공개 점검 못 읽은 저장소 ' + l0.missed + '곳 (모름)', meta: '공개 점검 ' + l0.checked_kst, view: 'org' });
+  const au = dget('actions_usage'), u0 = au && au[0];
+  if (u0 && u0.state === '초과' && !(al || []).some((a) => /Actions 한도/.test(String(a.text)))) out.push({ lv: 'warn', text: 'Actions 무료 분 초과 ' + u0.used + '/' + u0.included + '분 (풀림 ' + u0.resets + ')', meta: 'Actions 추정', view: 'cost' });
+  const tk = dget('tokens');
+  if (tk) for (const t of tk) if (t.left != null && Number(t.left) <= 14) out.push({ lv: Number(t.left) <= 3 ? 'bad' : 'warn', text: '토큰 ' + t.name + ' 만료 ' + t.left + '일 남음', meta: String(t.expires), view: 'org' });
+  const prs = dget('prs');
+  if (prs) { const n = prs.filter((p) => p.waiting_approval === true && ageDays(p.opened) >= 4).length; if (n) out.push({ lv: 'warn', text: '4일 넘게 기다린 승인 ' + n + '개', meta: 'PR', view: 'approve' }); }
+  const oc = dget('over_count'); if (oc) out.push({ lv: 'bad', text: '월 비용 한도 넘은 프로젝트 ' + oc + '개', meta: '비용 기록', view: 'cost' });
+  const uc = unknownCost(); if (uc) out.push({ lv: 'warn', text: '비용 모름 ' + uc + '건 (0원으로 세지 않음)', meta: '비용 기록', view: 'cost' });
+  const age = builtAgeH(); if (age == null || age > STALE_H) out.push({ lv: 'warn', text: age == null ? '자료 갱신 시각을 모름' : '자료가 ' + Math.round(age) + '시간 전 것', meta: '게시', view: 'summary' });
+  return out.sort((a, b) => (a.lv === b.lv ? 0 : a.lv === 'bad' ? -1 : 1));
+};
+
+hq('opsStatus', (el) => {
+  if (!builtRow()) { el.className = 'ds-status'; return el.replaceChildren(mk('span', 'lv', '모름'), mk('span', 'why', '자료를 아직 못 읽음 — 정상으로 보지 않음')); }
+  const is = issues(), bad = is.filter((x) => x.lv === 'bad').length, warn = is.length - bad;
+  const lv = bad ? 'bad' : warn ? 'warn' : 'ok';
+  el.className = 'ds-status ' + lv;
+  const why = is.length ? is.slice(0, 2).map((x) => x.text).join(' · ') + (is.length > 2 ? ' 외 ' + (is.length - 2) + '건' : '') : '알려진 문제 없음 (읽은 자료 기준)';
+  el.replaceChildren(mk('span', 'lv', { ok: '정상', warn: '주의', bad: '위험' }[lv] + (is.length ? ' · ' + is.length + '건' : '')), mk('span', 'why', why), mk('span', 'ds-badge real', '실제 운영 자료'));
+});
+
+const kpi = (label, v, cls, sub, view) => {
+  const b = mk('button', 'ds-kpi'); b.type = 'button'; b.onclick = () => { setView(view); window.scrollTo(0, 0); };
+  const vv = mk('div', 'v' + (cls ? ' ' + cls : '')); vv.append(v[0]); if (v[1]) vv.append(mk('small', null, v[1]));
+  b.append(mk('div', 'l', label), vv, mk('div', 's', sub)); return b;
+};
+hq('dsKpis', (el) => {
+  const prs = dget('prs'), todos = dget('todos'), tot = dget('cost_total'), uc = unknownCost(), month = dget('cost_month'), rm = dget('roadmap_total');
+  const wait = prs ? prs.filter((p) => p.waiting_approval === true) : null;
+  const stuck = wait ? wait.filter((p) => ageDays(p.opened) >= 4).length : 0;
+  const today = todayKST();
+  const todo = todos ? todos.filter((r) => r.when === '지금' || (/^\d{4}-\d\d-\d\d$/.test(r.when) && r.when <= today)).length : null;
+  el.replaceChildren(
+    kpi('승인 대기 PR', wait ? [String(wait.length), '개'] : ['모름'], wait == null ? 'na' : wait.length ? 'warn' : '', wait == null ? 'PR 자료 없음' : stuck ? '4일 넘음 ' + stuck + '개' : '4일 넘은 것 없음', 'approve'),
+    kpi('오늘 할 일 (너)', todo == null ? ['모름'] : [String(todo), '개'], todo == null ? 'na' : todo ? 'warn' : '', '날짜 지났거나 "지금"', 'approve'),
+    kpi((month ? Number(String(month).slice(5)) + '월 ' : '') + 'AI 비용', tot == null ? ['모름'] : [usd(tot), uc ? '+ 모름 ' + uc + '건' : ''], tot == null ? 'na' : uc ? 'warn' : '', '저장소가 기록한 것만 · 세션 사용 빠짐', 'cost'),
+    kpi('전체 로드맵', rm == null ? ['모름'] : [rm + '%'], rm == null ? 'na' : '', '완료 항목 비율 (작업량 아님)', 'road'));
+});
+
+hq('urgent', (el) => {
+  const is = issues();
+  const list = mk('ul', 'ds-list');
+  if (!builtRow()) list.append(mk('li', 'hq-empty', '자료를 아직 못 읽음'));
+  else if (!is.length) list.append(mk('li', 'hq-empty', '긴급한 문제 없음 (읽은 자료 기준)'));
+  for (const x of is.slice(0, 6)) {
+    const li = mk('li'); const b = mk('button', 'ds-more', '보기'); b.type = 'button'; b.onclick = () => { setView(x.view); window.scrollTo(0, 0); };
+    li.append(mk('span', 'dot ' + x.lv), mk('span', 't', x.text), b);
+    list.append(li);
+  }
+  const kids = [list];
+  if (is.length > 6) kids.push(mk('p', 'hq-small', '그 밖에 ' + (is.length - 6) + '건'));
+  kids.push(prov('알림·실행 신호등·공개 점검·토큰·PR·비용 기록', 'real'));
+  el.replaceChildren(...kids);
+});
+
+// ---- 개발 단계: 로드맵 'AI 본사' 의 Phase N 항목만 모아 단계별 완료 비율 (이름은 항목 글에서) ----
+const splitItems = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
+const hqSteps = () => { const r = dget('roadmap'); return r ? r.filter((x) => /Enterprise OS|MASTER PLAN/.test(String(x.phase))) : []; };
+hq('phases', (el) => {
+  const steps = hqSteps();
+  if (!steps.length) return el.replaceChildren(mk('p', 'hq-empty', '로드맵에 단계 항목이 아직 없음 (미수집)'), prov('roadmap.md', 'miss'));
+  const items = steps.flatMap((s) => [...splitItems(s.done_items).map((t) => [t, 1]), ...splitItems(s.now_items).map((t) => [t, 0]), ...splitItems(s.remaining).map((t) => [t, 0])]);
+  // 개발 항목과 운영 관문(사용자 승인·실제 연결·운영 차단 조건)을 나눔: 진행 막대는 개발 항목, 관문은 빗금 꼬리
+  const GATE = /\(너|운영 차단|운영 활성화|실제 모델|실제 운영/;
+  const ph = new Map();
+  for (const [t, d] of items) {
+    const m = /^Phase (\d)/.exec(t); if (!m) continue;
+    const p = ph.get(m[1]) || { n: m[1], done: 0, total: 0, gates: 0, gatesDone: 0, names: [] };
+    if (GATE.test(t)) { p.gates += 1; p.gatesDone += d; } else { p.done += d; p.total += 1; }
+    p.names.push(t); ph.set(m[1], p);
+  }
+  const rows = [...ph.values()].sort((a, b) => a.n - b.n);
+  const cur = rows.find((p) => p.total === 0 || p.done < p.total);
+  const label = (p) => {
+    const plain = p.names.filter((x) => !/머지|검증|#\d|PR /.test(x));
+    return (plain.length ? plain : p.names).slice().sort((a, b) => a.length - b.length)[0].replace(/^Phase \d[A-Z]?\s*/, '').replace(/\s*[(@].*$/, '');
+  };
+  const box = mk('div', 'ds-phases');
+  for (const p of rows) {
+    const r = mk('div', 'ds-ph' + (p.total && p.done === p.total ? ' done' : '') + (p === cur ? ' cur' : ''));
+    const tr = mk('div', 'tr'); const i = mk('i'); i.style.width = (p.total ? Math.round(p.done / p.total * 100) : 0) + '%'; tr.append(i);
+    if (p.gates) { const g = mk('b', 'gate'); g.style.width = Math.min(40, p.gates * 12) + '%'; g.title = '운영 관문 ' + p.gatesDone + '/' + p.gates + ' (승인·실제 연결)'; tr.append(g); }
+    r.title = p.names.join('\n');
+    r.append(mk('span', 'n', 'P' + p.n), tr, mk('span', 'p', p.total ? p.done + '/' + p.total : '—'), mk('span', 'lb', label(p) + (p.gates ? ' · 관문 ' + p.gatesDone + '/' + p.gates : '')));
+    box.append(r);
+  }
+  el.replaceChildren(box, mk('p', 'hq-small', cur ? '지금 개발: Phase ' + cur.n + ' · 빗금 꼬리 = 운영 관문(승인·실제 연결, 개발 진행률과 따로)' : '모든 개발 항목 완료'), prov('roadmap.md AI Enterprise OS', 'real'), goBtn('로드맵 전체', 'road'));
+});
+
+// ---- 자율 운영: 로드맵의 자율 루프 항목 (A1~A4). 실제 운영 결과가 없으면 없다고 적음 ----
+hq('autonomy', (el) => {
+  const steps = hqSteps();
+  const items = steps.flatMap((s) => [...splitItems(s.done_items).map((t) => [t, '완료']), ...splitItems(s.now_items).map((t) => [t, '진행']), ...splitItems(s.remaining).map((t) => [t, '남음'])]).filter(([t]) => /자율 (운영 )?루프|자율 운영/.test(t));
+  const list = mk('ul', 'ds-list');
+  for (const [t, st] of items.slice(0, 6)) { const li = mk('li'); li.append(mk('span', 'dot ' + (st === '완료' ? 'ok' : st === '진행' ? 'warn' : '')), mk('span', 't', t.replace(/\s*@\S+/g, '')), mk('span', 'm', st)); list.append(li); }
+  if (!items.length) list.append(mk('li', 'hq-empty', '자율 운영 항목 없음 (미수집)'));
+  el.replaceChildren(list, mk('p', 'hq-small', '실제 운영 결과: 없음 — 지금은 합성 단계(A1)라 운영 연결 안 됨. A2 그림자 모드는 승인 뒤'), prov('roadmap.md 자율 루프 항목', items.length ? 'real' : 'miss'));
+});
+
+// ---- 부서 상태 표 (Status Matrix): 행 = 명부 부서, 열 = 점검 항목. 새 부서는 명부 한 줄로 행이 생김 ----
+const MX_RUN = { '빨강': ['bad', '빨강'], '노랑': ['warn', '노랑'], '막힘': ['warn', '막힘'], '초록': ['ok', '정상'] };
+const MX_REP = { '막힘': ['bad', '막힘'], '오래됨': ['warn', '오래됨'], '정상': ['ok', '정상'], '보고 없음': ['', '없음'] };
+hq('matrix', (el) => {
+  const all = unitsData();
+  if (!all.length) return el.replaceChildren(mk('p', 'hq-empty', '조직 명부 자료 없음 (미수집)'), prov('registry/units.yaml', 'miss'));
+  const runs = dget('runs') || [], ps = dget('project_status') || [], prs = dget('prs'), rp = dget('roadmap_projects') || [], costs = monthRows();
+  const rows = all.filter((u) => u.status !== 'idea' && u.status !== 'archived');
+  const cell = (cls, txt, title) => { const td = mk('td'); const s = mk('span', 'ds-cell ' + (cls || 'na'), txt); if (title) s.title = title; td.append(s); return td; };
+  const tb = mk('tbody');
+  for (const u of rows) {
+    const own = new Set(nameList(u));
+    const tr = mk('tr'); tr.onclick = () => setFilter({ unit: F.unit === u.id ? '' : u.id });
+    const nm = mk('td'); nm.append(mk('span', null, ' '.repeat(Math.max(0, u.depth - 1) * 3) + u.name)); tr.append(nm);
+    const tds = cell(u.status === 'active' ? 'ok' : u.status === 'paused' ? 'warn' : '', String(u.status_ko || u.status)); tds.className = 'opt'; tr.append(tds);
+    const rr = runs.filter((r) => own.has(String(r.repo)));
+    const worst = rr.sort((a, b) => (LAMPORD[a.state] ?? 5) - (LAMPORD[b.state] ?? 5))[0];
+    tr.append(worst && MX_RUN[worst.state] ? cell(MX_RUN[worst.state][0], MX_RUN[worst.state][1], rr.map((r) => r.repo + ' ' + r.state).join('\n')) : cell('', rr.length ? '모름' : '—', rr.length ? '' : '이 부서 저장소에 실행 기록 없음'));
+    const p = ps.find((x) => x.unit === u.id);
+    tr.append(p && MX_REP[p.state] ? cell(MX_REP[p.state][0], MX_REP[p.state][1]) : cell('', '모름'));
+    const par = all.find((x) => x.id === u.parent), sec = u.roadmap_section && (!par || u.roadmap_section !== par.roadmap_section) ? rp.find((x) => x.project === u.roadmap_section) : null;
+    const tdp = cell('', sec ? sec.pct + '%' : '상위에 포함'); tdp.className = 'opt'; tr.append(tdp);
+    const mine = costs.filter((r) => own.has(r.repo)), sum = mine.reduce((s, r) => s + Number(r.cost_usd), 0), unk = mine.reduce((s, r) => s + (Number(r.unknown_records) || 0), 0);
+    const lim = u.monthly_limit != null ? Number(u.monthly_limit) : null;
+    tr.append(!mine.length ? cell('', '기록 없음', '이번 달 비용 기록 파일이 없음 (0원이라는 뜻 아님)') : cell(unk ? 'warn' : lim > 0 && sum > lim ? 'bad' : 'ok', usd(sum) + (unk ? ' +모름' : ''), unk ? '비용 모름 ' + unk + '건' : ''));
+    const w = prs ? prs.filter((x) => own.has(String(x.repo)) && x.waiting_approval === true).length : null;
+    tr.append(w == null ? cell('', '모름') : cell(w ? 'warn' : 'ok', String(w)));
+    tb.append(tr);
+  }
+  const t = mk('table', 'ds-mx'), th = mk('thead'), h = mk('tr');
+  ['부서', '상태', '실행', '보고', '진행', '이번 달 비용', '승인 대기'].forEach((x, i) => { const c = mk('th', i === 1 || i === 4 ? 'opt' : null, x); h.append(c); });
+  th.append(h); t.append(th, tb);
+  const wrap = mk('div', 'hq-scroll'); wrap.append(t);
+  const lg = mk('div', 'ds-legend'); [['ok', '정상'], ['warn', '주의'], ['bad', '위험'], ['na', '모름·없음 (정상 아님)']].forEach(([c, l]) => lg.append(mk('span', 'ds-cell ' + c, l)));
+  el.replaceChildren(wrap, lg, prov('명부·실행 신호등·한 줄 보고·로드맵·비용 기록·PR', 'real'));
+});
+
+// ---- 지시 (통합 채팅 입구): 최근 지시 3개 + 지시 화면으로 ----
+hq('chatEntry', (el) => {
+  const od = dash.data('orders'), off = dget('orders_off');
+  const list = mk('ul', 'ds-list');
+  const rows = od.status === 'ok' && od.data ? od.data.slice(0, 3) : [];
+  for (const o of rows) { const li = mk('li'); li.append(mk('span', 'dot ' + (o.status === '완료' ? 'ok' : o.status === '막힘' ? 'bad' : 'warn')), mk('span', 't', String(o.text || '').slice(0, 60)), mk('span', 'm', String(o.status || ''))); list.append(li); }
+  if (!rows.length) list.append(mk('li', 'hq-empty', od.status === 'ok' ? '최근 지시 없음' : '지시 자료 없음 (미수집)'));
+  el.replaceChildren(list, mk('p', 'hq-small', off ? '이 사이트는 보기 전용 — 지시·승인은 claude.ai 대시보드에서' : '지시는 Claude 가 정해진 회차에 처리'), goBtn('지시 화면', 'orders'), prov('지시 기록', od.status === 'ok' ? 'real' : 'miss'));
+});
+
 }
 </script>
