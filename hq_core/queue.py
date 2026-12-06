@@ -62,15 +62,17 @@ CLOCK_STABLE_MS = 5_000    # consistent observations required before an approved
 CONTROL_SCHEMA = (
     """CREATE TABLE control_state (id INTEGER PRIMARY KEY CHECK(id=1), enforce INTEGER NOT NULL DEFAULT 0
         CHECK(enforce IN (0,1)), policy_version INTEGER NOT NULL DEFAULT 0, policy TEXT NOT NULL DEFAULT '{}',
-        kill_reason TEXT, kill_by TEXT, kill_at INTEGER, audit_head TEXT NOT NULL DEFAULT '', audit_count INTEGER NOT NULL DEFAULT 0)""",
+        kill_reason TEXT, kill_by TEXT, kill_at INTEGER, audit_head TEXT NOT NULL DEFAULT '', audit_count INTEGER NOT NULL DEFAULT 0,
+        instance TEXT NOT NULL DEFAULT '')""",
     """CREATE TABLE principals (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('human','ai','service')),
-        unit TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)))""",
+        unit TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), managed_by TEXT NOT NULL DEFAULT 'hq')""",
     """CREATE TABLE grants (principal TEXT NOT NULL REFERENCES principals, unit TEXT NOT NULL, action TEXT NOT NULL,
-        max_cost INTEGER NOT NULL CHECK(max_cost >= 0), PRIMARY KEY(principal,unit,action))""",
+        max_cost INTEGER NOT NULL CHECK(max_cost >= -1), granted_by TEXT NOT NULL, granter_unit TEXT NOT NULL,
+        PRIMARY KEY(principal,unit,action))""",
     """CREATE TABLE authorizations (job INTEGER PRIMARY KEY REFERENCES jobs, requester TEXT NOT NULL, unit TEXT NOT NULL,
         action TEXT NOT NULL, cost INTEGER NOT NULL CHECK(cost >= 0), digest TEXT NOT NULL, policy_version INTEGER NOT NULL,
         approval TEXT, approver TEXT, expires INTEGER,
-        state TEXT NOT NULL CHECK(state IN ('pending','authorized','revoked','denied')))""",
+        state TEXT NOT NULL CHECK(state IN ('pending','authorized','revoked','denied')), held TEXT)""",
     """CREATE TABLE unit_budgets (unit TEXT NOT NULL, period TEXT NOT NULL, cap INTEGER NOT NULL CHECK(cap >= 0),
         reserved INTEGER NOT NULL DEFAULT 0, spent INTEGER NOT NULL DEFAULT 0, frozen TEXT, PRIMARY KEY(unit,period))""",
     """CREATE TABLE reservations (job INTEGER NOT NULL REFERENCES jobs, generation INTEGER NOT NULL, unit TEXT NOT NULL,
@@ -311,8 +313,9 @@ class Queue:
 
     def _now(self):
         wall = self.clock()
-        if self.guard and self._observe(wall):
-            # Halted: queue time stays frozen, so a suspect forward jump never poisons the floor.
+        if self._observe(wall) if self.guard else self._halted():
+            # Halted (seen here or by any other connection): queue time stays frozen, so a suspect
+            # forward jump never poisons the floor.
             return self.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0]
         # Never resurrect an observed expired lease after a clock adjustment.
         return self.db.execute("UPDATE clock_floor SET last_ms=max(last_ms,?) RETURNING last_ms",
@@ -389,7 +392,8 @@ class Queue:
         """Controller hook, called inside every release."""
 
     def _halted(self):
-        return self.guard and self.db.execute("SELECT halted FROM clock_guard WHERE id=1").fetchone()[0] is not None
+        # The DB flag is shared: a connection without its own guard still honours a halt seen by another.
+        return self.db.execute("SELECT halted FROM clock_guard WHERE id=1").fetchone()[0] is not None
 
     def clock_status(self):
         """Observe the clocks now and report {halted, stable_ms, running}."""
@@ -398,7 +402,7 @@ class Queue:
             g = self.db.execute("SELECT * FROM clock_guard WHERE id=1").fetchone()
             running = self.db.execute("SELECT count(*) FROM jobs WHERE state='running'").fetchone()[0]
         stable = None if g["stable_since"] is None or g["mono_ms"] is None else g["mono_ms"] - g["stable_since"]
-        return {"halted": g["halted"] if self.guard else None, "stable_ms": stable, "running": running}
+        return {"halted": g["halted"], "stable_ms": stable, "running": running}
 
     def halt_clock(self, reason):
         """Operator halt, e.g. after restoring the DB from a backup or a VM snapshot: these roll the
@@ -426,29 +430,31 @@ class Queue:
         """
         identifier(request)
         with self.transaction():
-            now = self._now()
-            g = self.db.execute("SELECT * FROM clock_guard WHERE id=1").fetchone()
-            if (not self.guard or g["halted"] is None or g["stable_since"] is None or self._uncontrolled()
-                    or g["mono_ms"] - g["stable_since"] < CLOCK_STABLE_MS):
-                return False
-            rows = self.db.execute("SELECT * FROM jobs WHERE state='running' ORDER BY id").fetchall()
-            if self.db.execute("SELECT 1 FROM clock_log WHERE kind='resume' AND json_extract(detail,'$.request')=?",
-                               (request,)).fetchone():
-                return False  # a resume request is used once
-            for row in rows:
-                self._release(row, "cancelled" if self._cancel_requested(row["id"]) else "blocked", now,
-                              "clock reconcile")
-            revoked = self.db.execute("UPDATE approvals SET consumed=2 WHERE consumed=0").rowcount
-            now = g["wall_ms"]
-            self.db.execute("UPDATE clock_floor SET last_ms=?", (now,))
-            self.db.execute("UPDATE jobs SET due=min(due,?) WHERE state IN ('queued','retry_wait')", (now,))
-            self.db.execute("UPDATE workers SET heartbeat=? WHERE state IN ('active','draining')", (now,))
-            self._clock_reconciled(now)
-            self.db.execute("""UPDATE clock_guard SET halted=NULL,stable_since=NULL,
-                ref_offset=wall_ms-mono_ms,ref_mono=mono_ms WHERE id=1""")
-            self._clock_log(now, "resume", json.dumps({"request": request, "was": g["halted"], "reconciled": len(rows),
-                                                       "revoked": revoked}, separators=(",", ":")))
-            return True
+            return self._resume_clock(self._now(), request)
+
+    def _resume_clock(self, now, request):
+        g = self.db.execute("SELECT * FROM clock_guard WHERE id=1").fetchone()
+        if (not self.guard or g["halted"] is None or g["stable_since"] is None or self._uncontrolled()
+                or g["mono_ms"] - g["stable_since"] < CLOCK_STABLE_MS):
+            return False
+        rows = self.db.execute("SELECT * FROM jobs WHERE state='running' ORDER BY id").fetchall()
+        if self.db.execute("SELECT 1 FROM clock_log WHERE kind='resume' AND json_extract(detail,'$.request')=?",
+                           (request,)).fetchone():
+            return False  # a resume request is used once
+        for row in rows:
+            self._release(row, "cancelled" if self._cancel_requested(row["id"]) else "blocked", now,
+                          "clock reconcile")
+        revoked = self.db.execute("UPDATE approvals SET consumed=2 WHERE consumed=0").rowcount
+        now = g["wall_ms"]
+        self.db.execute("UPDATE clock_floor SET last_ms=?", (now,))
+        self.db.execute("UPDATE jobs SET due=min(due,?) WHERE state IN ('queued','retry_wait')", (now,))
+        self.db.execute("UPDATE workers SET heartbeat=? WHERE state IN ('active','draining')", (now,))
+        self._clock_reconciled(now)
+        self.db.execute("""UPDATE clock_guard SET halted=NULL,stable_since=NULL,
+            ref_offset=wall_ms-mono_ms,ref_mono=mono_ms WHERE id=1""")
+        self._clock_log(now, "resume", json.dumps({"request": request, "was": g["halted"], "reconciled": len(rows),
+                                                   "revoked": revoked}, separators=(",", ":")))
+        return True
 
     def _event(self, job, previous, state, generation, now, reason):
         self.db.execute("INSERT INTO events(job,previous,state,generation,at,reason) VALUES(?,?,?,?,?,?)",

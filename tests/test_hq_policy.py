@@ -30,7 +30,7 @@ class Base(unittest.TestCase):
         self.dir = tmp.name
         self.c = Clocks()
         self.nonces = itertools.count()
-        self.keys = {OWNER: OWNER_KEY, SEC_LEAD: SEC_KEY, AI: AI_KEY}
+        self.keys = {OWNER: OWNER_KEY, SEC_LEAD: SEC_KEY, AI: AI_KEY, "ytbot": b"y" * 32, "mint": b"m" * 32}
         self.q = self.open()
         self.q.bootstrap(OWNER, "hq")
         self.admin(OWNER, "principal", id=SEC_LEAD, kind="human", unit="securities")
@@ -51,7 +51,7 @@ class Base(unittest.TestCase):
 
     def admin(self, signer, op, q=None, key=None, **args):
         n = self.nonce()
-        return (q or self.q).admin(signer, op, args, n, sign(key or self.keys[signer], op, args, n))
+        return (q or self.q).admin(signer, op, args, n, sign(key or self.keys[signer], op, args, n, (q or self.q).instance))
 
     def approve(self, signer, job, expires=None, key=None, q=None):
         q = q or self.q
@@ -60,10 +60,18 @@ class Base(unittest.TestCase):
         expires = self.c.wall + 60_000 if expires is None else expires
         args = {"job": job, "digest": digest, "policy_version": version, "expires": expires}
         n = self.nonce()
-        return q.approve(signer, job, expires, n, sign(key or self.keys[signer], "approve", args, n)), n, args
+        return q.approve(signer, job, expires, n, sign(key or self.keys[signer], "approve", args, n, q.instance)), n, args
 
-    def req(self, key="k", value=1, cost=10, action="research", unit="securities", requester=AI, q=None):
-        return (q or self.q).request(key, {"value": value}, requester=requester, unit=unit, action=action, cost=cost)
+    def req(self, key="k", value=1, cost=10, action="research", unit="securities", requester=AI, q=None, skey=None):
+        q = q or self.q
+        n = self.nonce()
+        args = Controller.request_args(key, {"value": value}, unit, action, cost)
+        sig = sign(skey or self.keys.get(requester, b"z" * 32), "request", args, n, q.instance)
+        return q.request(key, {"value": value}, requester=requester, unit=unit, action=action, cost=cost,
+                         nonce=n, signature=sig)
+
+    def resume(self, request, q=None):
+        return self.admin(OWNER, "resume_clock", q=q, request=request)
 
     def state(self, job):
         return self.q.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()[0]
@@ -113,7 +121,7 @@ class ApprovalForgeryAndReuse(Base):
         ok, n, args = self.approve(OWNER, self.job)
         self.assertTrue(ok)
         with self.assertRaises(PermissionError):
-            self.q.approve(OWNER, self.job, args["expires"], n, sign(OWNER_KEY, "approve", args, n))
+            self.q.approve(OWNER, self.job, args["expires"], n, sign(OWNER_KEY, "approve", args, n, self.q.instance))
 
     def test_self_approval_rejected(self):
         self.admin(OWNER, "grant", principal=SEC_LEAD, unit="securities", action="research", max_cost=500)
@@ -354,7 +362,7 @@ class ClockAndControl(Base):
         self.c.tick(1_000)
         self.q.clock_status()
         self.c.tick(6_000)
-        self.assertTrue(self.q.resume_clock("r"))
+        self.assertTrue(self.resume("r"))
         self.assertEqual(self.state(job), "blocked")
         self.assertEqual(self.budget()["frozen"], "unknown cost")
 
@@ -387,7 +395,7 @@ class VerifierFindings(Base):
         self.c.tick(1_000)
         self.q.clock_status()
         self.c.tick(6_000)
-        self.assertTrue(self.q.resume_clock("r1"))
+        self.assertTrue(self.resume("r1"))
         self.assertIsNone(self.q.claim(self.w))
         self.assertEqual(self.q.db.execute("SELECT state FROM authorizations WHERE job=?", (job,)).fetchone()[0],
                          "pending")
@@ -440,7 +448,7 @@ class VerifierFindings(Base):
 
     def test_invalid_signed_op_is_audited_and_nonce_burnt(self):
         args = {"principal": "ghost", "unit": "securities", "action": "x", "max_cost": 1}
-        sig = sign(OWNER_KEY, "grant", args, "late")
+        sig = sign(OWNER_KEY, "grant", args, "late", self.q.instance)
         with self.assertRaises(ValueError):
             self.q.admin(OWNER, "grant", args, "late", sig)
         self.admin(OWNER, "principal", id="ghost", kind="ai", unit="securities")
@@ -487,3 +495,145 @@ class VerifierFindings(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Round2Findings(Base):
+    """독립 검증 2차 결함·설계 위험 재발 방지 (2026-12-06)."""
+
+    def test_guardless_controller_refused(self):
+        with self.assertRaises(ValueError):
+            Controller(self.dir, keys=self.keys, clock=lambda: self.c.wall)
+
+    def test_guardless_plain_queue_honours_shared_halt(self):
+        with tempfile.TemporaryDirectory() as d:
+            guarded = Queue(d, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono, boot=lambda: "b")
+            self.addCleanup(guarded.close)
+            guarded.submit("x", {"value": 1})
+            guarded.halt_clock("restore")
+            loose = Queue(d, clock=lambda: self.c.wall + 10**9)  # 감시 없는 연결, 시계는 크게 앞섬
+            self.addCleanup(loose.close)
+            floor = loose.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0]
+            self.assertIsNone(loose.claim(loose.register("lw")))
+            self.assertEqual(loose.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0], floor)
+
+    def test_job_run_before_enforcement_needs_human_approval(self):
+        with tempfile.TemporaryDirectory() as d:
+            plain = Queue(d, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono, boot=lambda: "b")
+            self.addCleanup(plain.close)
+            job = plain.submit("legacy", {"value": 1})
+            claim = plain.claim(plain.register("pw"))
+            plain.act(claim, "block")
+            q = Controller(d, keys=self.keys, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
+                           boot=lambda: "b")
+            self.addCleanup(q.close)
+            q.bootstrap(OWNER, "hq")
+            self.admin(OWNER, "principal", q=q, id=AI, kind="ai", unit="securities")
+            self.admin(OWNER, "grant", q=q, principal=AI, unit="securities", action="research", max_cost=500)
+            self.admin(OWNER, "policy", q=q, approval_actions=[], auto_limit=100)
+            j, state = self.req("legacy", cost=10, q=q)
+            self.assertEqual((j, state), (job, "pending"))
+            self.admin(OWNER, "budget", q=q, unit="securities", period=PERIOD, cap=1_000)  # 재대기열 유발
+            self.assertIsNone(q.claim(q.register("w2")))
+            self.assertEqual(q.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()[0], "blocked")
+
+    def test_budget_requeue_only_releases_budget_holds(self):
+        self.admin(OWNER, "budget", unit="securities", period=PERIOD, cap=5)
+        job, _ = self.req(cost=10)
+        self.assertIsNone(self.q.claim(self.w))  # 예산 초과로 보류
+        self.admin(OWNER, "budget", unit="securities", period=PERIOD, cap=1_000)
+        self.assertEqual(self.q.claim(self.w)[0], job)
+
+    def test_requester_must_sign(self):
+        with self.assertRaises(PermissionError):
+            self.req(skey=b"x" * 32)  # 다른 키로 AI 사칭
+        with self.assertRaises(PermissionError):
+            self.req(requester=SEC_LEAD, skey=AI_KEY)
+        n = self.nonce()
+        args = Controller.request_args("k2", {"value": 1}, "securities", "research", 10)
+        sig = sign(AI_KEY, "request", args, n, self.q.instance)
+        self.q.request("k2", {"value": 1}, requester=AI, unit="securities", action="research", cost=10,
+                       nonce=n, signature=sig)
+        with self.assertRaises(PermissionError):  # 같은 서명 재사용
+            self.q.request("k2", {"value": 1}, requester=AI, unit="securities", action="research", cost=10,
+                           nonce=n, signature=sig)
+        self.assertGreaterEqual(len([r for r in self.q.db.execute(
+            "SELECT 1 FROM audit WHERE op='request' AND decision='deny'")]), 3)
+
+    def test_unit_approver_cannot_approve_its_own_minted_ai(self):
+        self.admin(OWNER, "grant", principal=SEC_LEAD, unit="securities", action="approve", max_cost=1_000)
+        self.admin(SEC_LEAD, "principal", id="mint", kind="ai", unit="securities")
+        self.admin(SEC_LEAD, "grant", principal="mint", unit="securities", action="research", max_cost=900)
+        job, state = self.req("m", cost=300, requester="mint")
+        self.assertEqual(state, "pending")
+        with self.assertRaises(PermissionError):
+            self.approve(SEC_LEAD, job)
+        self.assertIsNone(self.q.claim(self.w))
+        self.approve(OWNER, job)  # 다른 사람(HQ)은 가능
+        self.assertEqual(self.q.claim(self.w)[0], job)
+
+    def test_unit_cannot_undo_hq_decisions(self):
+        self.admin(OWNER, "principal", id=AI, kind="ai", unit="securities", active=False)
+        with self.assertRaises(PermissionError):
+            self.admin(SEC_LEAD, "principal", id=AI, kind="ai", unit="securities", active=True)
+        self.admin(OWNER, "principal", id=AI, kind="ai", unit="securities", active=True)
+        self.admin(OWNER, "grant", principal=AI, unit="securities", action="research", max_cost=-1)
+        with self.assertRaises(PermissionError):
+            self.admin(SEC_LEAD, "grant", principal=AI, unit="securities", action="research", max_cost=500)
+        with self.assertRaises(PermissionError):
+            self.req()
+        self.admin(OWNER, "grant", principal=AI, unit="securities", action="research", max_cost=500)
+        self.admin(SEC_LEAD, "grant", principal=AI, unit="securities", action="research", max_cost=5)  # 낮추기는 됨
+        with self.assertRaises(PermissionError):
+            self.req(cost=10)
+
+    def test_unit_cannot_grant_other_unit_principal_and_moves_drop_grants(self):
+        self.admin(OWNER, "principal", id="ytbot", kind="ai", unit="youtube")
+        with self.assertRaises(PermissionError):
+            self.admin(SEC_LEAD, "grant", principal="ytbot", unit="securities", action="research", max_cost=10)
+        self.admin(OWNER, "principal", id=AI, kind="ai", unit="youtube")
+        self.assertEqual(self.q.db.execute("SELECT count(*) FROM grants WHERE principal=?", (AI,)).fetchone()[0], 0)
+        with self.assertRaises(PermissionError):
+            self.req()
+
+    def test_renew_refused_after_approval_expiry(self):
+        job, _ = self.req(cost=300)
+        self.approve(OWNER, job, expires=self.c.wall + 1_000)
+        c = self.q.claim(self.w)
+        self.assertEqual(c[0], job)
+        self.c.tick(2_000)
+        self.assertFalse(self.q.act(c, "renew"))
+
+    def test_policy_change_keeps_auto_jobs_running(self):
+        job, state = self.req(cost=10)
+        self.assertEqual(state, "authorized")
+        self.admin(OWNER, "policy", approval_actions=["trade", "deploy"], auto_limit=100)
+        self.assertEqual(self.q.claim(self.w)[0], job)
+
+    def test_signature_from_other_instance_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            other = Controller(d, keys=self.keys, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
+                               boot=lambda: "b")
+            self.addCleanup(other.close)
+            other.bootstrap(OWNER, "hq")
+            self.assertNotEqual(other.instance, self.q.instance)
+            args = {"approval_actions": [], "auto_limit": 10**6}
+            sig = sign(OWNER_KEY, "policy", args, "x1", other.instance)
+            with self.assertRaises(PermissionError):
+                self.q.admin(OWNER, "policy", args, "x1", sig)
+
+    def test_oversized_signer_not_audited(self):
+        before = self.q.db.execute("SELECT count(*) FROM audit").fetchone()[0]
+        with self.assertRaises(ValueError):
+            self.q.admin("x" * 100_000, "policy", {}, "n", "sig")
+        self.assertEqual(self.q.db.execute("SELECT count(*) FROM audit").fetchone()[0], before)
+
+    def test_resume_clock_needs_hq_signature(self):
+        self.q.halt_clock("restore")
+        self.c.tick(10_000)
+        self.q.clock_status()
+        self.c.tick(10_000)
+        with self.assertRaises(PermissionError):
+            self.q.resume_clock("r")
+        with self.assertRaises(PermissionError):
+            self.admin(SEC_LEAD, "resume_clock", request="r0")  # 부서 사람은 못 함
+        self.assertTrue(self.resume("r"))
