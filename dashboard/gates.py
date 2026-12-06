@@ -54,7 +54,7 @@ CMSG = re.compile(r"cmsg_[A-Za-z0-9]{8,64}")
 METHOD = re.compile(r"(tests/test_[a-z0-9_]+\.py)(?::([A-Za-z0-9_]+)(?:\.([A-Za-z0-9_]+))?)?|(dashboard/[a-z0-9_]+\.py)|(docs/[A-Za-z0-9_.-]+\.md)|(tools/[a-z0-9_/]+\.py)")
 
 
-def verify_artifact(path, digest, record=None):
+def verify_artifact(path, digest, record=None, accepts=None):
     """A real result file in the private inbox exists, has this sha256 and says what the record says (result,
     commit, environment fingerprint). False when any of that cannot be checked."""
     if ".." in path.split("/") or path.startswith("/"):
@@ -71,14 +71,18 @@ def verify_artifact(path, digest, record=None):
             return True
         res = json.loads(raw)
         fp = ENV.fullmatch(record["env"]).group(2)
-        return (isinstance(res, dict) and res.get("result") == record["result"] and res.get("commit") == record["commit"]
-                and res.get("fingerprint") == fp)
+        if not (isinstance(res, dict) and res.get("result") == record["result"] and res.get("commit") == record["commit"]
+                and res.get("fingerprint") == fp):
+            return False
+        # the kind of result must be one this gate accepts, for exactly the checks it may prove
+        return accepts is None or (res.get("tool") == "c2_host" and isinstance(res.get("kind"), str)
+                                   and set(record["covers"]) <= set(accepts.get(res["kind"], [None])))
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return False
 
 
 ARTIFACT_CHECK = verify_artifact   # replaceable in tests
-SIGNED_CHECK = None                # audit id -> bool, given by the host that holds the signed approvals
+SIGNED_CHECK = None                # (audit id, what it approves: gate or step id) -> bool, from the host holding signed approvals
 _FILES = None
 
 
@@ -211,12 +215,19 @@ def effective(records, verified=lambda r: True):
     for i, r in enumerate(records):
         if ok[i] and r["result"] == "PASS" and r["replaces"] is not None and r["replaces"] < i and verified(r):
             j = r["replaces"]
-            if ok[j] and records[j]["result"] == "FAIL" and records[j]["level"] == r["level"]:
+            if ok[j] and records[j]["result"] == "FAIL" and records[j]["level"] == r["level"] \
+                    and set(records[j]["covers"]) <= set(r["covers"]):   # the fix re-tests what failed
                 replaced.add(j)
     return [r for i, r in enumerate(records) if ok[i] and i not in replaced]
 
 
-def record_status(r, changed=changed_since, envs=None):
+def accepts_of(g):
+    """{result kind: [checks it may prove]} a gate takes as real evidence ({} = no real method yet)."""
+    a = (g or {}).get("accepts", {})
+    return a if isinstance(a, dict) and all(isinstance(k, str) and isinstance(v, list) for k, v in a.items()) else {}
+
+
+def record_status(r, changed=changed_since, envs=None, g=None):
     """PASS only when everything about the record can be checked now; else RECHECK/UNVERIFIED/its result."""
     if r["result"] != "PASS":
         return r["result"]
@@ -226,20 +237,21 @@ def record_status(r, changed=changed_since, envs=None):
         if not isinstance(known, dict) or known.get("fingerprint") != fp:
             return "RECHECK"          # the environment changed (or is unknown) since the check
         path, digest = ARTIFACT.fullmatch(r["basis"]).groups()
-        if not ARTIFACT_CHECK(path, digest, r):
-            return "UNVERIFIED"       # no result file to back the claim
+        acc = accepts_of(g)
+        if not acc or not ARTIFACT_CHECK(path, digest, r, acc):
+            return "UNVERIFIED"       # no result file of an accepted kind to back the claim
         if stale(r, changed):
             return "RECHECK"
     if r["level"] == "approval" and r["method"].startswith("audit:"):
-        ok = SIGNED_CHECK is not None and SIGNED_CHECK(int(r["method"][6:]))
+        ok = SIGNED_CHECK is not None and SIGNED_CHECK(int(r["method"][6:]), (g or {}).get("id")) is True
         return "SIGNED" if ok else "UNVERIFIED"
     return "PASS"
 
 
-def level_status(ev, level, changed=changed_since, envs=None):
+def level_status(ev, level, changed=changed_since, envs=None, g=None):
     """ev = effective(...) records (never re-filtered here: replaces indices refer to the raw list)."""
     rs = [r for r in ev if r["level"] == level]
-    states = [record_status(r, changed, envs) for r in rs]
+    states = [record_status(r, changed, envs, g) for r in rs]
     for s in ("FAIL", "SIGNED", "PASS", "RECHECK", "UNVERIFIED"):
         if s in states:
             return s
@@ -247,13 +259,13 @@ def level_status(ev, level, changed=changed_since, envs=None):
 
 
 def gate_view(g, changed=changed_since, envs=None):
-    ev = effective(g.get("evidence", []), lambda r: record_status(r, changed, envs) in ("PASS", "SIGNED"))
+    ev = effective(g.get("evidence", []), lambda r: record_status(r, changed, envs, g) in ("PASS", "SIGNED"))
     v = {"id": g.get("id"), "kind": g.get("kind"), "status": g.get("status"), "required_for": list(g.get("required_for", [])),
-         "checks": list(g.get("checks", [])), "synthetic": level_status(ev, "synthetic", changed, envs),
-         "real": level_status(ev, "real", changed, envs), "approval": level_status(ev, "approval", changed, envs),
+         "checks": list(g.get("checks", [])), "synthetic": level_status(ev, "synthetic", changed, envs, g),
+         "real": level_status(ev, "real", changed, envs, g), "approval": level_status(ev, "approval", changed, envs, g),
          "history": sum(1 for r in valid(g.get("evidence", [])) if r["result"] == "FAIL")}
     failing = "FAIL" in (v["synthetic"], v["real"], v["approval"])
-    real_cov = {c for r in ev if r["level"] == "real" and record_status(r, changed, envs) == "PASS" for c in r["covers"]}
+    real_cov = {c for r in ev if r["level"] == "real" and record_status(r, changed, envs, g) == "PASS" for c in r["covers"]}
     covers_all = set(v["checks"]) <= real_cov
     approved = v["approval"] in ("PASS", "SIGNED")
     v["met"] = {
@@ -263,12 +275,12 @@ def gate_view(g, changed=changed_since, envs=None):
                                    else v["real"] == "PASS" and covers_all),
     }
     v["closable"] = v["met"]["real"]
-    v["covered"] = sorted({c for r in ev if r["level"] == "synthetic" and record_status(r, changed, envs) == "PASS"
+    v["covered"] = sorted({c for r in ev if r["level"] == "synthetic" and record_status(r, changed, envs, g) == "PASS"
                            for c in r["covers"] if c in v["checks"]}) if v["met"]["synthetic"] else []
     return v
 
 
-def approval_ok(a, signed=False):
+def approval_ok(a, signed=False, what=None):
     """A step/activation approval: {by: user, at: YYYY-MM-DD, ref: cmsg_…} (+ audit: <id> verified when signed)."""
     keys = {"by", "at", "ref"} | ({"audit"} if isinstance(a, dict) and "audit" in a else set())
     if not (isinstance(a, dict) and set(a) == keys and a["by"] == "user" and isinstance(a["at"], str)
@@ -276,7 +288,7 @@ def approval_ok(a, signed=False):
         return False
     if not signed:
         return True
-    return type(a.get("audit")) is int and SIGNED_CHECK is not None and SIGNED_CHECK(a["audit"]) is True
+    return type(a.get("audit")) is int and SIGNED_CHECK is not None and SIGNED_CHECK(a["audit"], what) is True
 
 
 def _targets(d):
@@ -319,6 +331,14 @@ def structure_errors(d):
     for c in d["cutover"] + d["activations"]:
         if not isinstance(c.get("id"), str) or not isinstance(c.get("name"), str):
             out.append("cutover step / activation needs id and name")
+    for a in d["activations"]:
+        if not isinstance(a.get("after", []), list) or not all(isinstance(x, str) for x in a.get("after", [])):
+            out.append("activation %r after must be a list of ids" % a.get("id"))
+    for g in d["gates"]:
+        acc = g.get("accepts", {})
+        if not isinstance(acc, dict) or not all(isinstance(k, str) and isinstance(v, list) and all(isinstance(c, str) for c in v)
+                                                for k, v in acc.items()):
+            out.append("gate %r accepts must map result kinds to check lists" % g.get("id"))
     return out
 
 
@@ -358,6 +378,15 @@ def errors(d=None, changed=changed_since):
         if g["status"] == "closed" and not gate_view(g, changed, envs)["closable"]:
             out.append("%s is closed without %s" % (g["id"], "a user approval record" if g["kind"] == "approval"
                                                      else "verified real PASS covering its checks"))
+    audits = [r["method"] for g in d["gates"] for r in valid(g.get("evidence", []))
+              if r["level"] == "approval" and r["method"].startswith("audit:")] + \
+             ["audit:%s" % s["approval"]["audit"] for s in d["cutover"] if isinstance(s.get("approval"), dict)
+              and "audit" in s["approval"]]
+    for a in sorted({x for x in audits if audits.count(x) > 1}):
+        out.append("signed approval %s is used for more than one thing" % a)   # one approval, one decision
+    for g in d["gates"]:
+        if set(c for v in accepts_of(g).values() for c in v) - set(g.get("checks", [])):
+            out.append("%s accepts evidence for checks it does not carry" % g["id"])
     for c in d["checks"]:
         if not any(c["id"] in g.get("checks", []) for g in d["gates"]):
             out.append("check %s is not placed on any gate" % c["id"])
@@ -432,7 +461,7 @@ def readiness(d=None, changed=changed_since, check=True):
         blocking = ([] if prev_done else [ids[n - 1] + " 미완료"]) + _unmet(views, sid + ".entry") + orphan
         if "plan" in step and not method_exists(step["plan"]):
             blocking.append(sid + " 시험 계획 없음")
-        if n and not approval_ok(step.get("approval"), signed=n >= 2):
+        if n and not approval_ok(step.get("approval"), signed=n >= 2, what=sid):
             blocking.append(sid + (" 서명 승인 없음" if n >= 2 else " 사용자 승인 없음"))
         if broken:
             blocking.append("명부 오류 %d건" % len(broken))

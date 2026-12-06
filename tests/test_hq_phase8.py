@@ -361,7 +361,7 @@ class GateEvidence(unittest.TestCase):
         self.assertTrue(gates.record_errors(dict(rec, method="tests/test_hq_phase8.py:Nope")))
         self.assertTrue(gates.record_errors(dict(rec, level="real")))       # 실제는 SHA·환경 지문·결과 파일 필요
         never = lambda c: []
-        g = {"id": "G", "kind": "blocker", "status": "open", "evidence": [rec]}
+        g = {"id": "G", "kind": "blocker", "status": "open", "evidence": [rec], "accepts": {"suite": []}}
         v = gates.gate_view(g, never)
         self.assertEqual((v["synthetic"], v["real"], v["closable"]), ("PASS", "NOT_RUN", False))
         nr = dict(rec, result="NOT_RUN")

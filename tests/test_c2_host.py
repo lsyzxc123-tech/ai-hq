@@ -39,6 +39,8 @@ class Host(unittest.TestCase):
             mock.patch.object(c2_host, "CONNECT", lambda h, p: False),
             mock.patch.object(c2_host, "LIMITS", lambda: {"mem": 1024 * 2 ** 20, "pids": 128}),
             mock.patch.object(c2_host, "HOME", lambda: self.home),
+            mock.patch.object(c2_host, "_homes", lambda: {self.home}),
+            mock.patch.object(c2_host, "IS_ADMIN", lambda: False),
             mock.patch.object(c2_host, "_git", lambda *a: self.git[a[0]]),
             mock.patch.dict(os.environ, CLEAN_ENV, clear=True),
         ]
@@ -154,11 +156,18 @@ class Record(Host):
         res["commit"] = SHA
         f = inbox / "c2" / "preflight.json"
         f.write_text(json.dumps(res), encoding="utf-8")
+        res["kind"] = "preflight"
+        f.write_text(json.dumps(res), encoding="utf-8")
         rec = c2_host.record(f, "c2-host", "G-C2-ISOLATION", ["V6"], inbox=inbox)
+        with self.assertRaises(ValueError):
+            c2_host.record(f, "c2-host", "G-C2-ISOLATION", ["V5"], inbox=inbox)   # a preflight never proves V5
+        with self.assertRaises(ValueError):
+            c2_host.record(f, "c2-host", "G-P5-EVIDENCE", [], inbox=inbox)        # no real method for that gate
         self.assertEqual(rec["basis"], "ai-hq-inbox:c2/preflight.json#" + hashlib.sha256(f.read_bytes()).hexdigest())
         self.assertEqual(set(rec), set(gates.FIELDS))
         # judged as real PASS only with the registered fingerprint and the file present
-        g = {"id": "G", "kind": "blocker", "status": "open", "checks": ["V6"], "required_for": [], "evidence": [rec]}
+        g = {"id": "G", "kind": "blocker", "status": "open", "checks": ["V6"], "required_for": [], "evidence": [rec],
+             "accepts": {"preflight": ["V6"]}}
         envs = {"c2-host": {"fingerprint": res["fingerprint"]}}
         with mock.patch.object(gates, "ARTIFACT_CHECK", lambda *a: True), \
                 mock.patch.object(gates, "record_errors", lambda r: []):

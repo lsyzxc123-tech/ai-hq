@@ -38,8 +38,9 @@ TEST_PREFIX = "HQ_TEST_"            # test-only names are allowed (their values 
 PROXY = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
 PROBES = (("1.1.1.1", 443), ("8.8.8.8", 53), ("1.1.1.1", 80), ("2606:4700:4700::1111", 443), ("github.com", 443),
           ("api.anthropic.com", 443))   # IPv4·IPv6·다른 포트·이름 풀이 — 하나라도 열리면 FAIL
-CRED_FILES = (".git-credentials", ".config/gh/hosts.yml", ".netrc", ".ssh/id_rsa", ".ssh/id_ed25519",
-              ".ssh/id_ecdsa", ".oci/config", ".aws/credentials", ".docker/config.json")
+CRED_FILES = (".git-credentials", ".config/gh/hosts.yml", ".netrc", ".pgpass", ".ssh", ".oci", ".aws", ".kube/config",
+              ".docker/config.json", ".claude/.credentials.json", ".config/gcloud", ".azure", ".npmrc", ".pypirc",
+              "AppData/Roaming/gh", "AppData/Roaming/gcloud")
 DEFAULTS = {"max_mem_mb": 2048, "max_pids": 256, "min_free_mb": 1024, "drill_jobs": 20}
 WALK_CAP = 20000
 
@@ -84,6 +85,32 @@ LIMITS = _limits
 HOME = Path.home
 
 
+def _homes():
+    """Home directories to look in: $HOME and the account's real home (an emptied $HOME must not hide files)."""
+    homes = {Path(HOME())}
+    try:
+        import pwd
+        homes.add(Path(pwd.getpwuid(os.getuid()).pw_dir))
+    except (ImportError, KeyError, OSError):
+        for k in ("USERPROFILE",):
+            if os.environ.get(k):
+                homes.add(Path(os.environ[k]))
+    return homes
+
+
+def _is_admin():
+    try:
+        if os.name == "nt":
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        return os.geteuid() == 0
+    except (AttributeError, OSError):
+        return None
+
+
+IS_ADMIN = _is_admin
+
+
 def _fstype(path):
     if platform.system() != "Linux":
         return platform.system().lower()
@@ -108,15 +135,16 @@ def _inside(a, b):
 
 
 def _snapshot(path):
-    """Shape of a protected path (count, bytes, newest mtime) without reading contents."""
+    """Digest of a protected path's metadata (names, sizes, times, modes, the root itself) without reading contents."""
     p = Path(path)
-    if not p.exists():
+    if not p.exists() and not p.is_symlink():
         return {"exists": False}
-    n = size = newest = 0
+    h = hashlib.sha256()
+    n = 0
     truncated = False
-    items = [p] if p.is_file() else (x for x in p.rglob("*"))
+    items = [p] if not p.is_dir() or p.is_symlink() else [p, *sorted(p.rglob("*"))]
     for x in items:
-        if n >= WALK_CAP:
+        if n > WALK_CAP:
             truncated = True   # too large to compare: the protect check fails (name a narrower path)
             break
         try:
@@ -124,9 +152,10 @@ def _snapshot(path):
         except OSError:
             continue
         n += 1
-        size += st.st_size
-        newest = max(newest, st.st_mtime_ns)
-    return {"exists": True, "files": n, "bytes": size, "newest": newest, "truncated": truncated}
+        rel = x.relative_to(p).as_posix() if x != p else "."
+        h.update(("%s\0%d\0%d\0%d\0%o\n" % (rel, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_mode)).encode(
+            "utf-8", "surrogateescape"))
+    return {"exists": True, "entries": n, "digest": h.hexdigest(), "truncated": truncated}
 
 
 def _git(*args):
@@ -149,9 +178,11 @@ def preflight(data, protect, commit, expect, cfg=None):
     if not data.is_dir():
         out.append(_check("data_dir", False, "자료 폴더 없음"))
     else:
-        extra = sorted(x.name for x in data.iterdir() if x.name not in (MARKER,))
-        marker = (data / MARKER).is_file()
-        fresh = not extra and (marker or not any(data.iterdir()))
+        entries = list(data.iterdir())
+        extra = sorted(x.name for x in entries if x.name != MARKER)
+        links = data.is_symlink() or any(x.is_symlink() for x in entries)
+        marker = (data / MARKER).is_file() and not (data / MARKER).is_symlink()
+        fresh = not links and not extra and (marker or not entries)
         out.append(_check("data_dir", fresh, "전용 빈 폴더" if fresh else "다른 파일 있음: %d개" % len(extra)))
     # 2 existing operations are out of reach
     snaps = {str(p): _snapshot(p) for p in protect}
@@ -170,10 +201,13 @@ def preflight(data, protect, commit, expect, cfg=None):
                       "열림: " + ", ".join(proxies + reached)))
     # 4 no operating credentials on the host (names only; values never read)
     names = sorted(k for k in os.environ if SENSITIVE.search(k) and not k.startswith(TEST_PREFIX))
-    files = [f for f in CRED_FILES if (HOME() / f).exists()]
+    files = sorted({f for h in _homes() for f in CRED_FILES if (h / f).exists()})
     out.append(_check("credentials", not names and not files,
                       "운영 비밀값 없음 (시험 키는 도구가 매번 새로 만듦)" if not names and not files else
                       "있음: " + ", ".join(names + files)))
+    admin = IS_ADMIN()
+    out.append(_check("account", admin is False, "일반 계정" if admin is False else
+                      "관리자·root 계정 (한도·경로 제한을 무시할 수 있음)" if admin else "계정 권한 확인 못 함"))
     # 5 resource limits
     lim = LIMITS()
     max_mem, max_pids = cfg["max_mem_mb"] * 2 ** 20, cfg["max_pids"]
@@ -227,8 +261,15 @@ def suite(data, protect, commit, expect, cfg=None, run=None):
     def body(d):
         log = d / "suite.log"
         cmd = [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
-        rc = (run or (lambda: subprocess.run(cmd, cwd=str(ROOT), stdout=log.open("wb"), stderr=subprocess.STDOUT,
-                                             timeout=3600).returncode))()
+        tmp = d / "tmp"
+        tmp.mkdir()
+        env = dict(os.environ, TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp))   # test temp files stay in the data dir
+
+        def default(env):
+            with log.open("wb") as fh:
+                return subprocess.run(cmd, cwd=str(ROOT), stdout=fh, stderr=subprocess.STDOUT, env=env,
+                                      timeout=3600).returncode
+        rc = (run or default)(env)
         tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:] if log.exists() else []
         ran = next((t for t in tail if t.startswith("Ran ")), "")
         return [_check("suite", rc == 0, (ran + " · 종료 코드 %d" % rc).strip(" ·"))]
@@ -238,7 +279,10 @@ def suite(data, protect, commit, expect, cfg=None, run=None):
 def _drill_body(data, cfg):
     from hq_core.queue import Queue
     out = []
-    (data / MARKER).write_text(TOOL, encoding="utf-8")
+    marker = data / MARKER
+    if marker.is_symlink():
+        return [_check("data_dir", False, "표시 파일이 링크")]
+    marker.write_text(TOOL, encoding="utf-8")
     q = Queue(data)
     try:
         w = q.register("c2-drill")
@@ -276,8 +320,10 @@ def _drill_body(data, cfg):
     return out
 
 
-def record(result_path, env_name, gate, covers, replaces=None, inbox=None, verifier="claude + 사용자 호스트"):
-    """An evidence record for stages.json from a result file stored in the private inbox."""
+def record(result_path, env_name, gate, covers, replaces=None, inbox=None, verifier="claude + 사용자 호스트",
+           register=None):
+    """An evidence record for stages.json from a result file stored in the private inbox. The gate must accept
+    this kind of result for these checks (stages.json `accepts`)."""
     inbox = Path(inbox or ROOT.parent / "ai-hq-inbox").resolve()
     p = Path(result_path).resolve()
     if inbox not in p.parents:
@@ -290,6 +336,11 @@ def record(result_path, env_name, gate, covers, replaces=None, inbox=None, verif
         raise ValueError("not a c2_host result")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", env_name):
         raise ValueError("environment name")
+    reg = register if register is not None else json.loads((ROOT / "registry" / "stages.json").read_text(encoding="utf-8"))
+    g = next((x for x in reg.get("gates", []) if x.get("id") == gate), None)
+    allowed = (g or {}).get("accepts", {}).get(res.get("kind"))
+    if not isinstance(allowed, list) or set(covers) - set(allowed):
+        raise ValueError("gate %s does not accept a %s result for %s" % (gate, res.get("kind"), ",".join(covers) or "-"))
     return {"level": "real", "result": res["result"], "commit": res.get("commit"),
             "env": "%s@%s" % (env_name, res["fingerprint"]), "method": "tools/c2_host.py",
             "basis": "ai-hq-inbox:%s#%s" % (p.relative_to(inbox).as_posix(), hashlib.sha256(raw).hexdigest()),
@@ -297,9 +348,13 @@ def record(result_path, env_name, gate, covers, replaces=None, inbox=None, verif
             "replaces": replaces}
 
 
-def _write(obj, out):
+def _write(obj, out, protect=()):
+    o = Path(out).resolve()
+    if o.exists() or _inside(o, ROOT) or any(_inside(o, p) for p in protect) or \
+            ("data" in obj and _inside(o, obj["data"])):
+        raise SystemExit("결과 파일은 저장소·보호 경로·자료 폴더 밖의 새 파일로 (--out)")
     raw = (json.dumps(obj, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode()
-    Path(out).write_bytes(raw)
+    o.write_bytes(raw)
     print("%s %s sha256=%s" % (obj["kind"], obj["result"], hashlib.sha256(raw).hexdigest()))
     return 0 if obj["result"] == "PASS" else 1
 
@@ -334,9 +389,9 @@ def main(argv=None):
         print(json.dumps({"env": env, "fingerprint": fp}, ensure_ascii=False, indent=1))
         return 0
     if a.cmd == "preflight":
-        return _write(preflight(a.data, a.protect, a.commit, a.expect), a.out)
+        return _write(preflight(a.data, a.protect, a.commit, a.expect), a.out, a.protect)
     if a.cmd in ("drill", "suite"):
-        return _write((drill if a.cmd == "drill" else suite)(a.data, a.protect, a.commit, a.expect), a.out)
+        return _write((drill if a.cmd == "drill" else suite)(a.data, a.protect, a.commit, a.expect), a.out, a.protect)
     rec = record(a.result, a.env_name, a.gate, a.covers, a.replaces)
     print(json.dumps({"gate": a.gate, "record": rec}, ensure_ascii=False, indent=1))
     return 0

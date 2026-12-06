@@ -77,3 +77,6 @@
 6. 증거 자체 신뢰성: 실제 기록 basis = `ai-hq-inbox:<경로>#<sha256>` — 비공개 보관함의 결과 파일이 있고 지문이 맞아야 PASS, 아니면 UNVERIFIED. 형식만 맞는 기록은 실제 시험·사용자 승인의 증명으로 안 셈.
 
 **C2 준비 (합성 범위).** 절차서 [C2_HOST_RUNBOOK](C2_HOST_RUNBOOK.md), 도구 `tools/c2_host.py`(preflight·drill·fingerprint·record), 합성 시험 tests/test_c2_host.py(CI Linux·Windows). 새 관문 G-C2-ISOLATION(외부 연결 차단·운영 비밀값 없음·전용 합성 자료·자원 한도·안전 중지·기존 운영 보호). 실제 호스트 실행은 C2 승인 뒤.
+
+**독립 검증 (PR #123).** 1차 결함 15개, 2차 11개 수정 — FAIL 대체 색인 이중 적용, 검증 안 된 PASS 로 FAIL 대체, 보관함 밖 근거, 결과 파일 내용 미대조, 승인 관문 겸용, drill 이 손으로 쓴 사전 점검을 믿음·다른 폴더에서 실행, 없는/너무 큰 보호 경로, 비밀값 이름 누락, 이상 입력 / 검증 항목 없는 관문을 아무 결과로 충족(→ 관문 `accepts`: 받는 결과 종류와 증명 가능 항목, 없으면 실제 PASS 불가), 결과 종류·도구 미대조, 대체 PASS 가 실패 항목 재시험 안 함, 같은 서명 승인 재사용(→ 한 승인 한 결정, SIGNED_CHECK 에 승인 대상 전달), 표시 파일 링크, `--out` 위치, 이름 바꿈·권한 변경 놓침, 자격 증명 파일 목록·$HOME 바꿔 숨기기, 관리자 계정, 시험 임시 폴더. 재현 tests/test_hq_c2_verify.py·test_hq_c2_verify2.py.
+

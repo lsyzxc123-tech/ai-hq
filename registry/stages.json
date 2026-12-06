@@ -143,10 +143,11 @@
    "state": "active",
    "synthetic": true,
    "evidence": [
-    "ai-hq#122"
+    "ai-hq#122",
+    "ai-hq#123"
    ],
    "verify": {
-    "tests": 708,
+    "tests": 733,
     "independent": 2,
     "ci": "linux,windows"
    }
@@ -284,7 +285,12 @@
    ],
    "required_for": [
     "C2.exit/real"
-   ]
+   ],
+   "accepts": {
+    "drill": [
+     "V5"
+    ]
+   }
   },
   {
    "id": "G-1B-SIDEFX",
@@ -362,7 +368,12 @@
    ],
    "required_for": [
     "C2.exit/real"
-   ]
+   ],
+   "accepts": {
+    "suite": [
+     "V4"
+    ]
+   }
   },
   {
    "id": "G-P2-KEYS",
@@ -397,7 +408,13 @@
    "required_for": [
     "C2.entry/synthetic",
     "C2.first_run/real"
-   ]
+   ],
+   "accepts": {
+    "suite": [
+     "V1",
+     "V2"
+    ]
+   }
   },
   {
    "id": "G-P2-RESTORE",
@@ -503,7 +520,13 @@
    ],
    "required_for": [
     "C2.exit/real"
-   ]
+   ],
+   "accepts": {
+    "suite": [
+     "V1",
+     "V4"
+    ]
+   }
   },
   {
    "id": "G-P4-AUTH",
@@ -861,7 +884,12 @@
    "required_for": [
     "C2.entry/synthetic",
     "C2.first_run/real"
-   ]
+   ],
+   "accepts": {
+    "preflight": [
+     "V3"
+    ]
+   }
   },
   {
    "id": "G-P8-LEAK",
@@ -1007,7 +1035,15 @@
       "V5"
      ]
     }
-   ]
+   ],
+   "accepts": {
+    "preflight": [
+     "V6"
+    ],
+    "drill": [
+     "V5"
+    ]
+   }
   }
  ],
  "tracks": {
@@ -1038,7 +1074,7 @@
    "covers",
    "replaces"
   ],
-  "about": "관문 required_for = 필요한 시점(C단계.entry/first_run/exit 또는 기능 활성화)/수준(synthetic·real·signed). 실제 PASS 는 결과 파일(ai-hq-inbox 지문)·등록된 환경 지문이 맞고 관문 검증 항목을 모두 덮어야 함. FAIL 은 지우지 않고 replaces 로 대체. 형식만 맞는 기록은 증명 아님. 판정 dashboard/gates.py"
+  "about": "관문 required_for = 필요한 시점(C단계.entry/first_run/exit 또는 기능 활성화)/수준(synthetic·real·signed). 실제 PASS 는 결과 파일(ai-hq-inbox 지문)·등록된 환경 지문이 맞고 관문 검증 항목을 모두 덮어야 함. FAIL 은 지우지 않고 replaces 로 대체. 형식만 맞는 기록은 증명 아님. 판정 dashboard/gates.py 관문 accepts = 실제 증거로 받는 결과 종류(tools/c2_host.py preflight·drill·suite)와 그 종류가 증명할 수 있는 검증 항목. accepts 가 없는 관문은 실제 검증 도구가 아직 없어 실제 PASS 불가."
  },
  "checks": [
   {

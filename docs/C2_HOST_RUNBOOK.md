@@ -32,6 +32,7 @@ python tools/c2_host.py drill     --data DATA/2 --protect 운영경로 ... --com
 python tools/c2_host.py suite     --data DATA/3 --protect 운영경로 ... --commit SHA --expect 지문 --out suite.json
 ```
 
+- `--out` 은 저장소·보호 경로·자료 폴더 밖의 새 파일 (예: `~/c2-results/`). 관리자·root 계정이면 FAIL.
 - 명령마다 **새 빈 폴더**(DATA/1·2·3). drill·suite 는 파일을 믿지 않고 시작 직전에 그 폴더로 사전 점검을 다시 돌려 PASS 일 때만 실행하고, 끝나면 보호 경로가 그대로인지 다시 본다.
 - `preflight` 검사: 전용 빈 폴더 · 보호 경로(있어야 하고, 2만 파일 넘으면 더 좁게) 분리 · 저장소 밖 · 외부 연결 차단(IPv4·IPv6·여러 포트·이름 풀이, 연결 시도만) · 운영 비밀값 없음(이름만: TOKEN·KEY·SECRET·AUTH·DATABASE_URL 등) · 자원 한도 · 디스크 · 중지 파일 · 커밋·작업 트리 깨끗함·런타임 지문.
 - `drill`: 합성 작업 → 중지 파일(`DATA/2/STOP`) 확인 → 정지 → 스냅샷·무결성·작업 수 대조 → 정지 중 새 작업 안 받음.
@@ -42,7 +43,8 @@ python tools/c2_host.py suite     --data DATA/3 --protect 운영경로 ... --com
 ## 3. 증거 남기기
 
 1. 결과 파일을 비공개 보관함 `ai-hq-inbox/c2/<날짜>/` 에 커밋 (공개 저장소에 올리지 않음).
-2. `python tools/c2_host.py record --result ../ai-hq-inbox/c2/<날짜>/preflight.json --env-name c2-<호스트> --gate G-C2-ISOLATION --covers V6` → 나온 기록을 `stages.json` 그 관문 `evidence` 에 붙임.
+2. `python tools/c2_host.py record --result ../ai-hq-inbox/c2/<날짜>/preflight.json --env-name c2-<호스트> --gate G-C2-ISOLATION --covers V6` → 나온 기록을 `stages.json` 그 관문 `evidence` 에 붙임. 관문 `accepts` 가 그 결과 종류(preflight·drill·suite)로 증명할 수 있는 항목만 받는다: G-C2-ISOLATION preflight→V6·drill→V5, G-P8-INTEGRITY preflight→V3, G-1B-RESTORE drill→V5, G-P2-KEYS suite→V1·V2, G-HOST suite→V4, G-P3-PRECALL suite→V1·V4.
+   - `accepts` 가 없는 관문(G-P2-RESTORE·G-P2-MIGRATE·G-P4-SINGLE·G-P8-LEAK 등)은 실제 검증 도구가 아직 없어 실제 PASS 를 못 받는다 → C2 종료 전에 도구를 더 만든다(합성 범위 개발).
 3. 결과 파일의 result·commit·fingerprint 가 기록과 같아야 PASS 로 센다 (판정기가 파일 내용까지 대조).
 4. `stages.json` `environments` 에 `{"c2-<호스트>": {"fingerprint": "<지문>", "about": "..."}}` 등록. 운영 환경(OS·Python·SQLite·파일 시스템·런타임)이 바뀌면 지문이 달라져 RECHECK.
 5. `python dashboard/gates.py` 로 최초 실행·종료 남은 항목 확인. 결과 파일이 없거나 지문이 다르면 PASS 로 안 센다.

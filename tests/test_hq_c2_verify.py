@@ -32,7 +32,7 @@ class GatesRound1(unittest.TestCase):
         good = dict(REAL, basis="ai-hq-inbox:c2/good.json#" + "a" * 64)
         bad = dict(FAILR, basis="ai-hq-inbox:c2/fail.json#" + "b" * 64)
         bogus = dict(REAL, basis="ai-hq-inbox:c2/missing.json#" + "c" * 64, replaces=1)
-        with mock.patch.object(gates, "ARTIFACT_CHECK", lambda p, d, r=None: p == "c2/good.json"):
+        with mock.patch.object(gates, "ARTIFACT_CHECK", lambda p, d, r=None, a=None: p == "c2/good.json"):
             v = gates.gate_view(gate(ev=[good, bad, bogus]), NEVER, ENVS)
         self.assertFalse(v["met"]["real"])
 
@@ -56,7 +56,7 @@ class GatesRound1(unittest.TestCase):
             rec = dict(REAL, basis="ai-hq-inbox:c2/r.json#" + hashlib.sha256(f.read_bytes()).hexdigest())
             with mock.patch.object(gates, "INBOX", inbox):
                 return gates.gate_view(gate(ev=[rec]), NEVER, ENVS)["real"]
-        ok = {"tool": "c2_host", "result": "PASS", "commit": REAL["commit"], "fingerprint": FP}
+        ok = {"tool": "c2_host", "kind": "suite", "result": "PASS", "commit": REAL["commit"], "fingerprint": FP}
         self.assertEqual(judge(ok), "PASS")
         self.assertEqual(judge(dict(ok, result="FAIL")), "UNVERIFIED")
         self.assertEqual(judge(dict(ok, fingerprint="0" * 64)), "UNVERIFIED")
@@ -125,9 +125,9 @@ class HostRound1(Host):
         self.assertEqual(self.drill(Path(self.tmp.name) / "nope")["result"], "NOT_RUN")
 
     def test_suite_result_and_output_stay_in_data_dir(self):
-        res = c2_host.suite(self.data, [self.ops], SHA, self.digest, run=lambda: 0)
+        res = c2_host.suite(self.data, [self.ops], SHA, self.digest, run=lambda env: 0)
         self.assertEqual((res["result"], res["kind"], res["commit"]), ("PASS", "suite", SHA))
-        self.assertEqual(c2_host.suite(Path(self.tmp.name) / "x", [self.ops], SHA, self.digest, run=lambda: 0)["result"],
+        self.assertEqual(c2_host.suite(Path(self.tmp.name) / "x", [self.ops], SHA, self.digest, run=lambda env: 0)["result"],
                          "NOT_RUN")
 
 

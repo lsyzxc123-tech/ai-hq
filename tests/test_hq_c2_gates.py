@@ -18,9 +18,9 @@ APPR = dict(SYN, level="approval", verifier="user", method="chat:cmsg_0123456789
 OK = {"by": "user", "at": "2026-12-07", "ref": "cmsg_0123456789abc"}
 
 
-def gate(gid="G", kind="blocker", req=("C2.first_run/real",), ev=(), checks=(), status="open"):
+def gate(gid="G", kind="blocker", req=("C2.first_run/real",), ev=(), checks=(), status="open", accepts=None):
     return {"id": gid, "kind": kind, "status": status, "required_for": list(req), "checks": list(checks),
-            "evidence": list(ev)}
+            "evidence": list(ev), "accepts": {"suite": list(checks)} if accepts is None else accepts}
 
 
 def reg(gs, steps=None, acts=None, envs=None, checks=()):
@@ -68,7 +68,7 @@ class Points(Files):
         self.assertIn("C3 서명 승인 없음", gates.readiness(d, NEVER)["cutover"][2]["blocking"])
         d["cutover"][2]["approval"] = dict(OK, audit=7)
         self.assertIn("C3 서명 승인 없음", gates.readiness(d, NEVER)["cutover"][2]["blocking"])  # 확인 못 함
-        with mock.patch.object(gates, "SIGNED_CHECK", lambda n: n == 7):
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None: n == 7):
             self.assertTrue(gates.readiness(d, NEVER)["cutover"][2]["may_start"])
 
     def test_step_approval_ref_must_be_a_chat_message(self):
@@ -121,9 +121,9 @@ class Approvals(Files):
     def test_audit_approval_signed_only_when_checked(self):
         g = gate(kind="approval", req=["A3/signed"], ev=[dict(APPR, method="audit:12")])
         self.assertEqual(gates.gate_view(g, NEVER)["approval"], "UNVERIFIED")
-        with mock.patch.object(gates, "SIGNED_CHECK", lambda n: n == 12):
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None: n == 12):
             self.assertTrue(gates.gate_view(g, NEVER)["met"]["signed"])
-        with mock.patch.object(gates, "SIGNED_CHECK", lambda n: False):
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None: False):
             self.assertFalse(gates.gate_view(g, NEVER)["met"]["real"])
 
 
@@ -143,11 +143,12 @@ class Activations(Files):
     def test_activation_order_and_signed_approval(self):
         sig = dict(APPR, method="audit:3")
         d = reg([gate("T", req=["A3/real", "A4/real", "C3.entry/real"], ev=[REAL]),
-                 gate("G-A3", "approval", ["A3/signed"], [sig]), gate("G-A4", "approval", ["A4/signed"], [sig])],
+                 gate("G-A3", "approval", ["A3/signed"], [sig]),
+                 gate("G-A4", "approval", ["A4/signed"], [dict(sig, method="audit:4")])],
                 acts=self.acts())
         r = {a["id"]: a for a in gates.readiness(d, NEVER)["activations"]}
         self.assertFalse(r["A3"]["may_activate"])                              # 서명 확인 안 됨
-        with mock.patch.object(gates, "SIGNED_CHECK", lambda n: True):
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None: True):
             r = {a["id"]: a for a in gates.readiness(d, NEVER)["activations"]}
             self.assertTrue(r["A3"]["may_activate"])
             self.assertIn("A3 먼저", r["A4"]["blocking"])                       # 순서
@@ -156,7 +157,7 @@ class Activations(Files):
 
     def test_c4_approval_does_not_switch_on_activations(self):
         d = reg([gate("G-P8", "approval", ["C4.entry/signed"], [dict(APPR, method="audit:1")])], acts=self.acts())
-        with mock.patch.object(gates, "SIGNED_CHECK", lambda n: True):
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None: True):
             self.assertTrue(all(not a["may_activate"] for a in gates.readiness(d, NEVER)["activations"]))
 
 
