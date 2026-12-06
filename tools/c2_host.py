@@ -343,16 +343,31 @@ def _writable(path):
 READABLE, OTHER_OWNER, WRITABLE = _readable, _other_owner, _writable   # replaceable in tests
 
 
+def _replaceable(path):
+    """This account could rename or swap the file through any folder above it (sticky folders such as /tmp only
+    let the owner rename, so they do not count)."""
+    for d in Path(path).resolve().parents:
+        try:
+            sticky = bool(d.stat().st_mode & 0o1000)
+        except OSError:
+            return True
+        if WRITABLE(d) and not sticky:
+            return True
+    return False
+
+
 def keys(data, protect, commit, expect, approval_key, control_db, cfg=None):
     """Static check, allowed before the first run (C2.first_run): the AI execution account (this process) cannot
     read the approval key or write the control DB, the key belongs to another OS account, no signing key in env."""
     def body(d):
         k, db = Path(approval_key), Path(control_db)
         readable = READABLE(k)
+        if readable is False and _replaceable(k):
+            readable = True                        # a key this account can swap is as good as readable
         own = OTHER_OWNER(k)
         # the file, its folder (could be replaced) and SQLite side files must all be read-only for this account
         side = [Path(str(db) + x) for x in ("-wal", "-journal", "-shm")]
-        db_ro = db.is_file() and not WRITABLE(db) and not WRITABLE(db.parent) and \
+        db_ro = db.is_file() and not WRITABLE(db) and not _replaceable(db) and \
             not any(f.exists() and WRITABLE(f) for f in side)
         names = sorted(n for n in os.environ if n.startswith("HQ_") and not n.startswith(TEST_PREFIX)
                        and re.search(r"KEY|SIGN|SECRET|TOKEN", n))
@@ -429,11 +444,11 @@ def soak(data, protect, commit, expect, minutes, cfg=None):
     def body(d):
         (d / MARKER).write_text(TOOL, encoding="utf-8")
         q = _queue(d / "q", clk)
-        start, done, recovered, lost = clk.now(), 0, False, None
+        start, done, recovered, lost = clk.mono(), 0, False, None    # monotonic: a wall clock jump adds no time
         try:
             w = q.register("c2-soak", capacity=4)
             n = 0
-            while clk.now() - start < minutes * 60_000:
+            while clk.mono() - start < minutes * 60_000:
                 if (d / STOP).exists():
                     break
                 for _ in range(4):
@@ -457,7 +472,7 @@ def soak(data, protect, commit, expect, minutes, cfg=None):
             peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
         except ImportError:
             pass
-        elapsed = clk.now() - start
+        elapsed = clk.mono() - start
         return [_check("duration", elapsed >= minutes * 60_000 and minutes >= cfg.get("min_soak_minutes", 60),
                        "%d분 실행 (최소 %d분)" % (elapsed // 60_000, cfg.get("min_soak_minutes", 60))),
                 _check("jobs", done > 0, "완료 %d건" % done),
@@ -494,11 +509,18 @@ def reboot(data, protect, commit, expect, previous, cfg=None):
             # the boot id the soak queue itself last saw, read before this run observes the clock
             ro = sqlite3.connect("file:%s?mode=ro" % (Path(qd) / "synthetic-queue.sqlite3").resolve().as_posix(), uri=True)
             try:
-                stored = ro.execute("SELECT boot FROM clock_guard WHERE id=1").fetchone()[0]
+                row = ro.execute("SELECT boot, mono_ms FROM clock_guard WHERE id=1").fetchone()
                 jobs = ro.execute("SELECT count(*) FROM jobs WHERE request_key LIKE 's-%'").fetchone()[0]
+            except sqlite3.Error:
+                row, jobs = None, 0
             finally:
                 ro.close()
-            ok_prev = jobs > 0
+            stored, last_mono = row if row else (None, None)
+            # the stored boot id must be the one the signed soak result recorded (the queue file alone is writable
+            # by the account that ran the soak), and the monotonic clock must have restarted since
+            ok_prev = jobs > 0 and isinstance(stored, str) and \
+                hashlib.sha256(stored.encode()).hexdigest() == prev.get("boot") and \
+                type(last_mono) is int and clk.mono() < last_mono
         now = clk.boot()
         out.append(_check("boot_changed", ok_prev and stored is not None and now is not None and now != stored,
                           "재부팅 확인 (큐에 남은 부팅 식별자와 다름)" if ok_prev and stored and now != stored else "재부팅 안 됨"))

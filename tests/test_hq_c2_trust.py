@@ -2,6 +2,7 @@
 사용자 서명 승인(Ed25519, AI 는 개인 키 없음)."""
 import hashlib
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -162,8 +163,25 @@ class SignedApprovals(unittest.TestCase):
         bare.write_text(self.pub.read_text().split()[0])
         self.assertFalse(gates.ledger_check(1, "C3", bare, self.ledger))      # 사용자 등록 메시지 없는 키
         self.assertIsNotNone(gates.approver_fingerprint(self.pub))
-        self.add("[1, 2]")                                                     # 객체 아닌 줄: 죽지 않고 거부
-        self.assertFalse(self.check(1, "C3"))
+        self.add("[1, 2]")                                                     # 객체 아닌 줄: 죽지 않음
+        self.add('{"seq": 1, "what": "x"}')                                    # 서명 없는 같은 번호: 취소 못 함
+        self.add("not json")
+        self.assertTrue(self.check(1, "C3"))                                   # 검증 2차 #2: 남이 쓴 줄로 승인 무효화 불가
+        self.assertEqual(gates.ledger_problems(self.pub, self.ledger), {"unverified_lines": 3, "reused_numbers": []})
+        with mock.patch.dict(os.environ, {"HQ_APPROVER_FP": "0" * 16}):
+            self.assertFalse(self.check(1, "C3"))                              # 고정 지문과 다른 키 = 확인 끔
+        with mock.patch.dict(os.environ, {"HQ_APPROVER_FP": gates.approver_fingerprint(self.pub)[0]}):
+            self.assertTrue(self.check(1, "C3"))
+
+    def test_signing_tool_refuses_used_number(self):
+        self.add(approve.sign(self.priv, 3, "C3", "2026-12-20", "cmsg_0123456789abc"))
+        f = self.dir / "a.json"
+        f.write_text("{}")
+        args = ["--private", str(self.priv), "--seq", "2", "--at", "2026-12-20", "--ref", "cmsg_0123456789abc",
+                "--ledger", str(self.ledger), str(f), str(f)]
+        with self.assertRaises(SystemExit):
+            approve.main(["attest", *args])                                  # 2·3 중 3 이미 씀
+        self.assertTrue(self.check(3, "C3"))
 
     def test_attestation_binds_one_result_file(self):
         f = self.dir / "keys.json"

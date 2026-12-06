@@ -32,6 +32,7 @@ import ast
 import fnmatch
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -171,13 +172,38 @@ def approver_fingerprint(key_path=None):
 
 
 def _ledger(key_path, ledger):
+    """(verified lines, count of lines that do not verify). Only lines signed by the user's key count at all, so a
+    line anyone else appends can neither approve nor make a signed number ambiguous; bad lines are reported."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-    pub = Ed25519PublicKey.from_public_bytes(approver_key(key_path)[0])
-    seen = []
+    raw, ref = approver_key(key_path)
+    pin = os.environ.get("HQ_APPROVER_FP", "").strip()
+    if pin and pin != hashlib.sha256(raw).hexdigest()[:16]:
+        raise ValueError("approver key differs from the pinned fingerprint")
+    pub = Ed25519PublicKey.from_public_bytes(raw)
+    good, bad = [], 0
     for line in Path(ledger).read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            seen.append(json.loads(line))
-    return pub, [x for x in seen if isinstance(x, dict)], len(seen)
+        if not line.strip():
+            continue
+        try:
+            x = json.loads(line)
+        except ValueError:
+            bad += 1
+            continue
+        if isinstance(x, dict) and _verified(pub, x):
+            good.append(x)
+        else:
+            bad += 1
+    return good, bad
+
+
+def ledger_problems(key_path=None, ledger=None):
+    """Lines that do not verify, and signed numbers used more than once (both void). None = cannot read."""
+    try:
+        good, bad = _ledger(key_path or APPROVER_KEY, ledger or APPROVALS)
+    except (ImportError, OSError, ValueError, TypeError):
+        return None
+    nums = [x["seq"] for x in good]
+    return {"unverified_lines": bad, "reused_numbers": sorted({n for n in nums if nums.count(n) > 1})}
 
 
 def _verified(pub, x):
@@ -200,31 +226,25 @@ def ledger_check(n, what, key_path=None, ledger=None, at=None, ref=None):
     line verifies under the user's public key. The AI never holds the private key, so it cannot make such a line
     (unlike the HMAC audit keys today). Any malformed line makes the whole ledger untrusted (fails closed)."""
     try:
-        pub, seen, total = _ledger(key_path or APPROVER_KEY, ledger or APPROVALS)
+        seen, _ = _ledger(key_path or APPROVER_KEY, ledger or APPROVALS)
     except (ImportError, OSError, ValueError, TypeError):
         return False
-    if len(seen) != total:
-        return False
-    lines = [x for x in seen if x.get("seq") == n]
+    lines = [x for x in seen if x["seq"] == n]
     if len(lines) != 1:
-        return False                                   # missing or ambiguous number
+        return False                                   # missing, or the user signed this number twice
     x = lines[0]
-    if x.get("what") != what or (at is not None and x.get("at") != at) or (ref is not None and x.get("ref") != ref):
-        return False
-    return _verified(pub, x)
+    return x["what"] == what and (at is None or x["at"] == at) and (ref is None or x["ref"] == ref)
 
 
 def attest_check(digest, key_path=None, ledger=None):
     """The user signed exactly one ledger line for this result file (what = "evidence:<sha256>")."""
     try:
-        pub, seen, total = _ledger(key_path or APPROVER_KEY, ledger or APPROVALS)
+        seen, _ = _ledger(key_path or APPROVER_KEY, ledger or APPROVALS)
     except (ImportError, OSError, ValueError, TypeError):
         return False
-    if len(seen) != total:
-        return False
-    lines = [x for x in seen if x.get("what") == "evidence:" + digest]
-    nums = [x.get("seq") for x in seen]
-    return len(lines) == 1 and nums.count(lines[0].get("seq")) == 1 and _verified(pub, lines[0])
+    lines = [x for x in seen if x["what"] == "evidence:" + digest]
+    nums = [x["seq"] for x in seen]
+    return len(lines) == 1 and nums.count(lines[0]["seq"]) == 1
 
 
 # (approval number, what it approves) -> bool. Only when the user's public key is registered; else unverifiable.
@@ -665,6 +685,10 @@ def main(argv=None):
     fp = approver_fingerprint()
     print("서명 승인 공개 키: %s" % ("없음 (서명 승인·실제 증거 확인 불가)" if fp is None else
                                  "지문 %s · 사용자 등록 %s — 채팅의 지문과 같은지 사용자가 확인" % fp))
+    if fp is not None:
+        lp = ledger_problems()
+        print("서명 장부: %s" % ("못 읽음 (지문 고정값과 다르거나 장부 없음)" if lp is None else
+                             "확인 안 되는 줄 %(unverified_lines)d개 · 두 번 쓴 번호 %(reused_numbers)s" % lp))
     print("관문 | 종류 | 상태 | 합성 | 실제 | 승인 | 필요 시점")
     for v in views:
         print(" | ".join([v["id"], v["kind"], v["status"], v["synthetic"], v["real"], v["approval"],

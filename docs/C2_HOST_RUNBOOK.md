@@ -58,11 +58,11 @@ python tools/c2_host.py leak      --data DATA/9 $C --scan 저장소 --scan 로�
 | 종류 | 확인하는 것 (모두 PASS 여야 그 종류 PASS) | 관문 |
 |---|---|---|
 | preflight | 전용 빈 폴더·보호 경로 분리·저장소 밖·외부 연결 차단(메타데이터 포함)·운영 비밀값 없음·자원 한도·디스크·중지 파일·커밋·작업 트리·런타임 지문 | G-C2-ISOLATION, G-P8-INTEGRITY |
-| keys | 승인 키 못 읽음·키 소유자가 다른 계정·제어 DB 와 그 폴더·저널 파일 쓰기 불가·서명 환경 변수 없음. 확인한 실제 경로를 결과에 남김(서명 전 사용자가 봄) | G-P2-KEYS |
+| keys | 승인 키 못 읽음·키 소유자가 다른 계정·제어 DB·저널 파일 쓰기 불가·키와 DB 위 모든 폴더(sticky 제외)에 쓰기 불가(폴더째 바꿔치기 방지)·서명 환경 변수 없음. 확인한 실제 경로를 결과에 남김(서명 전 사용자가 봄) | G-P2-KEYS |
 | drill | 합성 작업 → 중지 파일 → 정지 → 스냅샷·무결성·작업 수 → 정지 중 새 작업 거부 | G-1B-RESTORE |
 | restore | 정지 안 한 운영 중 큐의 스냅샷을 새 위치에 실제 복원 → 절차대로 운영자 정지 → 정지 유지·승인 재개·실행 중이던 작업 재실행 안 함·과거 승인 무효. 같은 부팅 복원의 **자체 감지는 아직 못 함**(`self_detected` 기록, G-P2-RESTORE·C3) | G-1B-RESTORE |
 | soak | 최소 60분 연속·작업 처리·죽은 실행기 임대 회수·메모리 상한 | G-HOST |
-| reboot | 그 soak 결과 파일(같은 커밋 PASS)의 큐만 연다 · 큐에 남은 부팅 식별자와 지금이 다름 · 큐가 **스스로** 재시작 감지해 정지(사유 restart). 결과에 soak 파일 지문 → 판정기가 같은 관문의 soak 증거와 연결 | G-HOST |
+| reboot | 그 soak 결과 파일(같은 커밋 PASS)의 큐만 연다 · 큐에 남은 부팅 식별자가 서명된 soak 결과의 것과 같고 지금과 다름 · 단조 시계가 다시 시작됨 · 큐가 **스스로** 재시작 감지해 정지(사유 restart). 결과에 soak 파일 지문 → 판정기가 같은 관문의 soak 증거와 연결 | G-HOST |
 | precall | 호출 직전 통제 시험만(승인 자원·비용 한도·민감도 하한·재시도 상한, 모의 실행기·실제 모델 호출 없음), 0개 실행은 FAIL. 실제 모델 켜기 전 통제는 G-P3-PRECALL-LIVE(REAL 활성화 전) 별도 | G-P3-PRECALL |
 | suite | 같은 커밋 전체 합성 시험 (출력은 폴더 `suite.log` 에만), 0개 실행은 FAIL | G-C2-SUITE |
 | leak | `--scan` 경로마다(저장소·로그·백업 각각) 파일이 1개 이상이어야 하고, 자격 증명 모양 문자열 — 경로별 파일 수·발견 수만 기록, 찾은 글자는 남기지 않음. 압축 백업은 풀어서 지정 | G-P8-LEAK |
@@ -85,8 +85,8 @@ python tools/c2_host.py leak      --data DATA/9 $C --scan 저장소 --scan 로�
 ## 3-1. 서명 승인 (C3·C4·기능 활성화)
 
 hq_core 감사 서명은 대칭 키(HMAC)라 사용자 승인 증명으로 못 쓴다. 사용자 Ed25519 키로 서명한 승인만 `audit:<번호>` 로 인정(`dashboard/gates.py ledger_check`).
-1. 사용자 PC(저장소 체크아웃, `pip install cryptography`)에서 한 번: `python tools/approve.py keygen --private 안전한경로/approver.key` → 출력된 공개 키와 지문을 채팅에 올림. `registry/approver.pub` = `<공개 키>` + 줄바꿈 + `ref <그 메시지 cmsg_…>`. 이 파일을 바꾸는 것은 보안 승인 대상이고, `python dashboard/gates.py` 가 매번 지문을 출력하므로 채팅의 지문과 같은지 본다. 개인 키는 Claude·저장소·보관함·채팅 어디에도 올리지 않는다.
-2. 승인할 때: `python tools/approve.py sign --private … --seq N --what C3 --at YYYY-MM-DD --ref cmsg_…` → 한 줄을 `ai-hq-inbox/approvals/signed.jsonl` 끝에 덧붙임. 한 번호 = 한 결정(`--what`), 단계 승인의 날짜·메시지와 서명 줄이 같아야 함. 번호 재사용·위조·변조 줄·형식이 깨진 줄은 무효(장부 전체 거부).
+1. 사용자 PC(저장소 체크아웃, `pip install cryptography`)에서 한 번: `python tools/approve.py keygen --private 안전한경로/approver.key` → 출력된 공개 키와 지문을 채팅에 올림. `registry/approver.pub` = `<공개 키>` + 줄바꿈 + `ref <그 메시지 cmsg_…>`. 이 파일을 바꾸는 것은 보안 승인 대상이고, `python dashboard/gates.py` 가 매번 지문을 출력하므로 채팅의 지문과 같은지 본다. **사용자가 직접** 저장소 변수 `HQ_APPROVER_FP`(Settings → Secrets and variables → Actions → Variables)에 그 지문 16자를 넣으면, 사이트 게시 때 다른 키면 서명 확인을 끈다. 개인 키는 Claude·저장소·보관함·채팅 어디에도 올리지 않는다.
+2. 승인할 때: `python tools/approve.py sign --private … --seq N --what C3 --at YYYY-MM-DD --ref cmsg_…` → 한 줄을 `ai-hq-inbox/approvals/signed.jsonl` 끝에 덧붙임. 한 번호 = 한 결정(`--what`), 단계 승인의 날짜·메시지와 서명 줄이 같아야 함. 사용자 키로 서명이 확인된 줄만 센다 — 위조·변조·깨진 줄은 무시하고 판정기가 개수를 보고, 사용자가 같은 번호를 두 번 서명하면 그 번호는 무효. `--ledger` 로 장부를 주면 도구가 쓴 번호를 거부한다.
 3. 공개 키가 없으면 서명 승인은 UNVERIFIED (C3·C4·활성화 불가).
 
 ## 4. 하지 않는 것

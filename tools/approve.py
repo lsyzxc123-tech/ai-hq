@@ -9,9 +9,9 @@ C3·C4 단계 승인과 기능 활성화(A3·A4·실연결·교훈 반영·자�
   python tools/approve.py keygen --private 경로/approver.key      # 한 번. 공개 키와 지문을 출력
         # → 공개 키·지문을 채팅에 올린다. 그 메시지 id 와 함께 registry/approver.pub = "<공개 키>\nref <cmsg_…>"
         #   (이 파일 변경 = 보안 승인 대상. 판정기가 지문을 늘 출력하니 채팅의 지문과 같은지 본다)
-  python tools/approve.py sign --private 경로/approver.key --seq 1 --what C3 --at 2026-12-20 --ref cmsg_…
+  python tools/approve.py sign --private 경로/approver.key --seq 1 --what C3 --at 2026-12-20 --ref cmsg_… --ledger 보관함/approvals/signed.jsonl
         # 출력된 한 줄을 ai-hq-inbox/approvals/signed.jsonl 끝에 덧붙인다. --what = 단계 id(C3·C4) 또는 승인 관문 id
-  python tools/approve.py attest --private 경로/approver.key --seq 2 --at 2026-12-20 --ref cmsg_… 결과.json …
+  python tools/approve.py attest --private 경로/approver.key --seq 2 --at 2026-12-20 --ref cmsg_… --ledger 보관함/approvals/signed.jsonl 결과.json …
         # 호스트에서 직접 돌린 실제 결과 파일마다 한 줄 (what = evidence:<sha256>). 없으면 실제 PASS 로 안 센다
 """
 import argparse
@@ -50,6 +50,21 @@ def sign(private, seq, what, at, ref):
                       ensure_ascii=False, sort_keys=True)
 
 
+def used_numbers(ledger):
+    """Every seq already in the ledger (signed or not): a new line never reuses one."""
+    out = set()
+    p = Path(ledger) if ledger else None
+    if p and p.exists():
+        for line in p.read_text(encoding="utf-8").splitlines():
+            try:
+                x = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(x, dict):
+                out.add(x.get("seq"))
+    return out
+
+
 def attest(private, seq, files, at, ref):
     """One signed line per result file the user ran on the host: what = evidence:<sha256 of the file>."""
     import hashlib
@@ -76,7 +91,14 @@ def main(argv=None):
     t.add_argument("--at", required=True)
     t.add_argument("--ref", required=True)
     t.add_argument("files", nargs="+")
+    for sp in (s, t):
+        sp.add_argument("--ledger", required=True, help="ai-hq-inbox/approvals/signed.jsonl (번호 중복 거부)")
     a = ap.parse_args(argv)
+    if a.cmd in ("sign", "attest"):
+        need = range(a.seq, a.seq + (len(a.files) if a.cmd == "attest" else 1))
+        clash = sorted(n for n in need if n in used_numbers(a.ledger))
+        if clash:
+            raise SystemExit("이미 쓴 번호: %s — 장부 마지막 번호 다음부터" % clash)
     if a.cmd == "keygen":
         import hashlib
         pub = keygen(a.private)

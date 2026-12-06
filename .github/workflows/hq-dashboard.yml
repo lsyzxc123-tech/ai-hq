@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-        with: { path: ai-hq }
+        with: { path: ai-hq, fetch-depth: 0 }   # 관문 판정기가 실제 증거 커밋의 도구 지문을 git 에서 읽음
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with: { python-version: "3.12" }
       - name: 다른 저장소 받기 (목록 = 명부 registry/units.yaml)
@@ -59,6 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.HQ_READ_TOKEN }}
           HQ_DASHBOARD_PASSWORD: ${{ secrets.HQ_DASHBOARD_PASSWORD }}
+          HQ_APPROVER_FP: ${{ vars.HQ_APPROVER_FP }}   # 사용자가 등록한 승인 공개 키 지문 (다르면 서명 확인 끔)
         run: |
           python dashboard/registry.py check || true   # 오류는 build.py 가 '내가 할 일' 맨 위에 올림
           python dashboard/sync.py   # 로드맵 자동 연결 (읽기만, 이 실행 안에서만 반영)

@@ -64,7 +64,9 @@ class Kinds(Host):
         soak = self.save("soak.json", soak_res)
         d2 = Path(self.tmp.name) / "r"
         d2.mkdir()
-        same = c2_host.reboot(d2, [self.ops], SHA, self.digest, soak, cfg={"clock": FakeClock("boot-a")})
+        cont = FakeClock("boot-a")
+        cont.m += 10 ** 9                                       # 같은 부팅: 단조 시계가 이어짐
+        same = c2_host.reboot(d2, [self.ops], SHA, self.digest, soak, cfg={"clock": cont})
         self.assertEqual(next(c for c in same["checks"] if c["id"] == "boot_changed")["result"], "FAIL")
         d3 = Path(self.tmp.name) / "r3"
         d3.mkdir()
@@ -89,6 +91,22 @@ class Kinds(Host):
             r = c2_host.reboot(self.fresh("x" + name[0]), [self.ops], SHA, self.digest, self.save(name, forged),
                                cfg={"clock": FakeClock("boot-a")})
             self.assertNotEqual(r["result"], "PASS", r["checks"])
+        # 검증 2차 #1: 큐 파일의 부팅 식별자를 바꿔 재부팅을 꾸며도 서명된 soak 결과의 boot 와 달라 PASS 아님
+        q = Path(soak_res["queue_dir"]) / "synthetic-queue.sqlite3"
+        db = sqlite3.connect(str(q))
+        db.execute("UPDATE clock_guard SET boot='boot-z'")
+        db.commit()
+        db.close()
+        r = c2_host.reboot(self.fresh("xz"), [self.ops], SHA, self.digest, self.save("z.json", soak_res),
+                           cfg={"clock": FakeClock("boot-a")})
+        self.assertNotEqual(r["result"], "PASS", r["checks"])
+        db = sqlite3.connect(str(q))
+        db.execute("DELETE FROM clock_guard")
+        db.commit()
+        db.close()
+        r = c2_host.reboot(self.fresh("xe"), [self.ops], SHA, self.digest, self.save("e.json", soak_res),
+                           cfg={"clock": FakeClock("boot-b")})                 # 행 없음: 죽지 않고 FAIL
+        self.assertNotEqual(r["result"], "PASS")
         # 같은 부팅에서 큐를 손으로 정지시켜도 사유가 재시작이 아니면 PASS 아님
         db = sqlite3.connect(str(Path(soak_res["queue_dir"]) / "synthetic-queue.sqlite3"))
         db.execute("UPDATE clock_guard SET halted='manual:x', boot='boot-z'")
@@ -173,6 +191,13 @@ class Kinds(Host):
             r = c2_host.keys(self.fresh("kf"), [self.ops], SHA, self.digest, str(key), str(db))
         self.assertEqual(next(c for c in r["checks"] if c["id"] == "control_db_readonly")["result"], "FAIL")
         self.assertEqual(r["targets"]["control_db"], str(db.resolve()))
+        top = db.resolve().parents[1]                         # 검증 2차: 상위 폴더로 폴더째 바꿔치기 가능
+        with mock.patch.object(c2_host, "READABLE", lambda p: False), \
+                mock.patch.object(c2_host, "OTHER_OWNER", lambda p: True), \
+                mock.patch.object(c2_host, "WRITABLE", lambda p: Path(p) == top):
+            r = c2_host.keys(self.fresh("kg"), [self.ops], SHA, self.digest, str(key), str(db))
+        bad = {c["id"] for c in r["checks"] if c["result"] != "PASS"}
+        self.assertTrue({"control_db_readonly", "key_unreadable"} <= bad, r["checks"])
 
     def test_tool_sha_ignores_crlf(self):
         self.assertEqual(c2_host.norm_sha(b"a\r\nb\n"), c2_host.norm_sha(b"a\nb\n"))
