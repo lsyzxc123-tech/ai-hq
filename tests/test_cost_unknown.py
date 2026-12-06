@@ -103,7 +103,23 @@ class Aggregate(unittest.TestCase):
         self.assertEqual(known, [("2026-12-01", 2.0, 1)])
         self.assertEqual(unknown, {"2026-12-01": 2})
         self.assertFalse(build.sqlite_ledger(repo, "없는-브랜치", "l.sqlite")[2])
+        sha = subprocess.run(git + ["rev-parse", build.ledger_ref("state")], capture_output=True, text=True).stdout.strip()
+        build.LEDGER_READ.clear()
+        build.sqlite_ledger(repo, "state", "l.sqlite")
+        self.assertEqual(build.LEDGER_READ, [{"repo": "r2", "branch": "state", "path": "l.sqlite", "commit": sha}])
+        gaps = {g["repo"]: g for g in build.cost_unknown()}
+        self.assertEqual(gaps["r2"]["read_ledgers"], [f"state:l.sqlite@{sha[:12]}"])  # 무엇을 읽었는지 커밋까지 남김
+        self.assertEqual(gaps["r2"]["unknown_records"], 2)
         self.assertFalse(build.sqlite_ledger(repo, "../x", "l.sqlite")[2])
+
+
+class TimelineRows(unittest.TestCase):
+    def test_no_alert_without_gap_and_unreadable_is_not_zero(self):
+        rows = build.alert_rows({"cost_unknown": [
+            {"repo": "ok", "unknown_records": 0, "undated_unknown": 0, "unreadable_ledgers": [], "read_ledgers": ["b:p@1"]},
+            {"repo": "bad", "unknown_records": 0, "undated_unknown": 0, "unreadable_ledgers": ["b:p"]}]})
+        self.assertEqual([r["repo"] for r in rows], ["bad"])
+        self.assertIn("못 읽은 장부 1개", rows[0]["text"])
 
 
 class Alerts(unittest.TestCase):

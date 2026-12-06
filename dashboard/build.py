@@ -220,6 +220,9 @@ def n_len(day):
     return 10 if day else 7
 
 
+LEDGER_READ = []  # 이번에 읽은 SQLite 장부의 브랜치·실제 커밋 SHA (cost_unknown 요약에 붙여 무엇을 읽었는지 남김)
+
+
 def ledger_ref(branch):
     """비용 장부 브랜치를 받아 두는 자리. 워크플로가 `git fetch origin +<branch>:<이 ref>` 로 받는다 (FETCH_HEAD 는 마지막에 받은 것이라 쓰지 않음)."""
     return f"refs/hq-ledger/{branch}"
@@ -233,7 +236,12 @@ def sqlite_ledger(repo_dir, branch, path):
     if not re.fullmatch(r"[A-Za-z0-9._/-]+", branch or "") or ".." in branch:
         return [], {}, False
     try:
-        blob = subprocess.run(["git", "-C", str(repo_dir), "show", f"{ledger_ref(branch)}:{path}"],
+        sha = subprocess.run(["git", "-C", str(repo_dir), "rev-parse", "--verify", "-q", f"{ledger_ref(branch)}^{{commit}}"],
+                             capture_output=True, text=True, timeout=30)
+        if sha.returncode != 0:
+            return [], {}, False
+        LEDGER_READ.append({"repo": Path(repo_dir).name, "branch": branch, "path": path, "commit": sha.stdout.strip()})
+        blob = subprocess.run(["git", "-C", str(repo_dir), "show", f"{sha.stdout.strip()}:{path}"],
                               capture_output=True, timeout=60, check=True).stdout
         if not blob:
             return [], {}, False
@@ -347,8 +355,16 @@ def costs(day=False):
 
 
 def cost_unknown():
-    """저장소별 비용 모름 요약: 모름 줄 수, 날짜도 없는 줄 수, 못 읽은 장부."""
-    return _cost_scan()[1]
+    """저장소별 비용 모름 요약: 모름 줄 수, 날짜도 없는 줄 수, 못 읽은 장부, 읽은 장부 커밋(SHA)."""
+    LEDGER_READ.clear()
+    gaps = _cost_scan()[1]
+    read = {}
+    for x in LEDGER_READ:
+        read.setdefault(x["repo"], []).append(f"{x['branch']}:{x['path']}@{x['commit'][:12]}")
+    by = {g["repo"]: g for g in gaps}
+    for repo, refs in read.items():
+        by.setdefault(repo, {"repo": repo, "unknown_records": 0, "undated_unknown": 0, "unreadable_ledgers": []})["read_ledgers"] = sorted(set(refs))
+    return sorted(by.values(), key=lambda g: g["repo"])
 
 
 def todos(prs, usage=None):
@@ -431,6 +447,8 @@ def alert_rows(data):
             if age >= 4:
                 rows.append({"at": now, "kind": "경보", "repo": p["repo"], "text": f"승인 {age}일째 대기 — #{p['number']}"})
     for g in data.get("cost_unknown", []):  # 비용 모름은 0원이 아님 — 합계가 실제보다 작을 수 있음
+        if not (g.get("unknown_records") or g.get("unreadable_ledgers")):
+            continue
         rows.append({"at": now, "kind": "경보", "repo": g["repo"], "text": cost_unknown_text(g)})
     return rows
 

@@ -39,7 +39,11 @@ jobs:
           python ai-hq/dashboard/registry.py cost-ledgers | while read -r r b; do
             [ -d "$r/.git" ] || continue
             # 브랜치마다 자기 자리(refs/hq-ledger/<브랜치>)에 받는다 — FETCH_HEAD 는 마지막에 받은 것이라 장부가 여럿이면 섞임 (build.py ledger_ref)
-            git -C "$r" fetch -q --depth 1 origin "+refs/heads/$b:refs/hq-ledger/$b" || echo "::warning::$r $b 못 받음"
+            git -C "$r" fetch -q --depth 1 origin "+refs/heads/$b:refs/hq-ledger/$b" || { echo "::warning::$r $b 못 받음"; continue; }
+            # 받은 커밋이 지금 원격 브랜치 끝과 같은지 확인 (다르면 그 장부를 지워 '못 읽음'으로 표시 — 0원으로 보이지 않게)
+            remote="$(git -C "$r" ls-remote origin "refs/heads/$b" | cut -f1)"
+            local_sha="$(git -C "$r" rev-parse "refs/hq-ledger/$b")"
+            [ -n "$remote" ] && [ "$remote" = "$local_sha" ] || { echo "::warning::$r $b 받은 커밋이 원격과 다름"; git -C "$r" update-ref -d "refs/hq-ledger/$b"; }
           done
       - name: 비공개 보관함 받기 (지시 큐·보고서 — 이 공개 저장소에 커밋하지 않고 암호문 안에만)
         env:
