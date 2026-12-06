@@ -23,6 +23,7 @@ the job's authorization. Everything is decided in SQLite transactions, with a re
   bounds real retries. Outcomes update per resource and kind statistics used for the next choice.
 """
 import json
+import os
 
 from .policy import HQ_TOTAL, Controller, canonical, _period
 from .queue import identifier
@@ -58,9 +59,55 @@ def _caps(values):
 
 class Router(Controller):
     routed = True
-    admin_ops = Controller.admin_ops + ("resource", "task_kind", "data_floor", "adopt")
-    hq_only = Controller.hq_only + ("resource", "task_kind", "data_floor", "adopt")
+    admin_ops = Controller.admin_ops + ("resource", "task_kind", "data_floor", "adopt", "bind")
+    hq_only = Controller.hq_only + ("resource", "task_kind", "data_floor", "adopt", "bind")
     _pending_route = None
+    _report_calls = None
+
+    # ---------- executors (Phase 4): a worker runs only the resources HQ bound it to ----------
+    def register(self, label, capacity=1):
+        raise PermissionError("a Router worker registers with register_worker (signed by its service principal)")
+
+    def register_worker(self, principal, label, capacity, nonce, signature):
+        """A service principal signs its own worker session; claims then need a binding to the route's resource."""
+        identifier(principal), identifier(label)
+        if type(capacity) is not int or not 1 <= capacity <= 64:
+            raise ValueError("worker capacity must be 1 through 64")
+        denial = session = None
+        with self.transaction():
+            now = self._now()
+            try:
+                self._verify(now, principal, "worker", {"label": label, "capacity": capacity}, nonce, signature,
+                             kinds=("service",))
+            except PermissionError as error:
+                denial = str(error)
+            if denial is None:
+                session = os.urandom(16).hex()
+                self.db.execute("INSERT INTO workers VALUES(?,?,?,?,'active')", (session, label, capacity, now))
+                self.db.execute("INSERT INTO worker_principals VALUES(?,?)", (session, principal))
+                self._audit(now, principal, "worker", None, "allow", {"label": label, "capacity": capacity})
+        if denial:
+            raise PermissionError(denial)
+        return session
+
+    def _op_bind(self, now, who, principal, resource, bound):
+        identifier(principal), identifier(resource)
+        if type(bound) is not bool:
+            raise ValueError("invalid binding")
+        p = self.db.execute("SELECT kind FROM principals WHERE id=?", (principal,)).fetchone()
+        if p is None or p["kind"] != "service":
+            raise ValueError("only service principals run resources")
+        if bound:
+            self.db.execute("INSERT OR IGNORE INTO bindings VALUES(?,?)", (principal, resource))
+        else:
+            self.db.execute("DELETE FROM bindings WHERE principal=? AND resource=?", (principal, resource))
+        self._audit(now, who["id"], "bind", None, "allow", {"principal": principal, "resource": resource,
+                                                            "bound": bound})
+
+    def _executor_ok(self, worker, resource):
+        return self.db.execute("""SELECT 1 FROM worker_principals w JOIN principals p ON p.id=w.principal
+            JOIN bindings b ON b.principal=w.principal WHERE w.session=? AND p.active=1 AND p.kind='service'
+            AND b.resource=?""", (worker, resource)).fetchone() is not None
 
     # ---------- signed HQ registry ----------
     def _op_resource(self, now, who, id, kind, provider, model, capabilities, quality, max_risk, data_max,
@@ -161,8 +208,10 @@ class Router(Controller):
             return False, start + res["window_ms"], "window exhausted"
         return True, now, None
 
-    def select(self, now, task):
-        """Return (resource row, calls, estimate, trace) or raise PermissionError (no eligible resource)."""
+    def select(self, now, task, allow_paid=True):
+        """Return (resource row, calls, estimate, trace) or raise PermissionError (no eligible resource).
+        trace["paid_fallback"] is True when a paid resource was chosen only because every eligible free
+        one is unavailable right now (that switch needs a human)."""
         kind = self.db.execute("SELECT * FROM task_kinds WHERE kind=?", (task["kind"],)).fetchone()
         if kind is None:
             raise PermissionError("unknown task kind")
@@ -170,6 +219,8 @@ class Router(Controller):
         trace, eligible = [], []
         for res in self.db.execute("SELECT * FROM resources ORDER BY id").fetchall():
             why = self._fits(res, task, calls)
+            if why is None and not allow_paid and res["cost_per_call"] > 0:
+                why = "paid not allowed"
             if why:
                 trace.append({"id": res["id"], "excluded": why})
             else:
@@ -195,26 +246,29 @@ class Router(Controller):
         ranked.sort(key=lambda item: item[0])
         _, best, estimate, _ = ranked[0]
         trace.extend(item[3] for item in ranked)
-        return best, calls, estimate, {"chosen": best["id"], "candidates": trace}
+        fallback = best["cost_per_call"] > 0 and any(item[1]["cost_per_call"] == 0 for item in ranked)
+        return best, calls, estimate, {"chosen": best["id"], "candidates": trace, "paid_fallback": fallback}
 
     # ---------- requests ----------
     @staticmethod
-    def route_args(key, payload, unit, action, task, max_cost, **options):
-        """What a requester signs (op 'route'): the task and the most it accepts to pay."""
+    def route_args(key, payload, unit, action, task, max_cost, allow_paid=False, **options):
+        """What a requester signs (op 'route'): the task, the most it accepts to pay, and whether paid
+        resources may be used at all (default: free resources only)."""
         if "depends_on" in options:
             options["depends_on"] = sorted(options["depends_on"])
         return {"key": key, "payload": payload, "unit": unit, "action": action, "task": task,
-                "max_cost": max_cost, "options": options}
+                "max_cost": max_cost, "allow_paid": allow_paid, "options": options}
 
     def request(self, *args, **kwargs):
         raise PermissionError("a Router takes only routed requests: use request_model")
 
-    def request_model(self, key, payload, *, requester, unit, action, task, max_cost, nonce, signature, **options):
+    def request_model(self, key, payload, *, requester, unit, action, task, max_cost, nonce, signature,
+                      allow_paid=False, **options):
         """Route and submit work. Returns (job, 'authorized'|'pending') or raises PermissionError."""
         task = check_task(task)
-        if type(max_cost) is not int or max_cost < 0:
-            raise ValueError("max_cost must be a non-negative integer")
-        args = self.route_args(key, payload, unit, action, task, max_cost, **options)
+        if type(max_cost) is not int or max_cost < 0 or type(allow_paid) is not bool:
+            raise ValueError("max_cost must be a non-negative integer, allow_paid a bool")
+        args = self.route_args(key, payload, unit, action, task, max_cost, allow_paid, **options)
 
         def plan(now):
             self._pending_route = None
@@ -223,13 +277,15 @@ class Router(Controller):
                 WHERE j.request_key=?""", (key,)).fetchone()
             if old is not None:
                 # Idempotent only for the same request: the first route stands.
-                if json.loads(old["task"]) != effective or old["max_cost"] != max_cost:
+                flags = self.db.execute("SELECT allow_paid FROM route_flags WHERE job=?", (old["job"],)).fetchone()
+                if (json.loads(old["task"]) != effective or old["max_cost"] != max_cost
+                        or flags is None or bool(flags[0]) != allow_paid):
                     raise PermissionError("idempotency key conflict")  # audited, nonce burnt
                 return old["estimate"]
-            res, calls, estimate, trace = self.select(now, effective)
+            res, calls, estimate, trace = self.select(now, effective, allow_paid)
             if estimate > max_cost:
                 raise PermissionError("estimate above max_cost")
-            self._pending_route = (res, effective, calls, estimate, max_cost, trace)
+            self._pending_route = (res, effective, calls, estimate, max_cost, trace, allow_paid)
             return estimate
 
         try:
@@ -240,10 +296,11 @@ class Router(Controller):
     def _plan_bind(self, now, job):
         if self._pending_route is None:
             return
-        res, task, calls, estimate, max_cost, trace = self._pending_route
+        res, task, calls, estimate, max_cost, trace, allow_paid = self._pending_route
         self._pending_route = None
         if self.db.execute("SELECT 1 FROM routes WHERE job=?", (job,)).fetchone():
             return
+        self.db.execute("INSERT INTO route_flags VALUES(?,?,?)", (job, int(allow_paid), int(trace["paid_fallback"])))
         kind_version = self.db.execute("SELECT version FROM task_kinds WHERE kind=?", (task["kind"],)).fetchone()[0]
         self.db.execute("""INSERT INTO routes(job,resource,resource_version,kind_version,task,calls,estimate,max_cost,
             reasons) VALUES(?,?,?,?,?,?,?,?,?)""", (job, res["id"], res["version"], kind_version, canonical(task),
@@ -258,7 +315,10 @@ class Router(Controller):
         r = self._route(job)
         if r is None:
             return None
+        flags = self.db.execute("SELECT * FROM route_flags WHERE job=?", (job,)).fetchone()
         return {"resource": r["resource"], "version": r["resource_version"], "kind_version": r["kind_version"],
+                "allow_paid": bool(flags["allow_paid"]) if flags else None,
+                "paid_fallback": bool(flags["paid_fallback"]) if flags else None,
                 "calls": r["calls"],
                 "task": json.loads(r["task"]), "max_cost": r["max_cost"]}
 
@@ -267,7 +327,9 @@ class Router(Controller):
         if r is None:
             return False
         res = self.db.execute("SELECT needs_approval FROM resources WHERE id=?", (r["resource"],)).fetchone()
-        return res is None or res[0] == 1 or json.loads(r["task"])["risk"] == 3
+        flags = self.db.execute("SELECT paid_fallback FROM route_flags WHERE job=?", (job,)).fetchone()
+        return (res is None or res[0] == 1 or json.loads(r["task"])["risk"] == 3
+                or (flags is not None and flags[0] == 1))
 
     def explain(self, job):
         """The stored route and the reasons for it (trace of every candidate)."""
@@ -312,24 +374,26 @@ class Router(Controller):
         forced = self._route_invalid(r) is not None
         if not forced and r["reroutes"] >= MAX_REROUTES:
             return "reroute limit reached", None
+        flags = self.db.execute("SELECT allow_paid FROM route_flags WHERE job=?", (job,)).fetchone()
         return self._apply_route(now, job, a, json.loads(r["task"]), r["max_cost"], signer, "reroute",
-                                 count=not forced)
+                                 count=not forced, allow_paid=bool(flags and flags[0]))
 
-    def _op_adopt(self, now, who, job, task, max_cost):
+    def _op_adopt(self, now, who, job, task, max_cost, allow_paid):
         """HQ routes a job that was authorized before the router (Phase 2 request on this DB)."""
         task = check_task(task)
-        if type(max_cost) is not int or max_cost < 0:
-            raise ValueError("invalid max_cost")
+        if type(max_cost) is not int or max_cost < 0 or type(allow_paid) is not bool:
+            raise ValueError("invalid max_cost or allow_paid")
         a = self.db.execute("SELECT * FROM authorizations WHERE job=?", (job,)).fetchone()
         if a is None or self._route(job) is not None:
             raise ValueError("only an authorized job without a route can be adopted")
-        denial, result = self._apply_route(now, job, a, task, max_cost, who["id"], "adopt", count=False)
+        denial, result = self._apply_route(now, job, a, task, max_cost, who["id"], "adopt", count=False,
+                                           allow_paid=allow_paid)
         if denial:
             self._audit(now, who["id"], "adopt", job, "deny", {"reason": denial})
             raise PermissionError(denial)
         return result
 
-    def _apply_route(self, now, job, a, task, max_cost, actor, op, count):
+    def _apply_route(self, now, job, a, task, max_cost, actor, op, count, allow_paid):
         row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
         if self._killed():
             return "emergency stop engaged", None
@@ -339,13 +403,17 @@ class Router(Controller):
             return "job cannot be rerouted now", None
         task = self._effective(a["unit"], a["action"], task)
         try:
-            res, calls, estimate, trace = self.select(now, task)
+            res, calls, estimate, trace = self.select(now, task, allow_paid)
         except PermissionError as error:
             return str(error), None
         if estimate > max_cost:
             return "estimate above max_cost", None
         if not self._grant_ok(a["requester"], a["unit"], a["action"], estimate):
             return "no grant for unit/action/cost", None
+        # Written only once nothing below can refuse, so a denied reroute/adopt changes no state.
+        self.db.execute("""INSERT INTO route_flags VALUES(?,?,?) ON CONFLICT(job) DO UPDATE
+            SET allow_paid=excluded.allow_paid,paid_fallback=excluded.paid_fallback""",
+                        (job, int(allow_paid), int(trace["paid_fallback"])))
         kind_version = self.db.execute("SELECT version FROM task_kinds WHERE kind=?", (task["kind"],)).fetchone()[0]
         self.db.execute("""INSERT INTO routes(job,resource,resource_version,kind_version,task,calls,estimate,max_cost,
             reasons,reroutes) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET resource=excluded.resource,
@@ -391,6 +459,8 @@ class Router(Controller):
         if r["estimate"] > 0 and self.db.execute("SELECT 1 FROM unit_budgets WHERE unit=? AND period=?",
                                                  (HQ_TOTAL, _period(now))).fetchone() is None:
             return self._deny_claim(row, now, "budget: no HQ total for period")  # paid model work fails closed
+        if not self._executor_ok(worker, res["id"]):
+            return "worker not bound to " + res["id"]  # left for a bound worker; nothing changes
         ok, until, why = self._available(res, r["calls"], now)
         if not ok:
             # Defer without consuming an attempt; the queue looks at other work meanwhile.
@@ -444,10 +514,40 @@ class Router(Controller):
         if not super()._act_allowed(action, row, now):
             return False
         r = self._route(row["id"]) if action == "renew" else None
-        return r is None or self._route_invalid(r) is None
+        # A lease is only extended while the route is still valid and the executor is still bound and
+        # active; an unbound executor may still report what it already did (complete/fail).
+        return r is None or (self._route_invalid(r) is None and self._executor_ok(row["worker"], r["resource"]))
+
+    def act(self, claim, action, result=None, *, cost=None, calls=None):
+        """Like Controller.act; a routed 'complete' must also report how many calls the executor made.
+        Calls above the route's bound, or a completion without a count, freeze the unit like a cost overrun."""
+        if calls is not None and (type(calls) is not int or calls < 0):
+            raise ValueError("invalid calls")
+        self._report_calls = calls
+        try:
+            return super().act(claim, action, result, cost=cost)
+        finally:
+            self._report_calls = None
 
     def _released(self, row, state, now, reason):
-        super()._released(row, state, now, reason)
+        r = self._route(row["id"]) if row["state"] == "running" else None
+        calls = self._report_calls
+        saved = self._report_cost
+        if r is not None and ((calls is None and state == "succeeded") or (calls is not None and calls > r["calls"])):
+            # Any reported overrun (whatever the outcome) or a completion without a count: the money and
+            # quota used are not known, so the attempt's cost is treated as unknown. That leaves an
+            # 'unknown' reservation for this job, which only an HQ reconcile of this job can settle, and
+            # the unit stays frozen until every such job is reconciled (no other job's reconcile clears it).
+            a = self.db.execute("SELECT unit FROM authorizations WHERE job=?", (row["id"],)).fetchone()
+            why = "calls unknown" if calls is None else "call overrun"
+            self._freeze(a["unit"], _period(now), why)
+            self._audit(now, "router", "calls", row["id"], "hold", {"bound": r["calls"], "reported": calls,
+                                                                    "frozen": why})
+            self._report_cost = None
+        try:
+            super()._released(row, state, now, reason)
+        finally:
+            self._report_cost = saved
         if row["state"] != "running" or state not in ("succeeded", "failed", "retry_wait"):
             return  # lost leases, reconciles and cancels say nothing about the resource's quality
         r = self._route(row["id"])
@@ -485,7 +585,7 @@ def demo():
     from .policy import sign
 
     clock = {"wall": 1_796_000_000_000, "mono": 1_000}
-    keys = {"owner": b"o" * 32, "agent": b"a" * 32}
+    keys = {"owner": b"o" * 32, "agent": b"a" * 32, "exec": b"e" * 32}
     nonce = iter(range(10**6))
     with tempfile.TemporaryDirectory() as directory:
         q = Router(directory, keys=keys, owner="owner", clock=lambda: clock["wall"],
@@ -510,21 +610,27 @@ def demo():
                 admin("resource", id=rid, kind=kind, provider="mock", model=rid, capabilities=caps, quality=quality,
                       max_risk=3, data_max=2, cost_per_call=cost, window_ms=60_000, calls_per_window=100,
                       needs_approval=False, approved=True)
-            worker = q.register("mock", capacity=4)
+            admin("principal", id="exec", kind="service", unit="hq")
+            for rid in ("code", "sub", "api"):
+                admin("bind", principal="exec", resource=rid, bound=True)
+            n = f"w{next(nonce)}"
+            worker = q.register_worker("exec", "mock", 4, n, sign(keys["exec"], "worker", {"label": "mock", "capacity": 4},
+                                                                  n, q.instance))
             plan = [("t1", "tally", 1), ("d1", "draft", 3), ("d2", "draft", 5), ("t2", "tally", 1)]
             for key, kind, quality in plan:
                 task = {"kind": kind, "difficulty": 1, "risk": 1, "quality": quality, "sensitivity": 0}
-                args = Router.route_args(key, {"value": 1}, "lab", "work", task, 100)
+                args = Router.route_args(key, {"value": 1}, "lab", "work", task, 100, True)
                 n = f"r{next(nonce)}"
                 q.request_model(key, {"value": 1}, requester="agent", unit="lab", action="work", task=task,
-                                max_cost=100, nonce=n, signature=sign(keys["agent"], "route", args, n, q.instance))
+                                max_cost=100, nonce=n, signature=sign(keys["agent"], "route", args, n, q.instance),
+                                allow_paid=True)
             done = 0
             while True:
                 claim = q.claim(worker)
                 if claim is None:
                     break
                 route = q.explain(claim[0])
-                q.act(claim, "complete", claim[3] + 1, cost=route["estimate"])  # mock: exact estimate
+                q.act(claim, "complete", claim[3] + 1, cost=route["estimate"], calls=route["calls"])  # mock: exact
                 done += 1
                 clock["wall"] += 10
                 clock["mono"] += 10

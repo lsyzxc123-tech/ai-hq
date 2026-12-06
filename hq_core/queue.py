@@ -112,6 +112,15 @@ ROUTER_SCHEMA = (
 )
 
 
+# Phase 4: executors bound to resources, and per-route flags (paid permission, paid fallback).
+EXECUTOR_SCHEMA = (
+    """CREATE TABLE worker_principals (session TEXT PRIMARY KEY REFERENCES workers, principal TEXT NOT NULL)""",
+    """CREATE TABLE bindings (principal TEXT NOT NULL, resource TEXT NOT NULL, PRIMARY KEY(principal,resource))""",
+    """CREATE TABLE route_flags (job INTEGER PRIMARY KEY REFERENCES jobs, allow_paid INTEGER NOT NULL
+        CHECK(allow_paid IN (0,1)), paid_fallback INTEGER NOT NULL CHECK(paid_fallback IN (0,1)))""",
+)
+
+
 def _default_monotonic():
     # Linux CLOCK_BOOTTIME keeps counting through suspend, so a sleep is not mistaken for a jump.
     boottime = getattr(time, "CLOCK_BOOTTIME", None)
@@ -274,7 +283,7 @@ class Queue:
                 if self.db.execute("PRAGMA application_id").fetchone()[0] != 1213280561:
                     raise ValueError("unrecognized database")
                 version = self.db.execute("PRAGMA user_version").fetchone()[0]
-                if version not in (1, 2, 3, 4, 5, 6):
+                if version not in (1, 2, 3, 4, 5, 6, 7):
                     raise ValueError("unsupported schema version")
                 actual = {row[0] for row in self.db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL")}
                 expected = {sql for sql in SCHEMA if sql.startswith("CREATE")}
@@ -288,6 +297,8 @@ class Queue:
                     expected.update(CONTROL_SCHEMA)
                 if version >= 6:
                     expected.update(ROUTER_SCHEMA)
+                if version >= 7:
+                    expected.update(EXECUTOR_SCHEMA)
                 if actual != expected:
                     raise ValueError("invalid queue schema")
                 if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
@@ -318,6 +329,10 @@ class Queue:
                     for statement in ROUTER_SCHEMA:
                         self.db.execute(statement)
                     self.db.execute("PRAGMA user_version=6")
+                if version < 7:
+                    for statement in EXECUTOR_SCHEMA:
+                        self.db.execute(statement)
+                    self.db.execute("PRAGMA user_version=7")
         except BaseException:
             self.db.close()
             raise
@@ -635,13 +650,18 @@ class Queue:
                     return None
             if self._uncontrolled():
                 return None
+            skipped = []
             for _ in range(64):
+                # A candidate the hook declines without moving it (e.g. not for this worker) is skipped,
+                # so it cannot hide the work behind it from this claim.
                 row = self.db.execute("""SELECT j.* FROM jobs j LEFT JOIN task_options o ON o.job=j.id
                     WHERE j.state IN ('queued','retry_wait') AND j.due<=? AND NOT EXISTS
                     (SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.job=j.id AND p.state!='succeeded')
-                    ORDER BY j.due-coalesce(o.priority,0)*1000,j.id LIMIT 1""", (now,)).fetchone()
+                    AND j.id NOT IN (SELECT value FROM json_each(?))
+                    ORDER BY j.due-coalesce(o.priority,0)*1000,j.id LIMIT 1""", (now, json.dumps(skipped))).fetchone()
                 if row is None or self._authorize_claim(row, worker, now) is None:
                     break
+                skipped.append(row["id"])
             else:
                 return None
             if row is None:
