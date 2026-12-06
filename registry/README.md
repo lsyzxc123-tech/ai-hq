@@ -47,8 +47,9 @@
 
 ## 단계·관문 (`registry/stages.json`)
 - `stages`: 단계 id·트랙·상태(`states`)·근거 PR·검증 기록. 완료는 근거 필요. 성장 트랙(P9~14)은 계획만.
-- `gates`: 운영 관문. `kind`(approval 승인 / blocker 운영 차단 / verify 운영 전 검증)·`status`·`required_by`(닫혀야 시작할 수 있는 운영 전환 단계)·`checks`(Phase 8 검증 항목)·`evidence`(증거 기록).
-- 증거 기록 = `level`(synthetic/real/approval)·`result`(PASS/FAIL/NOT_RUN)·`commit`(합성은 HEAD, 실제는 40자 SHA)·`env`·`method`(합성은 시험만, 실제는 시험·도구·절차 문서)·`basis`·`verifier`(승인은 user)·`recheck`(저장소 파일과 맞는 경로 패턴)·`covers`(증명하는 검증 항목).
+- `gates`: 운영 관문. `kind`(approval 승인 / blocker 운영 차단 / verify 운영 전 검증)·`status`·`required_for`(필요한 시점/수준 목록: `C2.entry/synthetic`·`C2.first_run/real`·`C3.exit/real`·`A3/signed` 등, docs/PHASE_8_VERIFY.md 8절)·`checks`(Phase 8 검증 항목)·`evidence`(증거 기록).
+- 증거 기록 = `level`(synthetic/real/approval)·`result`(PASS/FAIL/NOT_RUN)·`commit`(합성은 HEAD, 실제는 40자 SHA)·`env`·`method`(합성은 시험만, 실제는 시험·도구·절차 문서)·`basis`·`verifier`(승인은 user)·`recheck`(저장소 파일과 맞는 경로 패턴)·`covers`(증명하는 검증 항목)·`replaces`(대체하는 앞선 FAIL 순번 또는 null). 실제 기록은 env `이름@지문`(environments 에 등록)·basis `ai-hq-inbox:<경로>#<sha256>`, 승인 기록은 method `chat:cmsg_…` 또는 `audit:<번호>`. 실제 기록은 `python tools/c2_host.py record` 로 만든다.
 - 관문을 `closed` 로 바꾸려면 approval 은 승인 기록, blocker·verify 는 실제 PASS 기록이 먼저 있어야 한다. 합성 PASS 만으로는 못 닫는다.
-- `cutover`: 운영 전환 C1~C4. 단계의 `approval` 은 `{by: user, at: YYYY-MM-DD, ref}` (사용자 승인 기록) 또는 null.
+- `cutover`: 운영 전환 C1~C4. 단계의 `approval` 은 `{by: user, at: YYYY-MM-DD, ref: cmsg_…[, audit]}` 또는 null (C3·C4 는 서명 승인 audit 필요), `plan` 은 시험 계획 문서.
+- `activations`: 기능 활성화(A3·A4·REAL·LESSON·ISOLATION) `state` off/on·`after`. 승인은 줄에 적지 않고 그 기능의 승인 관문(`<id>/signed`)에. `environments`: 실제 검증 환경 이름 → 지문.
 - 확인: `python dashboard/gates.py` · 검사 `tests/test_stages.py`·`tests/test_hq_phase8.py` GateEvidence.

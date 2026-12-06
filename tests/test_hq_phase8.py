@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from hq_core import integrity
@@ -355,32 +356,44 @@ class GateEvidence(unittest.TestCase):
 
     def test_rules(self):
         rec = dict(level="synthetic", result="PASS", commit="HEAD", env="ci", method="tests/test_hq_phase8.py:V3Integrity",
-                   basis="ai-hq#122", verifier="claude", recheck=["hq_core/*.py"], covers=[])
+                   basis="ai-hq#122", verifier="claude", recheck=["hq_core/*.py"], covers=[], replaces=None)
         self.assertEqual(gates.record_errors(rec), [])
         self.assertTrue(gates.record_errors(dict(rec, method="tests/test_hq_phase8.py:Nope")))
-        self.assertTrue(gates.record_errors(dict(rec, level="real")))       # 실제는 SHA·실제 호스트 필요
+        self.assertTrue(gates.record_errors(dict(rec, level="real")))       # 실제는 SHA·환경 지문·결과 파일 필요
         never = lambda c: []
         g = {"id": "G", "kind": "blocker", "status": "open", "evidence": [rec]}
         v = gates.gate_view(g, never)
         self.assertEqual((v["synthetic"], v["real"], v["closable"]), ("PASS", "NOT_RUN", False))
         nr = dict(rec, result="NOT_RUN")
         self.assertEqual(gates.gate_view(dict(g, evidence=[nr]), never)["synthetic"], "NOT_RUN")
-        real = dict(rec, level="real", commit="a" * 40, env="oci-host")
-        self.assertTrue(gates.gate_view(dict(g, evidence=[real]), never)["closable"])
-        changed = lambda c: ["hq_core/queue.py"]
-        self.assertEqual(gates.gate_view(dict(g, evidence=[real]), changed)["real"], "RECHECK")
-        self.assertEqual(gates.gate_view(dict(g, evidence=[real, dict(real, result="FAIL")]), never)["real"], "FAIL")
-        d = {"gates": [dict(g, status="closed")], "checks": [], "cutover": []}
+        fp = "f" * 64
+        real = dict(rec, level="real", commit="a" * 40, env="oci-host@" + fp, method="tools/c2_host.py",
+                    basis="ai-hq-inbox:c2/r.json#" + "e" * 64)
+        envs = {"oci-host": {"fingerprint": fp}}
+        self.assertEqual(gates.gate_view(dict(g, evidence=[real]), never, envs)["real"], "UNVERIFIED")  # 결과 파일 없음
+        with mock.patch.object(gates, "ARTIFACT_CHECK", lambda p, d: True):
+            self.assertTrue(gates.gate_view(dict(g, evidence=[real]), never, envs)["closable"])
+            self.assertEqual(gates.gate_view(dict(g, evidence=[real]), never, {})["real"], "RECHECK")  # 환경 바뀜
+            changed = lambda c: ["hq_core/queue.py"]
+            self.assertEqual(gates.gate_view(dict(g, evidence=[real]), changed, envs)["real"], "RECHECK")
+            self.assertEqual(gates.gate_view(dict(g, evidence=[real, dict(real, result="FAIL")]), never, envs)["real"], "FAIL")
+        d = {"gates": [dict(g, status="closed", required_for=["C2.exit/real"])], "checks": [], "cutover": [],
+             "activations": []}
         self.assertTrue(gates.errors(d, never))                             # 증거 없이 닫힘 = 오류
 
     def test_cutover_never_ahead_of_evidence(self):
-        steps = gates.readiness()
+        r = gates.readiness()
+        steps = r["cutover"]
         self.assertEqual([s["step"] for s in steps], ["C1", "C2", "C3", "C4"])
+        self.assertEqual(r["broken"], [])
         for s in steps[1:]:
-            self.assertFalse(s["may_start"], s)                             # 실제 증거·승인 없음
+            self.assertFalse(s["may_start"], s)                             # 승인 없음
+            self.assertFalse(s["may_run"], s)                               # 실제 증거 없음
         for s in gates.load()["cutover"][1:]:
             self.assertEqual(s.get("state"), "todo")
-
+        for a in r["activations"]:
+            self.assertFalse(a["may_activate"], a)                          # 기능 활성화는 각자 서명 승인
+            self.assertEqual(a["state"], "off")
 
 if __name__ == "__main__":
     unittest.main()

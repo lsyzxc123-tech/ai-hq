@@ -15,20 +15,34 @@ HQ = {"id": "owner", "kind": "human", "unit": "hq"}
 REV = {"id": "rev", "kind": "human", "unit": "hq"}
 NEVER = lambda c: []  # noqa: E731
 
+FP = "f" * 64
 SYN = dict(level="synthetic", result="PASS", commit="HEAD", env="ci", method="tests/test_hq_phase8.py:V3Integrity",
-           basis="x", verifier="claude", recheck=["hq_core/*.py"], covers=[])
-REAL = dict(SYN, level="real", commit="a" * 40, env="oci-host")
+           basis="x", verifier="claude", recheck=["hq_core/*.py"], covers=[], replaces=None)
+REAL = dict(SYN, level="real", commit="a" * 40, env="oci-host@" + FP, method="tools/c2_host.py",
+            basis="ai-hq-inbox:c2/r.json#" + "e" * 64)
+ENVS = {"oci-host": {"fingerprint": FP}}
 
 
-OK_APPROVAL = {"by": "user", "at": "2026-12-07", "ref": "chat"}
+OK_APPROVAL = {"by": "user", "at": "2026-12-07", "ref": "cmsg_0123456789abc"}
 
 
-def doc(gate_evidence, c2_approval=OK_APPROVAL, required_by="C2", kind="blocker"):
-    return {"gates": [{"id": "G", "kind": kind, "status": "closed", "required_by": required_by, "checks": [],
+def doc(gate_evidence, c2_approval=OK_APPROVAL, required_for=("C2.entry/real",), kind="blocker"):
+    return {"gates": [{"id": "G", "kind": kind, "status": "closed", "required_for": list(required_for), "checks": [],
                        "evidence": gate_evidence}],
-            "checks": [],
+            "checks": [], "activations": [], "environments": ENVS,
             "cutover": [{"id": "C1", "name": "a", "state": "done", "approval": OK_APPROVAL},
                         {"id": "C2", "name": "b", "state": "todo", "approval": c2_approval}]}
+
+
+def setUpModule():
+    # real result files are not on CI: count them present here; UNVERIFIED handling is tested in test_hq_c2_gates
+    global _saved
+    _saved = gates.ARTIFACT_CHECK
+    gates.ARTIFACT_CHECK = lambda path, digest: True
+
+
+def tearDownModule():
+    gates.ARTIFACT_CHECK = _saved
 
 
 class GatesRepro(unittest.TestCase):
@@ -36,23 +50,23 @@ class GatesRepro(unittest.TestCase):
         # real PASS with commit "HEAD" and env "ci": errors() flags it, readiness() still counts it as closing G
         d = doc([dict(REAL, commit="HEAD", env="ci")])
         self.assertTrue(gates.errors(d))
-        c2 = gates.readiness(d)[1]
+        c2 = gates.readiness(d)["cutover"][1]
         self.assertFalse(c2["may_start"], c2)
 
     def test_malformed_approval_record_closes_approval_gate(self):
         d = doc([dict(SYN, level="approval", verifier="claude")], kind="approval")
         self.assertTrue(gates.errors(d, NEVER))
-        self.assertFalse(gates.readiness(d, NEVER)[1]["may_start"])
+        self.assertFalse(gates.readiness(d, NEVER)["cutover"][1]["may_start"])
 
     def test_unknown_required_by_step_ignored_by_readiness(self):
-        d = doc([], required_by="C9")
+        d = doc([], required_for=["C9.entry/real"])
         d["gates"][0]["status"] = "open"
         self.assertTrue(gates.errors(d, NEVER))
-        self.assertFalse(gates.readiness(d, NEVER)[1]["may_start"])
+        self.assertFalse(gates.readiness(d, NEVER)["cutover"][1]["may_start"])
 
     def test_step_approval_false_counts_as_approved(self):
         d = doc([REAL], c2_approval=False)
-        self.assertFalse(gates.readiness(d, NEVER)[1]["may_start"])
+        self.assertFalse(gates.readiness(d, NEVER)["cutover"][1]["may_start"])
 
     def test_synthetic_method_may_be_a_doc(self):
         # PHASE_8_VERIFY: "method 는 실제로 있는 시험 파일·클래스·메서드여야 함"

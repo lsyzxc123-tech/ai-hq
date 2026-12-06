@@ -135,6 +135,11 @@ class Hub(Router):
     # Outcomes are evidence for lessons and evaluations (Phase 7), so they are kept long enough to re-check and
     # replay them; attribution itself only reads the last BLAME_WINDOW_MS.
     OUTCOME_RETENTION_MS = 90 * 24 * 3_600_000
+    # Automatic quarantine scope (Phase 8 review 12-07): until blame evidence is shown comparable on real
+    # records (gate G-P5-EVIDENCE, verified in cutover C3), an automatic quarantine only stops new work, like a
+    # pause: waiting work is kept (not revoked) and running work may finish. "full" (revoke waiting work, end
+    # running leases) is the activation ISOLATION (registry/stages.json) and needs that evidence and approval gate G-P5-ISOLATE first.
+    ISOLATION = "limited"
 
     linked = True
     admin_ops = Router.admin_ops + ("link_plan", "reconnect")
@@ -202,7 +207,7 @@ class Hub(Router):
         self.db.execute("""INSERT INTO unit_links VALUES(?,?,?,?,?) ON CONFLICT(unit) DO UPDATE SET
             state=excluded.state,registry_version=excluded.registry_version,since=excluded.since,reason=excluded.reason""",
                         (unit, state, registry_version, now, reason))
-        if state in ("disconnected", "quarantined"):
+        if state == "disconnected" or (state == "quarantined" and (self.ISOLATION == "full" or actor != "hub")):
             self._drain(now, unit, state)
         elif state == "connected":  # deferred waiting work of this unit is due again now
             self.db.execute("""UPDATE jobs SET due=min(due,?) WHERE state IN ('queued','retry_wait')
@@ -338,7 +343,8 @@ class Hub(Router):
         if action == "renew":
             unit = self._job_unit(row["id"])
             # paused stops new work only; a running lease may finish (no lost lease, no frozen budget)
-            return unit is None or self._unit_closed(unit) in (None, "unit paused")
+            ok = (None, "unit paused") + (("unit quarantined",) if self.ISOLATION != "full" else ())
+            return unit is None or self._unit_closed(unit) in ok
         return True
 
     def _released(self, row, state, now, reason):
@@ -356,7 +362,8 @@ class Hub(Router):
             self._outcome(row, state, now, blame)
         if was_running and state in ("retry_wait", "blocked"):
             unit = self._job_unit(row["id"])
-            if unit is not None and self._unit_closed(unit) in ("unit disconnected", "unit quarantined"):
+            if unit is not None and self._unit_closed(unit) in (("unit disconnected", "unit quarantined")
+                                                                  if self.ISOLATION == "full" else ("unit disconnected",)):
                 # Work that was running at disconnect does not wait to run again later: drain it too.
                 self._drain(now, unit, self.links()[unit])
         if not was_running or not (state in ("succeeded", "failed", "retry_wait") or lost):

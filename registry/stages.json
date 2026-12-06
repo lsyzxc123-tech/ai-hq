@@ -146,7 +146,7 @@
     "ai-hq#122"
    ],
    "verify": {
-    "tests": 673,
+    "tests": 708,
     "independent": 2,
     "ci": "linux,windows"
    }
@@ -263,7 +263,6 @@
    "status": "open",
    "title": "DB 복원·스냅샷·복제 뒤 halt→대조→resume 절차, 단일 호스트",
    "doc": "docs/PHASE_1B_HANDOFF.md",
-   "required_by": "C3",
    "checks": [
     "V5"
    ],
@@ -279,8 +278,12 @@
      "recheck": [
       "hq_core/queue.py"
      ],
-     "covers": []
+     "covers": [],
+     "replaces": null
     }
+   ],
+   "required_for": [
+    "C2.exit/real"
    ]
   },
   {
@@ -290,7 +293,6 @@
    "status": "open",
    "title": "외부 부작용 작업은 멱등키·결과 확인 뒤에만 연결",
    "doc": "docs/PHASE_1B_HANDOFF.md",
-   "required_by": "C3",
    "checks": [
     "V5"
    ],
@@ -308,8 +310,12 @@
      ],
      "covers": [
       "V5"
-     ]
+     ],
+     "replaces": null
     }
+   ],
+   "required_for": [
+    "C3.entry/real"
    ]
   },
   {
@@ -319,7 +325,6 @@
    "status": "open",
    "title": "실제 운영 호스트(OCI·사용자 PC) 전체 시험 PASS",
    "doc": "docs/PHASE_2_CONTROL.md",
-   "required_by": "C3",
    "checks": [
     "V4"
    ],
@@ -337,7 +342,8 @@
      ],
      "covers": [
       "V4"
-     ]
+     ],
+     "replaces": null
     },
     {
      "level": "synthetic",
@@ -350,8 +356,12 @@
      "recheck": [
       "hq_core/*.py"
      ],
-     "covers": []
+     "covers": [],
+     "replaces": null
     }
+   ],
+   "required_for": [
+    "C2.exit/real"
    ]
   },
   {
@@ -361,7 +371,6 @@
    "status": "open",
    "title": "승인 키·통제 프로세스를 AI 실행 계정과 분리 (비대칭 서명)",
    "doc": "docs/PHASE_2_CONTROL.md",
-   "required_by": "C2",
    "checks": [
     "V1",
     "V2"
@@ -381,8 +390,13 @@
      ],
      "covers": [
       "V2"
-     ]
+     ],
+     "replaces": null
     }
+   ],
+   "required_for": [
+    "C2.entry/synthetic",
+    "C2.first_run/real"
    ]
   },
   {
@@ -392,11 +406,13 @@
    "status": "open",
    "title": "DB 밖 단조 기준점·감사 머리 외부 보관 (복원·변조 탐지)",
    "doc": "docs/PHASE_2_CONTROL.md",
-   "required_by": "C3",
    "checks": [
     "V5"
    ],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "C2.exit/real"
+   ]
   },
   {
    "id": "G-P2-MIGRATE",
@@ -405,9 +421,27 @@
    "status": "open",
    "title": "마이그레이션 백업·복원 절차서, 무결성 점검·디스크 경보",
    "doc": "docs/PHASE_2_CONTROL.md",
-   "required_by": "C2",
    "checks": [],
-   "evidence": []
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "replaces": null,
+     "method": "tests/test_hq_tasks.py:TaskManagement.test_migration_atomicity",
+     "basis": "ai-hq#122",
+     "recheck": [
+      "hq_core/queue.py"
+     ],
+     "covers": []
+    }
+   ],
+   "required_for": [
+    "C2.entry/synthetic",
+    "C2.exit/real"
+   ]
   },
   {
    "id": "G-P3-MODEL",
@@ -416,9 +450,11 @@
    "status": "open",
    "title": "실제 모델 호출 경로 연결·비용 승인",
    "doc": "docs/PHASE_3_ROUTER.md",
-   "required_by": "C3",
    "checks": [],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "REAL/signed"
+   ]
   },
   {
    "id": "G-P3-PRECALL",
@@ -427,7 +463,6 @@
    "status": "open",
    "title": "호출 직전 한도 강제 (실행기가 호출 전에 큐에서 1건씩 받음, 보고만으로 제한하지 않음)",
    "doc": "docs/PHASE_4_CONSOLE.md",
-   "required_by": "C3",
    "checks": [
     "V1",
     "V4"
@@ -446,7 +481,8 @@
      ],
      "covers": [
       "V1"
-     ]
+     ],
+     "replaces": null
     },
     {
      "level": "synthetic",
@@ -461,8 +497,12 @@
      ],
      "covers": [
       "V4"
-     ]
+     ],
+     "replaces": null
     }
+   ],
+   "required_for": [
+    "C2.exit/real"
    ]
   },
   {
@@ -472,9 +512,11 @@
    "status": "open",
    "title": "실제 인증·사설 호스팅 (보기 토큰 대체, 인증 신뢰 경계 검증)",
    "doc": "docs/PHASE_4_CONSOLE.md",
-   "required_by": "C3",
    "checks": [],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "C3.entry/signed"
+   ]
   },
   {
    "id": "G-P4-SINGLE",
@@ -483,7 +525,6 @@
    "status": "open",
    "title": "구형·신규 실행기 중복 운영 금지 (한 작업 종류 = 한 실행기)",
    "doc": "docs/PHASE_2_CONTROL.md",
-   "required_by": "C3",
    "checks": [
     "V1"
    ],
@@ -501,8 +542,12 @@
      ],
      "covers": [
       "V1"
-     ]
+     ],
+     "replaces": null
     }
+   ],
+   "required_for": [
+    "C2.exit/real"
    ]
   },
   {
@@ -512,7 +557,6 @@
    "status": "open",
    "title": "장애 귀책 분류: 합성 구현 끝(7유형·HALF-OPEN). 실제 실행기 증거로 운영 검증 전까지 차단 유지",
    "doc": "docs/PHASE_5_CONNECT.md",
-   "required_by": "C3",
    "checks": [],
    "evidence": [
     {
@@ -527,8 +571,14 @@
       "hq_core/connect.py",
       "hq_core/router.py"
      ],
-     "covers": []
+     "covers": [],
+     "replaces": null
     }
+   ],
+   "required_for": [
+    "C3.entry/synthetic",
+    "C3.exit/real",
+    "ISOLATION/real"
    ]
   },
   {
@@ -538,9 +588,11 @@
    "status": "open",
    "title": "실제 계열사 저장소·토큰·보고 수집 연결",
    "doc": "docs/PHASE_5_CONNECT.md",
-   "required_by": "C3",
    "checks": [],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "REAL/signed"
+   ]
   },
   {
    "id": "G-P5-EVIDENCE",
@@ -549,7 +601,23 @@
    "status": "open",
    "title": "귀책 증거 비교 가능성(업무 종류·모델 버전·실행기·입력 규모·제한 시간) 실제 자료로 검증",
    "doc": "docs/PHASE_5_CONNECT.md",
-   "required_by": "C4",
+   "checks": [],
+   "evidence": [],
+   "required_for": [
+    "C3.exit/real",
+    "ISOLATION/real"
+   ]
+  },
+  {
+   "id": "G-P5-ISOLATE",
+   "stage": "P5",
+   "kind": "approval",
+   "status": "open",
+   "title": "자동 부서 격리 전체 범위 승인 (귀책 증거 비교 가능성 실제 검증 뒤, 그 전엔 제한 격리만)",
+   "doc": "docs/PHASE_5_CONNECT.md",
+   "required_for": [
+    "ISOLATION/signed"
+   ],
    "checks": [],
    "evidence": []
   },
@@ -560,9 +628,12 @@
    "status": "open",
    "title": "반복 UNKNOWN·회로 재개방 제한적 복구·백오프·예외 보고",
    "doc": "docs/PHASE_5_CONNECT.md",
-   "required_by": "C3",
    "checks": [],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "C3.entry/synthetic",
+    "C3.exit/real"
+   ]
   },
   {
    "id": "G-P6-SIGN",
@@ -571,9 +642,11 @@
    "status": "open",
    "title": "장부 정정·수기 승인을 서명·감사 사슬에 묶고 덧붙이기 전용 저장",
    "doc": "docs/PHASE_6_FINANCE.md",
-   "required_by": "C3",
    "checks": [],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "C3.entry/real"
+   ]
   },
   {
    "id": "G-P6-REAL",
@@ -582,9 +655,11 @@
    "status": "open",
    "title": "실제 청구서·결제·계정 자료 연결",
    "doc": "docs/PHASE_6_FINANCE.md",
-   "required_by": "C3",
    "checks": [],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "REAL/signed"
+   ]
   },
   {
    "id": "G-P6-TIME",
@@ -593,9 +668,11 @@
    "status": "open",
    "title": "공급자 청구 기간·결제 시각 보존, 예약·사용·정산·결제 시각 차이 대조",
    "doc": "docs/PHASE_6_FINANCE.md",
-   "required_by": "C4",
    "checks": [],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "C3.exit/real"
+   ]
   },
   {
    "id": "G-P7-STORE",
@@ -604,7 +681,6 @@
    "status": "open",
    "title": "교훈 저장소 덧붙이기 전용 영속화·추가/정정 서명·감사",
    "doc": "docs/PHASE_7_MEMORY.md",
-   "required_by": "C3",
    "checks": [
     "V8"
    ],
@@ -623,7 +699,8 @@
      ],
      "covers": [
       "V8"
-     ]
+     ],
+     "replaces": null
     },
     {
      "level": "synthetic",
@@ -638,8 +715,13 @@
      ],
      "covers": [
       "V8"
-     ]
+     ],
+     "replaces": null
     }
+   ],
+   "required_for": [
+    "C3.entry/real",
+    "LESSON/real"
    ]
   },
   {
@@ -649,9 +731,11 @@
    "status": "open",
    "title": "교훈을 실제 작업 지시·프롬프트에 자동 반영",
    "doc": "docs/PHASE_7_MEMORY.md",
-   "required_by": null,
    "checks": [],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "LESSON/signed"
+   ]
   },
   {
    "id": "G-A2",
@@ -660,23 +744,24 @@
    "status": "closed",
    "title": "그림자 모드 예약 내용 변경 승인 (조건부, 12-07)",
    "doc": "docs/AUTONOMY_LOOP.md",
-   "required_by": null,
    "checks": [],
    "evidence": [
     {
      "level": "approval",
      "result": "PASS",
      "commit": "HEAD",
-     "env": "채팅",
-     "method": "docs/AUTONOMY_LOOP.md",
-     "basis": "사용자 12-07 그림자 모드 조건부 승인",
+     "env": "프로젝트 채팅",
+     "method": "chat:cmsg_011KNf4YMzqt3h8gs45bJ8CP8TaMqzidZ3gwzuqpX3E3SA",
+     "basis": "A2 그림자 모드 조건부 승인 (12-07 01:21 KST)",
      "verifier": "user",
      "recheck": [
-      "docs/AUTONOMY_LOOP.md"
+      "docs/AUTONOMY_A2_BASELINE.md"
      ],
-     "covers": []
+     "covers": [],
+     "replaces": null
     }
-   ]
+   ],
+   "required_for": []
   },
   {
    "id": "G-A2-JUDGE",
@@ -685,9 +770,11 @@
    "status": "open",
    "title": "A2 기준선 판정 PASS (36회차·13일, 사용자 표본 확인 포함)",
    "doc": "docs/AUTONOMY_A2_BASELINE.md",
-   "required_by": null,
    "checks": [],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "A3/real"
+   ]
   },
   {
    "id": "G-A3",
@@ -696,9 +783,11 @@
    "status": "open",
    "title": "반자동 예약 동작 변경 승인 (A2 기준선 2주 뒤)",
    "doc": "docs/AUTONOMY_LOOP.md",
-   "required_by": null,
    "checks": [],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "A3/signed"
+   ]
   },
   {
    "id": "G-A3-TOCTOU",
@@ -707,9 +796,12 @@
    "status": "open",
    "title": "실행 직전 확인과 실제 실행 사이 틈: 원장 push 성공을 부작용 조건으로",
    "doc": "docs/KNOWN_ISSUES.md",
-   "required_by": "C4",
    "checks": [],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "A3/real",
+    "C4.entry/real"
+   ]
   },
   {
    "id": "G-A4-SIGN",
@@ -718,7 +810,23 @@
    "status": "open",
    "title": "자율 루프 원장 서명 (hq_core 감사로 이전)",
    "doc": "docs/AUTONOMY_LOOP.md",
-   "required_by": "C4",
+   "checks": [],
+   "evidence": [],
+   "required_for": [
+    "A4/real",
+    "C4.entry/real"
+   ]
+  },
+  {
+   "id": "G-A4",
+   "stage": "A4",
+   "kind": "approval",
+   "status": "open",
+   "title": "A4 큐 연결(자율 루프 실행을 hq_core 큐로) 승인",
+   "doc": "docs/AUTONOMY_LOOP.md",
+   "required_for": [
+    "A4/signed"
+   ],
    "checks": [],
    "evidence": []
   },
@@ -729,7 +837,6 @@
    "status": "open",
    "title": "실제 호스트가 검증 커밋의 실행 파일 지문과 다르면 시작 거부",
    "doc": "docs/PHASE_8_VERIFY.md",
-   "required_by": "C2",
    "checks": [
     "V3"
    ],
@@ -747,8 +854,13 @@
      ],
      "covers": [
       "V3"
-     ]
+     ],
+     "replaces": null
     }
+   ],
+   "required_for": [
+    "C2.entry/synthetic",
+    "C2.first_run/real"
    ]
   },
   {
@@ -758,7 +870,6 @@
    "status": "open",
    "title": "전체 저장소·로그·화면·백업 유출 점검 (실제 호스트·백업 포함)",
    "doc": "docs/PHASE_8_VERIFY.md",
-   "required_by": "C2",
    "checks": [
     "V6"
    ],
@@ -776,7 +887,8 @@
      ],
      "covers": [
       "V6"
-     ]
+     ],
+     "replaces": null
     },
     {
      "level": "synthetic",
@@ -791,8 +903,13 @@
      ],
      "covers": [
       "V6"
-     ]
+     ],
+     "replaces": null
     }
+   ],
+   "required_for": [
+    "C2.entry/synthetic",
+    "C2.exit/real"
    ]
   },
   {
@@ -802,7 +919,6 @@
    "status": "open",
    "title": "감시 장애 탐지 예약 연결·중요 알림 실제 전달 확인",
    "doc": "docs/PHASE_8_VERIFY.md",
-   "required_by": "C3",
    "checks": [
     "V7"
    ],
@@ -821,8 +937,12 @@
      ],
      "covers": [
       "V7"
-     ]
+     ],
+     "replaces": null
     }
+   ],
+   "required_for": [
+    "C3.entry/real"
    ]
   },
   {
@@ -832,9 +952,62 @@
    "status": "open",
    "title": "운영 전환 승인 (위 차단 조건 전부 닫힌 뒤)",
    "doc": "docs/HQ_DEVELOPMENT_ROADMAP.md",
-   "required_by": "C4",
    "checks": [],
-   "evidence": []
+   "evidence": [],
+   "required_for": [
+    "C4.entry/signed"
+   ]
+  },
+  {
+   "id": "G-C2-ISOLATION",
+   "stage": "P8",
+   "kind": "blocker",
+   "status": "open",
+   "title": "C2 호스트 격리: 외부 연결 차단·운영 비밀값 없음·전용 합성 자료·자원 한도·안전 중지·기존 운영 보호",
+   "doc": "docs/C2_HOST_RUNBOOK.md",
+   "required_for": [
+    "C2.entry/synthetic",
+    "C2.first_run/real"
+   ],
+   "checks": [
+    "V5",
+    "V6"
+   ],
+   "evidence": [
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "replaces": null,
+     "method": "tests/test_c2_host.py:Preflight",
+     "basis": "ai-hq#122 후속",
+     "recheck": [
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V6"
+     ]
+    },
+    {
+     "level": "synthetic",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "ci linux·windows",
+     "verifier": "claude 개발 + 독립 검증 에이전트",
+     "replaces": null,
+     "method": "tests/test_c2_host.py:Drill",
+     "basis": "ai-hq#122 후속",
+     "recheck": [
+      "tools/c2_host.py",
+      "hq_core/queue.py"
+     ],
+     "covers": [
+      "V5"
+     ]
+    }
+   ]
   }
  ],
  "tracks": {
@@ -861,9 +1034,11 @@
    "method",
    "basis",
    "verifier",
-   "recheck"
+   "recheck",
+   "covers",
+   "replaces"
   ],
-  "about": "관문을 닫으려면 approval 관문은 승인 기록, blocker·verify 관문은 실제 PASS. 합성 PASS 만으로는 못 닫음. recheck 경로가 실제 검증 커밋 뒤 바뀌면 재검증. 판정 dashboard/gates.py"
+  "about": "관문 required_for = 필요한 시점(C단계.entry/first_run/exit 또는 기능 활성화)/수준(synthetic·real·signed). 실제 PASS 는 결과 파일(ai-hq-inbox 지문)·등록된 환경 지문이 맞고 관문 검증 항목을 모두 덮어야 함. FAIL 은 지우지 않고 replaces 로 대체. 형식만 맞는 기록은 증명 아님. 판정 dashboard/gates.py"
  },
  "checks": [
   {
@@ -903,11 +1078,11 @@
   {
    "id": "C1",
    "name": "합성 통합 검증",
-   "state": "active",
+   "state": "done",
    "approval": {
     "by": "user",
     "at": "2026-12-07",
-    "ref": "Phase 8 검증 방향 지시 (프로젝트 채팅)"
+    "ref": "cmsg_011KNf4YMzqt3h8gs45bJ8CP8zBQeQ9HEFd8JTz28KGZJM"
    },
    "about": "검증 8개 전부 합성 PASS, 합성 FAIL 0"
   },
@@ -916,21 +1091,57 @@
    "name": "실제 호스트 격리 검증",
    "state": "todo",
    "approval": null,
-   "about": "실제 호스트에서 실데이터·실모델·외부 연결 없이. 시작 = C1 끝 + required_by C2 관문 닫힘 + 사용자 승인"
+   "about": "실제 호스트에서 합성 자료만 (실데이터·실모델·외부 연결·운영 비밀값 없음). 진입 = C1 끝 + 진입 관문 합성 PASS + 시험 계획 + 호스트 승인 / 최초 실행 = 격리·무결성·키 실제 PASS / 종료 = 보안·복원·부하·유출 실제 PASS",
+   "plan": "docs/C2_HOST_RUNBOOK.md"
   },
   {
    "id": "C3",
    "name": "제한적 시범 운영",
    "state": "todo",
    "approval": null,
-   "about": "한 부서·낮은 한도·실제 연결 일부. 시작 = C2 끝 + required_by C3 관문 닫힘 + 사용자 승인"
+   "about": "한 부서·낮은 한도·실제 연결 일부 (자동 격리는 제한 범위). 진입 = C2 끝 + 진입 관문 + 서명 승인 / 종료 = 귀책 증거·청구 시각 실제 검증"
   },
   {
    "id": "C4",
    "name": "최종 운영 전환",
    "state": "todo",
    "approval": null,
-   "about": "필수 관문 전부 PASS·미해결 차단 0·사용자 승인 (G-P8)"
+   "about": "필수 관문 전부 PASS·미해결 차단 0·서명 승인 (G-P8). A3·A4·실연결·교훈 반영 승인과 별개"
   }
- ]
+ ],
+ "activations": [
+  {
+   "id": "A3",
+   "name": "자율 루프 반자동 실행",
+   "state": "off",
+   "after": []
+  },
+  {
+   "id": "A4",
+   "name": "자율 루프 hq_core 큐 연결",
+   "state": "off",
+   "after": [
+    "A3"
+   ]
+  },
+  {
+   "id": "REAL",
+   "name": "실제 모델·계열사·청구 연결",
+   "state": "off",
+   "after": []
+  },
+  {
+   "id": "LESSON",
+   "name": "교훈 자동 반영",
+   "state": "off",
+   "after": []
+  },
+  {
+   "id": "ISOLATION",
+   "name": "자동 부서 격리 전체 범위 (지금은 제한: 멈춤만, 작업 회수 없음)",
+   "state": "off",
+   "after": []
+  }
+ ],
+ "environments": {}
 }

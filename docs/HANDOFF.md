@@ -50,6 +50,7 @@ AI Enterprise OS: 본사가 여러 AI·계열사를 한 곳에서 목표 중심�
 4-6. **트랙 분리** [#120](https://github.com/lsyzxc123-tech/ai-hq/pull/120): 기반 구축(Phase 0~8·A1~A4) / 사업 성장(Phase 9~14, 향후 계획만 — registry/stages.json track growth). KPI 는 실제 자료 뒤.
 4-7. **Phase 7** ([PHASE_7_MEMORY](PHASE_7_MEMORY.md)): 근거 있는 교훈만·비밀값 제외·지시문 거부·정정·개선 효과 재현 (합성). 관문 G-P7-STORE·G-P7-APPLY.
 4-8. **Phase 8** ([PHASE_8_VERIFY](PHASE_8_VERIFY.md)): 관문 증거(stages.json)·판정기 `dashboard/gates.py`·검증 8개 합성 시험(tests/test_hq_phase8.py)·Phase 7 후속·운영 전환 C1~C4. 새 관문 G-P8-INTEGRITY·G-P8-LEAK·G-P8-ALERT. 실제 운영 전환은 단계마다 승인.
+   - 12-07 검토 반영(8절): 관문 시점 분리(entry·first_run·exit + 기능 활성화 A3·A4·REAL·LESSON·ISOLATION), 실제 PASS = 결과 파일 지문·환경 지문·검증 항목 전체, FAIL 대체 이력, 승인 = cmsg/서명. 자동 격리 limited. C1 완료. **C2 진입은 사용자 호스트 승인만 남음** — 절차 docs/C2_HOST_RUNBOOK.md, 도구 tools/c2_host.py. 다음 개발: C3 진입 관문 합성(G-P5-BACKOFF 미구현, G-P6-SIGN), 운영 DB 서명 승인 확인(SIGNED_CHECK).
 5. Phase 2 운영 차단 조건(승인 키 분리 등)은 계정·권한이 걸려 승인 대상 — 설계만.
 6. **증권사 대시보드 실행 토큰**: 코드 경로 제거 끝(엔진 #20 `6ac7bfc`, 게시 전 토큰 칸 검사 포함). 남은 위험 = 12-02 이전 게시본의 옛 갱신 토큰이 아직 유효할 수 있음 → 폐기 승인됨(A2), **사용자가 직접** GitHub 토큰 Revoke + `ai-securities`(·엔진) 시크릿 `DASHBOARD_TRIGGER_TOKEN` 삭제. 어디서도 안 쓰여 영향 없음.
 7. **사이트 게시 읽기 범위 (A4)**: `HQ_READ_TOKEN` 에 `momentum-bot` 추가 끝(사용자, 12-06). `bid-brief` 는 계정에 저장소가 없어 명부에서 보관 처리(#107). 다음 게시에서 momentum-bot 칸이 '모름'에서 바뀌는지 확인.
