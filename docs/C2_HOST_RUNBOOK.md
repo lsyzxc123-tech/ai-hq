@@ -29,7 +29,7 @@
 
 **기존 운영과 완전 분리 (preflight `separation`·`credentials`·`network`·`protect` 가 확인).**
 - C2 호스트는 지금 운영(예약 작업·대시보드 게시·보관함·계열사 실행)이 도는 기계·계정이 아니다. OCI 서버엔 운영을 올리지 않는다.
-- 시험 계정 홈에 비공개 보관함 체크아웃(또는 보관함을 원격으로 둔 저장소)·운영 AI 설정(`~/.claude` 등)·운영 자격 증명이 있으면 FAIL.
+- 시험 계정에서 Claude Code 등 운영 AI 를 돌리지 않는다(명령은 사용자가 직접). 시험 계정 홈에 비공개 보관함 체크아웃(숨은 폴더·bare 복제 포함)(또는 보관함을 원격으로 둔 저장소)·운영 AI 설정(`~/.claude` 등)·운영 자격 증명이 있으면 FAIL.
 - 공유 폴더·네트워크 드라이브·동기화 폴더(OneDrive·Dropbox 등)를 쓰지 않는다. 결과 파일은 사용자가 직접 옮겨 보관함에 커밋한다.
 - 같은 기계에서 사전 시험을 할 때(PC 대안) 운영 경로는 모두 `--protect` 로 적는다.
 
@@ -84,7 +84,7 @@ python tools/c2_host.py leak      --data DATA/9 $C --scan 저장소 --scan 로�
 
 1. 결과 파일을 비공개 보관함 `ai-hq-inbox/c2/<날짜>/` 에 커밋 (공개 저장소에 올리지 않음).
 2. `python tools/c2_host.py record --result ../ai-hq-inbox/c2/<날짜>/keys.json --env-name c2-<호스트> --gate G-P2-KEYS --covers V1 V2` → 나온 기록을 `stages.json` 그 관문 `evidence` 에 붙임.
-3. **사용자 서명** (사용자 장치에서): 호스트에서 직접 돌린 결과 파일마다 `python tools/approve.py attest --private … --seq N --env c2-<호스트> --until YYYY-MM-DD --at YYYY-MM-DD --ref cmsg_… --ledger ai-hq-inbox/approvals/signed.jsonl ~/c2/*.json` → 출력 줄을 그 장부 끝에. 서명은 그 결과 파일 지문·환경·검증 커밋·만료일에 묶인다. 서명 없는(또는 다른 환경·커밋·만료된) 결과 파일은 실제 PASS 로 안 센다.
+3. **사용자 서명** (사용자 장치에서): 호스트에서 직접 돌린 결과 파일마다 `python tools/approve.py attest --private … --seq N --env c2-<호스트> --until YYYY-MM-DD --at YYYY-MM-DD --ref cmsg_… --ledger ai-hq-inbox/approvals/signed.jsonl ~/c2/*.json` → 출력 줄을 그 장부 끝에. 서명은 그 결과 파일 지문·환경·검증 커밋·만료일에 묶인다. 서명 없는(또는 다른 환경·커밋·만료된) 결과 파일은 실제 PASS 로 안 센다. 만료되면 같은 파일을 새 번호로 다시 서명해 갱신한다(호스트 재실행은 필요 없음, 환경·커밋은 그대로여야 함).
 4. 판정기가 확인하는 것: 사용자 서명(환경·커밋·만료) · 결과 파일 지문·내용(result·commit·fingerprint) · 결과 종류가 관문 `accepts` 에 있음 · covers ⊆ 그 종류가 증명할 수 있는 항목 · 그 종류의 검사 항목 전부 PASS · 생성 도구 지문 · 환경 지문 등록 · 관문 `require` 종류 전부.
 5. `stages.json` `environments` 에 `{"c2-<호스트>": {"fingerprint": "<지문>", "about": "..."}}` 등록. 운영 환경이 바뀌면 지문이 달라져 RECHECK.
 6. `python dashboard/gates.py` 로 최초 실행·종료 남은 항목 확인.
@@ -95,7 +95,7 @@ hq_core 감사 서명은 대칭 키(HMAC)라 사용자 승인 증명으로 못 �
 1. **개인 키는 사용자 장치에서만.** 사용자 PC(저장소 체크아웃, `pip install cryptography`)에서 한 번: `python tools/approve.py keygen --private <개인 폴더>/approver.key` (저장소·보관함 안이면 도구가 거부, 파일 권한 소유자만). 출력된 공개 키와 지문을 채팅에 올림. `registry/approver.pub` = `<공개 키>` + 줄바꿈 + `ref <그 메시지 cmsg_…>` (이 파일 변경 = 보안 승인 대상). 개인 키는 Claude·저장소·보관함·채팅·C2 호스트 어디에도 두지 않는다.
 2. **지문 고정 (필수).** 사용자가 직접 저장소 변수 `HQ_APPROVER_FP`(Settings → Secrets and variables → Actions → Variables)에 지문 16자를 넣는다. 판정기는 이 고정값이 **없거나** 공개 키와 다르면 서명 승인·실제 증거를 하나도 인정하지 않는다. 로컬 확인: `HQ_APPROVER_FP=<지문> python dashboard/gates.py`.
 3. 승인할 때: `python tools/approve.py version --what C3` 로 대상의 지금 버전을 보고, `python tools/approve.py sign --private … --seq N --what C3 --scope c2-<호스트> --version <버전> --until YYYY-MM-DD --at YYYY-MM-DD --ref cmsg_… --ledger ai-hq-inbox/approvals/signed.jsonl` → 한 줄을 그 장부 끝에. 단계 승인 `approval` = `{by: user, at, ref, env: c2-<호스트>, audit: N}`.
-   - 대상(`what`) 하나 · 범위(`scope` = 그 단계 승인의 환경, 관문 승인처럼 호스트와 무관하면 `-`) · 버전(대상 정의와 절차서의 지문 — 승인 뒤 정의·절차서가 바뀌면 무효, 다시 승인) · 만료(`until`, 서명일부터 최대 90일) · 날짜·채팅 메시지가 모두 맞아야 인정.
+   - 대상(`what`) 하나 · 범위(`scope` = 그 단계 승인의 환경, 관문 승인처럼 호스트와 무관하면 `-`) · 버전(대상 정의와 절차서의 지문 — 승인 뒤 정의·절차서가 바뀌면 무효, 다시 승인) · 유효 기간(`at` 부터 `until` 까지, 최대 90일 — `at` 전에는 효력 없음, 도구가 90일 넘는 서명 거부) · 날짜·채팅 메시지가 모두 맞아야 인정.
    - 사용자 키로 서명이 확인된 줄만 센다 — 위조·변조·깨진 줄은 무시하고 판정기가 개수를 보고, 같은 번호를 두 번 서명하면 그 번호는 무효. `--ledger` 는 필수이고 이미 쓴 번호를 거부한다.
 4. 공개 키·지문 고정이 없으면 서명 승인은 UNVERIFIED (C3·C4·활성화 불가, 실제 PASS 없음).
 

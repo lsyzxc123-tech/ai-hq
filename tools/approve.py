@@ -54,11 +54,19 @@ def keygen(private):
     return base64.b64encode(pub).decode()
 
 
+def _days(at, until):
+    import datetime
+    try:
+        return (datetime.date.fromisoformat(until) - datetime.date.fromisoformat(at)).days
+    except ValueError:
+        return -1
+
+
 def sign(private, seq, what, at, ref, scope, version, until):
     from cryptography.hazmat.primitives import serialization
     if type(seq) is not int or seq < 1 or not DATE.fullmatch(at) or not CMSG.fullmatch(ref) or not what \
             or not (scope == "-" or ENV_NAME.fullmatch(scope)) or not VERSION.fullmatch(version) \
-            or not DATE.fullmatch(until) or not at <= until:
+            or not DATE.fullmatch(until) or not 0 <= _days(at, until) <= gates.MAX_DAYS:
         raise SystemExit("seq 1 이상, at·until YYYY-MM-DD(until ≥ at, 최대 90일), ref cmsg_…, what, scope(환경 이름 또는 -), "
                          "version(16 또는 40자리 지문) 필수")
     if _shared_place(private):
@@ -102,7 +110,13 @@ def attest(private, seq, files, at, ref, env, until):
     out = []
     for i, f in enumerate(files):
         raw = Path(f).read_bytes()
-        commit = json.loads(raw).get("commit", "")
+        try:
+            res = json.loads(raw)
+        except ValueError:
+            res = None
+        if not isinstance(res, dict) or not isinstance(res.get("commit"), str):
+            raise SystemExit("결과 파일이 아님: %s" % f)
+        commit = res["commit"]
         out.append(sign(private, seq + i, "evidence:" + hashlib.sha256(raw).hexdigest(), at, ref, env, commit, until))
     return "\n".join(out)
 

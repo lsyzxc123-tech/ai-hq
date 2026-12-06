@@ -152,8 +152,14 @@ class SignedApprovals(unittest.TestCase):
         self.assertFalse(self.check(1, "C3", scope="c2-other"))          # 다른 호스트
         self.assertFalse(self.check(1, "C3", version="b" * 16))          # 승인 뒤 대상 정의가 바뀜
         self.assertFalse(self.check(1, "C3", today="2027-01-01"))        # 만료
-        self.add(self.sign(2, "C4", until="2027-06-01"))                  # 90일 넘는 유효 기간은 서명 자체가 무효
-        self.assertFalse(self.check(2, "C4", today="2026-12-21"))
+        with self.assertRaises(SystemExit):
+            self.sign(2, "C4", until="2027-06-01")                         # 90일 넘는 유효 기간은 도구가 거부
+        line = json.loads(self.sign(2, "C4"))
+        self.add(json.dumps(dict(line, until="2027-06-01")))              # 고쳐 써도 서명이 안 맞음
+        self.assertFalse(self.check(2, "C4"))
+        self.add(self.sign(4, "C4", at="2027-01-10", until="2027-02-01"))  # 미래 날짜 승인은 아직 효력 없음
+        self.assertFalse(self.check(4, "C4", today="2026-12-21"))
+        self.assertTrue(self.check(4, "C4", today="2027-01-10"))
         with self.assertRaises(SystemExit):
             approve.sign(self.priv, 3, "C3", "2026-12-20", "cmsg_0123456789abc", "c2-host", "a" * 16, "2026-12-19")
 
@@ -224,8 +230,16 @@ class SignedApprovals(unittest.TestCase):
         self.assertFalse(gates.attest_check("0" * 64, self.ENV, commit, ledger=self.ledger, **kw))
         self.assertFalse(gates.attest_check(digest, self.ENV, commit, ledger=self.ledger, today="2027-01-01",
                                             key_path=self.pub))                                     # 만료
-        self.add(self.sign(6, "evidence:" + digest, version=commit))
-        self.assertFalse(gates.attest_check(digest, self.ENV, commit, ledger=self.ledger, **kw))     # 같은 파일 두 줄
+        late = {"today": "2027-01-05", "key_path": self.pub}
+        self.assertFalse(gates.attest_check(digest, self.ENV, commit, ledger=self.ledger, **late))   # 만료
+        self.add(self.sign(6, "evidence:" + digest, version=commit, at="2027-01-04", until="2027-02-01"))
+        self.assertTrue(gates.attest_check(digest, self.ENV, commit, ledger=self.ledger, **late))    # 다시 서명해 갱신
+        self.add(self.sign(7, "evidence:" + digest, scope="c2-other", version=commit))
+        self.assertFalse(gates.attest_check(digest, "c2-other", "d" * 40, ledger=self.ledger, **kw))
+        with self.assertRaises(SystemExit):
+            g = self.dir / "bad.json"
+            g.write_text("[1]")
+            approve.attest(self.priv, 9, [str(g)], "2026-12-20", "cmsg_0123456789abc", self.ENV, "2026-12-31")
 
     def test_version_changes_with_definition_and_plan(self):
         d = gates.load()
@@ -234,6 +248,20 @@ class SignedApprovals(unittest.TestCase):
         self.assertEqual(v, approve.version_of("C3", d))
         self.assertNotEqual(v, gates.definition_version(dict(c3, name="x")))
         self.assertEqual(v, gates.definition_version(dict(c3, state="active")))   # 진행 상태는 버전 아님
+        c2 = next(x for x in d["cutover"] if x["id"] == "C2")
+        with mock.patch.object(gates, "ROOT", self.dir):                   # 절차서 내용이 바뀌면 버전도 바뀜
+            (self.dir / "docs").mkdir()
+            (self.dir / "docs" / "C2_HOST_RUNBOOK.md").write_text("a")
+            a = gates.definition_version(c2, c2["plan"])
+            (self.dir / "docs" / "C2_HOST_RUNBOOK.md").write_text("b")
+            self.assertNotEqual(a, gates.definition_version(c2, c2["plan"]))
+            (self.dir / "tests").mkdir()
+            (self.dir / "tests" / "test_x.py").write_text("a")
+            b = gates.definition_version(c2, "tests/test_x.py:Case")       # 시험 메서드 계획도 그 파일 내용으로
+            (self.dir / "tests" / "test_x.py").write_text("b")
+            self.assertNotEqual(b, gates.definition_version(c2, "tests/test_x.py:Case"))
+        g = {"id": "G", "doc": "docs/PHASE_8_VERIFY.md", "evidence": []}
+        self.assertEqual(gates.definition_version(g), gates.definition_version(dict(g, evidence=[1], status="x")))
 
     def test_no_public_key_means_unverifiable(self):
         self.assertFalse(self.check(1, "C3", key_path=self.dir / "none.pub"))

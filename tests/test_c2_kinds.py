@@ -226,6 +226,13 @@ class Kinds(Host):
         (repo / "config").write_text('[remote "origin"]\n\turl = https://github.com/x/ai-hq-inbox.git\n')
         self.assertEqual(self.check(self.pre(data=self.fresh("p2")), "separation"), "FAIL")
         (repo / "config").write_text("")
+        for i, where in enumerate((".work/ai-hq-inbox", "inbox.git")):   # 숨은 폴더·bare 복제본
+            d = self.home / where
+            d.mkdir(parents=True)
+            if where.endswith(".git"):
+                (d / "config").write_text('url = git@github.com:x/ai-hq-inbox.git')
+            self.assertEqual(self.check(self.pre(data=self.fresh("q%d" % i)), "separation"), "FAIL", where)
+            __import__("shutil").rmtree(d)
         (self.home / ".claude").mkdir()
         self.assertEqual(self.check(self.pre(data=self.fresh("p3")), "separation"), "FAIL")
 

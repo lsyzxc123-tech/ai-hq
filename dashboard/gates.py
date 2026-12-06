@@ -161,14 +161,18 @@ def approval_message(seq, what, at, ref, scope, version, until):
 
 def definition_version(item, plan=None):
     """16-hex digest of what is being approved: the register entry without its moving parts (evidence, status,
-    state, approval) plus its procedure document. Any change to it needs a new approval."""
+    state, approval) plus the files it names (a step's plan, a gate's doc). Any change needs a new approval."""
     body = {k: v for k, v in item.items() if k not in ("evidence", "status", "state", "approval")}
     h = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode())
-    if plan:
+    for ref in (plan, item.get("doc")):
+        if not isinstance(ref, str) or not ref:
+            continue
+        m = METHOD.fullmatch(ref)
+        path = next((x for x in (m.group(1), m.group(4), m.group(5), m.group(6)) if x), None) if m else ref
         try:
-            h.update((ROOT / plan).read_bytes().replace(b"\r\n", b"\n"))
+            h.update((ROOT / path).read_bytes().replace(b"\r\n", b"\n"))
         except OSError:
-            h.update(b"missing")
+            h.update(b"missing:" + ref.encode())      # an unreadable named file still changes nothing silently
     return h.hexdigest()[:16]
 
 
@@ -267,8 +271,9 @@ def ledger_check(n, what, *, scope, version, at=None, ref=None, today=None, key_
     if len(lines) != 1:
         return False                                   # missing, or the user signed this number twice
     x = lines[0]
+    today = today or _today()
     return x["what"] == what and x["scope"] == scope and x["version"] == version and \
-        x["until"] >= (today or _today()) and (at is None or x["at"] == at) and (ref is None or x["ref"] == ref)
+        x["at"] <= today <= x["until"] and (at is None or x["at"] == at) and (ref is None or x["ref"] == ref)
 
 
 def attest_check(digest, env, commit, today=None, key_path=None, ledger=None):
@@ -278,10 +283,12 @@ def attest_check(digest, env, commit, today=None, key_path=None, ledger=None):
         seen, _ = _ledger(key_path or APPROVER_KEY, ledger or APPROVALS)
     except (ImportError, OSError, ValueError, TypeError):
         return False
-    lines = [x for x in seen if x["what"] == "evidence:" + digest]
+    today = today or _today()
     nums = [x["seq"] for x in seen]
-    return len(lines) == 1 and nums.count(lines[0]["seq"]) == 1 and lines[0]["scope"] == env and \
-        lines[0]["version"] == commit and lines[0]["until"] >= (today or _today())
+    # any one unambiguous, user-signed line for this file, environment and commit that is valid today (a later
+    # line renews an expired one; a line for another environment or commit never counts)
+    return any(x["what"] == "evidence:" + digest and nums.count(x["seq"]) == 1 and x["scope"] == env
+               and x["version"] == commit and x["at"] <= today <= x["until"] for x in seen)
 
 
 # (approval number, what it approves) -> bool. Only when the user's public key is registered; else unverifiable.
@@ -420,7 +427,8 @@ def effective(records, verified=lambda r: True):
         if ok[i] and r["result"] == "PASS" and r["replaces"] is not None and r["replaces"] < i and verified(r):
             j = r["replaces"]
             if ok[j] and records[j]["result"] == "FAIL" and records[j]["level"] == r["level"] \
-                    and set(records[j]["covers"]) <= set(r["covers"]):   # the fix re-tests what failed
+                    and set(records[j]["covers"]) <= set(r["covers"]) \
+                    and (r["level"] != "real" or records[j]["env"] == r["env"]):   # re-tests what failed, same host
                 replaced.add(j)
     return [r for i, r in enumerate(records) if ok[i] and i not in replaced]
 
@@ -713,11 +721,12 @@ def readiness(d=None, changed=changed_since, check=True):
     steps, prev_done = [], True
     for n, step in enumerate(d["cutover"]):
         sid = step["id"]
-        blocking = ([] if prev_done else [ids[n - 1] + " 미완료"]) + _unmet(views, sid + ".entry") + orphan
-        if "plan" in step and not method_exists(step["plan"]):
-            blocking.append(sid + " 시험 계획 없음")
         appr = step.get("approval")
         env = appr.get("env") if isinstance(appr, dict) else None
+        blocking = ([] if prev_done else [ids[n - 1] + " 미완료"]) + _unmet(views, sid + ".entry", env if n else None) \
+            + orphan
+        if "plan" in step and not method_exists(step["plan"]):
+            blocking.append(sid + " 시험 계획 없음")
         if n and not approval_ok(appr, signed=n >= 2, what=sid, version=definition_version(step, step.get("plan"))):
             blocking.append(sid + (" 서명 승인 없음" if n >= 2 else " 사용자 승인 없음"))
         elif n and not (isinstance(envs, dict) and env in envs):

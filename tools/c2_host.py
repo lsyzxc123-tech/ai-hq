@@ -113,15 +113,17 @@ def _operating_traces():
             level1 = [x for x in h.iterdir() if x.is_dir() and not x.is_symlink()]
         except OSError:
             continue
-        for d in level1 + [y for x in level1 if not x.name.startswith(".") for y in _subdirs(x)]:
+        for d in level1 + [y for x in level1 for y in _subdirs(x)]:      # hidden folders too
             if d.resolve() == ROOT:
                 continue
-            cfg = d / ".git" / "config"
-            try:
-                inbox_remote = cfg.is_file() and "ai-hq-inbox" in cfg.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                inbox_remote = False
-            if d.name == "ai-hq-inbox" or inbox_remote:
+            inbox_remote = False
+            for cfg in (d / ".git" / "config", d / "config", d / ".git"):  # normal, bare/mirror, worktree pointer
+                try:
+                    if cfg.is_file() and "ai-hq-inbox" in cfg.read_text(encoding="utf-8", errors="replace")[:100000]:
+                        inbox_remote = True
+                except OSError:
+                    pass
+            if "ai-hq-inbox" in d.name or inbox_remote:
                 found.add(str(d.relative_to(h)))
     return sorted(found)
 

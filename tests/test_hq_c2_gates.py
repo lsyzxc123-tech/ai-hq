@@ -138,6 +138,22 @@ class EnvironmentBinding(Files):
         del d["cutover"][1]["approval"]["env"]
         self.assertIn("C2 승인 환경 미지정·미등록", gates.readiness(d, NEVER)["cutover"][1]["blocking"])
 
+    def test_entry_gates_also_use_the_approved_host(self):
+        """검증: C3 진입 실제 관문도 승인 환경 증거만."""
+        d = reg([gate(req=["C3.entry/real"], ev=[dict(REAL, env="pc@" + self.FP2)])], envs=self.envs())
+        d["cutover"][1]["state"] = "done"
+        with mock.patch.object(gates, "SIGNED_CHECK", lambda n, w=None, **k: True):
+            d["cutover"][2]["approval"] = dict(OK, audit=1, env="host")
+            self.assertIn("G", gates.readiness(d, NEVER, check=False)["cutover"][2]["blocking"])
+
+    def test_fail_on_one_host_not_cleared_by_pass_on_another(self):
+        fail = dict(REAL, result="FAIL")
+        other = dict(REAL, env="pc@" + self.FP2, replaces=1)
+        g = gate(ev=[REAL, fail, other])
+        v = gates.gate_view(g, NEVER, self.envs())
+        self.assertEqual(v["real"], "FAIL")                       # host 의 FAIL 이 그대로 남음
+        self.assertFalse(v["met"]["real"])
+
     def test_activation_blocked_when_its_gates_passed_on_different_hosts(self):
         acts = [{"id": "REAL", "name": "r", "state": "off", "after": []}]
         sig = dict(APPR, method="audit:3")
