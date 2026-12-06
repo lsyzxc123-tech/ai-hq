@@ -208,12 +208,29 @@ def aggregate(ledger, period, viewer):
     rows = {}
     dup = ledger.duplicates()
     invoiced = {}
+    month = [e for e in ledger.live() if period_of(e["at"]) == period]
+    hub_lines = {(e["unit"], e["category"]) for e in month if e["source"] == "hub_settlement"}  # per unit
+    # Overlap check for independent spend: an invoice outside HUB_CATEGORIES is counted (no undercount), but if
+    # the same unit/category also has Hub lines or unit/manual entries that month, both may describe the same
+    # spend -> marked as possible duplicates (complete=false) for HQ review instead of guessing.
+    overlap = set()
+    for e in month:
+        if e["source"] == "vendor_invoice" and e["category"] not in HUB_CATEGORIES:
+            twins = [x["entry_id"] for x in month if x["source"] != "vendor_invoice" and x["category"] == e["category"]
+                     and (x["unit"] == e["unit"] or x["source"] == "hub_settlement")]
+            if twins:
+                overlap.update(twins + [e["entry_id"]])
+    # Only the viewer's own scope: another unit's invoice ids are not shown, and another unit's settlement
+    # does not cover this unit's invoice.
+    uncovered = [e["entry_id"] for e in month if e["source"] == "vendor_invoice" and e["category"] in HUB_CATEGORIES
+                 and (e["unit"], e["category"]) not in hub_lines and _visible(e["unit"], viewer)]
     for e in ledger.live():
         if period_of(e["at"]) != period or not _visible(e["unit"], viewer):
             continue
-        if e["source"] == "vendor_invoice":
-            # An invoice is evidence for spend already booked (Hub settlement), not more spend: it is shown
-            # beside the totals and compared in reconcile(), never added to them.
+        if e["source"] == "vendor_invoice" and e["category"] in HUB_CATEGORIES:
+            # An invoice for spend the Hub settles is evidence for spend already booked, not more spend: it is
+            # shown beside the totals and compared in reconcile(), never added to them. An invoice in a category
+            # the Hub never settles (e.g. a subscription) is independent spend and counts below (no undercount).
             v = invoiced.setdefault(e["category"], {"known": 0, "unknown": 0, "entries": []})
             if e["amount"] is None:
                 v["unknown"] += 1
@@ -228,7 +245,7 @@ def aggregate(ledger, period, viewer):
         else:
             r["known"] += e["amount"]
         r["entries"].append(e["entry_id"])
-        if e["entry_id"] in dup:
+        if e["entry_id"] in dup or e["entry_id"] in overlap:
             r["duplicates"].append(e["entry_id"])
     out = [rows[k] for k in sorted(rows)]
     # Complete only when there is data, nothing is unknown and nothing may be counted twice.
@@ -236,7 +253,8 @@ def aggregate(ledger, period, viewer):
             "unknown_entries": sum(r["unknown"] for r in out), "empty": not out,
             "invoiced": {k: invoiced[k] for k in sorted(invoiced)},
             "possible_duplicates": sorted(i for r in out for i in r["duplicates"]),
-            "complete": bool(out) and all(r["unknown"] == 0 and not r["duplicates"] for r in out)}
+            "invoices_without_settlement": uncovered,
+            "complete": bool(out) and not uncovered and all(r["unknown"] == 0 and not r["duplicates"] for r in out)}
 
 
 def hub_settlements(q, period):
