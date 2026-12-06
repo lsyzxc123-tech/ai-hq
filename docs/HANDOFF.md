@@ -22,6 +22,7 @@ AI Enterprise OS: 본사가 여러 AI·계열사를 한 곳에서 목표 중심�
 | 증권사 대시보드 | 완료: 비밀번호 기억 제거 엔진 #19 `35773a5`, 갱신 버튼·토큰 경로 제거 + 게시 전 토큰 칸 검사 엔진 #20 `6ac7bfc`, 엔진 머리말 #21 `8c391ef` (사용자 A1 승인, 12-06). 게시 run 47655332161 성공 확인. 옛 토큰 폐기는 **사용자** | 아래 4절 |
 | 헌장 멀티 AI 문구 | 완료 | inbox #3 (`5b10075`) |
 | 2 이후 | 시작 전 | 1B 완료·승인 뒤 |
+| 자율 운영 루프 | 설계 완료, A1 합성 미착수 | docs/AUTONOMY_LOOP.md |
 
 ### 보안 조치 (사용자가 직접, 12-06 확인)
 - 예전 승인 토큰 폐기, `HQ_DECISION_TOKEN` 시크릿 삭제, 대시보드 비밀번호 교체.
@@ -39,6 +40,7 @@ AI Enterprise OS: 본사가 여러 AI·계열사를 한 곳에서 목표 중심�
 2. (끝) Phase 2 합성 통제 구현 + 독립 검증 3회 + CI Linux·Windows PASS — [#109](https://github.com/lsyzxc123-tech/ai-hq/pull/109), 설계·차단 조건 `docs/PHASE_2_CONTROL.md`.
 3. (끝) #109 머지 `a89d673` (사용자 승인, 12-06).
 4. **Phase 3 모델 라우터**: 합성 구현·독립 검증 2회 끝 — [#110](https://github.com/lsyzxc123-tech/ai-hq/pull/110), 설계 `docs/PHASE_3_ROUTER.md`. 다음 = 머지 → Phase 4 설계. 실제 모델 호출·유료 API·비용은 미승인.
+4-1. **자율 운영 루프** (설계 끝, [AUTONOMY_LOOP](AUTONOMY_LOOP.md)): 다음 = A1 합성(`hq_core/agenda.py`·`dashboard/discover.py`·시험). Phase 3 파일은 건드리지 않음. A2 부터 예약 변경 승인 필요.
 5. Phase 2 운영 차단 조건(승인 키 분리 등)은 계정·권한이 걸려 승인 대상 — 설계만.
 6. **증권사 대시보드 실행 토큰**: 코드 경로 제거 끝(엔진 #20 `6ac7bfc`, 게시 전 토큰 칸 검사 포함). 남은 위험 = 12-02 이전 게시본의 옛 갱신 토큰이 아직 유효할 수 있음 → 폐기 승인됨(A2), **사용자가 직접** GitHub 토큰 Revoke + `ai-securities`(·엔진) 시크릿 `DASHBOARD_TRIGGER_TOKEN` 삭제. 어디서도 안 쓰여 영향 없음.
 7. **사이트 게시 읽기 범위 (A4)**: `HQ_READ_TOKEN` 에 `momentum-bot` 추가 끝(사용자, 12-06). `bid-brief` 는 계정에 저장소가 없어 명부에서 보관 처리(#107). 다음 게시에서 momentum-bot 칸이 '모름'에서 바뀌는지 확인.
