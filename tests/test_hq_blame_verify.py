@@ -50,6 +50,7 @@ class VerifyBlame(HubBase):
     def test_unit_captures_half_open_probe_and_holds_shared_circuit_open(self):
         """Idle resource: 3 UNKNOWN failures open the shared circuit; the unit then wins every probe (failure is
         always RESOURCE) and keeps everyone else off the resource without ever being blamed."""
+        self.q._fair_order = lambda: []   # 시험 차례 규칙만 따로 본다 (Phase 8 공평 분배는 끔: 그것만으로도 막힘)
         for i in range(12):
             self.req_unit("media", f"m{i}", MEDIA)            # backlog queued first
         victim, _ = self.req_unit("securities", "victim", AI)

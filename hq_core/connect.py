@@ -132,6 +132,9 @@ def links_digest(current):
 
 class Hub(Router):
     """Router + Phase 5 unit links, reports and fault isolation."""
+    # Outcomes are evidence for lessons and evaluations (Phase 7), so they are kept long enough to re-check and
+    # replay them; attribution itself only reads the last BLAME_WINDOW_MS.
+    OUTCOME_RETENTION_MS = 90 * 24 * 3_600_000
 
     linked = True
     admin_ops = Router.admin_ops + ("link_plan", "reconnect")
@@ -239,9 +242,46 @@ class Hub(Router):
     # ---------- execution-time checks ----------
     def _claim_filter(self):
         # Closed units' jobs are not candidates at all, so any backlog of a paused or unlinked unit can never
-        # use up claim()'s bounded candidate scan and starve other units.
+        # use up claim()'s bounded candidate scan and starve other units. hq_pref() narrows one fair-share pass
+        # to one unit (see claim); it is a value set by this object, never caller text.
         return """NOT EXISTS (SELECT 1 FROM authorizations a WHERE a.job=j.id AND coalesce(
-            (SELECT l.state FROM unit_links l WHERE l.unit=a.unit),'none')!='connected')"""
+            (SELECT l.state FROM unit_links l WHERE l.unit=a.unit),'none')!='connected')
+            AND (hq_pref() IS NULL OR EXISTS (SELECT 1 FROM authorizations a2 WHERE a2.job=j.id AND a2.unit=hq_pref()))"""
+
+    # ---------- fair share (Phase 8: no unit monopolises the executors) ----------
+    _prefer = None
+
+    FAIR_LOOKBACK = 5000  # recent events read to find each unit's last claim (bounded cost per claim)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.db.create_function("hq_pref", 0, lambda: self._prefer)
+
+    def _fair_order(self):
+        """Connected units with waiting work, the one served longest ago first (never served = first). Empty when
+        fewer than two units wait (plain FIFO is then already fair)."""
+        rows = self.db.execute("""SELECT a.unit, (SELECT max(e.id) FROM events e JOIN authorizations a3 ON a3.job=e.job
+                WHERE a3.unit=a.unit AND e.reason='claimed'
+                AND e.id > (SELECT coalesce(max(id),0) FROM events) - ?) AS last
+            FROM authorizations a JOIN jobs j ON j.id=a.job JOIN unit_links l ON l.unit=a.unit AND l.state='connected'
+            WHERE j.state IN ('queued','retry_wait') GROUP BY a.unit""", (self.FAIR_LOOKBACK,)).fetchall()
+        if len(rows) < 2:
+            return []
+        return [r[0] for r in sorted(rows, key=lambda r: (-1 if r[1] is None else r[1], r[0]))]
+
+    def claim(self, worker):
+        """Round robin between units that have work waiting: each pass offers the claim to one unit, the one
+        served longest ago first, so one unit's backlog cannot hold every executor while another unit waits.
+        Work-conserving: if no preferred unit's job can run now, the claim falls back to plain order."""
+        for unit in self._fair_order():
+            self._prefer = unit
+            try:
+                c = super().claim(worker)
+            finally:
+                self._prefer = None
+            if c is not None:
+                return c
+        return super().claim(worker)
 
     def _job_unit(self, job):
         a = self.db.execute("SELECT unit FROM authorizations WHERE job=?", (job,)).fetchone()
@@ -391,7 +431,7 @@ class Hub(Router):
         unit = self._job_unit(row["id"])
         if unit is None:
             return
-        self.db.execute("DELETE FROM unit_outcomes WHERE at<?", (now - 24 * 3_600_000,))
+        self.db.execute("DELETE FROM unit_outcomes WHERE at<?", (now - self.OUTCOME_RETENTION_MS,))
         self.db.execute("INSERT INTO unit_outcomes(at,job,unit,resource,worker,ok,blame) VALUES(?,?,?,?,?,?,?)",
                         (now, row["id"], unit, r["resource"] if r else None, row["worker"], int(state == "succeeded"),
                          blame))

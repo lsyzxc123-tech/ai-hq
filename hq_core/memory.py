@@ -59,11 +59,19 @@ INSTRUCTION_PATTERNS = [re.compile(p, re.I) for p in (
     r"(?:지시|규칙|지침|정책)\S{0,2}\s*(?:을|를)?\s*무시")]
 
 
+_BLANKS = frozenset("\u115f\u1160\u3164\uffa0\u2800\u17b4\u17b5\u180e")  # printable but invisible
+
+
 def _norm(text):
     """Compatibility-normalise (full-width -> ASCII), drop zero-width and format characters, and also try the
     text with whitespace removed, so simple obfuscation does not slip past the filters (best-effort)."""
-    t = "".join(ch for ch in unicodedata.normalize("NFKC", text) if unicodedata.category(ch) != "Cf")
+    t = "".join(ch for ch in unicodedata.normalize("NFKC", text)
+                if unicodedata.category(ch) != "Cf" and ch not in _BLANKS)
     return t, re.sub(r"\s+", "", t)
+
+
+def _claim_key(text):
+    return re.sub(r"\s+", " ", _norm(text)[0]).strip().casefold()
 
 
 def _ident(v):
@@ -140,6 +148,9 @@ class Memory:
         self._digests = {}
         self._replaced = {}    # lesson_id -> lesson_id that superseded or retracted it
         self._review = []
+        self._authors = {}
+        self._claims = {}     # lesson_id -> [{reviewer, verdict}] (append-only)
+        self._claim_verdict = {}  # normalised claim -> latest verdict ('supported' / 'disputed')
 
     def _flag(self, kind, lesson_id, detail):
         self._review.append({"kind": kind, "lesson_id": lesson_id if _ident(lesson_id) else None, "detail": detail})
@@ -177,6 +188,26 @@ class Memory:
         bad = [i for i, r in enumerate(x["evidence"]) if not self._safe_verify(r)]
         if bad:
             return self._flag("evidence", lid, "evidence does not verify: positions " + ",".join(map(str, bad)))
+        unit_of = getattr(self._verify, "unit_of", None)
+        if x["scope"] == "unit" and unit_of is not None:
+            # A unit lesson rests on that unit's own records: none may belong to another unit (or HQ), and at
+            # least one must be the unit's own (a merged PR alone names no unit).
+            owners = [self._safe_unit(unit_of, r) for r in x["evidence"]]
+            wrong = [i for i, u in enumerate(owners) if u not in (None, x["unit"])]
+            if wrong:
+                return self._flag("evidence", lid, "evidence belongs to another unit: positions " + ",".join(map(str, wrong)))
+            if x["unit"] not in owners:
+                return self._flag("evidence", lid, "no evidence record of the lesson's own unit")
+        keep = getattr(self._verify, "retention_ms", None)
+        made = getattr(self._verify, "recorded_at", None)
+        if keep is not None and made is not None:
+            # The lesson may not outlive the records it rests on (it could no longer be checked or replayed).
+            times = [self._safe_unit(made, r) for r in x["evidence"]]
+            if any(t == "?" or (t is not None and x["expires_at"] > t + keep) for t in times):
+                return self._flag("retention", lid, "expires after its evidence records are dropped")
+        if self._claim_verdict.get(_claim_key(x["claim"])) == "disputed":
+            # A disputed claim does not come back under a new id (or as a correction) without a new review.
+            return self._flag("disputed", lid, "same claim as a disputed lesson")
         target = x["supersedes"] or x["retracts"]
         if target is not None:
             if target not in self._lessons:
@@ -188,9 +219,37 @@ class Memory:
                 return self._flag("correction", lid, "correction changes unit or scope")
         self._lessons[lid] = dict(x, evidence=list(x["evidence"]))
         self._digests[lid] = digest
+        self._authors[lid] = author.get("id")
         if target is not None:
             self._replaced[target] = lid
         return "stored"
+
+    @staticmethod
+    def _safe_unit(unit_of, ref):
+        try:
+            return unit_of(ref)
+        except Exception:
+            return "?"  # unknown owner is not the lesson's unit
+
+    def review_claim(self, lesson_id, reviewer, verdict):
+        """Evidence existing is not the claim being right. An HQ approver other than the author judges the claim:
+        'supported' or 'disputed'. A disputed lesson is not served; an unreviewed one is served marked as such.
+        Only the latest review counts; every review is kept."""
+        if not isinstance(reviewer, dict) or _scope(reviewer) != "hq" or reviewer.get("id") not in self._approvers:
+            raise PermissionError("only HQ approvers review claims")
+        if lesson_id not in self._lessons:
+            raise ValueError("unknown lesson")
+        if verdict not in ("supported", "disputed"):
+            raise ValueError("verdict must be supported or disputed")
+        if reviewer.get("id") in (self._authors.get(lesson_id), self._lessons[lesson_id]["approved_by"]):
+            raise PermissionError("the author or approver may not review its own lesson")
+        self._claims.setdefault(lesson_id, []).append({"reviewer": reviewer["id"], "verdict": verdict})
+        # The verdict belongs to the claim, not to one copy of it: twins share it, the latest review decides.
+        self._claim_verdict[_claim_key(self._lessons[lesson_id]["claim"])] = verdict
+        return verdict
+
+    def claim_status(self, lesson_id):
+        return self._claim_verdict.get(_claim_key(self._lessons[lesson_id]["claim"]), "unreviewed")
 
     def _safe_verify(self, ref):
         try:
@@ -229,13 +288,14 @@ class Memory:
             if not visible or (unit is not None and l["unit"] != unit and l["scope"] != "hq"):
                 continue
             why = ("not yet valid" if now < l["at"] else "expired" if now >= l["expires_at"] else
+                   "claim disputed" if self.claim_status(lid) == "disputed" else
                    "evidence no longer verifies" if not all(self._safe_verify(r) for r in l["evidence"]) else None)
             if why:
                 stale.append({"lesson_id": lid, "why": why})
                 continue
             served.append({"lesson_id": lid, "unit": l["unit"], "scope": l["scope"], "claim": l["claim"],
                            "evidence": list(l["evidence"]), "source": l["source"], "age_ms": now - l["at"],
-                           "expires_at": l["expires_at"], "data_only": True})
+                           "expires_at": l["expires_at"], "claim_status": self.claim_status(lid), "data_only": True})
         return {"lessons": sorted(served, key=lambda s: s["lesson_id"]), "stale": sorted(stale, key=lambda s: s["lesson_id"])}
 
 
@@ -297,11 +357,152 @@ def replay(result):
     return (again["verdict"], again["inputs_digest"]) == (result["verdict"], result["inputs_digest"])
 
 
-def hub_verifier(q, merged=frozenset(), evaluations=()):
+# ---------- pre-registered evaluation (Phase 8 follow-up of Phase 7) ----------
+PLAN_CONTRACT = "hq.evalplan.v1"
+RULE2 = {"min_runs": 20, "min_gain_pm": 50, "protected": "UNIT", "risk": ["CONTROL", "UNIT", "UNKNOWN"],
+         "max_cost_increase_pm": 0}  # fixed before any result: quality, risk and cost are all judged
+_RULE2_FIXED = canonical(RULE2)  # what evidence is checked against (changing RULE2 at runtime changes nothing)
+
+
+def register_plan(proposal, unit, baseline, trial, registered_at, rule=RULE2):
+    """Fix an evaluation before its results exist: which unit, which time windows (start, end) in ms, and the
+    rule. The sample is then every Hub outcome of that unit in each window, so no run can be picked or left
+    out afterwards. Both windows are fixed before either has data: registered_at at or before the baseline
+    start, the trial right after the baseline (no gap) and as long, so a past bad period cannot be picked
+    as the baseline after it was seen."""
+    if not _ident(proposal) or not _ident(unit):
+        raise ValueError("invalid proposal or unit")
+    for w in (baseline, trial):
+        if (not isinstance(w, (list, tuple)) or len(w) != 2 or any(type(v) is not int or not 0 <= v < MAX_AT for v in w)
+                or w[0] >= w[1]):
+            raise ValueError("windows must be [start, end) integer ms with start < end")
+    if type(registered_at) is not int or not 0 <= registered_at < MAX_AT:
+        raise ValueError("registered_at must be integer ms")
+    if baseline[1] != trial[0] or baseline[1] - baseline[0] != trial[1] - trial[0]:
+        raise ValueError("the trial window must follow the baseline window directly and be as long")
+    if registered_at > baseline[0]:
+        raise ValueError("a plan registered after its baseline started is not pre-registered")
+    plan = {"contract": PLAN_CONTRACT, "proposal": proposal, "unit": unit, "baseline": list(baseline),
+            "trial": list(trial), "registered_at": registered_at, "rule": rule}
+    return dict(plan, plan_digest=hashlib.sha256(canonical(plan).encode()).hexdigest())
+
+
+def _plan_ok(plan):
+    try:
+        again = register_plan(plan["proposal"], plan["unit"], plan["baseline"], plan["trial"], plan["registered_at"],
+                              plan["rule"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return again == plan
+
+
+def _side(q, unit, window):
+    # A job belongs to the window of its first outcome: a job that failed in the baseline and was retried in
+    # the trial counts only in the baseline (no attempt or cost on both sides).
+    rows = q.db.execute("""SELECT o.id,o.job,o.ok,o.blame FROM unit_outcomes o WHERE o.unit=? AND o.at>=? AND o.at<?
+        AND (SELECT min(f.at) FROM unit_outcomes f WHERE f.job=o.job) >= ? ORDER BY o.id""",
+                        (unit, window[0], window[1], window[0])).fetchall()
+    jobs = sorted({r[1] for r in rows})
+    cost, unknown = 0, 0
+    for job in jobs:
+        for state, actual in q.db.execute("SELECT state,actual FROM reservations WHERE job=?", (job,)):
+            if state == "settled" and actual is not None:
+                cost += actual
+            elif state in ("unknown", "reserved"):
+                unknown += 1
+    return {"runs": [{"run_id": "outcome:%d" % r[0], "ok": bool(r[2]), "blame": r[3]} for r in rows],
+            "cost": cost, "cost_unknown": unknown}
+
+
+def run_registered(q, plan, now):
+    """Evaluate a registered plan on the Hub's records once both windows have closed. Quality = success per
+    mille; risk = failures blamed on the rule's risk kinds per mille; cost = settled cost per success.
+    'improved' needs enough runs, the quality gain, no more protected or risk failures, known costs, and cost
+    per success not above the baseline's (plus max_cost_increase_pm)."""
+    if not _plan_ok(plan):
+        raise ValueError("plan does not match its digest")
+    if type(now) is not int or now < plan["trial"][1]:
+        raise ValueError("the trial window has not closed")
+    rule = plan["rule"]
+    b, t = _side(q, plan["unit"], plan["baseline"]), _side(q, plan["unit"], plan["trial"])
+    stats = {}
+    for name, side in (("baseline", b), ("trial", t)):
+        runs = side["runs"]
+        ok = sum(1 for r in runs if r["ok"])
+        stats[name] = {"runs": len(runs), "quality_pm": _rate(runs),
+                       "protected_pm": sum(1 for r in runs if not r["ok"] and r["blame"] == rule["protected"]) * 1000 // len(runs) if runs else None,
+                       "risk_pm": sum(1 for r in runs if not r["ok"] and r["blame"] in rule["risk"]) * 1000 // len(runs) if runs else None,
+                       "cost": side["cost"], "cost_unknown": side["cost_unknown"], "successes": ok,
+                       "n_protected": sum(1 for r in runs if not r["ok"] and r["blame"] == rule["protected"]),
+                       "n_risk": sum(1 for r in runs if not r["ok"] and r["blame"] in rule["risk"])}
+    sb, st = stats["baseline"], stats["trial"]
+    if sb["runs"] < rule["min_runs"] or st["runs"] < rule["min_runs"]:
+        verdict = "insufficient"
+    elif sb["cost_unknown"] or st["cost_unknown"]:
+        verdict = "cost_unknown"
+    else:
+        cost_ok = (sb["successes"] == 0 or st["successes"] > 0 and
+                   st["cost"] * sb["successes"] * 1000 <= sb["cost"] * st["successes"] * (1000 + rule["max_cost_increase_pm"]))
+        nb, nt = sb["runs"], st["runs"]   # exact rational comparisons (the _pm fields are rounded for display)
+        gain_ok = (st["successes"] * nb - sb["successes"] * nt) * 1000 >= rule["min_gain_pm"] * nb * nt
+        better = (gain_ok and st["n_protected"] * nb <= sb["n_protected"] * nt
+                  and st["n_risk"] * nb <= sb["n_risk"] * nt and cost_ok)
+        verdict = "improved" if better else "not_improved"
+    inputs = {"plan": plan, "baseline": b, "trial": t}
+    digest = hashlib.sha256(canonical(inputs).encode()).hexdigest()
+    return {"proposal": plan["proposal"], "unit": plan["unit"], "verdict": verdict, "stats": stats, "plan": plan,
+            "inputs_digest": digest, "evidence": "eval:" + digest, "evaluated_at": now}
+
+
+class PlanRegistry:
+    """Evaluation plans in the order they were registered (append-only). One plan per proposal: a second plan for
+    the same proposal (e.g. other windows to try until one comes out 'improved') is refused. Persisting it in the
+    signed audit chain is gate G-P7-STORE; until then it lives with the process that evaluates."""
+
+    def __init__(self):
+        self._plans = {}
+
+    def register(self, plan):
+        if not _plan_ok(plan):
+            raise ValueError("plan does not match its digest")
+        old = self._plans.get(plan["proposal"])
+        if old is not None:
+            if old["plan_digest"] == plan["plan_digest"]:
+                return plan
+            raise ValueError("this proposal already has a registered plan")
+        for other in self._plans.values():
+            # Another id for the same unit and time is the same experiment under a new name (pick the best one).
+            if other["unit"] == plan["unit"] and other["baseline"][0] < plan["trial"][1] \
+                    and plan["baseline"][0] < other["trial"][1]:
+                raise ValueError("another plan already covers this unit and period")
+        self._plans[plan["proposal"]] = dict(plan)
+        return plan
+
+    def __contains__(self, plan):
+        return isinstance(plan, dict) and self._plans.get(plan.get("proposal"), {}).get("plan_digest") == plan.get("plan_digest")
+
+
+def hub_verifier(q, merged=frozenset(), evaluations=(), retention_ms=None, plans=None):
     """A verify(ref) for Memory backed by Hub records (read-only): outcome:<id> = a recorded execution outcome,
     audit:<id> = an audit row while the audit chain verifies, job:<id>:<gen> = an attempt the Hub ran,
-    repo#n = in the caller's set of merged PRs, eval:<digest> = an evaluation that replays."""
-    evals = {"eval:" + r["inputs_digest"]: r for r in evaluations}  # keyed by the digest, not a caller field
+    repo#n = in the caller's set of merged PRs, eval:<digest> = a pre-registered evaluation that re-runs on the
+    Hub's records to the same digest with verdict 'improved' (free-form evaluate() results are not evidence).
+    verify.unit_of(ref) names the unit a record belongs to (None when it has none), so Memory can check that a
+    unit lesson cites its own unit's records; verify.retention_ms is how long the Hub keeps outcomes."""
+    evals = {"eval:" + r["inputs_digest"]: r for r in evaluations
+             if isinstance(r, dict) and isinstance(r.get("inputs_digest"), str)}
+
+    def _eval_ok(ref):
+        r = evals.get(ref)
+        if r is None or r.get("verdict") != "improved" or not isinstance(r.get("plan"), dict) \
+                or canonical(r["plan"].get("rule")) != _RULE2_FIXED or ref != "eval:" + r["inputs_digest"] \
+                or plans is None or r["plan"] not in plans:
+            return False
+        try:
+            again = run_registered(q, r["plan"], r["evaluated_at"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        return (again["verdict"], again["inputs_digest"]) == ("improved", r["inputs_digest"])
 
     def verify(ref):
         kind, _, rest = ref.partition(":")
@@ -316,17 +517,45 @@ def hub_verifier(q, merged=frozenset(), evaluations=()):
             return q.db.execute("SELECT 1 FROM events WHERE job=? AND generation=? AND state='running'",
                                 (job, gen)).fetchone() is not None
         if kind == "eval":
-            r = evals.get(ref)
-            # Evidence only when: the fixed rule, an 'improved' verdict, the ref is its own inputs digest, it
-            # replays, and every run is a real Hub outcome with the same result (no free-form runs).
-            if (r is None or r["verdict"] != "improved" or r["inputs"]["rule"] != RULE
-                    or ref != "eval:" + r["inputs_digest"] or not replay(r)):
-                return False
-            for run in r["inputs"]["baseline"] + r["inputs"]["trial"]:
-                m = re.fullmatch(r"outcome:([1-9]\d{0,11})", str(run["run_id"]))  # one spelling per outcome
-                row = m and q.db.execute("SELECT ok,blame FROM unit_outcomes WHERE id=?", (int(m.group(1)),)).fetchone()
-                if not row or (bool(row[0]), row[1]) != (run["ok"], run["blame"]):
-                    return False
-            return True
+            return _eval_ok(ref)
         return ref in merged
+
+    def unit_of(ref):
+        kind, _, rest = ref.partition(":")
+        if not EVIDENCE_RE.fullmatch(ref):
+            return None
+        if kind == "outcome":
+            row = q.db.execute("SELECT unit FROM unit_outcomes WHERE id=?", (int(rest),)).fetchone()
+        elif kind == "job":
+            row = q.db.execute("SELECT unit FROM authorizations WHERE job=?", (int(rest.split(":")[0]),)).fetchone()
+        elif kind == "eval":
+            r = evals.get(ref)
+            return r["plan"]["unit"] if r and isinstance(r.get("plan"), dict) else None
+        elif kind == "audit":
+            row = q.db.execute("SELECT a.unit FROM audit x LEFT JOIN authorizations a ON a.job=x.job WHERE x.id=?",
+                               (int(rest),)).fetchone()
+            return None if row is None else (row[0] or "hq")   # a row about no job is HQ's own record
+        else:
+            return None  # a merged PR names no unit
+        return row[0] if row else None
+
+    def recorded_at(ref):
+        """When the cited record was made (None if unknown): a lesson may not outlive its retention."""
+        kind, _, rest = ref.partition(":")
+        if not EVIDENCE_RE.fullmatch(ref):
+            return None
+        if kind == "outcome":
+            row = q.db.execute("SELECT at FROM unit_outcomes WHERE id=?", (int(rest),)).fetchone()
+        elif kind == "job":
+            row = q.db.execute("SELECT min(at) FROM events WHERE job=?", (int(rest.split(":")[0]),)).fetchone()
+        elif kind == "eval":
+            r = evals.get(ref)
+            return r["plan"]["baseline"][0] if r and isinstance(r.get("plan"), dict) else None
+        else:
+            return None
+        return row[0] if row else None
+
+    verify.unit_of = unit_of
+    verify.recorded_at = recorded_at
+    verify.retention_ms = retention_ms if retention_ms is not None else getattr(q, "OUTCOME_RETENTION_MS", None)
     return verify
