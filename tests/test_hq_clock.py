@@ -375,11 +375,14 @@ class ClockGuard(unittest.TestCase):
         db = sqlite3.connect(path)
         db.execute("DROP TABLE clock_guard")
         db.execute("DROP TABLE clock_log")
+        for table in ("audit", "used_nonces", "reservations", "unit_budgets", "authorizations", "grants",
+                      "principals", "control_state"):  # Phase 2 도 v3 이후라 함께 지움
+            db.execute(f"DROP TABLE {table}")
         db.execute("PRAGMA user_version=3")
         db.commit()
         db.close()
         q = self.open()
-        self.assertEqual(q.db.execute("PRAGMA user_version").fetchone()[0], 4)
+        self.assertEqual(q.db.execute("PRAGMA user_version").fetchone()[0], 5)
         self.assertIsNone(q.clock_status()["halted"])
 
 

@@ -1,0 +1,448 @@
+"""Phase 2 control plane for the synthetic executor (Claude, 2026-12-06).
+
+A Controller is a Queue that decides, deterministically and inside the same SQLite transaction as the
+state change, whether work may be requested, approved, claimed and paid for.
+
+- Principals are human, ai or service and belong to one unit (affiliate). Rights are explicit grants of
+  (principal, unit, action, max_cost); nothing is inherited across units.
+- Signed operations (policy, principals, grants, budgets, approvals, revocation, kill release) carry an
+  HMAC over a canonical message with a single-use nonce. Verifier keys are given to the Controller by
+  the trusted host process, never stored in the DB, and only human principals may sign. An AI principal
+  can request work and pull the emergency stop, but cannot approve, grant or raise budgets.
+- Every authorization is bound to the policy version and a digest of (unit, action, cost, payload).
+  Changing either invalidates it. Approvals expire and are re-checked when the job is claimed.
+- Budgets are per unit and calendar month (UTC). Claim reserves the declared cost atomically; completion
+  settles the actual cost. Unknown cost, an overrun, or a lease lost before settlement freezes the unit
+  until a signed reconcile, and the reservation keeps counting against the cap.
+- The audit table is append-only (triggers) and hash-chained; verify_audit() detects edits and the
+  head/count kept in control_state detects a truncated tail.
+- Once enforce=1, a plain Queue on the same DB can no longer claim, act, resume or issue approvals.
+"""
+import hashlib
+import hmac
+import json
+import time
+
+from .queue import Queue, identifier
+
+ACTION_ROLES = ("ai", "service", "human")
+REQUEST_KINDS = ("ai", "service", "human")
+
+
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def sign(key, op, args, nonce):
+    """Signature a trusted signer computes for a signed operation (helper for tools and tests)."""
+    return hmac.new(key, canonical({"op": op, "args": args, "nonce": nonce}).encode(), hashlib.sha256).hexdigest()
+
+
+def _period(now_ms):
+    return time.strftime("%Y-%m", time.gmtime(now_ms // 1000))
+
+
+class Controller(Queue):
+    controlled = True
+    _report_cost = None
+    _last_now = 0
+
+    def __init__(self, directory, *, keys, **kwargs):
+        if not isinstance(keys, dict) or not all(isinstance(k, str) and isinstance(v, bytes) and len(v) >= 16
+                                                  for k, v in keys.items()):
+            raise ValueError("verifier keys must map principal ids to secrets of at least 16 bytes")
+        self._keys = dict(keys)
+        super().__init__(directory, **kwargs)
+
+    # ---------- audit ----------
+    def _audit(self, now, actor, op, job, decision, detail):
+        st = self.db.execute("SELECT audit_head,audit_count FROM control_state WHERE id=1").fetchone()
+        body = canonical({"at": now, "actor": actor, "op": op, "job": job, "decision": decision,
+                          "detail": detail, "prev": st["audit_head"]})
+        digest = hashlib.sha256(body.encode()).hexdigest()
+        self.db.execute("INSERT INTO audit(at,actor,op,job,decision,detail,prev,hash) VALUES(?,?,?,?,?,?,?,?)",
+                        (now, actor, op, job, decision, canonical(detail), st["audit_head"], digest))
+        self.db.execute("UPDATE control_state SET audit_head=?,audit_count=audit_count+1 WHERE id=1", (digest,))
+
+    def verify_audit(self):
+        """True only if every record chains to the previous one and the head/count match."""
+        prev, count = "", 0
+        for r in self.db.execute("SELECT * FROM audit ORDER BY id"):
+            body = canonical({"at": r["at"], "actor": r["actor"], "op": r["op"], "job": r["job"],
+                              "decision": r["decision"], "detail": json.loads(r["detail"]), "prev": prev})
+            if r["prev"] != prev or hashlib.sha256(body.encode()).hexdigest() != r["hash"]:
+                return False
+            prev, count = r["hash"], count + 1
+        st = self.db.execute("SELECT audit_head,audit_count FROM control_state WHERE id=1").fetchone()
+        return st["audit_head"] == prev and st["audit_count"] == count
+
+    # ---------- signatures ----------
+    def _verify(self, now, signer, op, args, nonce, signature):
+        """Check a human signature and burn the nonce. Raises PermissionError (audited) when invalid."""
+        identifier(nonce)
+        who = self.db.execute("SELECT * FROM principals WHERE id=?", (signer,)).fetchone()
+        key = self._keys.get(signer)
+        good = (who is not None and who["active"] == 1 and who["kind"] == "human" and key is not None
+                and isinstance(signature, str)
+                and hmac.compare_digest(sign(key, op, args, nonce), signature))
+        if not good:
+            self._audit(now, str(signer), op, None, "deny", {"reason": "bad signature or signer"})
+            raise PermissionError("signature rejected")
+        if self.db.execute("INSERT OR IGNORE INTO used_nonces VALUES(?,?)", (nonce, now)).rowcount == 0:
+            self._audit(now, signer, op, None, "deny", {"reason": "replayed nonce"})
+            raise PermissionError("nonce already used")
+        return who
+
+    def _signed(self, signer, op, args, nonce, signature):
+        """Run a signed operation. A denial is committed with its audit record and burnt nonce
+        (operations check before they write), so a refused attempt cannot be replayed or hidden."""
+        denial = None
+        with self.transaction():
+            now = self._now()
+            try:
+                self._last_now = now
+                who = self._verify(now, signer, op, args, nonce, signature)
+                return now, who, getattr(self, "_op_" + op)(now, who, **args)
+            except PermissionError as error:
+                denial = error
+        raise denial
+
+    def bootstrap(self, owner, unit):
+        """First human owner on an empty control plane; turns enforcement on. Only possible once."""
+        identifier(owner)
+        identifier(unit)
+        if owner not in self._keys:
+            raise ValueError("owner key must be configured")
+        with self.transaction():
+            now = self._now()
+            if self.db.execute("SELECT count(*) FROM principals").fetchone()[0]:
+                raise PermissionError("already bootstrapped")
+            self.db.execute("INSERT INTO principals VALUES(?,?,?,1)", (owner, "human", unit))
+            self.db.execute("UPDATE control_state SET enforce=1,policy_version=1,policy=? WHERE id=1",
+                            (canonical({"approval_actions": [], "auto_limit": 0}),))
+            self._audit(now, owner, "bootstrap", None, "allow", {"unit": unit})
+
+    # ---------- signed administration ----------
+    def admin(self, signer, op, args, nonce, signature):
+        if op not in ("principal", "grant", "policy", "budget", "reconcile", "release_kill", "revoke"):
+            raise ValueError("unknown operation")
+        return self._signed(signer, op, args, nonce, signature)[2]
+
+    def _owner_check(self, who, unit):
+        # A human may administer its own unit; the HQ unit ('hq') administers every unit.
+        if who["unit"] not in ("hq", unit):
+            self._audit(self._last_now, who["id"], "admin", None, "deny", {"reason": "cross-unit", "unit": unit})
+            raise PermissionError("signer may not administer this unit")
+
+    def _op_principal(self, now, who, id, kind, unit, active=True):
+        identifier(id), identifier(unit)
+        if kind not in ("human", "ai", "service") or type(active) is not bool:
+            raise ValueError("invalid principal")
+        self._owner_check(who, unit)
+        if id == who["id"]:
+            self._audit(now, who["id"], "principal", None, "deny", {"reason": "self-change"})
+            raise PermissionError("signer may not change itself")
+        self.db.execute("""INSERT INTO principals VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE
+            SET kind=excluded.kind,unit=excluded.unit,active=excluded.active""", (id, kind, unit, int(active)))
+        self._audit(now, who["id"], "principal", None, "allow", {"id": id, "kind": kind, "unit": unit,
+                                                                 "active": active})
+
+    def _op_grant(self, now, who, principal, unit, action, max_cost):
+        identifier(principal), identifier(unit), identifier(action)
+        if type(max_cost) is not int or max_cost < -1:
+            raise ValueError("invalid grant")
+        self._owner_check(who, unit)
+        if principal == who["id"]:
+            self._audit(now, who["id"], "grant", None, "deny", {"reason": "self-grant"})
+            raise PermissionError("signer may not grant itself")
+        if self.db.execute("SELECT 1 FROM principals WHERE id=?", (principal,)).fetchone() is None:
+            raise ValueError("unknown principal")
+        if max_cost == -1:  # revoke
+            self.db.execute("DELETE FROM grants WHERE principal=? AND unit=? AND action=?", (principal, unit, action))
+        else:
+            self.db.execute("""INSERT INTO grants VALUES(?,?,?,?) ON CONFLICT(principal,unit,action)
+                DO UPDATE SET max_cost=excluded.max_cost""", (principal, unit, action, max_cost))
+        self._audit(now, who["id"], "grant", None, "allow", {"principal": principal, "unit": unit,
+                                                             "action": action, "max_cost": max_cost})
+
+    def _op_policy(self, now, who, approval_actions, auto_limit):
+        if who["unit"] != "hq":
+            self._audit(now, who["id"], "policy", None, "deny", {"reason": "not HQ"})
+            raise PermissionError("only HQ changes policy")
+        if (not isinstance(approval_actions, list) or type(auto_limit) is not int or auto_limit < 0):
+            raise ValueError("invalid policy")
+        for action in approval_actions:
+            identifier(action)
+        doc = canonical({"approval_actions": sorted(set(approval_actions)), "auto_limit": auto_limit})
+        self.db.execute("UPDATE control_state SET policy=?,policy_version=policy_version+1 WHERE id=1", (doc,))
+        version = self.db.execute("SELECT policy_version FROM control_state WHERE id=1").fetchone()[0]
+        self._audit(now, who["id"], "policy", None, "allow", {"version": version, "policy": json.loads(doc)})
+
+    def _op_budget(self, now, who, unit, period, cap):
+        identifier(unit)
+        if type(cap) is not int or cap < 0 or not isinstance(period, str) or len(period) != 7:
+            raise ValueError("invalid budget")
+        self._owner_check(who, unit)
+        self.db.execute("""INSERT INTO unit_budgets(unit,period,cap) VALUES(?,?,?) ON CONFLICT(unit,period)
+            DO UPDATE SET cap=excluded.cap""", (unit, period, cap))
+        self._audit(now, who["id"], "budget", None, "allow", {"unit": unit, "period": period, "cap": cap})
+
+    def _op_reconcile(self, now, who, job, generation, actual):
+        """Human settles an unknown/overrun reservation with the confirmed cost and unfreezes the unit."""
+        if type(actual) is not int or actual < 0:
+            raise ValueError("invalid actual cost")
+        r = self.db.execute("SELECT * FROM reservations WHERE job=? AND generation=? AND state='unknown'",
+                            (job, generation)).fetchone()
+        if r is None:
+            raise ValueError("no unknown reservation")
+        self._owner_check(who, r["unit"])
+        self.db.execute("UPDATE reservations SET state='settled',actual=? WHERE job=? AND generation=?",
+                        (actual, job, generation))
+        self.db.execute("UPDATE unit_budgets SET reserved=reserved-?,spent=spent+? WHERE unit=? AND period=?",
+                        (r["amount"], actual, r["unit"], r["period"]))
+        if not self.db.execute("""SELECT 1 FROM reservations WHERE unit=? AND period=? AND state='unknown'""",
+                               (r["unit"], r["period"])).fetchone():
+            self.db.execute("UPDATE unit_budgets SET frozen=NULL WHERE unit=? AND period=?", (r["unit"], r["period"]))
+        self._audit(now, who["id"], "reconcile", job, "allow", {"generation": generation, "actual": actual})
+
+    def _op_release_kill(self, now, who):
+        if who["unit"] != "hq":
+            self._audit(now, who["id"], "release_kill", None, "deny", {"reason": "not HQ"})
+            raise PermissionError("only HQ releases the emergency stop")
+        self.db.execute("UPDATE control_state SET kill_reason=NULL,kill_by=NULL,kill_at=NULL WHERE id=1")
+        self._audit(now, who["id"], "release_kill", None, "allow", {})
+
+    def _op_revoke(self, now, who, job):
+        a = self.db.execute("SELECT * FROM authorizations WHERE job=?", (job,)).fetchone()
+        if a is None:
+            raise ValueError("unknown job")
+        self._owner_check(who, a["unit"])
+        self.db.execute("UPDATE authorizations SET state='revoked' WHERE job=?", (job,))
+        row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+        if row["state"] == "running":
+            self.db.execute("""INSERT INTO task_options(job,cancel_requested) VALUES(?,1)
+                ON CONFLICT(job) DO UPDATE SET cancel_requested=1""", (job,))
+        elif row["state"] in ("queued", "retry_wait", "blocked"):
+            self._release(row, "cancelled", now, "revoked")
+        self._audit(now, who["id"], "revoke", job, "allow", {})
+
+    # ---------- emergency stop ----------
+    def kill(self, actor, reason):
+        """Any active principal may stop everything (the safe direction). Release needs an HQ signature."""
+        identifier(actor)
+        identifier(reason)
+        with self.transaction():
+            now = self._now()
+            who = self.db.execute("SELECT * FROM principals WHERE id=? AND active=1", (actor,)).fetchone()
+            if who is None:
+                self._audit(now, actor, "kill", None, "deny", {"reason": "unknown principal"})
+                return False
+            self.db.execute("UPDATE control_state SET kill_reason=?,kill_by=?,kill_at=? WHERE id=1 AND kill_at IS NULL",
+                            (reason, actor, now))
+            self._audit(now, actor, "kill", None, "allow", {"reason": reason})
+            return True
+
+    def _killed(self):
+        return self.db.execute("SELECT kill_at FROM control_state WHERE id=1").fetchone()[0] is not None
+
+    # ---------- requests and approvals ----------
+    def _policy(self):
+        st = self.db.execute("SELECT policy,policy_version FROM control_state WHERE id=1").fetchone()
+        return json.loads(st["policy"]), st["policy_version"]
+
+    @staticmethod
+    def _digest(unit, action, cost, payload):
+        return hashlib.sha256(canonical({"unit": unit, "action": action, "cost": cost,
+                                          "payload": payload}).encode()).hexdigest()
+
+    def _grant_ok(self, principal, unit, action, cost):
+        g = self.db.execute("""SELECT g.max_cost FROM grants g JOIN principals p ON p.id=g.principal
+            WHERE g.principal=? AND g.unit=? AND g.action=? AND p.active=1""", (principal, unit, action)).fetchone()
+        return g is not None and cost <= g["max_cost"]
+
+    def request(self, key, payload, *, requester, unit, action, cost, **options):
+        """Submit work on behalf of a principal. Returns (job, 'authorized'|'pending') or raises PermissionError."""
+        identifier(unit), identifier(action), identifier(requester)
+        if type(cost) is not int or cost < 0:
+            raise ValueError("cost must be a non-negative integer (smallest currency unit)")
+        denial = None
+        with self.transaction():
+            now = self._now()
+            who = self.db.execute("SELECT * FROM principals WHERE id=? AND active=1", (requester,)).fetchone()
+            if who is None or who["kind"] not in REQUEST_KINDS:
+                denial = "unknown or inactive requester"
+            elif self._killed():
+                denial = "emergency stop engaged"
+            elif not self._grant_ok(requester, unit, action, cost):
+                denial = "no grant for unit/action/cost"
+            if denial:
+                self._audit(now, requester, "request", None, "deny", {"unit": unit, "action": action,
+                                                                      "cost": cost, "reason": denial})
+        if denial:
+            raise PermissionError(denial)
+        job = self.submit(key, payload, **options)
+        with self.transaction():
+            now = self._now()
+            policy, version = self._policy()
+            digest = self._digest(unit, action, cost, payload)
+            old = self.db.execute("SELECT * FROM authorizations WHERE job=?", (job,)).fetchone()
+            if old is not None:
+                if (old["requester"], old["unit"], old["action"], old["cost"], old["digest"]) != (
+                        requester, unit, action, cost, digest):
+                    raise ValueError("idempotency key conflict")
+                return job, old["state"]
+            needs = action in policy["approval_actions"] or cost > policy["auto_limit"]
+            state = "pending" if needs else "authorized"
+            self.db.execute("""INSERT INTO authorizations(job,requester,unit,action,cost,digest,policy_version,state)
+                VALUES(?,?,?,?,?,?,?,?)""", (job, requester, unit, action, cost, digest, version, state))
+            if needs:
+                row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+                if row["state"] == "queued":
+                    self._release(row, "blocked", now, "approval required")
+            self._audit(now, requester, "request", job, "pending" if needs else "allow",
+                        {"unit": unit, "action": action, "cost": cost, "digest": digest, "policy": version})
+            return job, state
+
+    def approve(self, signer, job, expires, nonce, signature):
+        """Human approval bound to the job's digest, policy version and an expiry (queue time, ms)."""
+        a = self.db.execute("SELECT digest,policy_version FROM authorizations WHERE job=?", (job,)).fetchone()
+        if a is None:
+            raise ValueError("unknown job")
+        args = {"job": job, "digest": a["digest"], "policy_version": a["policy_version"], "expires": expires}
+        return self._signed(signer, "approve", args, nonce, signature)[2]
+
+    def _op_approve(self, now, who, job, digest, policy_version, expires):
+        a = self.db.execute("SELECT * FROM authorizations WHERE job=?", (job,)).fetchone()
+        _, version = self._policy()
+        reason = None
+        if a["state"] != "pending":
+            reason = "not awaiting approval"
+        elif a["requester"] == who["id"]:
+            reason = "self-approval"
+        elif (a["digest"], a["policy_version"]) != (digest, policy_version) or policy_version != version:
+            reason = "target or policy changed"
+        elif type(expires) is not int or expires <= now:
+            reason = "already expired"
+        elif who["unit"] != "hq" and not self._grant_ok(who["id"], a["unit"], "approve", a["cost"]):
+            reason = "signer lacks approve grant for unit/cost"
+        if reason:
+            self._audit(now, who["id"], "approve", job, "deny", {"reason": reason})
+            raise PermissionError(reason)
+        self.db.execute("UPDATE authorizations SET state='authorized',approver=?,approval=?,expires=? WHERE job=?",
+                        (who["id"], digest, expires, job))
+        row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+        if row["state"] == "blocked":
+            self._release(row, "queued", now, "approved")
+        self._audit(now, who["id"], "approve", job, "allow", {"expires": expires})
+        return True
+
+    # ---------- execution-time enforcement (hooks from Queue) ----------
+    def _deny_claim(self, row, now, reason, auth_state=None):
+        if auth_state:
+            self.db.execute("UPDATE authorizations SET state=? WHERE job=?", (auth_state, row["id"]))
+        self._release(row, "blocked", now, "policy: " + reason)
+        self._audit(now, "engine", "claim", row["id"], "deny", {"reason": reason})
+        return reason
+
+    def _authorize_claim(self, row, worker, now):
+        if self._killed():
+            return "killed"  # leave the job as it is; nothing is claimed while stopped
+        a = self.db.execute("SELECT * FROM authorizations WHERE job=?", (row["id"],)).fetchone()
+        if a is None:
+            return self._deny_claim(row, now, "no authorization")
+        if a["state"] != "authorized":
+            return self._deny_claim(row, now, "authorization " + a["state"])
+        _, version = self._policy()
+        payload = json.loads(row["payload"])
+        if a["policy_version"] != version:
+            # Re-bind to the current policy and ask for a new approval under it.
+            self.db.execute("UPDATE authorizations SET policy_version=?,expires=NULL WHERE job=?", (version, row["id"]))
+            return self._deny_claim(row, now, "policy changed", "pending")
+        if self._digest(a["unit"], a["action"], a["cost"], payload) != a["digest"]:
+            return self._deny_claim(row, now, "target changed", "denied")
+        if a["expires"] is not None and a["expires"] <= now:
+            return self._deny_claim(row, now, "approval expired", "pending")
+        if not self._grant_ok(a["requester"], a["unit"], a["action"], a["cost"]):
+            return self._deny_claim(row, now, "grant withdrawn", "denied")
+        period = _period(now)
+        b = self.db.execute("SELECT * FROM unit_budgets WHERE unit=? AND period=?", (a["unit"], period)).fetchone()
+        if a["cost"] > 0 and b is None:
+            return self._deny_claim(row, now, "no budget for period")
+        if b is not None and b["frozen"]:
+            return self._deny_claim(row, now, "budget frozen: " + b["frozen"])
+        if b is not None and b["reserved"] + b["spent"] + a["cost"] > b["cap"]:
+            return self._deny_claim(row, now, "budget exceeded")
+        if b is not None:
+            self.db.execute("UPDATE unit_budgets SET reserved=reserved+? WHERE unit=? AND period=?",
+                            (a["cost"], a["unit"], period))
+        self._pending_reservation = (a["unit"], period, a["cost"] if b is not None else 0)
+        return None
+
+    def _claimed(self, job, generation, now):
+        unit, period, amount = self._pending_reservation
+        self.db.execute("INSERT INTO reservations VALUES(?,?,?,?,?,NULL,'reserved')",
+                        (job, generation, unit, period, amount))
+        self._audit(now, "engine", "claim", job, "allow", {"generation": generation, "reserved": amount})
+
+    def _expired_state(self, row, default):
+        # A lost lease of controlled work has an unconfirmed external effect: never auto-retry it.
+        if self.db.execute("SELECT 1 FROM authorizations WHERE job=?", (row["id"],)).fetchone():
+            return "blocked"
+        return default
+
+    def _released(self, row, state, now, reason):
+        r = self.db.execute("SELECT * FROM reservations WHERE job=? AND generation=? AND state='reserved'",
+                            (row["id"], row["attempt"])).fetchone()
+        if r is None or row["state"] != "running":
+            return
+        if state == "succeeded":
+            self._settle(row, r, now)
+            return
+        # Lost lease, clock reconcile, failure or cancel before a confirmed cost: the money may be spent.
+        self.db.execute("UPDATE reservations SET state='unknown' WHERE job=? AND generation=?",
+                        (row["id"], row["attempt"]))
+        self.db.execute("UPDATE unit_budgets SET frozen=? WHERE unit=? AND period=? AND frozen IS NULL",
+                        ("unknown cost", r["unit"], r["period"]))
+        self.db.execute("UPDATE authorizations SET state='pending',expires=NULL WHERE job=? AND state='authorized'",
+                        (row["id"],))
+        self._audit(now, "engine", "release", row["id"], "hold", {"state": state, "reason": reason,
+                                                                  "reservation": "unknown"})
+
+    def act(self, claim, action, result=None, *, cost=None):
+        """Like Queue.act; 'complete' reports the actual cost (int) or None when it is unknown.
+        Settlement happens in the same transaction as the completion."""
+        if cost is not None and (type(cost) is not int or cost < 0):
+            raise ValueError("invalid cost")
+        self._report_cost = cost
+        try:
+            return super().act(claim, action, result)
+        finally:
+            self._report_cost = None
+
+    def _act_allowed(self, action):
+        return not (action == "renew" and self._killed())  # stop at the next checkpoint
+
+    def _settle(self, row, r, now):
+        cost = self._report_cost
+        job, generation = row["id"], row["attempt"]
+        if cost is None or cost > r["amount"]:
+            frozen = "unknown cost" if cost is None else "overrun"
+            self.db.execute("UPDATE reservations SET state='unknown',actual=? WHERE job=? AND generation=?",
+                            (cost, job, generation))
+            self.db.execute("UPDATE unit_budgets SET frozen=? WHERE unit=? AND period=? AND frozen IS NULL",
+                            (frozen, r["unit"], r["period"]))
+            self._audit(now, "engine", "settle", job, "hold", {"reserved": r["amount"], "actual": cost,
+                                                               "frozen": frozen})
+        else:
+            self.db.execute("UPDATE reservations SET state='settled',actual=? WHERE job=? AND generation=?",
+                            (cost, job, generation))
+            self.db.execute("UPDATE unit_budgets SET reserved=reserved-?,spent=spent+? WHERE unit=? AND period=?",
+                            (r["amount"], cost, r["unit"], r["period"]))
+            self._audit(now, "engine", "settle", job, "allow", {"reserved": r["amount"], "actual": cost})
+
+    def resume(self, request, job, version):
+        raise PermissionError("use approve(): controlled jobs need a signed approval")
+
+    def budget(self, unit, period):
+        r = self.db.execute("SELECT * FROM unit_budgets WHERE unit=? AND period=?", (unit, period)).fetchone()
+        return None if r is None else dict(r)

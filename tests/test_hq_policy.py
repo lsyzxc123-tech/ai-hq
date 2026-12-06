@@ -1,0 +1,362 @@
+"""Phase 2 통제 시험 (합성 데이터): 성공 기준 7개를 각각 시험으로 증명 (Claude, 2026-12-06)."""
+import itertools
+import sqlite3
+import tempfile
+import unittest
+
+from hq_core.policy import Controller, sign
+from hq_core.queue import Queue
+
+OWNER, OWNER_KEY = "owner", b"o" * 32
+SEC_LEAD, SEC_KEY = "seclead", b"s" * 32
+AI, AI_KEY = "agent", b"a" * 32
+MONTH_MS = 1_796_000_000_000  # 2026-11
+PERIOD = "2026-11"
+
+
+class Clocks:
+    def __init__(self):
+        self.wall, self.mono = MONTH_MS, 1_000
+
+    def tick(self, ms):
+        self.wall += ms
+        self.mono += ms
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.c = Clocks()
+        self.nonces = itertools.count()
+        self.keys = {OWNER: OWNER_KEY, SEC_LEAD: SEC_KEY, AI: AI_KEY}
+        self.q = self.open()
+        self.q.bootstrap(OWNER, "hq")
+        self.admin(OWNER, "principal", id=SEC_LEAD, kind="human", unit="securities")
+        self.admin(OWNER, "principal", id=AI, kind="ai", unit="securities")
+        self.admin(OWNER, "grant", principal=AI, unit="securities", action="research", max_cost=500)
+        self.admin(OWNER, "budget", unit="securities", period=PERIOD, cap=1_000)
+        self.admin(OWNER, "policy", approval_actions=["trade"], auto_limit=100)
+        self.w = self.q.register("w", capacity=8)
+
+    def open(self, keys=None):
+        q = Controller(self.dir, keys=keys or self.keys, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
+                       boot=lambda: "b")
+        self.addCleanup(q.close)
+        return q
+
+    def nonce(self):
+        return f"n{next(self.nonces)}"
+
+    def admin(self, signer, op, q=None, key=None, **args):
+        n = self.nonce()
+        return (q or self.q).admin(signer, op, args, n, sign(key or self.keys[signer], op, args, n))
+
+    def approve(self, signer, job, expires=None, key=None, q=None):
+        q = q or self.q
+        a = q.db.execute("SELECT digest,policy_version FROM authorizations WHERE job=?", (job,)).fetchone()
+        expires = self.c.wall + 60_000 if expires is None else expires
+        args = {"job": job, "digest": a[0], "policy_version": a[1], "expires": expires}
+        n = self.nonce()
+        return q.approve(signer, job, expires, n, sign(key or self.keys[signer], "approve", args, n)), n, args
+
+    def req(self, key="k", value=1, cost=10, action="research", unit="securities", requester=AI, q=None):
+        return (q or self.q).request(key, {"value": value}, requester=requester, unit=unit, action=action, cost=cost)
+
+    def state(self, job):
+        return self.q.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()[0]
+
+    def budget(self):
+        return self.q.budget("securities", PERIOD)
+
+    def denied(self, op):
+        return [r[0] for r in self.q.db.execute("SELECT detail FROM audit WHERE op=? AND decision='deny'", (op,))]
+
+
+class UnauthorizedExecution(Base):
+    """성공 기준 1: 무단 실행 0."""
+
+    def test_unknown_or_inactive_requester_denied(self):
+        with self.assertRaises(PermissionError):
+            self.req(requester="nobody")
+        self.admin(OWNER, "principal", id=AI, kind="ai", unit="securities", active=False)
+        with self.assertRaises(PermissionError):
+            self.req()
+        self.assertIsNone(self.q.claim(self.w))
+        self.assertEqual(len(self.denied("request")), 2)
+
+    def test_job_without_authorization_never_runs(self):
+        job = self.q.submit("raw", {"value": 1})  # Controller 를 거치지 않은 작업
+        self.assertIsNone(self.q.claim(self.w))
+        self.assertEqual(self.state(job), "blocked")
+
+
+class ApprovalForgeryAndReuse(Base):
+    """성공 기준 2: 승인 사칭·재사용 0."""
+
+    def setUp(self):
+        super().setUp()
+        self.job, state = self.req(cost=300)  # auto_limit 초과 → 승인 필요
+        self.assertEqual(state, "pending")
+
+    def test_wrong_key_and_ai_signer_rejected(self):
+        with self.assertRaises(PermissionError):
+            self.approve(OWNER, self.job, key=b"x" * 32)
+        with self.assertRaises(PermissionError):
+            self.approve(AI, self.job)  # AI 는 키가 있어도 승인 못 함
+        self.assertEqual(self.state(self.job), "blocked")
+        self.assertIsNone(self.q.claim(self.w))
+
+    def test_nonce_replay_rejected(self):
+        ok, n, args = self.approve(OWNER, self.job)
+        self.assertTrue(ok)
+        with self.assertRaises(PermissionError):
+            self.q.approve(OWNER, self.job, args["expires"], n, sign(OWNER_KEY, "approve", args, n))
+
+    def test_self_approval_rejected(self):
+        self.admin(OWNER, "grant", principal=SEC_LEAD, unit="securities", action="research", max_cost=500)
+        job, _ = self.req("own", cost=300, requester=SEC_LEAD)
+        with self.assertRaises(PermissionError):
+            self.approve(SEC_LEAD, job)
+        self.assertIn("self-approval", self.denied("approve")[-1])
+
+    def test_approval_not_reusable_after_lost_lease(self):
+        self.approve(OWNER, self.job)
+        claim = self.q.claim(self.w)
+        self.c.tick(31_000)
+        self.q.heartbeat(self.w)
+        self.assertEqual(self.q.recover(), 1)
+        self.assertEqual(self.state(self.job), "blocked")  # 자동 재실행 없음
+        self.assertIsNone(self.q.claim(self.w))
+        self.assertFalse(self.q.act(claim, "complete", 2, cost=1))
+
+    def test_restored_signature_outside_expiry_is_useless(self):
+        _, n, args = self.approve(OWNER, self.job, expires=self.c.wall + 5_000)
+        self.c.tick(10_000)
+        self.assertIsNone(self.q.claim(self.w))  # 만료 뒤에는 실행 안 됨
+        self.assertIn("approval expired", self.q.db.execute(
+            "SELECT reason FROM events WHERE job=? ORDER BY id DESC LIMIT 1", (self.job,)).fetchone()[0])
+
+
+class OutOfScope(Base):
+    """성공 기준 3: 승인 범위 밖 실행 0."""
+
+    def test_policy_change_after_approval_requires_new_approval(self):
+        job, _ = self.req(cost=300)
+        self.approve(OWNER, job)
+        self.admin(OWNER, "policy", approval_actions=["trade"], auto_limit=50)
+        self.assertIsNone(self.q.claim(self.w))
+        self.assertEqual(self.q.db.execute("SELECT state FROM authorizations WHERE job=?", (job,)).fetchone()[0],
+                         "pending")
+        self.approve(OWNER, job)
+        self.assertEqual(self.q.claim(self.w)[0], job)
+
+    def test_changed_target_is_denied(self):
+        job, _ = self.req(cost=10)
+        self.q.db.execute("UPDATE jobs SET payload='{\"value\":999}' WHERE id=?", (job,))
+        self.assertIsNone(self.q.claim(self.w))
+        self.assertEqual(self.q.db.execute("SELECT state FROM authorizations WHERE job=?", (job,)).fetchone()[0],
+                         "denied")
+
+    def test_cost_above_grant_and_withdrawn_grant(self):
+        with self.assertRaises(PermissionError):
+            self.req(cost=501)
+        job, _ = self.req(cost=10)
+        self.admin(OWNER, "grant", principal=AI, unit="securities", action="research", max_cost=-1)
+        self.assertIsNone(self.q.claim(self.w))
+
+    def test_action_requiring_approval(self):
+        self.admin(OWNER, "grant", principal=AI, unit="securities", action="trade", max_cost=500)
+        job, state = self.req("t", cost=0, action="trade")
+        self.assertEqual((state, self.state(job)), ("pending", "blocked"))
+
+
+class Budget(Base):
+    """성공 기준 4: 승인되지 않은 예산 초과 0."""
+
+    def test_reservations_never_exceed_cap_across_connections(self):
+        other = self.open()
+        jobs = [self.req(f"j{i}", value=i, cost=100)[0] for i in range(12)]
+        claims = []
+        for i in range(12):
+            claims.append((self.q if i % 2 else other).claim(self.w))
+        self.assertEqual(sum(1 for c in claims if c), 8)  # cap 1000 → 100 × 8 (w 용량 8)
+        b = self.budget()
+        self.assertLessEqual(b["reserved"] + b["spent"], b["cap"])
+
+    def test_cap_boundary(self):
+        self.admin(OWNER, "budget", unit="securities", period=PERIOD, cap=100)
+        a, _ = self.req("a", cost=60)
+        b, _ = self.req("b", value=2, cost=50)
+        self.assertEqual(self.q.claim(self.w)[0], a)
+        self.assertIsNone(self.q.claim(self.w))  # 60+50 > 100
+        self.assertEqual(self.state(b), "blocked")
+
+    def test_unknown_cost_freezes_unit_until_signed_reconcile(self):
+        a, _ = self.req("a", cost=50)
+        c = self.q.claim(self.w)
+        self.assertTrue(self.q.act(c, "complete", 2, cost=None))
+        self.assertEqual(self.budget()["frozen"], "unknown cost")
+        self.assertEqual(self.budget()["reserved"], 50)  # 모름은 0원이 아님
+        self.req("b", value=2, cost=10)
+        self.assertIsNone(self.q.claim(self.w))
+        with self.assertRaises(PermissionError):  # AI 는 정산 못 함
+            self.admin(AI, "reconcile", job=a, generation=c[2], actual=40)
+        self.admin(OWNER, "reconcile", job=a, generation=c[2], actual=40)
+        self.assertEqual((self.budget()["frozen"], self.budget()["spent"], self.budget()["reserved"]), (None, 40, 0))
+
+    def test_overrun_freezes(self):
+        self.req("a", cost=50)
+        c = self.q.claim(self.w)
+        self.q.act(c, "complete", 2, cost=80)
+        self.assertEqual(self.budget()["frozen"], "overrun")
+
+    def test_settled_cost(self):
+        self.req("a", cost=50)
+        c = self.q.claim(self.w)
+        self.q.act(c, "complete", 2, cost=30)
+        b = self.budget()
+        self.assertEqual((b["reserved"], b["spent"], b["frozen"]), (0, 30, None))
+
+    def test_paid_work_needs_a_budget(self):
+        self.admin(OWNER, "grant", principal=AI, unit="securities", action="research", max_cost=500)
+        self.q.db.execute("DELETE FROM unit_budgets")
+        self.req("a", cost=10)
+        self.assertIsNone(self.q.claim(self.w))
+
+
+class Bypass(Base):
+    """성공 기준 5: 정책 검사 우회 0."""
+
+    def test_plain_queue_cannot_act_on_enforced_db(self):
+        job, _ = self.req(cost=10)
+        plain = Queue(self.dir, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono, boot=lambda: "b")
+        self.addCleanup(plain.close)
+        w = plain.register("p")
+        self.assertIsNone(plain.claim(w))
+        claim = self.q.claim(self.w)
+        self.assertFalse(plain.act(claim, "complete", 2))
+        self.c.tick(31_000)
+        self.assertEqual(plain.recover(), 0)
+        self.assertFalse(plain.resume("r", job, 1))
+        with self.assertRaises(ValueError):
+            plain.issue_approval("r", job, 1, self.c.wall + 1)
+
+    def test_controller_rejects_unsigned_resume(self):
+        job, _ = self.req(cost=300)
+        with self.assertRaises(PermissionError):
+            self.q.resume("r", job, 0)
+
+    def test_second_bootstrap_rejected(self):
+        with self.assertRaises(PermissionError):
+            self.q.bootstrap(OWNER, "hq")
+
+
+class EmergencyStop(Base):
+    """성공 기준 6: 긴급 중단 무시 0."""
+
+    def test_kill_blocks_claims_requests_and_renewals(self):
+        self.req("a", cost=10)
+        self.req("b", value=2, cost=10)
+        c = self.q.claim(self.w)
+        self.assertTrue(self.q.kill(AI, "suspicious"))  # AI 도 멈출 수는 있음
+        self.assertIsNone(self.q.claim(self.w))
+        self.assertFalse(self.q.act(c, "renew"))
+        with self.assertRaises(PermissionError):
+            self.req("c", value=3, cost=10)
+        self.assertTrue(self.q.act(c, "complete", 2, cost=10))  # 결과·비용 기록은 받음
+        with self.assertRaises(PermissionError):
+            self.admin(SEC_LEAD, "release_kill")  # 계열사 사람은 못 풂
+        with self.assertRaises(PermissionError):
+            self.admin(AI, "release_kill")
+        self.assertIsNone(self.q.claim(self.w))
+        self.admin(OWNER, "release_kill")
+        self.assertIsNotNone(self.q.claim(self.w))
+
+    def test_unknown_principal_cannot_toggle(self):
+        self.assertFalse(self.q.kill("ghost", "x"))
+
+
+class CrossUnit(Base):
+    """성공 기준 7: 계열사 간 무단 접근 0."""
+
+    def test_ai_cannot_request_other_unit(self):
+        with self.assertRaises(PermissionError):
+            self.req(unit="youtube")
+
+    def test_unit_human_cannot_administer_or_approve_other_unit(self):
+        with self.assertRaises(PermissionError):
+            self.admin(SEC_LEAD, "grant", principal=AI, unit="youtube", action="research", max_cost=10)
+        with self.assertRaises(PermissionError):
+            self.admin(SEC_LEAD, "policy", approval_actions=[], auto_limit=10_000)
+        self.admin(OWNER, "principal", id="ytbot", kind="ai", unit="youtube")
+        self.admin(OWNER, "grant", principal="ytbot", unit="youtube", action="render", max_cost=500)
+        self.admin(OWNER, "budget", unit="youtube", period=PERIOD, cap=1_000)
+        job, _ = self.req("y", cost=300, unit="youtube", action="render", requester="ytbot")
+        with self.assertRaises(PermissionError):
+            self.approve(SEC_LEAD, job)
+        self.assertIsNone(self.q.claim(self.w))
+
+    def test_unit_human_needs_explicit_approve_grant_in_own_unit(self):
+        job, _ = self.req(cost=300)
+        with self.assertRaises(PermissionError):
+            self.approve(SEC_LEAD, job)
+        self.admin(OWNER, "grant", principal=SEC_LEAD, unit="securities", action="approve", max_cost=1_000)
+        self.approve(SEC_LEAD, job)
+        self.assertEqual(self.q.claim(self.w)[0], job)
+
+    def test_signer_cannot_raise_own_rights(self):
+        with self.assertRaises(PermissionError):
+            self.admin(SEC_LEAD, "grant", principal=SEC_LEAD, unit="securities", action="approve", max_cost=10**9)
+
+
+class Audit(Base):
+    def test_chain_verifies_and_is_append_only(self):
+        self.req("a", cost=10)
+        self.assertTrue(self.q.verify_audit())
+        with self.assertRaises(sqlite3.DatabaseError):
+            self.q.db.execute("UPDATE audit SET decision='x'")
+        with self.assertRaises(sqlite3.DatabaseError):
+            self.q.db.execute("DELETE FROM audit")
+
+    def test_tampering_and_truncation_detected(self):
+        self.req("a", cost=10)
+        db = self.q.db
+        db.execute("DROP TRIGGER audit_append_only_u")
+        db.execute("UPDATE audit SET actor='someone' WHERE id=2")
+        self.assertFalse(self.q.verify_audit())
+
+    def test_truncated_tail_detected(self):
+        self.req("a", cost=10)
+        self.q.db.execute("DROP TRIGGER audit_append_only_d")
+        self.q.db.execute("DELETE FROM audit WHERE id=(SELECT max(id) FROM audit)")
+        self.assertFalse(self.q.verify_audit())
+
+    def test_denials_are_recorded(self):
+        with self.assertRaises(PermissionError):
+            self.req(unit="youtube")
+        with self.assertRaises(PermissionError):
+            self.admin(OWNER, "policy", key=b"z" * 32, approval_actions=[], auto_limit=0)
+        ops = [r[0] for r in self.q.db.execute("SELECT op FROM audit WHERE decision='deny'")]
+        self.assertEqual(ops, ["request", "policy"])
+        self.assertTrue(self.q.verify_audit())
+
+
+class ClockAndControl(Base):
+    def test_clock_reconcile_holds_reservation_as_unknown(self):
+        job, _ = self.req("a", cost=50)
+        self.q.claim(self.w)
+        self.q.clock_status()
+        self.c.wall += 3_600_000
+        self.q.clock_status()
+        self.c.tick(1_000)
+        self.q.clock_status()
+        self.c.tick(6_000)
+        self.assertTrue(self.q.resume_clock("r"))
+        self.assertEqual(self.state(job), "blocked")
+        self.assertEqual(self.budget()["frozen"], "unknown cost")
+
+
+if __name__ == "__main__":
+    unittest.main()
