@@ -24,7 +24,7 @@ AI Enterprise OS: 본사가 여러 AI·계열사를 한 곳에서 목표 중심�
 | 2 이후 | 시작 전 | 1B 완료·승인 뒤 |
 | 2 합성 통제 · 3 모델 라우터 | 머지 (합성, 운영 연결 없음) | #109 `a89d673` · #110 `e4a3d9c` |
 | 4 통합 콘솔·대시보드 | 합성 구현 + 독립 검증 2회 + 디자인 시스템 v1, PR 진행 | [#114](https://github.com/lsyzxc123-tech/ai-hq/pull/114), `docs/PHASE_4_CONSOLE.md`, `docs/DESIGN_SYSTEM.md` |
-| 자율 운영 루프 | A1 합성 구현·독립 검증 2회 완료 (운영 연결 없음). A2 그림자 = 승인 필요 | docs/AUTONOMY_LOOP.md 13절, `hq_core/agenda.py`, `dashboard/discover.py`, `tests/test_agenda.py` |
+| 자율 운영 루프 | A1 합성·독립 검증 3회 끝. **A2 그림자 기준선 진행 중** (사용자 조건부 승인 12-07, 기존 하루 3회 예약의 그림자 단계 `discover.py shadow`, 실행 없음) | docs/AUTONOMY_LOOP.md 13절, `hq_core/agenda.py`, `dashboard/discover.py`, `tests/test_agenda.py` |
 
 ### 보안 조치 (사용자가 직접, 12-06 확인)
 - 예전 승인 토큰 폐기, `HQ_DECISION_TOKEN` 시크릿 삭제, 대시보드 비밀번호 교체.
@@ -42,7 +42,7 @@ AI Enterprise OS: 본사가 여러 AI·계열사를 한 곳에서 목표 중심�
 2. (끝) Phase 2 합성 통제 구현 + 독립 검증 3회 + CI Linux·Windows PASS — [#109](https://github.com/lsyzxc123-tech/ai-hq/pull/109), 설계·차단 조건 `docs/PHASE_2_CONTROL.md`.
 3. (끝) #109 머지 `a89d673` (사용자 승인, 12-06).
 4. (끝) Phase 3 모델 라우터 합성 — [#110](https://github.com/lsyzxc123-tech/ai-hq/pull/110) 머지 `e4a3d9c`, 설계 `docs/PHASE_3_ROUTER.md`. 다음 = Phase 4 설계. 실제 모델 호출·유료 API·비용은 미승인.
-4-1. **자율 운영 루프** ([AUTONOMY_LOOP](AUTONOMY_LOOP.md)): A1 합성 끝(독립 검증 2회). 다음 = A2 그림자 모드 승인 묶음(예약 내용 변경·`hq-precheck.yml` 감시 key, 비용 0). A3 전에 '바뀔 파일 목록 필수'. A4 차단 조건에 원장 서명 추가.
+4-1. **자율 운영 루프** ([AUTONOMY_LOOP](AUTONOMY_LOOP.md)): A1 합성 끝(독립 검증 3회). **A2 그림자 기준선 진행 중** — 기준·라벨 절차 [AUTONOMY_A2_BASELINE](AUTONOMY_A2_BASELINE.md). 회차마다 보관함 `agenda.jsonl`(감지 줄만)·`agenda_shadow.jsonl`. 36회차·12일 뒤 `agenda.judge`. A3 전환은 별도 승인, 차단 조건 = TOCTOU(원장 push 를 부작용 조건으로)·원장 서명(A4).
 4-2. **Phase 4** ([PHASE_4_CONSOLE](PHASE_4_CONSOLE.md)): 콘솔·실행기 결합·호출 한도·무료→유료 통제·대시보드 디자인 시스템 v1 — [#114](https://github.com/lsyzxc123-tech/ai-hq/pull/114). 다음 = 콘솔 화면 토큰 맞추기, Phase 5 연결 인터페이스. 실제 인증·호스팅·모델 연결은 미승인.
 5. Phase 2 운영 차단 조건(승인 키 분리 등)은 계정·권한이 걸려 승인 대상 — 설계만.
 6. **증권사 대시보드 실행 토큰**: 코드 경로 제거 끝(엔진 #20 `6ac7bfc`, 게시 전 토큰 칸 검사 포함). 남은 위험 = 12-02 이전 게시본의 옛 갱신 토큰이 아직 유효할 수 있음 → 폐기 승인됨(A2), **사용자가 직접** GitHub 토큰 Revoke + `ai-securities`(·엔진) 시크릿 `DASHBOARD_TRIGGER_TOKEN` 삭제. 어디서도 안 쓰여 영향 없음.
