@@ -221,7 +221,7 @@ class CostLedgerTest(unittest.TestCase):
 
     def test_sqlite_ledger_missing_is_empty(self):
         import build
-        self.assertEqual(build.sqlite_ledger("/nonexistent", "b", "p"), [])
+        self.assertEqual(build.sqlite_ledger("/nonexistent", "b", "p"), ([], {}, False))  # 못 읽음 = 0원이 아니라 못 읽음 표시
 
 
 class CostSourcesTest(unittest.TestCase):
@@ -232,7 +232,7 @@ class CostSourcesTest(unittest.TestCase):
             c = Path(d) / "a.csv"
             c.write_text("date,cost_usd\n2026-11-01,0.5\n2026-11-02,bad\n2026-11-03,\n", encoding="utf-8")
             self.assertEqual(list(build.csv_ledger(c, {"kind": "csv", "when": "date", "usd": "cost_usd"})),
-                             [("2026-11-01", 0.5), ("2026-11-03", 0.0)])
+                             [("2026-11-01", 0.5), ("2026-11-02", None), ("2026-11-03", None)])  # 잘못된·빈 금액 = 모름 (0원 아님)
             t = Path(d) / "t.csv"
             t.write_text("timestamp_utc,model,input_tokens,output_tokens\n2026-11-01T00:00,claude-haiku-5-5,1000000,1000000\n", encoding="utf-8")
             self.assertEqual(list(build.csv_ledger(t, {"kind": "tokens", "when": "timestamp_utc"})),

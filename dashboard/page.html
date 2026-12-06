@@ -707,7 +707,7 @@ dash.calc('cost_by_project', {
       const k = proj[r.repo] || ('명단 밖 · ' + r.repo);
       out[k] = out[k] || { project: k, cost_usd: 0, parts: [] };
       out[k].cost_usd += Number(r.cost_usd);
-      out[k].parts.push(r.repo + ' $' + Number(r.cost_usd).toFixed(2));
+      out[k].parts.push(r.repo + ' $' + Number(r.cost_usd).toFixed(2) + (Number(r.unknown_records) > 0 ? ' + 비용 모름 ' + r.unknown_records + '건' : ''));
     }
     return Object.values(out).map((o) => ({ project: o.project, cost_usd: Math.round(o.cost_usd * 100) / 100,
       limit_usd: lim[o.project] || 5, parts: o.parts.join(' · ') })).sort((a, b) => b.cost_usd - a.cost_usd);
@@ -718,7 +718,7 @@ dash.calc('cost_by_month', {
   inputs: ['costs'],
   fn: (costs) => {
     const out = {};
-    for (const r of costs) { const o = out[r.month] = out[r.month] || { month: r.month, cost_usd: 0, parts: [] }; o.cost_usd += Number(r.cost_usd); o.parts.push(r.repo + ' $' + Number(r.cost_usd).toFixed(2)); }
+    for (const r of costs) { const o = out[r.month] = out[r.month] || { month: r.month, cost_usd: 0, parts: [] }; o.cost_usd += Number(r.cost_usd); o.parts.push(r.repo + ' $' + Number(r.cost_usd).toFixed(2) + (Number(r.unknown_records) > 0 ? ' + 비용 모름 ' + r.unknown_records + '건' : '')); }
     return Object.values(out).map((o) => ({ month: o.month, cost_usd: Math.round(o.cost_usd * 100) / 100, parts: o.parts.join(' · ') })).sort((a, b) => a.month.localeCompare(b.month));
   },
 });
@@ -1114,7 +1114,7 @@ const drawOrders = (el) => {
   const d = dash.data('orders');
   if (window.DS) {
     const b = window.DS.built && window.DS.built[0];
-    const off = window.DS.orders_off ? '사이트 버튼 토큰 없음' : (b && b.orders_ready === false ? '비공개 보관함 토큰(HQ_INBOX_TOKEN) 없음' : '');
+    const off = window.DS.orders_off ? '이 사이트는 보기 전용 — 지시는 claude.ai 대시보드에서' : (b && b.orders_ready === false ? '비공개 보관함 토큰(HQ_INBOX_TOKEN) 없음' : '');
     document.querySelectorAll('#ask').forEach((f) => { f.hidden = !!off; });
     if (off) { el.replaceChildren(mk('li', 'hq-small', '지시 칸이 꺼져 있습니다 (' + off + ').')); return; }
   }
