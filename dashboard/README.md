@@ -60,17 +60,16 @@ Claude Code 세션(모든 저장소가 붙은 세션)에서 "본사 대시보드
 - 주소(설정 뒤): https://lsyzxc123-tech.github.io/ai-hq-dashboard/ · 비밀번호로 잠김, 보기 전용
 - `.github/workflows/hq-dashboard.yml` 이 하루 2번(09:07·18:07 KST) 명부에 있는 다른 저장소를 **읽기만** 해서 `build.py` → `publish.py` → 암호화된 `index.html` 을 `ai-hq-dashboard` main 에 덮어씀
 - 공개 저장소에는 암호문만 올라감 (PBKDF2-SHA256 31만 회 + AES-GCM)
-- 사이트의 승인·보류·취소 버튼 → `hq-decision.yml` 실행 → `dashboard/decisions.csv` 에 한 줄 덧붙이고 사이트를 다시 만듦. 실제 머지는 예약 작업이 처리 (`승인처리.md`)
-- 사이트의 '본사에 지시' 보내기·취소 → `hq-order.yml` 실행 (계정 주인이 실행한 것만 받음) → `dashboard/orders.jsonl` 에 한 줄 덧붙이고 사이트를 다시 만듦. 처리는 예약 작업이 3시간마다 (`지시처리.md`)
-- 버튼용 토큰(`HQ_DECISION_TOKEN`)은 암호문 안에만 들어감. 비밀번호를 아는 사람은 이 워크플로를 실행할 수 있으므로 토큰 권한은 ai-hq 의 Actions 만으로 좁힘
+- **보기 전용 (2026-12-06)**: 사이트는 승인·보류·지시를 보내지 않고, 실행·승인 토큰을 암호문에도 넣지 않는다 (`publish.py` 가 토큰 칸이 있으면 게시를 멈춤). 승인·지시는 로그인한 본인만 쓰는 claude.ai 대시보드에서 한다.
+- 비밀번호 '기억하기' 없음. 예전에 저장된 비밀번호는 사이트를 열 때 지운다.
+- `hq-decision.yml`·`hq-order.yml` 은 남아 있지만 사이트에서 부르지 않는다. `HQ_DECISION_TOKEN` 폐기는 별도 승인 뒤 (`security/` 승인 요청서)
 
 ### 사용자가 한 번만 할 설정 (GitHub 웹)
 1. 새 저장소 `ai-hq-dashboard` (Public, 빈 저장소) → Settings → Pages → Source: Deploy from a branch, Branch: `main` / `/ (root)`
 2. 토큰 2개 (Settings → Developer settings → Fine-grained tokens, 만료 90일 권장)
    - `HQ_READ_TOKEN`: 저장소 ai-securities, ai-securities-dashboard, chart-ai, earnings-ai, swing-lab, momentum-bot, oci-auto-retry → Contents: Read, Pull requests: Read. Actions 사용량을 사이트가 직접 세려면 여기에 price-tag-atlas 저장소와 Actions: Read 를 더함 (없으면 저장소에 남은 지난 값을 보여 줌)
    - `HQ_DASHBOARD_TOKEN`: 저장소 ai-hq-dashboard 하나 → Contents: Read and write
-   - `HQ_DECISION_TOKEN`: 저장소 ai-hq 하나 → Actions: Read and write (그 외 권한 없음)
-3. ai-hq → Settings → Secrets and variables → Actions 에 `HQ_READ_TOKEN`, `HQ_DASHBOARD_TOKEN`, `HQ_DECISION_TOKEN`, `HQ_DASHBOARD_PASSWORD`(8자 이상) 추가
+3. ai-hq → Settings → Secrets and variables → Actions 에 `HQ_READ_TOKEN`, `HQ_DASHBOARD_TOKEN`, `HQ_DASHBOARD_PASSWORD`(무작위 16자 이상 권장) 추가
 4. ai-hq → Actions → "본사 대시보드 사이트" → Run workflow 로 첫 게시
 
 ## 발전 6종 (12-03)
