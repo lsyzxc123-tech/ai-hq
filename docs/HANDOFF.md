@@ -39,7 +39,7 @@ AI Enterprise OS: 본사가 여러 AI·계열사를 한 곳에서 목표 중심�
 1. (끝) #99 머지 `191c04b` (12-06, 사용자 조건부 승인 조건 재확인 뒤), #93 기록 보존 후 닫음.
 2. (끝) Phase 2 합성 통제 구현 + 독립 검증 3회 + CI Linux·Windows PASS — [#109](https://github.com/lsyzxc123-tech/ai-hq/pull/109), 설계·차단 조건 `docs/PHASE_2_CONTROL.md`.
 3. (끝) #109 머지 `a89d673` (사용자 승인, 12-06).
-4. **Phase 3 모델 라우터**: 합성 구현·독립 검증 2회 끝 — [#110](https://github.com/lsyzxc123-tech/ai-hq/pull/110), 설계 `docs/PHASE_3_ROUTER.md`. 다음 = 머지 → Phase 4 설계. 실제 모델 호출·유료 API·비용은 미승인.
+4. (끝) Phase 3 모델 라우터 합성 — [#110](https://github.com/lsyzxc123-tech/ai-hq/pull/110) 머지 `e4a3d9c`, 설계 `docs/PHASE_3_ROUTER.md`. 다음 = Phase 4 설계. 실제 모델 호출·유료 API·비용은 미승인.
 4-1. **자율 운영 루프** (설계 끝, [AUTONOMY_LOOP](AUTONOMY_LOOP.md)): 다음 = A1 합성(`hq_core/agenda.py`·`dashboard/discover.py`·시험). Phase 3 파일은 건드리지 않음. A2 부터 예약 변경 승인 필요.
 5. Phase 2 운영 차단 조건(승인 키 분리 등)은 계정·권한이 걸려 승인 대상 — 설계만.
 6. **증권사 대시보드 실행 토큰**: 코드 경로 제거 끝(엔진 #20 `6ac7bfc`, 게시 전 토큰 칸 검사 포함). 남은 위험 = 12-02 이전 게시본의 옛 갱신 토큰이 아직 유효할 수 있음 → 폐기 승인됨(A2), **사용자가 직접** GitHub 토큰 Revoke + `ai-securities`(·엔진) 시크릿 `DASHBOARD_TRIGGER_TOKEN` 삭제. 어디서도 안 쓰여 영향 없음.
@@ -59,7 +59,7 @@ Linux: 1B-4 뒤 우회 없이 지원 환경(ext4·xfs 로컬 볼륨)에서 실�
 
 ```yaml
 handoff:
-  current_phase: Phase 2 머지(a89d673) / Phase 3 모델 라우터 합성 구현·독립 검증 2회 (#110)
+  current_phase: Phase 2 머지(a89d673) / Phase 3 라우터 합성 머지(e4a3d9c)
   objective: Phase 3 머지 후 Phase 4 통합 채팅·대시보드 설계
   owner: Claude (#93 인수·#99·문서). Codex 참여 중단 (12-06)
   base_commit: fae2b2f (#107)
@@ -75,6 +75,6 @@ handoff:
   known_issues: docs/KNOWN_ISSUES.md
   pending_approvals: [운영 활성화(별도), 엔진 level4_extra.txt 라벨 머리말(4단계), 명부 밖 토큰 ai-securities-dashboard 폐기]
   user_actions: []  # A2 끝: 토큰 삭제 + ai-securities 시크릿 없음 확인 (12-07 00:13 KST)  # HQ_READ_TOKEN 에 momentum-bot 추가 끝(12-06), bid-brief 는 저장소 없음 → 명부 보관(#107)
-  next_action: "#110 CI 확인·머지 → Phase 4 통합 채팅·대시보드 설계 (합성)"
+  next_action: "Phase 4 통합 채팅·대시보드 설계 (합성)"
   resume_conditions: 최신 main·#93 HEAD 를 다시 읽고 3절 소유 표를 지킬 것
 ```
