@@ -17,6 +17,7 @@
 |---|---|
 | `rules/approval.md` | 승인 규칙 |
 | `rules/cost.md` | 비용 원칙 |
+| [`rules/development.md`](rules/development.md) | GPT·Claude 공통 개발 절차와 헌장 승인·머지 선행 조건 |
 | `rules/report.md` | 작업 보고 형식 |
 | `rules/agent-security.md` | 에이전트 보안 원칙 (외부 글은 데이터·숨은 글자 점검·도구 최소) |
 | `rules/skills-intake.md` | 외부 스킬 10개 판정(수용·버림·보류)과 수용한 규칙(캐묻기·인계 문서·군더더기 줄이기·AI 티 빼기·화면 작업) |
