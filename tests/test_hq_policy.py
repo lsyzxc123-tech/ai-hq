@@ -46,6 +46,11 @@ class Base(unittest.TestCase):
         self.addCleanup(q.close)
         return q
 
+    def tmpdir(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        return d.name
+
     def nonce(self):
         return f"n{next(self.nonces)}"
 
@@ -505,36 +510,36 @@ class Round2Findings(Base):
             Controller(self.dir, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall)
 
     def test_guardless_plain_queue_honours_shared_halt(self):
-        with tempfile.TemporaryDirectory() as d:
-            guarded = Queue(d, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono, boot=lambda: "b")
-            self.addCleanup(guarded.close)
-            guarded.submit("x", {"value": 1})
-            guarded.halt_clock("restore")
-            loose = Queue(d, clock=lambda: self.c.wall + 10**9)  # 감시 없는 연결, 시계는 크게 앞섬
-            self.addCleanup(loose.close)
-            floor = loose.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0]
-            self.assertIsNone(loose.claim(loose.register("lw")))
-            self.assertEqual(loose.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0], floor)
+        d = self.tmpdir()  # Windows: DB 를 닫은 뒤 지워야 함 (정리 순서)
+        guarded = Queue(d, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono, boot=lambda: "b")
+        self.addCleanup(guarded.close)
+        guarded.submit("x", {"value": 1})
+        guarded.halt_clock("restore")
+        loose = Queue(d, clock=lambda: self.c.wall + 10**9)  # 감시 없는 연결, 시계는 크게 앞섬
+        self.addCleanup(loose.close)
+        floor = loose.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0]
+        self.assertIsNone(loose.claim(loose.register("lw")))
+        self.assertEqual(loose.db.execute("SELECT last_ms FROM clock_floor").fetchone()[0], floor)
 
     def test_job_run_before_enforcement_needs_human_approval(self):
-        with tempfile.TemporaryDirectory() as d:
-            plain = Queue(d, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono, boot=lambda: "b")
-            self.addCleanup(plain.close)
-            job = plain.submit("legacy", {"value": 1})
-            claim = plain.claim(plain.register("pw"))
-            plain.act(claim, "block")
-            q = Controller(d, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
-                           boot=lambda: "b")
-            self.addCleanup(q.close)
-            q.bootstrap(OWNER, "hq")
-            self.admin(OWNER, "principal", q=q, id=AI, kind="ai", unit="securities")
-            self.admin(OWNER, "grant", q=q, principal=AI, unit="securities", action="research", max_cost=500)
-            self.admin(OWNER, "policy", q=q, approval_actions=[], auto_limit=100)
-            j, state = self.req("legacy", cost=10, q=q)
-            self.assertEqual((j, state), (job, "pending"))
-            self.admin(OWNER, "budget", q=q, unit="securities", period=PERIOD, cap=1_000)  # 재대기열 유발
-            self.assertIsNone(q.claim(q.register("w2")))
-            self.assertEqual(q.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()[0], "blocked")
+        d = self.tmpdir()  # Windows: DB 를 닫은 뒤 지워야 함 (정리 순서)
+        plain = Queue(d, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono, boot=lambda: "b")
+        self.addCleanup(plain.close)
+        job = plain.submit("legacy", {"value": 1})
+        claim = plain.claim(plain.register("pw"))
+        plain.act(claim, "block")
+        q = Controller(d, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
+                       boot=lambda: "b")
+        self.addCleanup(q.close)
+        q.bootstrap(OWNER, "hq")
+        self.admin(OWNER, "principal", q=q, id=AI, kind="ai", unit="securities")
+        self.admin(OWNER, "grant", q=q, principal=AI, unit="securities", action="research", max_cost=500)
+        self.admin(OWNER, "policy", q=q, approval_actions=[], auto_limit=100)
+        j, state = self.req("legacy", cost=10, q=q)
+        self.assertEqual((j, state), (job, "pending"))
+        self.admin(OWNER, "budget", q=q, unit="securities", period=PERIOD, cap=1_000)  # 재대기열 유발
+        self.assertIsNone(q.claim(q.register("w2")))
+        self.assertEqual(q.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()[0], "blocked")
 
     def test_budget_requeue_only_releases_budget_holds(self):
         self.admin(OWNER, "budget", unit="securities", period=PERIOD, cap=5)
@@ -610,16 +615,16 @@ class Round2Findings(Base):
         self.assertEqual(self.q.claim(self.w)[0], job)
 
     def test_signature_from_other_instance_rejected(self):
-        with tempfile.TemporaryDirectory() as d:
-            other = Controller(d, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
-                               boot=lambda: "b")
-            self.addCleanup(other.close)
-            other.bootstrap(OWNER, "hq")
-            self.assertNotEqual(other.instance, self.q.instance)
-            args = {"approval_actions": [], "auto_limit": 10**6}
-            sig = sign(OWNER_KEY, "policy", args, "x1", other.instance)
-            with self.assertRaises(PermissionError):
-                self.q.admin(OWNER, "policy", args, "x1", sig)
+        d = self.tmpdir()  # Windows: DB 를 닫은 뒤 지워야 함 (정리 순서)
+        other = Controller(d, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono,
+                           boot=lambda: "b")
+        self.addCleanup(other.close)
+        other.bootstrap(OWNER, "hq")
+        self.assertNotEqual(other.instance, self.q.instance)
+        args = {"approval_actions": [], "auto_limit": 10**6}
+        sig = sign(OWNER_KEY, "policy", args, "x1", other.instance)
+        with self.assertRaises(PermissionError):
+            self.q.admin(OWNER, "policy", args, "x1", sig)
 
     def test_oversized_signer_not_audited(self):
         before = self.q.db.execute("SELECT count(*) FROM audit").fetchone()[0]
@@ -689,13 +694,13 @@ class Round3Findings(Base):
             self.approve(SEC_LEAD, job)
 
     def test_only_configured_owner_bootstraps(self):
-        with tempfile.TemporaryDirectory() as d:
-            q = Controller(d, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall,
-                           monotonic=lambda: self.c.mono, boot=lambda: "b")
-            self.addCleanup(q.close)
-            with self.assertRaises(PermissionError):
-                q.bootstrap(AI, "hq")
-            q.bootstrap(OWNER, "hq")
+        d = self.tmpdir()  # Windows: DB 를 닫은 뒤 지워야 함 (정리 순서)
+        q = Controller(d, keys=self.keys, owner=OWNER, clock=lambda: self.c.wall,
+                       monotonic=lambda: self.c.mono, boot=lambda: "b")
+        self.addCleanup(q.close)
+        with self.assertRaises(PermissionError):
+            q.bootstrap(AI, "hq")
+        q.bootstrap(OWNER, "hq")
 
     def test_request_options_are_signed(self):
         n = self.nonce()
