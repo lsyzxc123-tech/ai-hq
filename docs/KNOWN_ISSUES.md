@@ -13,6 +13,8 @@
 | 2026-12-06 | 등록 안 된 워커 이름으로도 `claim` 이 된다 | 용량·상태·heartbeat 검사 우회 | Claude 제안 (#93 위) | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) (Draft) |
 | 2026-12-06 | 부모 실패·취소 때 `retry_wait`·`blocked` 자손이 남는다 (지금 API로는 도달 경로 없음 → 방어 수정) | 고아 작업 | Claude 제안 (#93 위) | [#99](https://github.com/lsyzxc123-tech/ai-hq/pull/99) (Draft) |
 | 2026-12-06 | 대시보드 게시가 비공개 장부 브랜치를 인증 없이 받아 못 읽고, 그 비용이 0원처럼 보였다 | 비용 과소 표시 | Claude | [#95](https://github.com/lsyzxc123-tech/ai-hq/pull/95)·[#98](https://github.com/lsyzxc123-tech/ai-hq/pull/98) 해결 (run 47650847442 경고 사라짐) |
-| 2026-12-06 | 사이트 게시가 `bid-brief`·`momentum-bot` 을 못 받는다 (읽기 토큰 범위) | 두 부서 칸이 '모름' | 사용자 (토큰 범위, 권한 변경이라 승인 대상) | |
-| 2026-12-06 | 증권사 대시보드: 12-02 이전 공개 게시본에 갱신용 실행 토큰이 암호화돼 실렸다 (지금 게시본엔 없음) | 옛 게시본을 저장한 사람이 비밀번호를 풀면 실행 요청 가능(유료 AI 회의 실행 → 비용) | 코드 경로 제거 엔진 [#20](https://github.com/lsyzxc123-tech/ai-securities-engine/pull/20) 사용자 머지 대기, 토큰 폐기는 사용자 | |
+| 2026-12-06 | 사이트 게시가 `bid-brief`·`momentum-bot` 을 못 받는다 (읽기 토큰 범위) | 두 부서 칸이 '모름' | 사용자: `HQ_READ_TOKEN` 저장소 2개 추가(A4 조건부 승인, 읽기만). momentum-bot 명부 공개→비공개 정정 [#105](https://github.com/lsyzxc123-tech/ai-hq/pull/105) | |
+| 2026-12-06 | 증권사 대시보드: 12-02 이전 공개 게시본에 갱신용 실행 토큰이 암호화돼 실렸다 (지금 게시본엔 없음) | 옛 게시본을 저장한 사람이 비밀번호를 풀면 실행 요청 가능(유료 AI 회의 실행 → 비용) | 토큰 폐기·시크릿 삭제는 사용자 (A2 승인됨) | 코드 경로 제거 엔진 [#20](https://github.com/lsyzxc123-tech/ai-securities-engine/pull/20) `6ac7bfc` |
 | 2026-12-06 | ai-hq에 PR 시험 워크플로가 없다. 시험은 직접 실행한 결과뿐이다 | 필수 CI NOT_RUN | 미배정 (공개 저장소라 무료로 추가 가능) | |
+| 2026-12-06 | 증권사 `pr_level` 표시: 엔진 `level4_extra.txt` 규칙이 '재점검 동결' 머리말 아래로 묶여, 동결이 아닌 4단계 파일(CLAUDE.md 등)이 동결처럼 보인다. 판정(blocks)은 정상 | 판단 착오 가능 | 엔진 `.github/level4_extra.txt` 구분 머리말 추가 (4단계, 승인 필요) | |
+| 2026-12-06 | 증권사 대시보드 `folders.js` 에 지운 `refreshNow` 참조가 남음 (버튼이 안 그려져 동작 영향 없음) | 없음 (정리 대상) | Claude, 다음 엔진 작업 때 | |
