@@ -19,7 +19,7 @@ class TaskManagement(unittest.TestCase):
         self.addCleanup(self.q.close)
 
     def open(self):
-        return Queue(self.tmp.name, clock=lambda: self.now)
+        return Queue(self.tmp.name, clock=lambda: self.now, allow_unregistered=True)
 
     def job(self, key, priority=0):
         return self.q.submit(key, {"value": 1}, priority=priority)
@@ -120,12 +120,12 @@ class TaskManagement(unittest.TestCase):
             db.close()
             with patch.object(queue,"TASK_SCHEMA",queue.TASK_SCHEMA + ("INVALID SQL",)):
                 with self.assertRaises(sqlite3.DatabaseError):
-                    Queue(tmp)
+                    Queue(tmp, allow_unregistered=True)
             db = sqlite3.connect(path)
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],1)
             self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='task_options'").fetchone())
             db.close()
-            q = Queue(tmp)
+            q = Queue(tmp, allow_unregistered=True)
             try:
                 self.assertEqual(q.submit("legacy",{"value":1}),1)
                 self.assertEqual(q.claim("new")[0],1)

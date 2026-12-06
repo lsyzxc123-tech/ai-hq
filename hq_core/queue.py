@@ -74,8 +74,32 @@ def _queue_path(directory):
     return path
 
 
+def _rename_noreplace(source, target):
+    """Publish source at target only if target does not exist (FileExistsError otherwise).
+
+    Windows rename already refuses an existing target. POSIX rename silently replaces it,
+    which would let a late initializer overwrite a published queue, so Linux uses
+    renameat2(RENAME_NOREPLACE) and any other platform fails closed.
+    """
+    if os.name == "nt":
+        os.rename(source, target)
+        return
+    import ctypes
+    # Linux-only constants (errno/sys stay out of hq_core's import allowlist): EEXIST=17, ENOSYS=38.
+    EEXIST, ENOSYS, AT_FDCWD, RENAME_NOREPLACE = 17, 38, -100, 1
+    if os.uname().sysname != "Linux":
+        raise OSError(ENOSYS, "no-replace rename unavailable")
+    renameat2 = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if renameat2 is None:
+        raise OSError(ENOSYS, "renameat2 unavailable")
+    if renameat2(AT_FDCWD, os.fsencode(str(source)), AT_FDCWD, os.fsencode(str(target)), RENAME_NOREPLACE) != 0:
+        code = ctypes.get_errno()
+        # OSError(EEXIST, ...) is constructed as FileExistsError.
+        raise OSError(code, os.strerror(code), str(target))
+
+
 def _publish_empty_queue(path):
-    # Windows rename publishes a complete file and fails if a competitor won.
+    # The no-replace rename publishes a complete file and fails if a competitor won.
     import tempfile
     fd, stage = tempfile.mkstemp(prefix=".hq-init-", dir=path.parent)
     os.close(fd)
@@ -93,7 +117,7 @@ def _publish_empty_queue(path):
         finally:
             db.close()
         try:
-            os.rename(stage, path)
+            _rename_noreplace(stage, path)
         except FileExistsError:
             pass
     finally:
@@ -101,10 +125,15 @@ def _publish_empty_queue(path):
 
 
 class Queue:
-    def __init__(self, directory, clock=None, timeout=2, *, lock_retries=0):
+    def __init__(self, directory, clock=None, timeout=2, *, lock_retries=0, allow_unregistered=False):
         if type(lock_retries) is not int or not 0 <= lock_retries <= 3:
             raise ValueError("lock retry budget must be 0 through 3")
+        if type(allow_unregistered) is not bool:
+            raise ValueError("allow_unregistered must be a bool")
         self.lock_retries = lock_retries
+        # Phase 1A callers claimed by bare name. Only legacy tests may opt in; the default
+        # lets only registered, active, live workers under capacity take work.
+        self.allow_unregistered = allow_unregistered
         path = _queue_path(directory)
         if not path.exists():
             _publish_empty_queue(path)
@@ -279,6 +308,8 @@ class Queue:
         with self.transaction():
             now = self._now()
             registered = self.db.execute("SELECT * FROM workers WHERE session=?", (worker,)).fetchone()
+            if registered is None and not self.allow_unregistered:
+                return None
             if registered:
                 live = self.db.execute("SELECT count(*) FROM jobs WHERE state='running' AND worker=?",
                                        (worker,)).fetchone()[0]
@@ -310,11 +341,13 @@ class Queue:
             descendants = self.db.execute("""WITH RECURSIVE affected(id) AS (
                 SELECT job FROM dependencies WHERE parent=? UNION
                 SELECT d.job FROM dependencies d JOIN affected a ON d.parent=a.id)
-                SELECT j.* FROM jobs j JOIN affected a ON a.id=j.id WHERE j.state='queued'""",
+                SELECT j.* FROM jobs j JOIN affected a ON a.id=j.id
+                WHERE j.state IN ('queued','retry_wait','blocked')""",
                 (row["id"],)).fetchall()
             for child in descendants:
+                # A child waiting to retry or for approval can never run once a parent will not succeed.
                 self.db.execute("UPDATE jobs SET state=?,due=? WHERE id=?", (state,now,child["id"]))
-                self._event(child["id"],"queued",state,child["attempt"],now,"dependency")
+                self._event(child["id"],child["state"],state,child["attempt"],now,"dependency")
 
     def act(self, claim, action, result=None):
         if action not in {"renew","complete","retry","fail","block"}:
