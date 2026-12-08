@@ -602,6 +602,38 @@ class A1Review(unittest.TestCase):
         self.assertIn("hq_core/agenda.py", discover.DET_FILES)
         self.assertIn("dashboard/build.py", discover.DET_FILES)
 
+    def test_attempt_restart(self):
+        """A2 재시작 (12-08): 시도 번호로 가름. 해시가 원래대로 돌아와도 옛 시도 기록·라벨·선택은 안 섞임."""
+        _, recs = self.rounds(lambda i: [cand(f"t:{j}", repo=f"r{j}") for j in range(i + 1)], 6)
+        start = agenda.iso(NOW + 3 * 8 * H - H)
+        old = [dict({k: v for k, v in r.items() if k != "attempt"}, det_hash="h") for r in recs[:3]]  # 1차: 칸 없음
+        new = [dict(r, attempt=2, det_hash="h") for r in recs[3:]]                                  # 같은 해시 재사용
+        m = agenda.metrics(old + new, det_hash="h", attempt=2, attempt_start=start)
+        self.assertEqual((m["rounds"], m["previous_attempt_records"], m["mixed_records"]), (3, 3, 0))
+        m1 = agenda.metrics(old + new, det_hash="h", attempt=1, attempt_start=start)
+        self.assertEqual((m1["rounds"], m1["mixed_records"]), (3, 3))  # 1차로 재면 2차 기록은 섞인 기록
+        stray = dict(old[0], at=agenda.iso(NOW + 30 * H), round="z")   # 시작 뒤 번호 없는 기록 → 섞임
+        self.assertEqual(agenda.metrics(old + new + [stray], det_hash="h", attempt=2, attempt_start=start)
+                         ["mixed_records"], 1)
+        bad_old = dict(old[0], executed=True, round="x")                # 1차의 실행 표시 기록 → 1차에만 남음
+        m = agenda.metrics([bad_old] + new, det_hash="h", attempt=2, attempt_start=start)
+        self.assertEqual((m["mixed_records"], m["previous_attempt_bad"]), (0, 1))
+        bad_new = dict(new[0], executed=True, round="y")
+        self.assertEqual(agenda.metrics(new + [bad_new], det_hash="h", attempt=2, attempt_start=start)
+                         ["mixed_records"], 1)
+        wrong_hash = dict(new[0], det_hash="other", round="w", at=agenda.iso(NOW + 60 * H))
+        self.assertEqual(agenda.metrics(new + [wrong_hash], det_hash="h", attempt=2, attempt_start=start)
+                         ["mixed_records"], 1)
+        early = dict(new[0], round="e", at=agenda.iso(NOW - 24 * H))  # 시작 전 시각의 2차 기록 → 섞임
+        self.assertEqual(agenda.metrics(new + [early], det_hash="h", attempt=2, attempt_start=start)
+                         ["mixed_records"], 1)
+        labels = {"attempt": 1, "confirmed": [{"round": r["round"], "ref": "cmsg_u"} for r in new],
+                  "wrong_ids": [], "missed": 0, "duplicate_rate": 0.0}
+        m = agenda.metrics(new, labels=labels, det_hash="h", attempt=2, attempt_start=start)
+        self.assertEqual((m["labels_ignored"], m["label_rounds"], m["duplicate_rate"]), (True, 0, None))
+        m = agenda.metrics(new, labels=dict(labels, attempt=2), det_hash="h", attempt=2, attempt_start=start)
+        self.assertEqual((m["labels_ignored"], m["label_rounds"]), (False, 3))
+
     def test_metrics_v2_guards(self):
         """검증 4차: 회차 몰아 돌리기·선택 인자·감지 코드 해시·알림 반복 셈."""
         _, recs = self.rounds(lambda i: [cand("t:a")], 3)
@@ -950,6 +982,46 @@ TODOS = """| 날짜 | 할 일 | 저장소 | 근거 |
 
 
 class Discover(unittest.TestCase):
+    def test_shadow_freeze_and_attempt(self):
+        """고정 해시와 다르면 기록 안 함(3). 모의 소진은 이번 시도 선택만 쓴다."""
+        import tempfile, io, contextlib
+        orig = discover.freeze
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                inbox = Path(d)
+                (inbox / "CLAUDE.md").write_text("x", encoding="utf-8")
+                cur = discover.det_hash()
+                discover.freeze = lambda: {"active": True, "attempt": 2, "det_hash": "0" * 16}
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(discover.shadow(inbox, NOW, [cand()], {"t"}, [], "s1"), 3)
+                self.assertFalse((inbox / "agenda_shadow.jsonl").exists())
+                self.assertIn("고정 파일 바뀜", out.getvalue())
+                discover.freeze = lambda: {"active": True, "attempt": 2, "det_hash": cur,
+                                           "attempt_start": agenda.iso(NOW + H)}
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(discover.shadow(inbox, NOW, [cand()], {"t"}, [], "s1"), 0)  # 시작 전 → 안 씀
+                self.assertFalse((inbox / "agenda_shadow.jsonl").exists())
+                # 1차에서 t:a 를 고름 → 1차 다음 회차는 모의 소진으로 안 고름, 2차(같은 해시) 첫 회차는 다시 고름
+                discover.freeze = lambda: {"active": True, "attempt": 1, "det_hash": cur}
+                with contextlib.redirect_stdout(io.StringIO()):
+                    discover.shadow(inbox, NOW, [cand()], {"t"}, [], "s1")
+                    discover.shadow(inbox, NOW + 8 * H, [cand()], {"t"}, [], "s2")
+                    discover.freeze = lambda: {"active": True, "attempt": 2, "det_hash": cur}
+                    discover.shadow(inbox, NOW + 16 * H, [cand()], {"t"}, [], "s3")
+                recs = [json.loads(x) for x in (inbox / "agenda_shadow.jsonl").read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([(r["attempt"], r["served_n"], [x["id"] for x in r["picked"]]) for r in recs],
+                                 [(1, 0, ["t:a"]), (1, 1, []), (2, 0, ["t:a"])])
+        finally:
+            discover.freeze = orig
+
+    def setUp(self):
+        self._freeze = discover.freeze
+        discover.freeze = lambda: {"active": True, "attempt": 2, "det_hash": discover.det_hash()}  # 실제 시작 시각과 분리
+
+    def tearDown(self):
+        discover.freeze = self._freeze
+
     def test_shadow_cli_appends_once(self):
         import tempfile, io, contextlib
         with tempfile.TemporaryDirectory() as d:

@@ -1,0 +1,18 @@
+{
+ "about": "A2 그림자 기준선 고정 정보. active 동안 discover.DET_FILES 해시가 det_hash 와 달라지면 PR 시험(tests/test_a2_freeze.py)이 실패하고, 그림자 회차는 기록하지 않는다. 재시작은 사용자 승인 뒤 attempt 를 올리고 history 에 지난 시도를 남긴다. 기준 docs/AUTONOMY_A2_BASELINE.md",
+ "active": true,
+ "attempt": 2,
+ "attempt_start": "2026-12-09T00:00:00Z",
+ "det_hash": "a79ce014951ded51",
+ "approved": "사용자 2026-12-08 22:58 KST 재시작 승인 (조건 1~7)",
+ "history": [
+  {
+   "attempt": 1,
+   "det_hash": "a7c8f06982aa66cd",
+   "from": "2026-12-07T00:15:33Z",
+   "to": "2026-12-09T00:00:00Z",
+   "result": "FAIL",
+   "reason": "ai-hq #128 이 고정 파일 dashboard/runs.py 를 바꿔 12-08 15:13·21:13 KST 2회차가 다른 해시(c63136f595e723aa)로 기록됨 → 섞인 기록 2. #143 으로 되돌렸지만 같은 시도 안이라 영구 불합격"
+  }
+ ]
+}

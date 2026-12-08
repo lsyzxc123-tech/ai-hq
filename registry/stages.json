@@ -181,7 +181,7 @@
     "independent": 4,
     "ci": "linux,windows"
    },
-   "note": "기준선 측정 중: 첫 회차 12-07 09:13 KST, 하루 3회 기존 예약. 36회차·13일 뒤(이르면 12-20) judge + 사용자 표본 확인. 기준 docs/AUTONOMY_A2_BASELINE.md"
+   "note": "1차 시도 FAIL 확정(12-08, #128 고정 파일 변경, 기록 보존). 2차 시도 12-09 09:13 KST 부터(사용자 재시작 승인), 이르면 12-21 judge + 표본 확인. 시도·고정 registry/a2_freeze.json, 기준 docs/AUTONOMY_A2_BASELINE.md"
   },
   {
    "id": "A3",
@@ -886,7 +886,7 @@
    "stage": "A2",
    "kind": "verify",
    "status": "open",
-   "title": "A2 기준선 판정 PASS (36회차·13일, 사용자 표본 확인 포함)",
+   "title": "A2 2차 시도 기준선 판정 PASS (36회차·12일 간격, 사용자 표본 확인 포함)",
    "doc": "docs/AUTONOMY_A2_BASELINE.md",
    "checks": [],
    "evidence": [],
