@@ -406,6 +406,11 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 /* 장식용 움직임 끔 (불러오는 중 표시만 남김) */
 .hq *,.hq *::before,.hq *::after{animation:none!important;transition:none!important}
 .hq-btn.busy::after,.hq-ptr.spin::after{animation:hq-spin .7s linear infinite!important}
+/* 눌림·hover 반응만 허용 (디자인 시스템 v1.1): 색·테두리 150ms ease-out, 누르면 0.97배 120ms. 움직임 줄이기 설정이면 전부 끔 */
+@media (prefers-reduced-motion:no-preference){
+.hq .hq-btn,.hq .ds-kpi,.hq .hq-card,.hq .hq-unit,.hq .hq-tab,.hq .hq-pill,.hq .hq-bchip{transition:background-color .15s ease-out,border-color .15s ease-out,color .15s ease-out,transform .12s ease-out!important}
+.hq .hq-btn:active,.hq .ds-kpi:active,.hq .hq-tab:active,.hq .hq-pill:active,.hq .hq-bchip:active{transform:scale(.97)}
+}
 /* ---- 첫 화면 개요 ---- */
 .ds-status{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:12px 16px;border:1px solid var(--ds-line);border-left:3px solid var(--ds-fg-3);border-radius:var(--ds-r);background:var(--ds-surface)}
 .ds-status.ok{border-left-color:var(--ds-ok)}.ds-status.warn{border-left-color:var(--ds-warn)}.ds-status.bad{border-left-color:var(--ds-bad)}
