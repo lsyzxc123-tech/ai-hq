@@ -1,0 +1,37 @@
+{
+ "about": "numleak 확인된 위험·조치 대기. 허용(allow_num)·알고 있음(numleak_seen)과 달리 until(이 날까지 쉼, KST) 다음 날 자동으로 경보 다시 켜짐, 걸린 공개 줄 내용(digest)이 바뀌면 바로 경보. 탐지·위험 장부는 그대로. 값은 적지 않는다.",
+ "items": [
+  {
+   "key": "ai-securities-engine|scripts/rehearsal.py|설정 숫자(이름=값)|지금 파일",
+   "digest": "67b22453e7d3be8c",
+   "until": "2026-12-19",
+   "status": "확인된 위험·조치 대기",
+   "why": "위험 R8 확정 건. 증권사 평가 동결이라 12-19 판정 뒤 engine_params 로 옮기고 재검증. 12-20 부터 미해결이면 경보 다시 켜짐",
+   "ref": "사용자 2026-12-09 00:51 KST 조건부 승인 (영구 허용 아님)"
+  },
+  {
+   "key": "ai-securities-engine|scripts/research/insider.py|설정 숫자(이름=값)|지금 파일",
+   "digest": "e0609cf4c70b8932",
+   "until": "2026-12-19",
+   "status": "확인된 위험·조치 대기",
+   "why": "위험 R8 확정 건. 증권사 평가 동결이라 12-19 판정 뒤 engine_params 로 옮기고 재검증. 12-20 부터 미해결이면 경보 다시 켜짐",
+   "ref": "사용자 2026-12-09 00:51 KST 조건부 승인 (영구 허용 아님)"
+  },
+  {
+   "key": "ai-securities-engine|scripts/research/score_order.py|설정 숫자(이름=값)|지금 파일",
+   "digest": "8402fc4d34bbbbad",
+   "until": "2026-12-19",
+   "status": "확인된 위험·조치 대기",
+   "why": "위험 R8 확정 건. 증권사 평가 동결이라 12-19 판정 뒤 engine_params 로 옮기고 재검증. 12-20 부터 미해결이면 경보 다시 켜짐",
+   "ref": "사용자 2026-12-09 00:51 KST 조건부 승인 (영구 허용 아님)"
+  },
+  {
+   "key": "ai-securities-engine|scripts/research/weight_sim.py|설정 숫자(이름=값)|지금 파일",
+   "digest": "026212059ec4eafb",
+   "until": "2026-12-19",
+   "status": "확인된 위험·조치 대기",
+   "why": "위험 R8 확정 건. 증권사 평가 동결이라 12-19 판정 뒤 engine_params 로 옮기고 재검증. 12-20 부터 미해결이면 경보 다시 켜짐",
+   "ref": "사용자 2026-12-09 00:51 KST 조건부 승인 (영구 허용 아님)"
+  }
+ ]
+}
