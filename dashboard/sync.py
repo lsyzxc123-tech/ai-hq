@@ -8,6 +8,7 @@
    경로 자리에 `PR` 이라고 쓰면 (`<!-- 자동 시작: <저장소> PR -->`) 문서 대신 그 저장소의 PR 목록으로 단계 하나를 만든다
    (열림 → 진행 중, 머지 → 완료, 머지 없이 닫힘 → 뺌). 로드맵 문서를 둘 수 없는 공개 실행 저장소용 — ai-securities-engine·chart-ai-engine·earnings-ai-engine·swing-lab-engine·price-tag-atlas-pipeline.
    GitHub 을 못 읽으면 그대로 둔다.
+3. 일정 정리 — `## 일정` 표에서 `@저장소#번호` 의 PR 이 끝났거나 날짜가 지난 Claude·자동 줄을 뺀다 (prune_dates). 사용자(너) 줄은 날짜가 7일 넘게 지나면 알림만.
 2. PR 연결 — 항목 끝의 `@저장소#번호` 표시를 GitHub 상태로 맞춘다 (모든 저장소).
    전부 머지됨 → [x] · 하나라도 열림 → [~] ('(너)' 결정 항목은 그대로) · 머지 없이 닫힘 → 그대로 두고 알림. gh 가 없으면 건너뜀.
 
@@ -20,6 +21,7 @@
 import json
 import re
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import registry
@@ -255,6 +257,49 @@ def link_prs(text, log):
         out.append(line)
     return "\n".join(out) + "\n"
 
+DATE_TOK = re.compile(r"(?:(\d{4})-)?(\d\d)-(\d\d)")
+
+
+def last_date(cell, today):
+    """일정 표 날짜 칸 → 가장 늦은 날짜. '지금'·날짜 없음이면 None. 연도가 없으면 올해 (오늘보다 6달 넘게 앞이면 내년)."""
+    out = []
+    for y, m, d in DATE_TOK.findall(cell):
+        try:
+            dt = datetime(int(y) if y else today.year, int(m), int(d)).date()
+        except ValueError:
+            continue
+        if not y and (today - dt).days > 183:
+            dt = dt.replace(year=dt.year + 1)
+        out.append(dt)
+    return max(out) if out else None
+
+
+def prune_dates(text, log, today=None):
+    """'## 일정' 표 자동 정리 — 낡은 줄이 사용자 화면(너가 할 일)에 남지 않게 한다.
+    ① 줄 끝 `@저장소#번호` 의 PR 이 열려 있지 않으면(머지·닫힘) 줄을 뺀다 (사용자 할 일은 PR 이 끝나면 같이 끝남).
+    ② 날짜가 오늘보다 지난 줄 중 누가=Claude·자동 이면 뺀다 ('지난 줄은 지운다' 규칙을 코드로). 누가=너 는 지운 일을 사용자만 아니까 남기고 7일 넘으면 알림만.
+    GitHub 을 못 읽으면(상태 None) 그 줄은 그대로 둔다."""
+    today = today or datetime.now(timezone(timedelta(hours=9))).date()
+    cache, out, on = {}, [], False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            on = line[3:].strip() == roadmap_md.DATES
+        if on and line.startswith("|"):
+            c = [x.strip() for x in line.strip().strip("|").split("|")]
+            if len(c) >= 4 and c[0] not in ("날짜", "") and not set("".join(c)) <= set("-: "):
+                states = [pr_state(r, n, cache) for r, n in TAG.findall(line)]
+                d = last_date(c[0], today)
+                if states and all(st in ("merged", "closed") for st in states):
+                    log.append(f"일정 정리 (PR 끝남): {c[1]} {c[2][:50]}")
+                    continue
+                if d and d < today and c[3] != "너":
+                    log.append(f"일정 정리 (날짜 지남): {c[0]} {c[1]} {c[2][:50]}")
+                    continue
+                if d and (today - d).days > 7 and c[3] == "너":
+                    log.append(f"확인 필요 (사용자 일정 7일 넘게 지남): {c[0]} {c[2][:50]}")
+        out.append(line)
+    return "\n".join(out) + "\n"
+
 
 def ensure_sections(text, reg, log):
     """명부에서 로드맵을 읽는 저장소마다 자동 구간이 있게 한다 (없으면 넣음). 다른 줄은 건드리지 않는다."""
@@ -304,7 +349,7 @@ def main():
     except Exception as e:
         text = old
         log.append(f"명부를 못 읽어 명부 연결 건너뜀 ({type(e).__name__})")
-    new = roadmap_md.rewrite(link_prs(link_docs(text, log), log))
+    new = roadmap_md.rewrite(prune_dates(link_prs(link_docs(text, log), log), log))
     roadmap_md.PATH.write_text(new, encoding="utf-8")
     print("\n".join(log) or "연결할 것 없음")
     print("바뀜" if new != old else "그대로")

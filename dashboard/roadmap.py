@@ -113,7 +113,7 @@ def table(text, title):
 
 def dates(text):
     """'## 일정' 표 → [{id, date, project, what, who}] (날짜순 그대로)."""
-    return [{"id": str(i), "date": c[0], "project": c[1], "what": c[2], "who": c[3]}
+    return [{"id": str(i), "date": c[0], "project": c[1], "what": re.sub(r"\s*@[\w.-]+#\d+", "", c[2]), "who": c[3]}
             for i, c in enumerate(table(text, DATES)) if len(c) >= 4]
 
 
