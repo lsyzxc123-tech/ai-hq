@@ -1048,7 +1048,9 @@ dash.draw('rmMine', (el) => {
   const mine = d.data.filter((r) => String(r.who).trim() === '너');
   if (!mine.length) return el.replaceChildren(mk('li', 'hq-empty', '날짜가 정해진 네 일이 없습니다.'));
   el.replaceChildren(...mine.map((r) => {
-    const li = mk('li'); const w = mk('span'); w.append(String(r.what), mk('span', 'pj', String(r.project)));
+    const li = mk('li'); const w = mk('span');
+    String(r.what).split(/(https:\/\/[^\s)]+)/).forEach((t, k) => { if (k % 2) { const a = mk('a', null, t.replace(/^https:\/\//, '')); a.href = t; a.target = '_blank'; a.rel = 'noopener noreferrer'; w.append(a); } else if (t) w.append(t); });
+    w.append(mk('span', 'pj', String(r.project)));
     li.append(mk('span', 'when', String(r.date)), w); return li;
   }));
 });
