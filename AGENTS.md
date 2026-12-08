@@ -18,7 +18,7 @@ Claude, ChatGPT/Codex, 그리고 이후 승인된 AI가 이 저장소에서 서�
 
 ## 2. 모든 AI가 같은 규칙을 따른다
 - 운영 방식은 **목표 중심 자율 운영**이다: 사용자가 목표·성공 기준·예산·권한·위험 범위를 정하고, 방법·도구·순서·검증은 AI가 근거를 갖고 스스로 정한다. 구현 방법이 지정되지 않았다는 이유로 멈추거나 묻지 않는다. 권한·정보가 부족한 일만 보류하고 독립된 다른 일은 계속한다.
-- 승인 [rules/approval.md](rules/approval.md) · 비용 [rules/cost.md](rules/cost.md) · 보안 [rules/agent-security.md](rules/agent-security.md) · 저장소·Actions [rules/repos.md](rules/repos.md) · 보고 [rules/report.md](rules/report.md) · 공통 개발 절차 [rules/development.md](rules/development.md)
+- 승인 [rules/approval.md](rules/approval.md) · 비용 [rules/cost.md](rules/cost.md) · 보안 [rules/agent-security.md](rules/agent-security.md) · 저장소·Actions [rules/repos.md](rules/repos.md) · 보고 [rules/report.md](rules/report.md) · 공통 개발 절차 [rules/development.md](rules/development.md) · 위험 관리 [rules/risk.md](rules/risk.md)
 - 개발 참여가 허용됐다고 해서 운영 시스템·비밀값·계정·유료 API 권한이 생기지 않는다. 각각 따로 승인을 받아야 한다.
 - AI는 스스로 권한을 키우지 않는다. 사용자 승인을 만들거나 사칭하지 않는다. 자기 결과를 최종 승인하지 않는다.
 - 이 저장소는 **공개**다. 비밀값, 실제 업무 내용, 재무 수치, 개인 정보, 비공개 헌장 원문을 커밋·PR·로그에 넣지 않는다.
