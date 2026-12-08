@@ -624,6 +624,9 @@ class A1Review(unittest.TestCase):
         wrong_hash = dict(new[0], det_hash="other", round="w", at=agenda.iso(NOW + 60 * H))
         self.assertEqual(agenda.metrics(new + [wrong_hash], det_hash="h", attempt=2, attempt_start=start)
                          ["mixed_records"], 1)
+        early = dict(new[0], round="e", at=agenda.iso(NOW - 24 * H))  # 시작 전 시각의 2차 기록 → 섞임
+        self.assertEqual(agenda.metrics(new + [early], det_hash="h", attempt=2, attempt_start=start)
+                         ["mixed_records"], 1)
         labels = {"attempt": 1, "confirmed": [{"round": r["round"], "ref": "cmsg_u"} for r in new],
                   "wrong_ids": [], "missed": 0, "duplicate_rate": 0.0}
         m = agenda.metrics(new, labels=labels, det_hash="h", attempt=2, attempt_start=start)
@@ -994,6 +997,11 @@ class Discover(unittest.TestCase):
                     self.assertEqual(discover.shadow(inbox, NOW, [cand()], {"t"}, [], "s1"), 3)
                 self.assertFalse((inbox / "agenda_shadow.jsonl").exists())
                 self.assertIn("고정 파일 바뀜", out.getvalue())
+                discover.freeze = lambda: {"active": True, "attempt": 2, "det_hash": cur,
+                                           "attempt_start": agenda.iso(NOW + H)}
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(discover.shadow(inbox, NOW, [cand()], {"t"}, [], "s1"), 0)  # 시작 전 → 안 씀
+                self.assertFalse((inbox / "agenda_shadow.jsonl").exists())
                 # 1차에서 t:a 를 고름 → 1차 다음 회차는 모의 소진으로 안 고름, 2차(같은 해시) 첫 회차는 다시 고름
                 discover.freeze = lambda: {"active": True, "attempt": 1, "det_hash": cur}
                 with contextlib.redirect_stdout(io.StringIO()):
@@ -1006,6 +1014,13 @@ class Discover(unittest.TestCase):
                                  [(1, 0, ["t:a"]), (1, 1, []), (2, 0, ["t:a"])])
         finally:
             discover.freeze = orig
+
+    def setUp(self):
+        self._freeze = discover.freeze
+        discover.freeze = lambda: {"active": True, "attempt": 2, "det_hash": discover.det_hash()}  # 실제 시작 시각과 분리
+
+    def tearDown(self):
+        discover.freeze = self._freeze
 
     def test_shadow_cli_appends_once(self):
         import tempfile, io, contextlib

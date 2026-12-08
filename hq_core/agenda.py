@@ -855,7 +855,7 @@ def _attempt_of(r, attempt_start):
     return None
 
 
-def metrics(records, *, labels=None, det_hash=None, attempt=None, attempt_start=None):
+def metrics(records, *, labels=None, det_hash=None, attempt=None, attempt_start=None, attempt_from=None):
     """그림자 기록 → A2 지표. 공식 판정은 보관함 파일 전체를 읽는 `discover.py judge` 로만 한다(골라 넘기기 방지).
     - 유효 기록: mode=shadow·executed=False·정책 해시 같음·선택 인자 없음·(det_hash 주면) 감지 코드 해시 같음.
       아니면 섞인 기록. 같은 6시간 칸의 두 번째 기록부터는 회차로 안 셈.
@@ -865,7 +865,9 @@ def metrics(records, *, labels=None, det_hash=None, attempt=None, attempt_start=
     labels = labels or {}
     c = A2_CRITERIA
     if attempt is not None:
-        return _metrics_attempt(records, labels, det_hash, attempt, attempt_start)
+        # attempt_start = 칸 없는 옛 기록을 1차로 보는 경계, attempt_from = 이번 시도 첫 허용 시각 (기본: attempt_start)
+        frm = attempt_from if attempt_from is not None else (attempt_start if attempt > 1 else None)
+        return _metrics_attempt(records, labels, det_hash, attempt, attempt_start, frm)
     good, other, bad = [], [], 0
     for r in records:
         if not (isinstance(r, dict) and r.get("mode") == "shadow" and r.get("executed") is False):
@@ -882,7 +884,7 @@ def metrics(records, *, labels=None, det_hash=None, attempt=None, attempt_start=
     return _finish(good, labels, {"mixed_records": mixed, "previous_attempt_records": previous})
 
 
-def _metrics_attempt(records, labels, det_hash, attempt, attempt_start):
+def _metrics_attempt(records, labels, det_hash, attempt, attempt_start, attempt_from):
     """명시 시도 번호 판정 (A2 재시작 12-08). 이번 시도 = attempt 칸이 같은 기록만.
     해시가 원래 값으로 돌아와도 옛 시도 기록은 섞이지 않는다(시도 번호로 가름).
     - 이번 시도 기록인데 정책·감지 코드 해시·선택 인자가 다르면 섞인 기록.
@@ -898,7 +900,8 @@ def _metrics_attempt(records, labels, det_hash, attempt, attempt_start):
             previous_bad += not shadow_ok
             continue
         if (a == attempt and shadow_ok and r.get("cfg_hash") == cfg_hash() and r.get("select_args") == []
-                and (det_hash is None or r.get("det_hash") == det_hash) and isinstance(r.get("at"), str)):
+                and (det_hash is None or r.get("det_hash") == det_hash) and isinstance(r.get("at"), str)
+                and (attempt_from is None or r["at"] >= attempt_from)):  # 시작 전 기록은 섞인 기록 (간격 부풀리기 방지)
             good.append(r)
         else:
             mixed += 1
