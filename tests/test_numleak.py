@@ -35,6 +35,14 @@ class NumLeak(unittest.TestCase):
         self.assertFalse(N.hits_in_line('{"fake_limit_pct": 7.5}', self.pairs, self.bigs))   # 값이 다름
         self.assertFalse(N.hits_in_line('{"other_pct": 7.7}', self.pairs, self.bigs))        # 키가 다름
 
+    def test_tuple_assignment_pairs(self):
+        # 여러 이름 대입도 이름·값이 같은 짝이면 잡는다 (위험 R8)
+        self.assertTrue(N.hits_in_line("OTHER, FAKE_LIMIT_PCT = 3, 7.70   # 메모", self.pairs, self.bigs))
+        self.assertTrue(N.hits_in_line("A, FAKE_LIMIT_PCT = (1, 7.7)", self.pairs, self.bigs))
+        self.assertFalse(N.hits_in_line("OTHER, FAKE_LIMIT_PCT = 3, 7.5", self.pairs, self.bigs))   # 값이 다름
+        self.assertFalse(N.hits_in_line("A, B = 1, 2, 3", self.pairs, self.bigs))                   # 개수가 안 맞음
+        self.assertEqual(N.tuple_pairs("X, Y = 10_000, 0.5"), [("X", "10000"), ("Y", "0.5")])
+
     def test_big_number_anywhere_but_not_dates(self):
         self.assertEqual(N.hits_in_line("equity = 987,654.32  # 메모", self.pairs, self.bigs), [("big", "money")])
         self.assertFalse(N.hits_in_line("date 2026-12-03 20261203", self.pairs, self.bigs))

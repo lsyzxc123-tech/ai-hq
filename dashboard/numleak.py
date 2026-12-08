@@ -45,6 +45,8 @@ TEXT_EXT = {".py", ".js", ".ts", ".json", ".yaml", ".yml", ".toml", ".md", ".txt
 SKIP_PUBLIC = ("package-lock.json", "yarn.lock", "poetry.lock", "Pipfile.lock")
 NUM = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?(?![\w])")
 PAIR = re.compile(r"""["']?([A-Za-z_][\w\-]{1,60})["']?\s*[:=]\s*(-?\d[\d,]*(?:\.\d+)?)(?![\w.])""")
+# 여러 이름 대입 `A, B = 30, 10` (코드 상수). 2026-12-09 위험 R8: PAIR 로는 못 잡던 공개 엔진 상수 발견
+TUPLE = re.compile(r"^\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)+)\s*=\s*\(?\s*(-?[\d_.]+(?:\s*,\s*-?[\d_.]+)+)\s*\)?\s*(?:#.*)?$")
 KIND = {"pair": "설정 숫자(이름=값)", "big": "큰 숫자(잔고·금액)"}
 # 원본이 장부·한도면 빨강, 전략·운영 설정이면 노랑 (공개해도 되는지 판단). 원본 파일 이름은 결과에 안 적는다.
 MONEY_SRC = ("ai-securities:ledger/", "ai-securities:firm/gate_rules.yaml", "ai-securities:firm/limits.yaml",
@@ -154,12 +156,29 @@ def private_prints():
     return pairs, bigs, used
 
 
+def tuple_pairs(line):
+    """`A, B = 1, 2` 처럼 한 줄에 여러 이름을 대입한 것을 (이름, 값) 짝으로 편다 (PAIR 는 마지막 이름만 못 봄)."""
+    m = TUPLE.match(line)
+    if not m:
+        return []
+    ks = [k.strip() for k in m.group(1).split(",")]
+    vs = [v.strip() for v in m.group(2).strip().strip("()").split(",")]
+    if len(ks) != len(vs):
+        return []
+    return [(k, v.replace("_", "")) for k, v in zip(ks, vs) if NUM.fullmatch(v.replace("_", ""))]
+
+
 def hits_in_line(line, pairs, bigs):
     """이 줄에서 걸린 종류 목록."""
     out = []
     for m in PAIR.finditer(line):
         c = canon(m.group(2))
         cat = pairs.get(f"{m.group(1).lower()}={c}") if c else None
+        if cat:
+            out.append(("pair", cat))
+    for k, v in tuple_pairs(line):
+        c = canon(v)
+        cat = pairs.get(f"{k.lower()}={c}") if c else None
         if cat:
             out.append(("pair", cat))
     for m in NUM.finditer(line):
