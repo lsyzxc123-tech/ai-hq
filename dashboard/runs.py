@@ -106,3 +106,5 @@ def collect(repo_names, private=frozenset()):
                      "last_kst": last.astimezone(KST).strftime("%m-%d %H:%M") if last else "",
                      "hours_ago": round((now - last).total_seconds() / 3600, 1) if last else None})
     return rows
+
+# A2 고정 파일 변경 차단 실증 2 (머지 안 함)
