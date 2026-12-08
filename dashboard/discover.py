@@ -356,8 +356,8 @@ def main(argv=None):
         return 0
     if cmd == "shadow" and len(argv) in (2, 3):
         return shadow(Path(argv[1]), now, cands, ran, missing, argv[2] if len(argv) == 3 else None)
-    if cmd == "judge" and len(argv) == 2:
-        return judge(Path(argv[1]))
+    if cmd == "judge" and len(argv) in (2, 3):
+        return judge(Path(argv[1]), int(argv[2]) if len(argv) == 3 else None)
     print(__doc__)
     return 2
 
@@ -387,15 +387,34 @@ def det_hash():
     return h.hexdigest()[:16]
 
 
-def judge(inbox):
-    """A2 공식 판정: 보관함 agenda_shadow.jsonl 전체 + agenda_labels.json 을 직접 읽는다 (골라 넘기기 불가)."""
+FREEZE = HQ / "registry" / "a2_freeze.json"
+
+
+def freeze():
+    """A2 고정 정보 (registry/a2_freeze.json): 이번 시도 번호·시작 시각·고정 해시·지난 시도 기록."""
+    return json.loads(FREEZE.read_text(encoding="utf-8"))
+
+
+def judge(inbox, attempt=None):
+    """A2 공식 판정: 보관함 agenda_shadow.jsonl 전체 + agenda_labels.json 을 직접 읽는다 (골라 넘기기 불가).
+    시도 번호로 가른다(같은 해시가 다시 와도 옛 시도 기록은 안 섞임). 지난 시도는 그 시도의 고정 해시로 다시 잰다."""
+    fz = freeze()
+    attempt = attempt or fz["attempt"]
+    if attempt == fz["attempt"]:
+        want, start = det_hash(), fz["attempt_start"]
+    else:
+        h = [x for x in fz["history"] if x["attempt"] == attempt]
+        if not h:
+            print("모르는 시도")
+            return 2
+        want, start = h[0]["det_hash"], h[0]["to"]
     recs = _read_jsonl(inbox / "agenda_shadow.jsonl")
     lp = inbox / "agenda_labels.json"
     labels = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else None
-    m = agenda.metrics(recs, labels=labels, det_hash=det_hash())
+    m = agenda.metrics(recs, labels=labels, det_hash=want, attempt=attempt, attempt_start=start)
     res, ok = agenda.judge(m)
-    print(json.dumps({"pass": ok, "criteria_version": agenda.A2_CRITERIA["version"], "result": res,
-                      "metrics": m}, ensure_ascii=False, indent=1))
+    print(json.dumps({"pass": ok, "attempt": attempt, "criteria_version": agenda.A2_CRITERIA["version"],
+                      "result": res, "metrics": m}, ensure_ascii=False, indent=1))
     return 0 if ok else 1
 
 
@@ -411,11 +430,17 @@ def shadow(inbox, now, cands, ran, missing, round_id=None):
     if any(r.get("round") == round_id for r in prev):
         print(f"그림자 {round_id}: 이미 기록됨 (건너뜀)")
         return 0
-    cur = det_hash()
-    served = {x["effect"] for r in prev if r.get("mode") == "shadow" and r.get("det_hash") == cur
-              and r.get("cfg_hash") == agenda.cfg_hash() for x in r.get("picked", []) if "effect" in x}  # 이번 시도 것만
+    cur, fz = det_hash(), freeze()
+    if fz.get("active") and cur != fz["det_hash"]:
+        # 고정 파일이 바뀜 → 기록하지 않는다(쓰면 이번 시도가 섞인 기록으로 영구 불합격). 예약 회차가 한 줄 알림
+        print(f"A2 고정 파일 바뀜: 감지 코드 해시 {cur} ≠ 고정 {fz['det_hash']} — 그림자 기록 안 함 (되돌리거나 재시작 승인)")
+        return 3
+    att = fz["attempt"]
+    served = {x["effect"] for r in prev if r.get("mode") == "shadow" and r.get("attempt") == att
+              and r.get("det_hash") == cur and r.get("cfg_hash") == agenda.cfg_hash()
+              for x in r.get("picked", []) if "effect" in x}  # 이번 시도 것만 (같은 해시라도 옛 시도 선택은 안 씀)
     new, rec = agenda.shadow_round(_read_jsonl(led), cands, now, ran=ran, missing=missing, round_id=round_id,
-                                   served=served)
+                                   served=served, attempt=att)
     rec["det_hash"] = cur
     for p, rows in ((led, new), (shp, [rec])):
         if rows:

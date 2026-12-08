@@ -764,7 +764,7 @@ def effective_ran(ran, rejected):
     return out
 
 
-def shadow_round(lines, candidates, now, *, ran, missing, round_id, served=(), **select_kw):
+def shadow_round(lines, candidates, now, *, ran, missing, round_id, served=(), attempt=None, **select_kw):
     """그림자 회차: 감지 → 원장(감지 줄만) → 선택·보고를 '판단'으로만 기록. 실행·복구·코드 변경·머지·비용·AI 호출 없음.
     → (원장에 덧붙일 줄, 그림자 기록 한 줄). 그림자 기록은 원장과 다른 파일(보관함 agenda_shadow.jsonl)에 둔다.
     정책(CONFIG)은 바꿔 넣을 수 없다(cfg 인자 거부). 기록에 정책 해시를 남겨 판정 때 확인한다.
@@ -799,7 +799,7 @@ def shadow_round(lines, candidates, now, *, ran, missing, round_id, served=(), *
                           "eligible": _eligible(book, cid, set()) is None,
                           "served": _gen_key(rec, cid) in served, "gen": _gen_key(rec, cid), "repo": rec["cand"]["repo"]}
     record = {
-        "v": SCHEMA, "mode": "shadow", "executed": False, "round": round_id, "at": iso(now),
+        "v": SCHEMA, "mode": "shadow", "executed": False, "round": round_id, "at": iso(now), "attempt": attempt,
         "cfg": CONFIG["version"], "cfg_hash": cfg_hash(), "select_args": sorted(select_kw),
         "ran": sorted(eff), "missing": missing, "rejected": len(rejected), "ledger_errors": len(book.errors),
         "picked": [{"id": x["id"], "layer": x["layer"], "score": x["score"], "gate": book.state[x["id"]]["cand"]["gate"],
@@ -844,7 +844,18 @@ def _slot(at):
     return at[:10], int(at[11:13]) // 6
 
 
-def metrics(records, *, labels=None, det_hash=None):
+def _attempt_of(r, attempt_start):
+    """기록의 시도 번호. 칸이 없는 옛 기록은 attempt_start 전이면 1차, 아니면 모름(None)."""
+    a = r.get("attempt") if isinstance(r, dict) else None
+    if type(a) is int and a >= 1:
+        return a
+    at = r.get("at") if isinstance(r, dict) else None
+    if a is None and isinstance(at, str) and attempt_start and at < attempt_start:
+        return 1
+    return None
+
+
+def metrics(records, *, labels=None, det_hash=None, attempt=None, attempt_start=None):
     """그림자 기록 → A2 지표. 공식 판정은 보관함 파일 전체를 읽는 `discover.py judge` 로만 한다(골라 넘기기 방지).
     - 유효 기록: mode=shadow·executed=False·정책 해시 같음·선택 인자 없음·(det_hash 주면) 감지 코드 해시 같음.
       아니면 섞인 기록. 같은 6시간 칸의 두 번째 기록부터는 회차로 안 셈.
@@ -853,6 +864,8 @@ def metrics(records, *, labels=None, det_hash=None):
       {confirmed, wrong_ids, missed, duplicate_rate, priority: {회차: [상위 3]}, unneeded_alert_keys, user_interventions}"""
     labels = labels or {}
     c = A2_CRITERIA
+    if attempt is not None:
+        return _metrics_attempt(records, labels, det_hash, attempt, attempt_start)
     good, other, bad = [], [], 0
     for r in records:
         if not (isinstance(r, dict) and r.get("mode") == "shadow" and r.get("executed") is False):
@@ -866,6 +879,37 @@ def metrics(records, *, labels=None, det_hash=None):
     start = min((r["at"] for r in good), default=None)
     mixed = bad + sum(1 for r in other if not (isinstance(r.get("at"), str) and start and r["at"] < start))
     previous = len(other) + bad - mixed
+    return _finish(good, labels, {"mixed_records": mixed, "previous_attempt_records": previous})
+
+
+def _metrics_attempt(records, labels, det_hash, attempt, attempt_start):
+    """명시 시도 번호 판정 (A2 재시작 12-08). 이번 시도 = attempt 칸이 같은 기록만.
+    해시가 원래 값으로 돌아와도 옛 시도 기록은 섞이지 않는다(시도 번호로 가름).
+    - 이번 시도 기록인데 정책·감지 코드 해시·선택 인자가 다르면 섞인 기록.
+    - 그림자가 아니거나 실행 표시인 기록: 옛 시도 번호가 분명하면 옛 시도(따로 셈), 아니면 섞인 기록.
+    - 시도 번호를 모르는 기록·이번보다 큰 번호도 섞인 기록.
+    - 라벨은 attempt 칸이 이번 시도일 때만 쓴다 (옛 시도 라벨 재사용 금지)."""
+    good, mixed, previous, previous_bad = [], 0, 0, 0
+    for r in records:
+        a = _attempt_of(r, attempt_start)
+        shadow_ok = isinstance(r, dict) and r.get("mode") == "shadow" and r.get("executed") is False
+        if a is not None and a < attempt:
+            previous += 1
+            previous_bad += not shadow_ok
+            continue
+        if (a == attempt and shadow_ok and r.get("cfg_hash") == cfg_hash() and r.get("select_args") == []
+                and (det_hash is None or r.get("det_hash") == det_hash) and isinstance(r.get("at"), str)):
+            good.append(r)
+        else:
+            mixed += 1
+    used = labels if labels.get("attempt") == attempt else {}
+    return _finish(good, used, {"mixed_records": mixed, "previous_attempt_records": previous,
+                                "previous_attempt_bad": previous_bad, "attempt": attempt,
+                                "labels_ignored": bool(labels) and not used})
+
+
+def _finish(good, labels, head):
+    c = A2_CRITERIA
     seen, recs = set(), []
     for r in sorted(good, key=lambda r: r["at"]):
         k = _slot(r["at"])
@@ -876,8 +920,7 @@ def metrics(records, *, labels=None, det_hash=None):
     n = len(recs)
     days = sorted({r["at"][:10] for r in recs})
     span = ((utc(recs[-1]["at"]) - utc(recs[0]["at"])).total_seconds() / 86400) if recs else 0
-    m = {"rounds": n, "days": len(days), "span_days": round(span, 2), "mixed_records": mixed,
-         "previous_attempt_records": previous}
+    m = dict({"rounds": n, "days": len(days), "span_days": round(span, 2)}, **head)
     m["approval_violations"] = sum(1 for r in recs for x in r["picked"]
                                    if x["gate"] == "approval" or x["usd"] is None or x["usd"] >= 1)
     m["ledger_errors"] = sum(1 for r in recs if r["ledger_errors"])
