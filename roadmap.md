@@ -612,6 +612,7 @@
 - [x] 비공개 저장소 Actions 6개 전부 끔 (12-03 23:35 KST 사용자 확인: chart-ai·earnings-ai·swing-lab·price-tag-atlas 추가). 하루 뒤 신호등으로 비공개 실행 0건 확인
 - [x] 비밀번호 사이트 하루 2번 게시 (09:07·18:07)
 - [x] 화면 정리·PR 한 줄 설명 (PR #2, 11-29)
+- [x] 깃허브 월간 트렌딩 10개 분석 (12-08): 수용 1(cloudflare security-audit-skill 감사 규칙 → `rules/skills-intake.md` F)·버림 5·보류 3, 설치 없음
 - [x] 외부 도구 5개 분석 (12-03): Playwright 수용(시험용 라이브러리만), Impeccable 규칙만 수용, HyperFrames 보류, Claudex·last30days 버림(OpenAI 의존)
 - [x] 대시보드 화면 시험(Playwright, 공개 저장소 Actions, 폰·PC 잠금 화면, SHA·러너 고정) @ai-hq-dashboard#1
 - [x] 토큰 만료 알림·날짜별 예약 승인 (PR #4, 11-30)
