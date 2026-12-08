@@ -9,11 +9,6 @@
 | 날짜 | 할 일 | 저장소 | 근거 |
 |---|---|---|---|
 | 지금 | 본사 읽기 토큰(HQ_READ_TOKEN) 권한 확인 (읽기 전용만, 보안 최우선) — github.com → Settings → Developer settings → Fine-grained tokens → HQ_READ_TOKEN → Repository access 는 'Only select repositories' 로 명부의 읽는 저장소만(모든 저장소 X) → 권한은 Contents: Read-only, Pull requests: Read-only, Actions: Read-only (쓰기 권한 없음) → 만료일은 지금 값(2027-02-27) 이하로 → 저장. Actions 읽기가 있어야 비공개 저장소의 신호등이 '모름' 에서 바뀜 | ai-hq | dashboard/README.md |
-| 날짜 없음 | #100 예약 누락 대책 — 초안·공개 엔진 전환 뒤 여기서 머지해도 효과 없음. 채팅에 "100 엔진으로"(추천) 또는 "100 닫기" | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/100 |
-| 날짜 없음 | #105 PR 시험 보강 승인 여부 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/105 |
-| 날짜 없음 | #114 점수 순서 비교 도구 — 할 일 없음: 3단계로 내려가 #108 머지 뒤 자동 머지 | ai-securities | https://github.com/lsyzxc123-tech/ai-securities/pull/114 |
-| 날짜 없음 | oci-auto-retry PR #2·#3 검토 | oci-auto-retry | https://github.com/lsyzxc123-tech/oci-auto-retry/pulls |
-| 날짜 없음 | momentum-bot v2 설계·합격 기준 "승인" 여부 | momentum-bot | docs/v2_설계.md |
 | 날짜 없음 | SEC_USER_AGENT 저장소 변수 값 정하기 (별도 연락용 주소) | ai-securities | docs/승인_대기.md 2절 |
 | 지금 | OCI 백업·점검 1회 (Cloud Shell) | oci-auto-retry | https://github.com/lsyzxc123-tech/oci-auto-retry/blob/main/docs/확보_순서.md |
 | 지금 | 서명 키 만들기 + 저장소 변수 HQ_APPROVER_FP 등록 | ai-hq | https://github.com/lsyzxc123-tech/ai-hq/settings/variables/actions |
