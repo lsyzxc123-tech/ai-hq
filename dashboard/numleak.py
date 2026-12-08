@@ -18,6 +18,7 @@
 """
 import csv
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -235,11 +236,13 @@ def scan_tree(repo, d, pairs, bigs):
             if len(ln) > 3000:
                 continue
             for k in hits_in_line(ln, pairs, bigs):
-                e = per.setdefault(k, [i, 0, mask(ln)])
+                e = per.setdefault(k, [i, 0, mask(ln), hashlib.sha256()])
                 e[1] += 1
-        for (k, cat), (line, cnt, ctx) in per.items():
+                e[3].update(ln.strip().encode("utf-8") + b"\n")
+        for (k, cat), (line, cnt, ctx, h) in per.items():
+            # digest = 걸린 공개 줄들의 내용 지문 (공개된 줄이라 새로 드러나는 값 없음). 내용이 바뀌면 달라진다 → 보류 풀림
             found.append({"repo": repo, "where": "지금 파일", "path": n, "line": line, "kind": KIND[k], "count": cnt,
-                          "level": "빨강" if cat == "money" else "노랑",
+                          "level": "빨강" if cat == "money" else "노랑", "digest": h.hexdigest()[:16],
                           **({"ctx": ctx} if SHOW else {})})
     return found
 
@@ -328,6 +331,32 @@ def load_seen():
         return set()
 
 
+PENDING = HQ / "dashboard" / "numleak_pending.json"
+
+
+def load_pending():
+    """'확인된 위험·조치 대기' 목록 [{key, digest, until(YYYY-MM-DD, KST), why, ref}]. 허용·알고 있음과 다르다:
+    만료일 전이고 내용 지문(digest)이 같을 때만 반복 경보를 쉬고, 만료되거나 내용이 바뀌면 다시 경보한다.
+    탐지 자체(collect·main 출력)와 위험 장부는 그대로다 (사용자 2026-12-09)."""
+    try:
+        return json.loads(PENDING.read_text(encoding="utf-8")).get("items", [])
+    except Exception:
+        return []
+
+
+def pending_state(f, pending, today):
+    """→ ('', 경보 안 함) 쉬는 중이면 사유, 아니면 '' (경보) 와 덧붙일 말."""
+    for p in pending:
+        if p.get("key") != key_of(f):
+            continue
+        if today > p.get("until", ""):
+            return "", f" (조치 대기 만료 {p.get('until')} → 경보 다시 켬)"
+        if p.get("digest") != f.get("digest"):
+            return "", " (조치 대기였는데 내용이 바뀜 → 경보)"
+        return "대기", ""
+    return "", ""
+
+
 def alert_lines():
     """예약 회차용: 허용도 아니고 '알고 있음' 목록(numleak_seen.json)에도 없는 새 곳만. 값·키 이름은 안 적는다.
     비공개 저장소를 못 읽으면 None (점검 못 함)."""
@@ -335,8 +364,16 @@ def alert_lines():
     if found is None:
         return None
     seen = load_seen()
-    out = [f"- {f['level']} · {f['repo']} · {f['path']} · {f['kind']} ×{f['count']}"
-           for f in found if not f["allowed"] and key_of(f) not in seen]
+    pending = load_pending()
+    today = datetime.now(KST).strftime("%Y-%m-%d")
+    out = []
+    for f in found:
+        if f["allowed"] or key_of(f) in seen:
+            continue
+        rest, note = pending_state(f, pending, today)
+        if rest:
+            continue
+        out.append(f"- {f['level']} · {f['repo']} · {f['path']} · {f['kind']} ×{f['count']}{note}")
     if out and LAST_STALE:
         out.append(f"(최신을 못 받은 폴더 {', '.join(sorted(LAST_STALE))} — 오래된 내용을 봤을 수 있음. 이미 고친 것이면 다음 회차에 사라짐)")
     return out
@@ -386,8 +423,11 @@ def main():
           + (f" / 비공개 폴더 없음: {', '.join(missing)}" if missing else ""))
     print(f"걸린 곳 {len(live)}군데 (빨강 {sum(f['level'] == '빨강' for f in live)} · 노랑 {sum(f['level'] == '노랑' for f in live)} · "
           f"새로 생김 {sum(f['new'] for f in live)} · 허용 {len(found) - len(live)})")
+    pending, today = load_pending(), datetime.now(KST).strftime("%Y-%m-%d")
     for f in live:
-        print(f" - {'[새로] ' if f['new'] else ''}{f['level']} {f['repo']} {f['path']}:{f['line']} [{f['where']}] {f['kind']} ×{f['count']}"
+        rest, note = pending_state(f, pending, today)
+        tag = next((f" [확인된 위험·조치 대기 ~{p['until']}, 반복 경보 쉼]" for p in pending if rest and p.get("key") == key_of(f)), note)
+        print(f" - {'[새로] ' if f['new'] else ''}{f['level']} {f['repo']} {f['path']}:{f['line']} [{f['where']}] {f['kind']} ×{f['count']}{tag}"
               + (f"  | {f['ctx']}" if SHOW else ""))
     return 1 if live else 0
 
