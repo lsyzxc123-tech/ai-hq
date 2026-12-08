@@ -227,7 +227,7 @@ units:
     aliases: [bid-brief]
     role: 나라장터 공고를 참가자격으로 걸러 아침 메일로 보내는 서비스 (지금은 베타 신청 페이지)
     capabilities: [베타 신청 페이지]
-    status: archived  # 2026-12-06 저장소가 계정 저장소 목록에 없음 (사용자 확인, 삭제·이전 추정). 되살리면 active + read 줄 지우기
+    status: archived  # 종료: 2026-12-08 사용자가 저장소 bid-brief 를 삭제 (12-06 목록에서 사라진 것 확인). 이력 보존용으로 남김 — 지우지 않음. 되살리면 active + read 줄 지우기
     claude_project: bidbrief-main
     owner: lsyzxc123-tech
     policies: [bid-brief/CLAUDE.md]
@@ -237,6 +237,25 @@ units:
     threads: []
     repos:
       - {name: bid-brief, kind: 사이트, visibility: public, roadmap: null, read: false, note: "베타 신청 페이지 — 저장소 없음 (12-06)"}
+    tokens: []
+
+  - id: venture
+    name: AI 신사업개발본부
+    type: project
+    parent: hq
+    aliases: [벤처 스튜디오, ai-venture-studio, venture-studio]
+    role: 사업 기회 발굴 + 100점 평가 + Compliance Guard + Business Memory (비상업 연구 모드, 수익화 전역 2027-11-25 이후 별도 단계)
+    capabilities: [사업 기회 발굴, 100점 평가, Compliance Guard]
+    status: quarantined  # 12-08 연결 지시 (등록만으로 권한 없음). 시험·검토 뒤 사용자 확인 받고 paused/active 로
+    claude_project: 모름
+    owner: lsyzxc123-tech
+    policies: [ai-venture-studio/docs/DESIGN.md]
+    permissions: {merge: 승인 후, deploy: 금지, secrets: 승인 후, real_trade: 금지, delete: 승인 후, spend_over_limit: 승인 후}
+    budget: {monthly_usd: 0}
+    roadmap_section: AI 신사업개발본부
+    threads: [명부에 벤처 스튜디오 연결하고 공고브리프 종료]
+    repos:
+      - {name: ai-venture-studio, kind: 핵심, visibility: private, roadmap: null, read: false, note: "연구 모드(VS_RESEARCH_ONLY) 유지 — 출시·결제·광고·외부계약 액션 금지. 본사는 아직 읽지 않음"}
     tokens: []
 
   - id: blog
