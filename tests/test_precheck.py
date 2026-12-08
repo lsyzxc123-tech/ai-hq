@@ -307,20 +307,3 @@ class Heal(unittest.TestCase):
         self.assertTrue(repos <= {"swing-lab-engine", "chart-ai-engine", "earnings-ai-engine", "ai-hq"})
         self.assertNotIn("ai-securities-engine", repos)
         self.assertNotIn("price-tag-atlas-pipeline", repos)
-
-
-class ScheduleSkipped(unittest.TestCase):
-    def _r(self, ts, ev, concl="success"):
-        return {"status": "completed", "conclusion": concl, "workflow_id": 1, "name": "daily", "event": ev,
-                "created_at": ts, "run_started_at": ts, "updated_at": ts}
-
-    def test_dispatch_keeps_it_alive(self):
-        import runs
-        from datetime import datetime, timezone
-        now = datetime(2026, 12, 8, 1, 36, tzinfo=timezone.utc)
-        base = [self._r("2026-12-07T04:27:00Z", "schedule"), self._r("2026-12-07T02:54:00Z", "schedule"),
-                self._r("2026-12-07T02:35:00Z", "schedule"), self._r("2026-12-06T23:37:00Z", "schedule")]
-        no_wake = runs.judge(base, now)[0]
-        woken = runs.judge([self._r("2026-12-07T23:35:00Z", "workflow_dispatch")] + base, now)[0]
-        self.assertEqual(no_wake, "빨강")
-        self.assertEqual(woken, "노랑")

@@ -48,7 +48,7 @@ def judge(runs, now=None, private=False, intended=None):
     if not runs:
         return "—", "실행 기록 없음", None
     last = max(_t(r["created_at"]) for r in runs)
-    notes, late, failed, blocked, soft = [], [], [], [], []
+    notes, late, failed, blocked = [], [], [], []
     by = {}
     for r in runs:
         by.setdefault(r.get("workflow_id"), []).append(r)
@@ -63,18 +63,11 @@ def judge(runs, now=None, private=False, intended=None):
             med = statistics.median(gaps)
             age = (now - sched[0]).total_seconds() / 3600
             if med > 0 and age > max(2.5 * med, 2):
-                # 예약은 GitHub 가 건너뛰었지만 같은 워크플로가 수동 깨우기로 최근에 성공했으면 실제로는 돌고 있음 → 빨강 아님
-                alive = [_t(r["created_at"]) for r in wf if r.get("event") != "schedule" and r.get("conclusion") == "success"]
-                if alive and (now - max(alive)).total_seconds() / 3600 <= max(2.5 * med, 2):
-                    soft.append(f"{name}: 예약 신호는 {age:.0f}시간째 없지만 수동 깨우기로 돌고 있음")
-                    continue
                 late.append(f"{name}: 평소 {med:.0f}시간마다인데 {age:.0f}시간째 예약 실행 없음" if med >= 1 else f"{name}: 예약 실행 {age:.0f}시간째 없음")
     if late:
         return "빨강", "예약이 안 돔 — " + " · ".join(late[:2]), last
     if failed:
         return "노랑", "마지막 실행 실패 — " + ", ".join(failed[:3]) + (f" (한도 막힘 {len(blocked)}개 별도)" if blocked else ""), last
-    if soft:
-        return "노랑", "예약 신호 끊김(실행은 정상) — " + " · ".join(soft[:2]), last
     if blocked:
         return "막힘", "무료 Actions 한도 초과로 시작 못 함 (코드 오류 아님, 매달 1일 풀림) — " + ", ".join(blocked[:3]), last
     return "초록", "최근 실행 정상", last
