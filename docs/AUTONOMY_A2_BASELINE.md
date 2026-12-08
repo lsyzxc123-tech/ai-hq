@@ -9,6 +9,7 @@
 - **1차 시도 (12-07 09:13 ~ 12-08 21:13 KST): FAIL 확정.** #128 이 고정 파일 `dashboard/runs.py` 를 바꿔 12-08 15:13·21:13 KST 2회차가 다른 해시(`c63136f5…`)로 기록됨 → 섞인 기록 2. #143 으로 되돌렸지만 같은 시도 안이라 회복 불가. 기록 6줄은 보관함에 그대로 보존, `discover.py judge ../ai-hq-inbox 1` 로 다시 볼 수 있음. 경위 보관함 `reports/2026-12-08-a2-attempt1-fail.md`.
 - **2차 시도 (사용자 12-08 22:58 KST 재시작 승인): 12-09 09:13 KST 회차부터.** 합격 기준(v4)·정책(CONFIG v2)·감지기 6개는 그대로.
 - **시도 번호**: `registry/a2_freeze.json` 의 `attempt`(지금 2)를 그림자 기록마다 `attempt` 칸으로 남긴다. 판정·모의 소진·라벨은 이 번호로 가른다 → 고정 파일을 원래대로 되돌려 같은 해시가 다시 와도 옛 시도 기록이 안 섞임. 칸이 없는 옛 기록은 `attempt_start` 전이면 1차, 뒤면 섞인 기록. 라벨 파일도 `attempt` 칸이 이번 시도여야 씀(1차 라벨 재사용 금지). `attempt_start` 전 시각의 이번 시도 기록도 섞인 기록이고, 그림자 회차는 시작 전엔 기록하지 않는다. 원장(`agenda.jsonl`, 감지 줄)은 시도 사이에 이어진다(실제 감지 이력이라 지우지 않음) — 모의 소진만 시도별로 갈린다.
+- **브랜치 보호 (사용자 12-09 설정)**: main 필수 검사 linux·windows, 관리자 우회 허용(예약 회차 직접 커밋용). 고정 파일 변경 시험 PR #146 → 두 검사 실패·`mergeable_state=blocked` 확인 뒤 닫음.
 - **고정 파일 변경 차단**: `tests/test_a2_freeze.py` 가 `discover.DET_FILES` 해시를 `a2_freeze.json` 의 `det_hash` 와 맞춰 봄 → 고정 파일을 바꾸는 PR 은 필수 시험(linux·windows)에서 실패. 그래도 main 에 들어오면 그림자 회차가 해시를 비교해 **기록하지 않고** 종료 코드 3 + 채팅 한 줄 (기록이 섞여 시도가 망가지는 것을 막음). 되돌리면 같은 시도를 이어 감.
 - 판정: 36회차 + 첫~마지막 간격 12일 → 2차 첫 회차 12-09 09:13 이면 이르면 **12-21 09:13 KST 회차 뒤**. 그 전에 2차 표본 회차 확인 1번.
 - **A2 동안 고정**: `discover.DET_FILES`(discover·alerts·build·runs·usage·expiry·status·scorecard·registry .py, hq_core/agenda.py). 바꾸려면 판정을 끝내거나(active=false), 사용자 재시작 승인 뒤 attempt 를 올리고 history 에 지난 시도를 남긴다.
