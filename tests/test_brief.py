@@ -52,6 +52,10 @@ class Base(unittest.TestCase):
         kw.setdefault("risk_path", self.d / "norisk.md")
         kw.setdefault("stages_path", self.d / "nostages.json")
         kw.setdefault("det_hash", lambda: "h" * 16)
+        kw.setdefault("orders_path", self.d / "noorders.jsonl")
+        kw.setdefault("units_path", self.d / "nounits.yaml")
+        kw.setdefault("roadmap_path", self.d / "noroadmap.md")
+        kw.setdefault("schedules_path", self.d / "nosched.json")
         return brief.build(now=NOW, **kw)
 
     def texts(self, b, kind):
@@ -557,6 +561,174 @@ class ReadOnly(Base):
         if out.returncode != 0:
             self.skipTest("origin/main 이 없어 고정 파일 대조를 못 함 (CI 에서는 PR 시험 tests/test_a2_freeze.py 가 대신 봄)")
         self.assertEqual(out.stdout.strip(), "")
+
+
+UNITS = """version: 1
+units:
+  - {id: hq, name: 본부, type: hq, parent: null, status: active, roadmap_section: 가상A, repos: []}
+  - {id: p1, name: 가상B, type: project, parent: hq, status: paused, roadmap_section: 가상B, repos: []}
+  - {id: p2, name: 가상C, type: project, parent: hq, status: idea, repos: []}
+"""
+ROAD = """# 로드맵
+- 마지막 갱신: **2026-12-09 22:55 KST** (시험)
+
+## 가상A
+### 1. 첫 단계
+- [x] 하나
+- [~] 둘
+- [ ] 셋
+## 가상B
+- 목표: 항목 없음
+"""
+SCHED = {"tasks": [{"id": "t1", "name": "금요일 일", "cron": "30 1 * * 5"}, {"id": "t2", "name": "매일", "cron": "0 3,9 * * *"},
+                   {"id": "w", "name": "감시", "kind": "fresh"}, {"id": "bad", "name": "이상", "cron": "0 3 5 * *"}]}
+GSTAGES = {"updated": "2026-12-08", "stages": [{"id": "S1", "name": "가상", "state": "active", "synthetic": True, "evidence": ["x"], "verify": {"tests": 7}}],
+           "gates": [{"id": "G1", "kind": "blocker", "status": "open", "title": "막는 것", "required_for": ["C2"], "evidence": [{"level": "synthetic", "result": "PASS"}]},
+                     {"id": "G2", "kind": "approval", "status": "open", "title": "승인 건", "evidence": []},
+                     {"id": "G3", "kind": "verify", "status": "closed", "title": "끝", "evidence": [{"level": "synthetic", "result": "PASS"}]}]}
+
+
+class Expanded(Base):
+    def orders(self, rows):
+        p = self.d / "orders.jsonl"
+        p.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+        return p
+
+    def test_new_panels_exist_and_pass_check(self):
+        b = self.build()
+        for n in ("units", "now", "orders", "progress", "blocked", "next", "verify", "freshness"):
+            self.assertIn(n, b["panels"])
+        self.assertEqual(brief.check_brief(b), [])
+
+    def test_missing_inputs_are_unknown_not_zero(self):
+        pn = self.build()["panels"]
+        for n in ("units", "orders", "progress", "next"):
+            self.assertEqual(pn[n]["status"], "UNKNOWN", n)
+            self.assertTrue(pn[n]["why"])
+        self.assertEqual(pn["verify"]["status"], "UNKNOWN")
+
+    def test_progress_has_basis_and_unknown_without_items(self):
+        pn = self.build(units_path=self._yaml(UNITS), roadmap_path=self._road())["panels"]["progress"]
+        a, bb = pn["rows"][0], pn["rows"][1]
+        self.assertEqual((a["done"], a["total"], a["pct"]), (1, 3, 33))
+        self.assertIn("항목 수 비율", a["basis"])
+        self.assertIsNone(bb["pct"])
+        self.assertIn("UNKNOWN", bb["text"])
+        self.assertIn("가상B 진행률(근거 항목 없음)", " ".join(pn["unknown"]))
+        self.assertEqual(pn["asof"], "2026-12-09T13:55:00Z")  # 자료 안의 갱신 줄, 읽은 시각 아님
+
+    def _yaml(self, text):
+        p = self.d / "u.yaml"
+        p.write_text(text, encoding="utf-8")
+        return p
+
+    def _road(self):
+        p = self.d / "road.md"
+        p.write_text(ROAD, encoding="utf-8")
+        return p
+
+    def test_units_shows_declared_status_only(self):
+        pn = self.build(units_path=self._yaml(UNITS))["panels"]["units"]
+        self.assertEqual([r["status"] for r in pn["rows"][1:]], ["active", "paused", "idea"])
+        self.assertTrue(any("실행 증거가 아님" in u for u in pn["unknown"]))
+
+    def test_orders_and_now_and_blocked_reasons(self):
+        recent = iso(NOW - timedelta(minutes=5))
+        old = iso(NOW - timedelta(minutes=50))
+        rows = [{"id": "o20261209235500aaaa", "at": old, "status": "대기", "text": "첫째\n지시", "answer": "", "source": "사이트"},
+                {"id": "o20261209235500aaaa", "at": old, "status": "처리 중", "text": "", "answer": "", "source": "Claude"},
+                {"id": "o20261209235900bbbb", "at": recent, "status": "대기", "text": "둘째", "answer": "", "source": "사이트"},
+                {"id": "o20261209235900bbbb", "at": recent, "status": "승인 필요", "text": "", "answer": "답: 비용 승인이 필요", "source": "Claude"}]
+        pn = self.build(orders_path=self.orders(rows))["panels"]
+        self.assertEqual(pn["orders"]["status"], "ok")
+        self.assertTrue(any("죽은 회차 의심" in r["text"] for r in pn["now"]["rows"]))
+        self.assertTrue(any("비용 승인이 필요" in r["text"] for r in pn["blocked"]["rows"]))
+        self.assertNotIn("\n", " ".join(r["text"] for r in pn["orders"]["rows"]))
+        self.assertTrue(any("채팅 스레드" in u for u in pn["now"]["unknown"]))
+        for r in pn["blocked"]["rows"]:
+            self.assertTrue(r["evidence"])
+
+    def test_blocked_and_verify_from_stages(self):
+        pn = self.build(stages_path=self.w("g.json", GSTAGES))["panels"]
+        txt = " ".join(r["text"] for r in pn["blocked"]["rows"])
+        self.assertIn("차단 조건 G1", txt)
+        self.assertIn("승인 필요 G2", txt)
+        self.assertNotIn("G3", txt)  # 닫힌 관문·verify 종류는 차단 아님
+        v = pn["verify"]["rows"][0]["text"]
+        self.assertIn("합성 PASS 2건", v)
+        self.assertIn("실제 운영 PASS 0건", v)
+        self.assertTrue(any("운영 관측 기록 입력 없음" in u for u in pn["verify"]["unknown"]))
+
+    def test_next_cron_math_and_unsupported(self):
+        t = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)  # 목요일
+        self.assertEqual(brief.next_cron("30 1 * * 5", t), datetime(2026, 12, 11, 1, 30, tzinfo=UTC))
+        self.assertEqual(brief.next_cron("0 3,9 * * *", t), datetime(2026, 12, 10, 3, 0, tzinfo=UTC))
+        self.assertEqual(brief.next_cron("0 0 * * 4", t), datetime(2026, 12, 17, 0, 0, tzinfo=UTC))  # 같은 시각은 다음 회차로
+        self.assertEqual(brief.next_cron("0 1 * * 1-5", datetime(2026, 12, 11, 2, 0, tzinfo=UTC)), datetime(2026, 12, 14, 1, 0, tzinfo=UTC))
+        with self.assertRaises(ValueError):
+            brief.next_cron("0 3 5 * *", t)
+
+    def test_next_panel_sorted_and_honest(self):
+        pn = self.build(schedules_path=self.w("s.json", SCHED))["panels"]["next"]
+        self.assertEqual([r["evidence"][0] for r in pn["rows"]], ["schedules.json#t2", "schedules.json#t1"])
+        self.assertTrue(any("w:" in u for u in pn["unknown"]))
+        self.assertTrue(any("bad:" in u for u in pn["unknown"]))
+        self.assertTrue(any("보장 아님" in u for u in pn["unknown"]))
+
+    def test_freshness_uses_data_time_not_read_time(self):
+        self.ledger(at=NOW - timedelta(hours=100))
+        pn = self.build(stages_path=self.w("g.json", GSTAGES))["panels"]["freshness"]
+        led = next(r for r in pn["rows"] if r["input"] == "ledger")
+        self.assertEqual(led["at"], iso(NOW - timedelta(hours=100)))
+        self.assertTrue(led["stale"])
+        self.assertIsNone(next(r for r in pn["rows"] if r["input"] == "orders")["at"])
+        self.assertIn("모름", next(r for r in pn["rows"] if r["input"] == "orders")["text"])
+
+    def test_future_times_are_not_trusted(self):
+        self.ledger(at=NOW + timedelta(days=3))
+        led = next(r for r in self.build()["panels"]["freshness"]["rows"] if r["input"] == "ledger")
+        self.assertIsNone(led["at"])
+
+    def test_fresh_running_job_is_shown_not_empty(self):
+        self.ledger(extra=[ledger.attempt_entry("T1", "A1", "RUNNING", "ai-hq#1", SHA, at=iso(NOW - timedelta(minutes=10)))])
+        pn = self.build(orders_path=self.orders([]))["panels"]["now"]
+        self.assertEqual(pn["status"], "ok")
+        self.assertIn("RUNNING", pn["rows"][0]["text"])
+        self.assertNotIn("고아", pn["rows"][0]["text"])
+
+    def test_partial_input_failure_is_unknown_not_zero(self):
+        self.ledger()  # 기록판은 정상·승인 대기 0, 지시·관문 입력은 없음
+        pn = self.build()["panels"]
+        self.assertEqual(pn["now"]["status"], "UNKNOWN")
+        self.assertEqual(pn["blocked"]["status"], "UNKNOWN")
+
+    def test_progress_pct_matches_shown_basis_and_skips_empty_phases(self):
+        road = self.d / "r.md"
+        road.write_text(ROAD.replace("## 가상B\n- 목표: 항목 없음", "### 2. 빈 단계\n## 가상B\n- 목표: 항목 없음"), encoding="utf-8")
+        a = self.build(units_path=self._yaml(UNITS), roadmap_path=road)["panels"]["progress"]["rows"][0]
+        self.assertEqual((a["pct"], a["flat_pct"]), (33, 33))
+        self.assertIn("전체 33%", a["basis"])
+
+    def test_unit_without_roadmap_section_is_listed_unknown(self):
+        y = self._yaml("version: 1\nunits:\n  - {id: solo, name: 혼자, type: hq, parent: null, status: active, repos: []}\n")
+        pn = self.build(units_path=y, roadmap_path=self._road())["panels"]["progress"]
+        self.assertTrue(any("solo" in u and "UNKNOWN" in u for u in pn["unknown"]))
+
+    def test_future_or_bad_order_time_is_suspect(self):
+        rows = [{"id": "o20261209235500aaaa", "at": iso(NOW + timedelta(days=30)), "status": "처리 중", "text": "미래", "answer": "", "source": "Claude"}]
+        pn = self.build(orders_path=self.orders(rows))["panels"]["now"]
+        self.assertTrue(any("의심" in r["text"] for r in pn["rows"]))
+
+    def test_risk_register_time_not_trusted(self):
+        r = self.d / "reg.md"
+        r.write_text(REG, encoding="utf-8")
+        led = next(x for x in self.build(risk_path=r)["panels"]["freshness"]["rows"] if x["input"] == "risk_register")
+        self.assertIsNone(led["at"])
+
+    def test_broken_input_does_not_kill_other_panels(self):
+        b = self.build(stages_path=self.w("g.json", {"gates": "x", "stages": 3}), schedules_path=self.w("s.json", {"tasks": [5, None, {"id": "x", "cron": "bad"}]}))
+        self.assertEqual(brief.check_brief(b), [])
+        self.assertEqual(b["panels"]["verify"]["status"], "UNKNOWN")
 
 
 class Write(Base):

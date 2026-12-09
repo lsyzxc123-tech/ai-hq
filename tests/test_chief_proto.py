@@ -28,7 +28,9 @@ class ChiefProto(unittest.TestCase):
 
     def test_required_features_present(self):
         for need in ("비서실장 채팅", "오늘의 경영 브리핑", "업무 지시", "결정할 것", "프로젝트별 진행",
-                     "비용·재무", "위험·동결", "완료된 업무", "병렬 작업"):
+                     "비용·재무", "위험·동결", "완료된 업무", "병렬 작업", "본사 운영 현황",
+                     "전체 프로젝트·부서 상태", "지금 수행 중인 업무", "사용자 지시·처리 상태", "단계별 진행률과 산정 근거",
+                     "승인 대기·차단 사유", "다음 실행 예정", "검증 결과", "마지막 자료 갱신 시각"):
             self.assertIn(need, HTML, need)
         for button in ("승인</button>", "거절</button>", "보류</button>"):
             self.assertIn(button, HTML)
@@ -50,8 +52,8 @@ class ChiefProto(unittest.TestCase):
             self.assertIn(f'{kind}:"{cls}"', HTML)
 
     def test_every_card_has_source_line(self):
-        self.assertEqual(len(re.findall(r'<section class="card">', HTML)), 9)
-        self.assertEqual(len(re.findall(r'class="src"', HTML)), 9)
+        self.assertEqual(len(re.findall(r'<section class="card">', HTML)), 10)
+        self.assertEqual(len(re.findall(r'class="src"', HTML)), 10)
 
     def test_commands_match_console(self):
         # 화면이 안내하는 채팅 문법은 Console 의 정규식과 같아야 한다 (거절·보류·지시: 는 명령이 아님)
@@ -64,6 +66,14 @@ class ChiefProto(unittest.TestCase):
             self.assertFalse(Console.COMMANDS.match(bad) or Console.GOAL.match(bad), bad)
         self.assertNotIn("지시: …", HTML)
         self.assertNotIn("거절 ${d.id}", HTML)
+
+    def test_sample_has_all_new_panels_and_unknown_cases(self):
+        m = re.search(r'<script type="application/json" id="brief-sample">(.*?)</script>', HTML, re.S)
+        panels = json.loads(m.group(1))["panels"]
+        for name in ("units", "now", "orders", "progress", "blocked", "next", "verify", "freshness"):
+            self.assertIn(name, panels)
+        self.assertTrue(any(r.get("pct") is None for r in panels["progress"]["rows"]))  # 근거 없는 진행률은 UNKNOWN 으로 보임
+        self.assertIn("UNKNOWN", HTML)
 
     def test_unknown_never_shown_as_zero(self):
         self.assertIn("비용 모름", HTML)
