@@ -46,3 +46,10 @@ jobs:
             git fetch -q origin main >/dev/null 2>&1; git reset -q --hard origin/main; sleep $((i*5))
           done
           echo "보관함에 못 씀"; exit 1
+      - name: Claude 예약 작업 회차 확인 (감시 자체 미실행, 읽기만)
+        # 본사 하루 3번 예약 작업이 회차마다 보관함에 남기는 커밋을 독립 경로(이 Actions)에서 확인한다 (dashboard/schedwatch.py watcher-check).
+        # 지난 회차 2번 연속 기록이 없거나 확인을 못 하면 이 실행을 실패로 끝내 GitHub 실패 알림·신호등으로 드러낸다. 깨우기·재실행은 하지 않는다.
+        env:
+          GH_TOKEN: ${{ secrets.HQ_INBOX_TOKEN }}
+        run: |
+          python ai-hq/dashboard/schedwatch.py watcher-check >/dev/null 2>&1 || { echo "예약 작업 회차 기록 2회 연속 없음 또는 확인 못 함"; exit 1; }

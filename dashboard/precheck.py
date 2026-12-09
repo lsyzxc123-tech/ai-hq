@@ -139,10 +139,15 @@ def gate():
         heal_round()
     except Exception as e:
         print(f"복구 확인 오류 ({type(e).__name__})")
+    try:  # 예약 감시 (schedwatch.py, 읽기 전용): 업무별 예정 회차·기한으로 미실행·지연·실패·건너뜀·결과물 누락·오래된 자료·감시 자체 미실행
+        watch_round()
+    except Exception as e:
+        _ALERTED.append(1)
+        print(f"감시 경보: 예약 감시가 못 돌았음 ({type(e).__name__}) → 이번 회차 예약·실행 이상을 판정 못 함")
     try:  # 대기 알림도 여기서 같이 (예약 작업 프롬프트는 gate 한 줄만 돌리므로). 하루 한 번 KST 09시대 회차에만 출력
         stale()
         if _alerted():
-            print("(위 '복구 알림'·'대기 알림'·'숫자 유출 경보' 내용을 프로젝트 채팅에 올린 뒤 아래 결과를 따른다)")
+            print("(위 '복구 알림'·'감시 경보'·'대기 알림'·'숫자 유출 경보' 내용을 프로젝트 채팅에 올린 뒤 아래 결과를 따른다)")
     except Exception:
         pass
     try:  # 숫자 유출 점검 (비공개 값 대조, 무료). 새로 생긴 곳이 있을 때만 출력. 비공개 폴더를 못 읽으면 '못 돌았음' 경보(하루 한 번)
@@ -239,6 +244,16 @@ def heal_round(now=None):
         print(f"복구 알림: 자동으로 못 고친 신호등 문제 {len(alerts)}개")
         print("\n".join(alerts))
     return log, alerts
+
+
+def watch_round(now=None):
+    """예약 감시 경보 줄 출력 (schedwatch.py). 읽기만 하고 깨우기·재실행은 하지 않는다 (heal·kick 정책 그대로)."""
+    import schedwatch
+    out = schedwatch.round_lines(now)
+    if out:
+        _ALERTED.append(1)
+        print("\n".join(out))
+    return out
 
 
 def numleak_blind_lines(lines, now):
