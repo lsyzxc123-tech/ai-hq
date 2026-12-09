@@ -206,7 +206,7 @@ class Cost(Base):
     def test_stale_usage_is_unknown(self):
         self.ledger()
         b = self.build(usage_path=self.usage("2026-12-03 09:15"))
-        self.assertTrue(any("낡음" in t for t in self.texts(b, "unverified")))
+        self.assertTrue(any("낡았" in t for t in self.texts(b, "unverified")))
         self.assertFalse([t for t in self.texts(b, "fact") if "Actions" in t])
         self.assertEqual(brief.check_brief(b), [])
 
@@ -229,6 +229,91 @@ class Cost(Base):
         self.assertTrue(any("사용자 결정 기록" in t for t in self.texts(self.build(), "fact")))
 
 
+class Malformed(Base):
+    """깨진 입력: 죽지 않고, 거짓 사실을 만들지 않고, '모름'으로 남는다 (독립 검증 결함 1~13·15)."""
+
+    def assert_ok(self, b):
+        self.assertEqual(brief.check_brief(b), [])
+
+    def test_freeze_shapes(self):
+        self.ledger()
+        for bad in (None, {}, {"active": "false"}, [], "x", {"active": True}, {"active": True, "det_hash": 5}):
+            b = self.build(freeze_path=self.w("f.json", bad))
+            self.assert_ok(b)
+            facts = " ".join(self.texts(b, "fact"))
+            self.assertNotIn("고정 꺼짐", facts)
+            self.assertNotIn("동결 위반", facts)
+            self.assertTrue(any(x["area"] == "freeze" for x in b["items"] if x["kind"] == "unverified" or "동결" in x["text"]))
+
+    def test_all_repos_lost_is_not_zero(self):
+        self.ledger()
+        b = self.build(watch_runner=lambda now: ([], ["a", "b"]))
+        self.assertFalse([t for t in self.texts(b, "fact") if "이상 0건" in t])
+        self.assertTrue([t for t in self.texts(b, "unverified") if "이상 0건" in t])
+
+    def test_odd_ledger_rows_and_offsets_and_future(self):
+        p = self.d / "ledger.jsonl"
+        e = ledger.order_entry("T1", MSG, "x", at="2026-12-09T10:00:00Z")
+        e["ref"] = ["list"]
+        e["kind"] = ["l"]
+        ledger.record(e, p)
+        self.assert_ok(self.build())
+        self.assertIsNone(brief._parse("2026-12-09T10:00:00+09:00"))
+        self.assertIsNone(brief._parse("2026-12-09"))
+        self.assertIsNotNone(brief._parse("2026-12-09T10:00:00Z"))
+        q = self.d / "l2.jsonl"
+        ledger.record(ledger.order_entry("T1", MSG, "x", at=iso(NOW + timedelta(days=365))), q)
+        b = self.build(ledger_path=q)
+        self.assertTrue(any("미래 시각" in t for t in self.texts(b, "unverified")))
+        self.assertFalse([t for t in self.texts(b, "fact") if "시간 전" in t])
+
+    def test_other_shapes_never_crash(self):
+        self.ledger()
+        bad_usage = [[{"month": "2026-12", "by_repo": None}], {"x": 1}, [{"month": "2026-12", "by_repo": [{"measured_kst": "x"}]}], [None]]
+        for u in bad_usage:
+            self.assert_ok(self.build(usage_path=self.w("u.json", u)))
+        for tb in ({"items": [1, None, {"id": "a", "until": 5}]}, {"items": "x"}, [], {"items": [{"id": "a", "until": "bad"}]}):
+            self.assert_ok(self.build(table_path=self.w("t.json", tb)))
+        weird = {"task": "t", "slot": None, "at": NOW}  # states·name 없음
+        self.assert_ok(self.build(watch_runner=lambda now: ([weird], [])))
+        self.assert_ok(self.build(watch_runner=lambda now: ([{**weird, "states": ["NEW_STATE"]}], [])))
+
+    def test_section_crash_becomes_unverified(self):
+        self.ledger()
+        b = self.build(watch_runner=lambda now: ([5], []))  # 항목이 dict 아님
+        self.assert_ok(b)
+        self.assertTrue(any("모양이 예상과 달라" in t for t in self.texts(b, "unverified")))
+
+    def test_pending_not_hidden_by_later_human_row_and_expired_dropped(self):
+        ai = ledger.approval_entry("T2", "", "REQ-A", "승인", "ai", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=1)))
+        human = ledger.approval_entry("T2", MSG, "REQ-B", "승인", "user", "ai-hq#2", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(minutes=30)))
+        self.ledger(extra=[ai, human])
+        self.assertTrue(any("승인 대기 1건" in t for t in self.texts(self.build(), "fact")))
+        old = ledger.approval_entry("T4", "", "REQ-C", "승인", "ai", "ai-hq#3", SHA, "범위", "0", iso(NOW - timedelta(hours=5)), at=iso(NOW - timedelta(hours=9)))
+        p = self.d / "l3.jsonl"
+        ledger.record(ledger.order_entry("T1", MSG, "x", at=iso(NOW - timedelta(hours=1))), p)
+        ledger.record(old, p)
+        self.assertTrue(any("승인 대기 0건" in t for t in self.texts(self.build(ledger_path=p), "fact")))
+
+    def test_usage_one_old_repo_makes_it_unknown(self):
+        self.ledger()
+        u = [{"month": "2026-12", "used": 1, "included": 2, "state": "정상", "by_repo": [
+            {"measured_kst": "2026-12-09 20:00"}, {"measured_kst": "2026-11-01 00:00"}]}]
+        b = self.build(usage_path=self.w("u.json", u))
+        self.assertTrue(any("낡았" in t for t in self.texts(b, "unverified")))
+
+    def test_check_brief_stricter(self):
+        b = self.build()
+        for mut in (lambda x: x["items"][0].update(evidence=[""]), lambda x: x["items"][0].update(action="none"),
+                    lambda x: x["counts"].update(fact=99), lambda x: x.update(items="x")):
+            bad = json.loads(json.dumps(b))
+            mut(bad)
+            self.assertTrue(brief.check_brief(bad))
+        bad = json.loads(json.dumps(b))
+        bad["items"].append({"id": "z-1", "kind": "estimate", "label": "추정", "area": "z", "text": "t", "basis": [["x"]]})
+        self.assertTrue(brief.check_brief(bad))  # 죽지 않고 문제로 보고
+
+
 class ReadOnly(Base):
     def test_inputs_unchanged(self):
         p = self.ledger()
@@ -247,13 +332,21 @@ class ReadOnly(Base):
         attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
         for bad in ("record", "claim", "sync", "_append", "attempt_entry", "approval_entry", "order_entry", "correction_entry"):
             self.assertNotIn(bad, attrs)  # 기록판에 쓰는 함수는 부르지 않는다
+        # 파일 쓰기는 write() 안의 임시 파일 한 곳뿐
+        writes = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr in ("write_text", "write_bytes", "unlink", "rename")]
+        fn = [f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name == "write"][0]
+        inside = {id(n) for n in ast.walk(fn)}
+        self.assertTrue(all(id(w) in inside for w in writes), "write() 밖에서 파일을 씀")
+        self.assertNotIn("shutil", mods)
+        self.assertFalse([n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "open"])
 
     def test_does_not_touch_frozen_files(self):
         import discover
         import subprocess
         out = subprocess.run(["git", "diff", "--name-only", "origin/main", "--", *discover.DET_FILES], cwd=HQ, capture_output=True, text=True)
-        if out.returncode == 0:
-            self.assertEqual(out.stdout.strip(), "")
+        if out.returncode != 0:
+            self.skipTest("origin/main 이 없어 고정 파일 대조를 못 함 (CI 에서는 PR 시험 tests/test_a2_freeze.py 가 대신 봄)")
+        self.assertEqual(out.stdout.strip(), "")
 
 
 class Write(Base):
