@@ -263,7 +263,7 @@ units:
     type: project
     parent: hq
     aliases: [블로그]
-    role: AI 블로그 운영 (저장소는 아직 본사에 안 붙음)
+    role: AI 블로그 운영 (비공개 저장소 생성 12-10, 본사는 아직 읽지 않음)
     capabilities: []
     status: active
     claude_project: 모름
@@ -273,7 +273,9 @@ units:
     budget: {monthly_usd: null}
     roadmap_section: AI 블로그
     threads: []
-    repos: []
+    repos:
+      - {name: digital-living-notes, kind: 핵심, visibility: private, roadmap: null, read: false, note: "비민감 글 원본·검수 자료 버전 관리·백업 전용 (사용자 판정 12-10 조건부 승인 D-20261210-02). 읽기 토큰·권한·자동 실행·운영 연결·외부 게시·수익화는 별도 승인. 워크플로 0개 유지"}
+    
     tokens: []
 
   - {id: idea.bybit, name: Bybit 선물 봇, type: project, parent: hq, aliases: [], role: 아이디어, capabilities: [], status: idea,
