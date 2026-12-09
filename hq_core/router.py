@@ -64,6 +64,26 @@ class Router(Controller):
     hq_only = Controller.hq_only + ("resource", "task_kind", "data_floor", "adopt", "bind")
     _pending_route = None
     _report_calls = None
+    _claimer = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The claiming worker as a value set by this object (never caller text), so claim() can leave out
+        # work the worker is not bound to instead of spending its bounded candidate scan on it.
+        self.db.create_function("hq_worker", 0, lambda: self._claimer)
+
+    def claim(self, worker):
+        self._claimer = worker
+        try:
+            return super().claim(worker)
+        finally:
+            self._claimer = None
+
+    def _claim_filter(self):
+        return super()._claim_filter() + """ AND (NOT EXISTS (SELECT 1 FROM routes r WHERE r.job=j.id)
+            OR EXISTS (SELECT 1 FROM routes r JOIN worker_principals w ON w.session=hq_worker()
+                JOIN principals p ON p.id=w.principal AND p.active=1 AND p.kind='service'
+                JOIN bindings b ON b.principal=w.principal AND b.resource=r.resource WHERE r.job=j.id))"""
 
     # ---------- executors (Phase 4): a worker runs only the resources HQ bound it to ----------
     def register(self, label, capacity=1):

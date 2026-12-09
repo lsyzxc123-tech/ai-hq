@@ -256,7 +256,7 @@ class Hub(Router):
         # Closed units' jobs are not candidates at all, so any backlog of a paused or unlinked unit can never
         # use up claim()'s bounded candidate scan and starve other units. hq_pref() narrows one fair-share pass
         # to one unit (see claim); it is a value set by this object, never caller text.
-        return """NOT EXISTS (SELECT 1 FROM authorizations a WHERE a.job=j.id AND coalesce(
+        return super()._claim_filter() + """ AND NOT EXISTS (SELECT 1 FROM authorizations a WHERE a.job=j.id AND coalesce(
             (SELECT l.state FROM unit_links l WHERE l.unit=a.unit),'none')!='connected')
             AND (hq_pref() IS NULL OR EXISTS (SELECT 1 FROM authorizations a2 WHERE a2.job=j.id AND a2.unit=hq_pref()))"""
 
