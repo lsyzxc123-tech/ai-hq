@@ -209,6 +209,13 @@ def ledger_items(it, st, rows, now):
         it.add("fact", "ledger", f"기록판 수집 실패 또는 상태 불명: {ss.get('error') or '원인 미상'} (마지막 시도 {ss.get('last_sync_at')})", ev)
     else:
         it.add("fact", "ledger", f"기록판 수집 정상(마지막 {ss.get('last_sync_at')}, 덧붙임 {ss.get('appended')}건), 원본의 마지막 입력 시각 {ss.get('last_input_at') or '없음'}", ev)
+    rc = (ss or {}).get("reconcile")
+    if not rc:
+        it.add("unverified", "ledger", "원문 대조(reconcile) 기록 없음 — 채팅 지시 누락 여부는 모름", ev)
+    elif rc.get("status") != "OK":
+        it.add("unverified", "ledger", f"원문 대조 NOT_RUN ({rc.get('at')}) — 누락 여부는 모름 (0건이 아님)", ev)
+    else:
+        it.add("fact", "ledger", f"원문 대조 {rc.get('at')}: {rc.get('since')} 이후 {rc.get('checked')}건 확인, 새로 기록 {rc.get('appended')}건 (그 이전 구간은 UNKNOWN)", ev)
     srt, wait = pending_approvals(rows, now)
     if wait:
         ids = ", ".join(f"{r['kind']} {r.get('ref')}" + (f" → {r['target']}" if r.get("target") else "") for r in wait[:MAX_LIST]) + (f" 외 {len(wait) - MAX_LIST}건" if len(wait) > MAX_LIST else "")
