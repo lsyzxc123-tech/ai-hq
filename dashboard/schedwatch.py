@@ -16,12 +16,15 @@
 회차 창 = [예정 시각 − 2분, 다음 예정 시각). 그 창에 시작한 실행이 그 회차 것이다. 일한 실행 = 성공했고 건너뛴 작업(job)이 없는 실행.
 같은 창의 두 번째 일한 실행(중복)은 여기서 판정하지 않는다 (엔진 게이트 회차 ID 결함은 위험 장부 R7 쪽에서 본다).
 
-경보(채팅 올림)는 상태 파일 없이 중복을 줄인다: 판정 기준 시각이 최근 lookback_h(기본 6.5시간 = 예약 작업 회차 간격 + 여유) 안이면 '새 것'.
-KST 09시대 회차에는 지난 24시간 열린 문제를 모두 다시 요약한다 (회차가 빠져 놓친 경보 회수).
+경보(채팅 올림)는 상태 파일 없이 중복을 줄인다: 판정 기준 시각이 최근 lookback_h(기본 6.5시간 = 예약 작업 회차 간격 + 여유) 안이고
+오늘 아침 요약(KST 09시) 뒤인 것만 '새 것'. 지연(LATE)은 아침 요약에만 넣는다.
+KST 09~11시 회차(하루 한 번)에는 지난 24시간 문제를 모두 요약한다 (밤사이·빠진 회차 경보 회수).
+output.mode=latest: 결과 저장소를 강제 push 로 한 커밋만 남기는 경우(ai-hq-dashboard) 가장 최근 일한 실행만 결과물을 본다.
+한계: 다음 회차 창까지 밀린 예약 실행은 다음 회차 것으로 센다 (GitHub 는 실행이 어느 예약 회차 것인지 알려 주지 않음) → 앞 회차는 미실행으로 보인다.
 
 실행:
   python dashboard/schedwatch.py [--json] [--all]       # 판정 (GitHub API 읽기만). --all = 24시간 전부
-  python dashboard/schedwatch.py watcher-check           # 공개 Actions(hq-precheck.yml)용: Claude 예약 작업이 연속 2회 미실행이면 종료 코드 1, 출력 없음
+  python dashboard/schedwatch.py watcher-check           # 공개 Actions(hq-watcher.yml)용: Claude 예약 작업이 연속 2회 미실행이면 종료 코드 1, 출력 없음
 """
 import argparse
 import json
@@ -38,7 +41,9 @@ FAILED = {"failure", "timed_out", "startup_failure"}
 EARLY_MIN = 2
 LOOKBACK_H = 6.5
 HORIZON_H = 30
-SUMMARY_HOURS = (9,)  # KST
+SUMMARY_LOOKBACK_H = 24
+SUMMARY_ONLY = {"LATE"}  # 지연은 흔하고(GitHub 예약 지연) 결과는 나왔으므로 아침 요약에만
+SUMMARY_HOURS = (9, 10, 11)  # KST. precheck.ALERT_HOURS 와 같게: 09:13 회차가 늦어도 요약이 나옴 (회차 간격 6시간이라 하루 한 번)
 LABEL = {"MISSED": "예약 미실행", "LATE": "지연 실행", "FAILED": "실행 실패", "SKIPPED": "건너뜀",
          "OUTPUT_MISSING": "결과물 누락", "STALE": "오래된 자료", "WATCHER_MISSING": "감시 자체 미실행"}
 STATES = tuple(LABEL)
@@ -167,6 +172,8 @@ def evaluate(task, now, runs=None, jobs=None, commits=None, out_commits=None, ho
     else:
         rs = [r for r in (runs or []) if _usable(r)]
         last_good = None
+        works = [r for r in rs if classify_run(r, jobs.get(r.get("id"))) == "work"]
+        latest_work = max(works, key=lambda r: r["created_at"])["id"] if works else None
     for s in times:
         nxt = _next_slot(task["cron"], s) or (now + timedelta(days=1))
         lo, hi = s - timedelta(minutes=EARLY_MIN), nxt - timedelta(minutes=EARLY_MIN)
@@ -201,7 +208,7 @@ def evaluate(task, now, runs=None, jobs=None, commits=None, out_commits=None, ho
                     states.append("LATE")
                     at, note = ws, f"{int((ws - s).total_seconds() // 60)}분 늦게 시작"
                 out = task.get("output")
-                if out is not None:
+                if out is not None and (out.get("mode") != "latest" or w["id"] == latest_work):
                     end = _t(w.get("updated_at") or w["created_at"]) + timedelta(minutes=out.get("within_min", 15))
                     got = [t for t in _commit_times(out_commits) if ws <= t <= end]
                     if not got and now >= end:
@@ -213,6 +220,10 @@ def evaluate(task, now, runs=None, jobs=None, commits=None, out_commits=None, ho
             else:
                 ks = {k for _, k in kinds}
                 if "running" in ks:
+                    if now < deadline:
+                        continue
+                    found.append({"task": tid, "name": name, "slot": s, "states": ["LATE"], "at": deadline,
+                                  "note": "기한이 지났는데 아직 대기·실행 중"})
                     continue
                 last = mine[-1]
                 at = _t(last.get("updated_at") or last["created_at"])
@@ -250,12 +261,20 @@ def _stale(task, last, now):
             "note": f"마지막 정상 {when} (기준 {h}시간)"}
 
 
-def pick(findings, now, all_=False, lookback_h=LOOKBACK_H):
-    """경보로 올릴 것: 최근 lookback_h 안에 판정 기준 시각이 든 것. all_ 이면 전부."""
+def pick(findings, now, all_=False, lookback_h=LOOKBACK_H, summary=False):
+    """경보로 올릴 것. summary = 아침 요약(지난 24시간 전부, 지연 포함). 아니면 최근 lookback_h 안 + 오늘 아침 요약 뒤 + 지연 빼고.
+    all_ = 거르지 않고 전부 (수동 확인용)."""
     if all_:
         return list(findings)
+    if summary:
+        lo = now - timedelta(hours=SUMMARY_LOOKBACK_H)
+        return [f for f in findings if f["at"] is not None and lo < f["at"] <= now]
     lo = now - timedelta(hours=lookback_h)
-    return [f for f in findings if f["at"] is not None and lo < f["at"] <= now]
+    k = now.astimezone(KST)
+    morning = k.replace(hour=SUMMARY_HOURS[0], minute=13, second=0, microsecond=0)  # 아침 회차 예정 시각: 그 전 것은 요약 몫
+    if k >= morning:
+        lo = max(lo, morning.astimezone(timezone.utc))
+    return [f for f in findings if f["at"] is not None and lo < f["at"] <= now and not set(f["states"]) <= SUMMARY_ONLY]
 
 
 def lines(findings):
@@ -288,7 +307,7 @@ def fetch(task, now, gh=_gh):
             return None, [task["repo"]]
         runs = d.get("workflow_runs") or []
         jobs = {}
-        for r in runs:
+        for r in runs if task["kind"] == "runs" else []:  # fresh 는 건너뜀 판정이 없어 job 을 안 읽음 (호출 수 줄이기)
             if r.get("status") == "completed" and r.get("conclusion") == "success" and _usable(r):
                 j = gh(f"repos/{OWNER}/{task['repo']}/actions/runs/{r['id']}/jobs?per_page=50")
                 jobs[r["id"]] = (j or {}).get("jobs") if j else None
@@ -328,7 +347,7 @@ def round_lines(now=None, gh=_gh, force_all=False):
     now = now or datetime.now(timezone.utc)
     found, lost = run_all(now, gh=gh)
     summary = force_all or now.astimezone(KST).hour in SUMMARY_HOURS
-    sel = pick(found, now, all_=summary)
+    sel = pick(found, now, summary=summary)
     out = lines(sel)
     if lost:
         out.append(f"- 감시가 못 읽은 저장소: {', '.join(lost)} (그 업무는 이번에 판정 못 함)")
@@ -349,7 +368,10 @@ def watcher_check(now=None, gh=_gh):
     past = [s for s in slots(t["cron"], now - timedelta(hours=HORIZON_H), now) if now >= s + timedelta(minutes=t["deadline_min"])]
     last2 = past[-2:]
     missed = {f["slot"] for f in miss if "MISSED" in f["states"]}
-    return len(last2) == 2 and all(s in missed for s in last2)
+    if not (len(last2) == 2 and all(s in missed for s in last2)):
+        return False
+    ev = _commit_times(kw.get("commits"), t.get("commit_prefix"))
+    return not any(x > last2[-1] for x in ev)  # 그 뒤 회차 기록이 생겼으면 되살아난 것
 
 
 def main(argv=None):

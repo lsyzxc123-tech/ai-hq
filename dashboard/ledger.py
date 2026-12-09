@@ -13,7 +13,9 @@
 기록판이 12-04 에서 멈췄다. 그래서 채팅에서 받은 지시·승인·실행을 같은 사슬에 직접 덧붙이는 명령을 둔다 (source=chat 줄).
 - 승인 줄은 기록이지 권한이 아니다. 권한은 rules/approval.md 그대로이고, 이 줄은 '사람이 이 대상·SHA·범위·비용·만료로 승인했다'는 근거를 묶는다.
 - actor=ai(AI 권고) 줄은 어떤 경우에도 승인으로 세지 않는다. provenance=UNVERIFIED(확인 못 한 과거 기록) 줄도 세지 않는다. 과거 채팅 승인은 소급 기록하지 않는다.
-- 승인 필요 작업은 실행 직전 `check` 가 통과해야 한다: 사슬 정상 + 사람 승인 줄 + 대상·SHA 일치 + 만료 전 + 비용 범위 + 같은 업무·SHA 의 완료 실행 없음.
+- 승인 필요 작업은 실행 직전 `claim`(확인 + RUNNING 기록, 잠금 안) 이 통과해야 한다: 사슬 정상 + 사람 승인 줄 + 대상·SHA 일치 + 만료 전(기록 뒤 최대 72시간)
+  + 이번 비용이 승인 범위 안(비용 미지정은 막음) + 같은 업무·SHA 의 완료·진행 중 실행 없음. 같은 원문 id 를 다른 대상·SHA·비용에 다시 쓰면 막고,
+  마지막 사람 결정(거절·보류 포함)이 정정되면 새 사람 승인이 있어야 한다.
   기록(쓰기·push)이 실패하면 check 에 승인이 안 보이므로 작업은 막힌다 (fail closed).
 - 지난 줄은 고치거나 지우지 않는다. 잘못 쓴 줄은 `correct` 로 정정 줄을 덧붙이고, 정정된 승인 줄은 check 가 무효로 본다.
 - 쓰기는 잠금 파일(같은 기계 동시 쓰기) + 임시 파일 뒤 교체(쓰다 끊겨도 반쪽 줄이 안 남음). 다른 기계와의 충돌은 git push 거절 →
@@ -26,7 +28,8 @@
          --target repo#N --sha <40자> --scope "범위" --cost 0|UNKNOWN --expires 2026-12-12T00:00:00Z [--provenance chat_cited|UNVERIFIED]
   python dashboard/ledger.py attempt --task T --attempt ID --state RUNNING|COMPLETED|FAILED --target repo#N --sha <40자> [--result …] [--evidence https://…]
   python dashboard/ledger.py correct --seq N --why "정정 사유"
-  python dashboard/ledger.py check   --task T --target repo#N --sha <40자> [--cost X] [--attempt ID]   # 통과 0, 막힘 1
+  python dashboard/ledger.py check   --task T --target repo#N --sha <40자> --cost X [--attempt ID]   # 읽기만. 통과 0, 막힘 1
+  python dashboard/ledger.py claim   --task T --target repo#N --sha <40자> --cost X --attempt ID      # 확인 + RUNNING 을 잠금 안에서 한 번에
   python dashboard/ledger.py verify   # 사슬 확인 (깨졌으면 종료 코드 1)
   python dashboard/ledger.py show     # 최근 줄 (JSON)
 """
@@ -38,7 +41,7 @@ import re
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -155,6 +158,8 @@ def sync(path=PATH, order_rows=None, decision_rows=None, now=None, heads=None):
 
 
 LOCK_WAIT_S = 20
+LOCK_STALE_S = 120  # 이보다 오래된 잠금 = 죽은 쓰기가 남긴 것 → 지우고 진행 (쓰기 한 번은 1초 안)
+MAX_APPROVAL_H = 72  # 승인 기본 만료 (승인처리 72시간과 같음). 더 긴 만료는 기록하지 않음
 CMSG_RE = re.compile(r"^cmsg_[A-Za-z0-9]{8,80}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 TARGET_RE = re.compile(r"^[A-Za-z0-9_.\-]+(#\d+|:[^\s]{1,200})$")
@@ -169,14 +174,22 @@ def _lock(path):
     deadline = time.monotonic() + LOCK_WAIT_S
     while True:
         try:
-            return lock, os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, f"{os.getpid()} {time.time():.0f}\n".encode())
+            return lock, fd
         except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
+                    lock.unlink()
+                    continue
+            except FileNotFoundError:
+                continue
             if time.monotonic() > deadline:
                 raise LedgerError("기록판 잠금 대기 시간 초과 — 다른 쓰기가 끝났는지 확인 (오래된 .lock 파일이면 사람이 지움)")
             time.sleep(0.05)
 
 
-def _append(path, entries):
+def _append(path, entries, guard=None):
     """잠금 안에서 사슬을 다시 읽고 확인한 뒤 덧붙인다. 전체를 임시 파일에 쓰고 교체해 반쪽 줄이 안 남는다. → 덧붙인 수.
     같은 key 가 이미 있으면 건너뜀 (같은 명령을 다시 돌려도 안전)."""
     path = Path(path)
@@ -185,6 +198,8 @@ def _append(path, entries):
         ok, n, prev, bad = verify(path)
         if not ok:
             raise LedgerError(f"기록판 사슬이 {bad}번째 줄에서 깨짐 — 사람이 확인할 때까지 더 쓰지 않음")
+        if guard is not None:
+            guard(read(path))  # 잠금 안에서 확인 (claim: 확인과 RUNNING 기록 사이 틈 없음)
         have = {r.get("key") for r in read(path)}
         old = path.read_text(encoding="utf-8") if path.exists() else ""
         if old and not old.endswith("\n"):
@@ -204,11 +219,17 @@ def _append(path, entries):
         if not added:
             return 0
         tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            f.write(old + "".join(out))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
+        try:
+            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+                f.write(old + "".join(out))
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        finally:
+            try:
+                tmp.unlink()
+            except FileNotFoundError:
+                pass
         return added
     finally:
         os.close(fd)
@@ -220,6 +241,11 @@ def _append(path, entries):
 
 def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _key(prefix, *parts):
+    """구분자 충돌 없는 key (자유 글 칸에 ':' 가 있어도 다른 사건이 같은 key 가 안 됨)."""
+    return f"c:{prefix}:" + hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()[:24]
 
 
 def _need(cond, why):
@@ -251,7 +277,7 @@ def order_entry(task, msg, note, at=None, provenance="chat_cited"):
     _need(provenance in PROVENANCE, "provenance 는 chat_cited 또는 UNVERIFIED")
     return {"at": at or _now(), "kind": "지시", "ref": task, "state": "RECEIVED", "label": "채팅 지시", "note": _clip(note, 40),
             "evidence": "", "source": "chat", "task": task, "msg": msg, "provenance": provenance,
-            "key": f"c:o:{task}:{msg}"}
+            "key": _key("o", task, msg)}
 
 
 def approval_entry(task, msg, req, decision, actor, target, sha, scope, cost, expires, at=None, provenance="chat_cited", note=""):
@@ -267,14 +293,15 @@ def approval_entry(task, msg, req, decision, actor, target, sha, scope, cost, ex
     _need(bool(scope) and len(str(scope)) <= 200, "scope(허용 범위) 필요, 200자 이하")
     if actor == "user":
         _need(CMSG_RE.match(msg or ""), "사람 승인은 사용자 원문 메시지 id(cmsg_…) 필수")
-    exp = _iso(expires, "expires")
-    _need(exp > _iso(at, "at"), "expires 가 기록 시각보다 이름")
+    exp, at_t = _iso(expires, "expires"), _iso(at, "at")
+    _need(exp > at_t, "expires 가 기록 시각보다 이름")
+    _need(exp - at_t <= timedelta(hours=MAX_APPROVAL_H), f"만료는 기록 뒤 {MAX_APPROVAL_H}시간 이내 (더 길면 다시 승인)")
     state, label = DECISIONS[decision] if actor == "user" else ("AWAITING_APPROVAL", "AI 권고")
     return {"at": at, "kind": "승인", "ref": task, "state": state, "label": label, "note": _clip(note or scope),
             "evidence": _pr_url(*target.split("#")) if "#" in target else "", "source": "chat", "task": task,
             "msg": msg or "", "req": str(req), "decision": decision, "actor": actor, "target": target, "sha": sha.lower(),
             "scope": _clip(scope), "cost_usd": _cost(cost), "expires": expires, "provenance": provenance,
-            "key": f"c:a:{task}:{msg or '-'}:{req}:{decision}:{actor}:{sha.lower()}"}
+            "key": _key("a", task, msg or "", str(req), decision, actor, target, sha.lower(), expires, str(_cost(cost)), provenance)}
 
 
 def attempt_entry(task, attempt, state, target, sha, result="", evidence="", at=None):
@@ -286,7 +313,7 @@ def attempt_entry(task, attempt, state, target, sha, result="", evidence="", at=
     _need(not evidence or evidence.startswith("https://"), "evidence 는 https 주소")
     return {"at": at or _now(), "kind": "실행", "ref": task, "state": state, "label": f"실행 {state}", "note": _clip(result),
             "evidence": evidence, "source": "chat", "task": task, "attempt": attempt, "target": target, "sha": sha.lower(),
-            "key": f"c:x:{task}:{attempt}:{state}"}
+            "key": _key("x", task, attempt, state, target, sha.lower())}
 
 
 def correction_entry(seq, why, path=PATH, at=None):
@@ -294,7 +321,7 @@ def correction_entry(seq, why, path=PATH, at=None):
     _need(any(r.get("seq") == seq for r in rows), f"{seq}번째 줄이 없음")
     _need(bool(why), "정정 사유 필요")
     return {"at": at or _now(), "kind": "정정", "ref": f"seq:{seq}", "state": "CANCELLED", "label": "정정", "note": _clip(why),
-            "evidence": "", "source": "chat", "of": seq, "key": f"c:c:{seq}"}
+            "evidence": "", "source": "chat", "of": seq, "key": _key("c", seq)}
 
 
 def record(entry, path=PATH):
@@ -302,50 +329,90 @@ def record(entry, path=PATH):
     return _append(path, [entry])
 
 
-def check(task, target, sha, path=PATH, now=None, cost=None, attempt=None):
-    """승인 필요 작업 실행 직전 확인 → (통과 여부, 이유). 하나라도 모르면 막는다."""
-    now = now or datetime.now(timezone.utc)
-    ok, _, _, bad = verify(path)
-    if not ok:
-        return False, f"기록판 사슬 깨짐({bad}번째 줄) — 막음"
-    if not path.exists():
-        return False, "기록판 없음 — 막음"
+APPROVAL_SAME = ("task", "target", "sha", "decision", "cost_usd", "actor", "expires")  # 같은 원문 id 로 이 중 하나라도 다르면 막음
+
+
+def check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
+    """기록판 줄들로 승인 필요 작업 실행 가능 여부 → (통과, 이유). 하나라도 모르면 막는다."""
     sha = (sha or "").lower()
     if not SHA_RE.match(sha):
         return False, "sha 는 40자 커밋 해시 — 막음"
-    rows = [r for r in read(path) if r.get("source") == "chat" and (r.get("task") == task or r.get("kind") == "정정")]
+    if cost is None:
+        return False, "이번 실행 비용(--cost, 0 또는 예상 $) 미지정 — 막음"
+    try:
+        c = _cost(cost)
+    except LedgerError as e:
+        return False, f"{e} — 막음"
+    rows = [r for r in all_rows if r.get("source") == "chat"]
     voided = {r.get("of") for r in rows if r.get("kind") == "정정"}
-    appr = [r for r in rows if r.get("kind") == "승인" and r.get("task") == task and r.get("seq") not in voided
-            and r.get("actor") == "user" and r.get("provenance") == "chat_cited" and CMSG_RE.match(r.get("msg") or "")]
-    if not appr:
+    human = [r for r in rows if r.get("kind") == "승인" and r.get("actor") == "user" and r.get("provenance") == "chat_cited"
+             and CMSG_RE.match(r.get("msg") or "")]
+    first_by_msg = {}
+    for r in sorted(human, key=lambda r: r["seq"]):
+        first_by_msg.setdefault(r["msg"], r)
+    mine = [r for r in human if r.get("task") == task]
+    live = [r for r in mine if r["seq"] not in voided]
+    if not live:
         ai = any(r.get("kind") == "승인" and r.get("task") == task and r.get("actor") == "ai" for r in rows)
         return False, "사람 승인 기록 없음" + (" (AI 권고만 있음 — 승인 아님)" if ai else "") + " — 막음"
-    last = max(appr, key=lambda r: r["seq"])
+    last = max(live, key=lambda r: r["seq"])
+    if any(r["seq"] in voided and r["seq"] > last["seq"] for r in mine):
+        return False, "마지막 사람 결정이 정정됨 — 새 사람 승인 필요"
+    first = first_by_msg[last["msg"]]
+    if any(first.get(k) != last.get(k) for k in APPROVAL_SAME):
+        return False, f"같은 원문({last['msg']})이 다른 승인 내용에 다시 쓰임 — 새 사람 원문 필요"
+    try:
+        exp = min(_iso(last.get("expires"), "expires"), _iso(first.get("at"), "at") + timedelta(hours=MAX_APPROVAL_H))
+    except LedgerError:
+        return False, "승인 만료 시각 못 읽음 — 막음"
     if last.get("decision") != "승인":
         return False, f"마지막 사람 결정이 '{last.get('decision')}' — 막음"
     if last.get("target") != target:
         return False, f"승인 대상({last.get('target')})과 실행 대상({target})이 다름 — 재승인 필요"
     if last.get("sha") != sha:
         return False, f"승인 뒤 SHA 바뀜 (승인 {last.get('sha', '')[:12]} ≠ 지금 {sha[:12]}) — 재승인 필요"
-    try:
-        exp = _iso(last.get("expires"), "expires")
-    except LedgerError:
-        return False, "승인 만료 시각 못 읽음 — 막음"
     if now >= exp:
-        return False, f"승인 만료 ({last.get('expires')}) — 재승인 필요"
-    if cost is not None:
-        c = _cost(cost)
-        ap = last.get("cost_usd")
-        if c == "UNKNOWN" or (ap == "UNKNOWN" and c > 0) or (ap != "UNKNOWN" and c > ap):
-            return False, f"비용 범위 밖 (승인 {ap}, 이번 {c}) — 재승인 필요"
-    runs = [r for r in rows if r.get("kind") == "실행" and r.get("task") == task and r.get("sha") == sha]
+        return False, f"승인 만료 ({exp.strftime('%Y-%m-%dT%H:%M:%SZ')}) — 재승인 필요"
+    ap = last.get("cost_usd")
+    if c == "UNKNOWN" or (ap == "UNKNOWN" and c > 0) or (ap != "UNKNOWN" and c > ap):
+        return False, f"비용 범위 밖 (승인 {ap}, 이번 {c}) — 재승인 필요"
+    runs = [r for r in rows if r.get("kind") == "실행" and r.get("task") == task and r.get("sha") == sha and r["seq"] not in voided]
     if any(r.get("state") == "COMPLETED" for r in runs):
         return False, "같은 업무·SHA 가 이미 완료됨 — 중복 실행 막음"
     open_ = {r.get("attempt") for r in runs if r.get("state") == "RUNNING"} - \
             {r.get("attempt") for r in runs if r.get("state") in ("COMPLETED", "FAILED")}
     if open_ - {attempt}:
         return False, f"같은 업무·SHA 가 실행 중 ({', '.join(sorted(open_))}) — 중복 실행 막음"
-    return True, f"통과: 승인 {last['seq']}번째 줄 (원문 {last.get('msg')}, 만료 {last.get('expires')})"
+    return True, f"통과: 승인 {last['seq']}번째 줄 (원문 {last.get('msg')}, 만료 {exp.strftime('%Y-%m-%dT%H:%M:%SZ')})"
+
+
+def check(task, target, sha, path=PATH, now=None, cost=None, attempt=None):
+    """승인 필요 작업 실행 직전 확인(읽기만) → (통과 여부, 이유)."""
+    now = now or datetime.now(timezone.utc)
+    ok, _, _, bad = verify(path)
+    if not ok:
+        return False, f"기록판 사슬 깨짐({bad}번째 줄) — 막음"
+    if not path.exists():
+        return False, "기록판 없음 — 막음"
+    return check_rows(read(path), task, target, sha, now, cost, attempt)
+
+
+def claim(task, target, sha, attempt, cost, path=PATH, now=None):
+    """확인 + RUNNING 기록을 잠금 안에서 한 번에 → (통과, 이유). 통과해도 보관함 push 가 성공한 뒤에만 실행한다
+    (다른 기계와 겹치면 push 가 거절되고, 되돌린 뒤 다시 claim 하면 앞 실행의 RUNNING 이 보여 막힌다)."""
+    now = now or datetime.now(timezone.utc)
+    res = {}
+
+    def guard(rows):
+        ok, why = check_rows(rows, task, target, sha, now, cost, attempt)
+        res["r"] = (ok, why)
+        if not ok:
+            raise LedgerError(why)
+    try:
+        _append(path, [attempt_entry(task, attempt, "RUNNING", target, sha, at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))], guard=guard)
+    except LedgerError as e:
+        return False, res.get("r", (False, str(e)))[1]
+    return res["r"]
 
 
 def view(path=PATH, limit=80):
@@ -359,7 +426,7 @@ def view(path=PATH, limit=80):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check"])
+    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim"])
     for k in ("task", "msg", "note", "req", "decision", "actor", "target", "sha", "scope", "cost", "expires", "attempt",
               "state", "result", "evidence", "why"):
         ap.add_argument(f"--{k}")
@@ -379,6 +446,10 @@ def main(argv=None):
         if a.cmd == "correct":
             print(f"덧붙임 {record(correction_entry(a.seq, a.why))}")
             return
+        if a.cmd == "claim":
+            ok, why = claim(a.task, a.target, a.sha, a.attempt, a.cost)
+            print(why)
+            sys.exit(0 if ok else 1)
         if a.cmd == "check":
             ok, why = check(a.task, a.target, a.sha, cost=a.cost, attempt=a.attempt)
             print(why)

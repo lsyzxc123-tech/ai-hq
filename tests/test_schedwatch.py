@@ -39,14 +39,18 @@ def commit(at, msg="갱신"):
 
 
 DASH = {"id": "hq-dashboard", "name": "본사 대시보드 게시", "kind": "runs", "repo": "ai-hq", "workflow": "hq-dashboard.yml",
-        "cron": "7 0,9 * * *", "on_time_min": 60, "deadline_min": 180, "output": {"repo": "ai-hq-dashboard", "within_min": 15},
-        "stale_h": 14}
+        "cron": "7 0,9 * * *", "on_time_min": 60, "deadline_min": 180,
+        "output": {"repo": "ai-hq-dashboard", "within_min": 15, "mode": "latest"}, "stale_h": 18}
 ENGINE = {"id": "e", "name": "엔진", "kind": "runs", "repo": "x-engine", "workflow": "d.yml", "cron": "7 22 * * 1-5",
           "on_time_min": 30, "deadline_min": 120, "output": {"repo": "x", "within_min": 15}}
 ROUTINE = {"id": "hq-routine", "name": "예약 작업", "kind": "commits", "repo": "ai-hq-inbox", "commit_prefix": "agenda: 그림자 회차",
-           "cron": "13 0,6,12 * * *", "on_time_min": 30, "deadline_min": 120, "stale_h": 8, "role": "watcher"}
-PRE = {"id": "hq-precheck", "name": "사전 점검", "kind": "fresh", "repo": "ai-hq", "workflow": "hq-precheck.yml", "stale_h": 8,
+           "cron": "13 0,6,12 * * *", "on_time_min": 30, "deadline_min": 120, "stale_h": 14, "role": "watcher"}
+PRE = {"id": "hq-precheck", "name": "사전 점검", "kind": "fresh", "repo": "ai-hq", "workflow": "hq-precheck.yml", "stale_h": 14,
        "role": "watcher"}
+
+
+def table():
+    return {t["id"]: t for t in sw.load()}
 
 
 def states(found):
@@ -139,13 +143,55 @@ class NoFalseAlarm(unittest.TestCase):
         now = T("2026-12-08T22:30")
         prev = [run("2026-12-07T22:08")]
         self.assertEqual(sw.evaluate(ENGINE, now, runs=prev, out_commits=[commit("2026-12-07T22:12")]), [])
-        self.assertEqual(sw.evaluate(ENGINE, T("2026-12-09T01:00"), runs=prev + [run("2026-12-08T22:08", status="in_progress")],
-                                     out_commits=[commit("2026-12-07T22:12")]), [])  # 12-08 22:07 회차 도는 중 → 판정 안 함
+        stuck = prev + [run("2026-12-08T22:08", status="in_progress")]
+        self.assertEqual(sw.evaluate(ENGINE, T("2026-12-08T23:00"), runs=stuck, out_commits=[commit("2026-12-07T22:12")]), [])  # 도는 중·기한 전
+        st = states(sw.evaluate(ENGINE, T("2026-12-09T01:00"), runs=stuck, out_commits=[commit("2026-12-07T22:12")]))
+        self.assertEqual(st, {"12-08 22:07": ["LATE"]})  # 기한 지나도 대기·실행 중 = 멈춘 실행
 
     def test_pr_runs_ignored(self):
         now = T("2026-12-09T01:00")
         r = run("2026-12-08T22:08", event="pull_request")
         self.assertEqual(states(sw.evaluate(ENGINE, now, runs=[r], out_commits=[]))["12-08 22:07"], ["MISSED"])
+
+
+class NormalSweep(unittest.TestCase):
+    """실제 표(schedules.json) 값으로 정상 운영 3일을 만들고 15분마다 '회차 직전'처럼 판정 → 아침 요약 포함 0건 (독립 검증 1차 오탐 2건 재현)."""
+    def test_sweep_all_round_times(self):
+        tb = table()
+        start, end = T("2026-12-07T00:00"), T("2026-12-11T00:00")
+        dash_runs, rout = [], []
+        for s in sw.slots(tb["hq-dashboard"]["cron"], start - timedelta(days=2), end):
+            dash_runs.append(run(s + timedelta(minutes=50)))
+        for s in sw.slots(tb["hq-routine"]["cron"], start - timedelta(days=2), end):
+            rout.append(commit(s + timedelta(minutes=3), "agenda: 그림자 회차"))
+        pre = [run(t) for t in sw.slots("47 2,9,17,22 * * *", start - timedelta(days=2), end)]  # 사전 점검은 하루 몇 번만 뜸
+        eng = tb["chart-daily"]
+        eruns, eout = [], []
+        for s in sw.slots(eng["cron"], start - timedelta(days=4), end):
+            eruns.append(run(s + timedelta(minutes=1), event="workflow_dispatch"))
+            eout.append(commit(s + timedelta(minutes=6)))
+        t = start
+        bad = []
+        while t < end:
+            dash_out = [commit(_t) for _t in [max([_t for _t in (s + timedelta(minutes=54) for s in sw.slots(tb["hq-dashboard"]["cron"], start - timedelta(days=2), end)) if _t <= t] or [start])]]
+            seen = lambda xs: [x for x in xs if sw._t(x["created_at"]) + timedelta(minutes=3) <= t]  # noqa: E731
+            f = (sw.evaluate(tb["hq-dashboard"], t, runs=seen(dash_runs), out_commits=dash_out)
+                 + sw.evaluate(tb["hq-routine"], t, commits=[c for c in rout if sw._t(c["commit"]["committer"]["date"]) <= t])
+                 + sw.evaluate(tb["hq-precheck"], t, runs=seen(pre))
+                 + sw.evaluate(eng, t, runs=seen(eruns), out_commits=[c for c in eout if sw._t(c["commit"]["committer"]["date"]) <= t]))
+            got = sw.pick(f, t, summary=True)
+            if got:
+                bad.append((t, sw.lines(got)))
+            t += timedelta(minutes=15)
+        self.assertEqual(bad, [])
+
+    def test_force_pushed_output_latest_only(self):
+        """ai-hq-dashboard 는 강제 push 로 커밋 1개만 남음 → 지난 회차를 결과물 누락으로 보지 않음."""
+        now = T("2026-12-09T00:14")
+        runs = [run("2026-12-08T00:20"), run("2026-12-08T09:20")]
+        self.assertEqual(sw.evaluate(DASH, now, runs=runs, out_commits=[commit("2026-12-08T09:24")]), [])
+        st = states(sw.evaluate(DASH, T("2026-12-08T10:00"), runs=runs, out_commits=[commit("2026-12-08T00:24")]))
+        self.assertEqual(st["12-08 09:07"], ["OUTPUT_MISSING"])  # 최근 실행 뒤 게시 없음은 잡음
 
 
 class States(unittest.TestCase):
@@ -189,7 +235,7 @@ class States(unittest.TestCase):
         self.assertEqual(states(sw.evaluate(ROUTINE, T("2026-12-09T03:00"), commits=cm))["12-09 00:13"], ["LATE"])
 
     def test_fresh_watcher_stale_and_failed(self):
-        found = sw.evaluate(PRE, T("2026-12-09T12:00"), runs=[run("2026-12-09T01:00"), run("2026-12-09T02:00", "failure")])
+        found = sw.evaluate(PRE, T("2026-12-09T16:00"), runs=[run("2026-12-09T01:00"), run("2026-12-09T02:00", "failure")])
         st = {tuple(f["states"]) for f in found}
         self.assertIn(("FAILED",), st)
         self.assertIn(("STALE", "WATCHER_MISSING"), st)
@@ -200,11 +246,33 @@ class States(unittest.TestCase):
 
 
 class Alerts(unittest.TestCase):
+    def test_summary_then_next_round_no_repeat(self):
+        """아침 요약에 나온 것은 다음 회차(15:13 KST)에 다시 안 나오고, 지연은 요약에만."""
+        found = [{"task": "a", "name": "A", "slot": T("2026-12-08T22:07"), "states": ["MISSED"], "at": T("2026-12-09T00:07"), "note": ""},
+                 {"task": "b", "name": "B", "slot": T("2026-12-09T03:07"), "states": ["LATE"], "at": T("2026-12-09T04:00"), "note": ""},
+                 {"task": "c", "name": "C", "slot": T("2026-12-09T03:07"), "states": ["FAILED"], "at": T("2026-12-09T04:10"), "note": ""}]
+        morning = sw.pick(found, T("2026-12-09T00:14"), summary=True)
+        self.assertEqual([f["task"] for f in morning], ["a"])
+        nxt = sw.pick(found, T("2026-12-09T06:14"))
+        self.assertEqual([f["task"] for f in nxt], ["c"])  # a 는 요약 몫, b(지연)는 다음 요약 몫
+        again = sw.pick(found, T("2026-12-10T00:14"), summary=True)
+        self.assertEqual(sorted(f["task"] for f in again), ["b", "c"])  # 24시간 넘은 a 는 다시 안 나옴
+
+    def test_summary_late_round_still_summarizes(self):
+        found = [{"task": "a", "name": "A", "slot": None, "states": ["STALE"], "at": T("2026-12-08T18:00"), "note": ""}]
+        out = sw.pick(found, T("2026-12-09T01:30"), summary=(T("2026-12-09T01:30").astimezone(sw.KST).hour in sw.SUMMARY_HOURS))
+        self.assertEqual(len(out), 1)  # 10:30 KST 로 늦은 아침 회차도 요약
+
+    def test_watcher_recovered(self):
+        cm = [commit("2026-12-08T12:15", "agenda: 그림자 회차"), commit("2026-12-09T12:15", "agenda: 그림자 회차")]
+        gh = lambda path: cm if "ai-hq-inbox/commits" in path else None  # noqa: E731
+        self.assertFalse(sw.watcher_check(T("2026-12-09T12:47"), gh=gh))  # 00:13·06:13 빠졌지만 12:15 기록 → 되살아남
+
     def test_pick_window(self):
         now = T("2026-12-09T12:13")
         found = sw.evaluate(DASH, now, runs=Reproduce1209.RUNS, out_commits=Reproduce1209.OUT)
         new = sw.pick(found, now)
-        self.assertEqual(sorted(f["slot"].strftime("%H:%M") if f["slot"] else "-" for f in new), ["09:07"])  # 00:07 MISSED(기한 03:07Z)·STALE(00:46Z)은 지난 회차 몫
+        self.assertEqual(sorted(f["slot"].strftime("%H:%M") if f["slot"] else "-" for f in new), ["09:07"])  # 00:07 MISSED(기한 03:07Z)는 지난 회차 몫
         self.assertEqual(len(sw.pick(found, now, all_=True)), len(found))
 
     def test_round_lines_summary_and_lost(self):
