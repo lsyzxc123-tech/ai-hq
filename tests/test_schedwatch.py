@@ -383,3 +383,17 @@ class Alerts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ActiveFrom(unittest.TestCase):
+    def test_slots_before_active_from_not_judged(self):
+        import schedwatch
+        t = {"id": "w", "name": "w", "kind": "runs", "repo": "ai-hq", "workflow": "x.yml", "cron": "31 2,8,14 * * *",
+             "on_time_min": 180, "deadline_min": 300, "role": "watcher", "active_from": "2026-12-09T11:30:00Z"}
+        now = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+        self.assertEqual(schedwatch.evaluate(t, now, runs=[]), [])
+        later = datetime(2026, 12, 9, 20, 0, tzinfo=timezone.utc)  # 14:31 회차 기한(19:31) 지남 → 미실행
+        f = schedwatch.evaluate(t, later, runs=[])
+        self.assertEqual([x["states"] for x in f], [["MISSED", "WATCHER_MISSING"]])
+        t.pop("active_from")
+        self.assertTrue(len(schedwatch.evaluate(t, now, runs=[])) >= 2)
