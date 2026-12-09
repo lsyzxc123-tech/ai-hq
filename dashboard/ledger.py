@@ -213,7 +213,7 @@ def _unlock(fd):
         os.close(fd)
 
 
-def _append(path, entries, guard=None):
+def _append(path, entries, guard=None, unique_msg=False):
     """잠금 안에서 사슬을 다시 읽고 확인한 뒤 덧붙인다. 전체를 임시 파일에 쓰고 교체해 반쪽 줄이 안 남는다. → 덧붙인 수.
     같은 key 가 이미 있으면 건너뜀 (같은 명령을 다시 돌려도 안전)."""
     path = Path(path)
@@ -225,14 +225,17 @@ def _append(path, entries, guard=None):
         if guard is not None:
             guard(read(path))  # 잠금 안에서 확인 (claim: 확인과 RUNNING 기록 사이 틈 없음)
         have = {r.get("key") for r in read(path)}
+        have_msg = {r.get("msg") for r in read(path) if r.get("msg")} if unique_msg else set()  # 잠금 안에서 원문 id 중복 확인
         old = path.read_text(encoding="utf-8") if path.exists() else ""
         if old and not old.endswith("\n"):
             old += "\n"
         out, added = [], 0
         for e in entries:
-            if e["key"] in have:
+            if e["key"] in have or (unique_msg and e.get("msg") in have_msg):
                 continue
             have.add(e["key"])
+            if unique_msg and e.get("msg"):
+                have_msg.add(e["msg"])
             n += 1
             row = {"seq": n, **e}
             row["prev"] = prev
@@ -682,6 +685,12 @@ def write_sync_state(path, appended, error=None, order_rows=None, decision_rows=
     target = Path(path).parent / SYNC_STATE
     tmp = target.with_name(f".{SYNC_STATE}.tmp")
     try:
+        old = json.loads(target.read_text(encoding="utf-8"))
+        if isinstance(old, dict) and isinstance(old.get("reconcile"), dict):
+            st["reconcile"] = old["reconcile"]  # reconcile 상태는 sync 가 지우지 않음
+    except (OSError, ValueError):
+        pass
+    try:
         tmp.write_text(json.dumps(st, ensure_ascii=False, sort_keys=True), encoding="utf-8")
         os.replace(tmp, target)
     except OSError:
@@ -699,6 +708,7 @@ def reconcile(items, since, path=PATH, now=None):
     결과를 사슬 밖 상태 파일에 남긴다 (조회 실패는 호출자가 write_reconcile_state(None) 로 NOT_RUN 기록).
     → {"checked","already","appended","skipped"}"""
     _need(isinstance(items, list), "원문 목록은 JSON 배열이어야 함")
+    _need(items, "원문 목록이 비어 있음 — 조회 실패일 수 있어 '0건 확인'으로 기록하지 않음")
     since_dt = _iso(since, "since")
     have = {r.get("msg") for r in read(path) if isinstance(r, dict) and r.get("msg")}
     out = {"checked": 0, "already": 0, "appended": 0, "skipped": []}
@@ -724,7 +734,7 @@ def reconcile(items, since, path=PATH, now=None):
             fresh.append(e)
         except LedgerError as ex:
             out["skipped"].append((mid, str(ex)))
-    out["appended"] = _append(path, fresh) if fresh else 0
+    out["appended"] = _append(path, fresh, unique_msg=True) if fresh else 0
     write_reconcile_state(path, out, since, now=now)
     return out
 
@@ -768,7 +778,11 @@ def main(argv=None):
             except (OSError, ValueError):
                 write_reconcile_state(PATH, None)
                 raise LedgerError("원문 목록을 못 읽음 — 대조 NOT_RUN")
-            r = reconcile(data, a.since)
+            try:
+                r = reconcile(data, a.since)
+            except Exception as e:  # noqa: BLE001 — 어떤 실패든 이전 OK 가 남지 않게 NOT_RUN 기록
+                write_reconcile_state(PATH, None)
+                raise LedgerError(f"대조 실패 — NOT_RUN: {str(e) or type(e).__name__}")
             for mid, why in r["skipped"]:
                 print(f"건너뜀 {mid}: {why}")
             print(f"대조 {r['checked']} · 이미 있음 {r['already']} · 새로 기록 {r['appended']} · 건너뜀 {len(r['skipped'])}")

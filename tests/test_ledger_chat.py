@@ -619,3 +619,17 @@ class ReconcileTest(unittest.TestCase):
             ledger.reconcile({"id": MSG}, self.SINCE, self.p)
         with self.assertRaises(ledger.LedgerError):
             ledger.reconcile([], "어제", self.p)
+
+    def test_sync_state_keeps_reconcile_and_empty_list_refused(self):
+        ledger.reconcile([{"id": MSG, "author": "user", "at": AT}], self.SINCE, self.p)
+        ledger.write_sync_state(self.p, 0, order_rows=[], decision_rows=[], now=AT)
+        self.assertEqual(self.state()["reconcile"]["status"], "OK")
+        with self.assertRaises(ledger.LedgerError):
+            ledger.reconcile([], self.SINCE, self.p)
+
+    def test_unique_msg_inside_lock(self):
+        # 대조 뒤 다른 경로가 같은 원문을 쓴 경우를 _append 가 잠금 안에서 거름
+        e = ledger.order_entry("msg-" + MSG[-16:], MSG, "", at=AT)
+        ledger.record(ledger.order_entry("other", MSG, "", at=AT), self.p)
+        self.assertEqual(ledger._append(self.p, [e], unique_msg=True), 0)
+        self.assertEqual(len(ledger.read(self.p)), 1)
