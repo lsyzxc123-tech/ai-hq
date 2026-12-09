@@ -689,17 +689,90 @@ def write_sync_state(path, appended, error=None, order_rows=None, decision_rows=
     return st
 
 
+SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+
+
+def reconcile(items, since, path=PATH, now=None):
+    """예약 대조(R2): 서버가 채운 사용자 원문 목록(id·author·at·선택 body_sha256)과 기록판을 원문 id 로 대조해 누락만 intake 로 보충.
+    since(ISO UTC) 이후 원문만 다룬다 — 그 전 구간은 소급 기록하지 않고 UNKNOWN 으로 남긴다 (사용자 12-10: 근거 없는 소급 복구 금지).
+    원문 id 가 어느 지시·승인 줄에든 이미 있으면 건너뜀(중복 방지). author 가 user 가 아니면 건너뜀. 승인으로 해석하지 않는다.
+    결과를 사슬 밖 상태 파일에 남긴다 (조회 실패는 호출자가 write_reconcile_state(None) 로 NOT_RUN 기록).
+    → {"checked","already","appended","skipped"}"""
+    _need(isinstance(items, list), "원문 목록은 JSON 배열이어야 함")
+    since_dt = _iso(since, "since")
+    have = {r.get("msg") for r in read(path) if isinstance(r, dict) and r.get("msg")}
+    out = {"checked": 0, "already": 0, "appended": 0, "skipped": []}
+    fresh, seen = [], set()
+    for it in items:
+        mid = it.get("id") if isinstance(it, dict) else None
+        try:
+            _need(isinstance(it, dict), "항목이 객체가 아님")
+            _need(it.get("author") == "user", "작성자가 user 가 아님")
+            at = _iso(it.get("at"), "at")
+            if at < since_dt:
+                continue  # since 이전 = 대조 범위 밖 (소급 안 함)
+            out["checked"] += 1
+            if mid in have or mid in seen:
+                out["already"] += 1
+                continue
+            sha = it.get("body_sha256")
+            _need(sha is None or (isinstance(sha, str) and SHA256_RE.match(sha)), "body_sha256 는 64자 hex")
+            e = order_entry("msg-" + (mid or "")[-16:], mid, "", at=it.get("at"))
+            if sha:
+                e["body_sha256"] = sha
+            seen.add(mid)
+            fresh.append(e)
+        except LedgerError as ex:
+            out["skipped"].append((mid, str(ex)))
+    out["appended"] = _append(path, fresh) if fresh else 0
+    write_reconcile_state(path, out, since, now=now)
+    return out
+
+
+def write_reconcile_state(path, result, since=None, now=None):
+    """reconcile 결과(또는 result=None → 조회 실패 NOT_RUN)를 ledger_sync.json 에 합쳐 씀. NOT_RUN 은 '기록 없음 0건'과 다르다."""
+    target = Path(path).parent / SYNC_STATE
+    try:
+        st = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(st, dict):
+            st = {}
+    except (OSError, ValueError):
+        st = {}
+    st["reconcile"] = ({"status": "NOT_RUN", "at": now or _now()} if result is None else
+                       {"status": "OK", "at": now or _now(), "since": since, "checked": result["checked"],
+                        "already": result["already"], "appended": result["appended"], "skipped": len(result["skipped"])})
+    tmp = target.with_name(f".{SYNC_STATE}.tmp")
+    try:
+        tmp.write_text(json.dumps(st, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError:
+        pass
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim", "orphans", "audit", "intake"])
+    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim", "orphans", "audit", "intake", "reconcile"])
     for k in ("task", "msg", "note", "req", "decision", "actor", "target", "sha", "scope", "cost", "expires", "attempt",
               "state", "result", "evidence", "why"):
         ap.add_argument(f"--{k}")
     ap.add_argument("--provenance", default="chat_cited")
     ap.add_argument("--file")
+    ap.add_argument("--since")
     ap.add_argument("--seq", type=int)
     a = ap.parse_args(argv)
     try:
+        if a.cmd == "reconcile":
+            _need(a.file and a.since, "--file 과 --since 필요")
+            try:
+                data = json.loads(Path(a.file).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                write_reconcile_state(PATH, None)
+                raise LedgerError("원문 목록을 못 읽음 — 대조 NOT_RUN")
+            r = reconcile(data, a.since)
+            for mid, why in r["skipped"]:
+                print(f"건너뜀 {mid}: {why}")
+            print(f"대조 {r['checked']} · 이미 있음 {r['already']} · 새로 기록 {r['appended']} · 건너뜀 {len(r['skipped'])}")
+            return
         if a.cmd == "intake":
             _need(a.file, "--file 필요")
             try:

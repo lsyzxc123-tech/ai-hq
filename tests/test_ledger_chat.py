@@ -568,3 +568,54 @@ class IntakeAndSyncStateTest(unittest.TestCase):
     def test_intake_rejects_non_list(self):
         with self.assertRaises(ledger.LedgerError):
             ledger.intake({"id": MSG}, self.p)
+
+
+class ReconcileTest(unittest.TestCase):
+    """12-10 R2 reconcile: 원문 id 대조 보충 · 소급 금지(since) · 중복 방지 · NOT_RUN."""
+    SINCE = "2026-12-09T00:00:00Z"
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.p = self.d / "ledger.jsonl"
+
+    def state(self):
+        return json.loads((self.d / ledger.SYNC_STATE).read_text(encoding="utf-8"))
+
+    def test_appends_missing_only_after_since_and_is_idempotent(self):
+        items = [{"id": MSG, "author": "user", "at": AT, "body_sha256": "a" * 64},
+                 {"id": MSG2, "author": "user", "at": "2026-12-01T00:00:00Z"},  # since 이전 → 소급 안 함
+                 {"id": "cmsg_AGENT00000000000000001", "author": "agent", "at": AT}]
+        r = ledger.reconcile(items, self.SINCE, self.p)
+        self.assertEqual((r["checked"], r["already"], r["appended"], len(r["skipped"])), (1, 0, 1, 1))
+        self.assertEqual(ledger.read(self.p)[0]["body_sha256"], "a" * 64)
+        r2 = ledger.reconcile(items, self.SINCE, self.p)
+        self.assertEqual((r2["already"], r2["appended"]), (1, 0))
+        self.assertEqual(self.state()["reconcile"]["status"], "OK")
+        self.assertTrue(ledger.verify(self.p)[0])
+
+    def test_no_duplicate_with_order_or_approval_path(self):
+        ledger.record(ledger.order_entry("manual-task", MSG, "수동", at=AT), self.p)
+        r = ledger.reconcile([{"id": MSG, "author": "user", "at": AT}], self.SINCE, self.p)
+        self.assertEqual((r["already"], r["appended"]), (1, 0))
+        self.assertEqual(len(ledger.read(self.p)), 1)
+
+    def test_duplicate_ids_in_one_list_and_bad_hash(self):
+        r = ledger.reconcile([{"id": MSG, "author": "user", "at": AT}, {"id": MSG, "author": "user", "at": AT},
+                              {"id": MSG2, "author": "user", "at": AT, "body_sha256": "zz"}], self.SINCE, self.p)
+        self.assertEqual((r["appended"], r["already"], len(r["skipped"])), (1, 1, 1))
+
+    def test_not_run_state_is_distinct_and_refuses_broken_chain(self):
+        ledger.write_reconcile_state(self.p, None, now=AT)
+        self.assertEqual(self.state()["reconcile"], {"status": "NOT_RUN", "at": AT})
+        ledger.reconcile([{"id": MSG, "author": "user", "at": AT}], self.SINCE, self.p)
+        self.p.write_text(self.p.read_text(encoding="utf-8").replace('"label": "채팅 지시"', '"label": "변조"'), encoding="utf-8")
+        with self.assertRaises(ledger.LedgerError):
+            ledger.reconcile([{"id": MSG2, "author": "user", "at": AT}], self.SINCE, self.p)
+
+    def test_never_creates_approval_and_requires_list_and_since(self):
+        ledger.reconcile([{"id": MSG, "author": "user", "at": AT}], self.SINCE, self.p)
+        self.assertFalse(ledger.check_at("msg-x", "ai-hq#1", SHA, NOW, path=self.p, cost=0)[0])
+        with self.assertRaises(ledger.LedgerError):
+            ledger.reconcile({"id": MSG}, self.SINCE, self.p)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.reconcile([], "어제", self.p)
