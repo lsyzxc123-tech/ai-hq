@@ -713,11 +713,12 @@ def reconcile(payload, since, path=PATH, now=None):
     else:
         _need(isinstance(payload, dict) and isinstance(payload.get("items"), list), "원문 목록은 JSON 배열이거나 items 배열을 가진 객체")
         items = payload["items"]
-        complete = payload.get("complete") is True and payload.get("has_more") is False
+        pg = payload.get("pages")
+        complete = payload.get("complete") is True and payload.get("has_more") is False and type(pg) is int and pg >= 1  # 페이지 수 없으면 완전성 미확인
     _need(items or complete, "원문 목록이 비어 있고 전체 조회 완료 표시도 없음 — 조회 실패일 수 있어 '0건 확인'으로 기록하지 않음")
     since_dt = _iso(since, "since")
     have = {r.get("msg") for r in read(path) if isinstance(r, dict) and r.get("msg")}
-    out = {"checked": 0, "already": 0, "missing": 0, "appended": 0, "skipped": [], "complete": complete,
+    out = {"checked": 0, "already": 0, "missing": 0, "appended": 0, "skipped": [], "invalid": 0, "complete": complete,
            "pages": payload.get("pages") if isinstance(payload, dict) and type(payload.get("pages")) is int else None,
            "last_checked_at": None}
     fresh, seen = [], set()
@@ -745,7 +746,11 @@ def reconcile(payload, since, path=PATH, now=None):
             fresh.append(e)
         except LedgerError as ex:
             out["skipped"].append((mid, str(ex)))
+            if "작성자가 user 가 아님" not in str(ex):
+                out["invalid"] += 1  # 형식 불량 = 확인하지 못한 항목 → 전체 성공으로 안 침 (user 아닌 글은 정상 제외)
     out["appended"] = _append(path, fresh, unique_msg=True) if fresh else 0
+    if out["invalid"]:
+        out["complete"] = False
     write_reconcile_state(path, out, since, now=now)
     return out
 

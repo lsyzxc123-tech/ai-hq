@@ -856,3 +856,13 @@ class ReconcileStatus(Base):
         self.assertIn("NOT_RUN", " | ".join(self.texts(b, "unverified")))
         self.assertIn("조회 도구 오류", " | ".join(self.texts(b, "unverified")))
         self.assertTrue(any("13시간 넘게" in x for x in self.texts(b, "estimate")))
+
+    def test_garbage_state_does_not_crash_and_future_success_not_trusted(self):
+        self.ledger()
+        (self.d / ledger.SYNC_STATE).write_text(json.dumps({"reconcile": "망가짐"}), encoding="utf-8")
+        b = self.build()
+        self.assertIn("형식 오류", " | ".join(self.texts(b, "unverified")))
+        self.state({"status": "OK", "at": iso(NOW), "since": "s", "complete": True, "checked": 1, "missing": 0, "recovered": 0,
+                    "unrecovered": 0, "skipped": 0, "last_success_at": iso(NOW + timedelta(days=3))})
+        b = self.build()
+        self.assertTrue(any("13시간 넘게" in x for x in self.texts(b, "estimate")))

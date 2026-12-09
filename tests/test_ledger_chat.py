@@ -676,7 +676,7 @@ class ReconcileR2Test(unittest.TestCase):
         self.assertNotIn("checked", st)  # 0건으로 표시하지 않음
 
     def test_complete_empty_window_is_ok_zero(self):
-        ledger.reconcile({"items": [], "complete": True, "has_more": False}, self.SINCE, self.p, now=AT)
+        ledger.reconcile({"items": [], "complete": True, "has_more": False, "pages": 1}, self.SINCE, self.p, now=AT)
         st = self.state()
         self.assertEqual((st["status"], st["checked"]), ("OK", 0))
 
@@ -732,3 +732,21 @@ class ReconcileR2Test(unittest.TestCase):
         self.assertEqual(len(msgs), len(set(msgs)))
         self.assertEqual(len(msgs), 25)
         self.assertTrue(ledger.verify(self.p)[0])
+
+    def test_invalid_item_or_missing_pages_blocks_ok(self):
+        pay = self.pay(3)
+        pay["items"].append({"id": "bad", "author": "user", "at": AT})  # 형식 불량 = 확인 못 한 항목
+        ledger.reconcile(pay, self.SINCE, self.p, now=AT)
+        self.assertEqual((self.state()["status"], self.state()["last_success_at"]), ("PARTIAL", None))
+        for pg in (0, -1, None):
+            pay2 = self.pay(2, pages=pg)
+            if pg is None:
+                del pay2["pages"]
+            ledger.reconcile(pay2, self.SINCE, self.p)
+            self.assertEqual(self.state()["status"], "PARTIAL")
+
+    def test_non_user_items_are_normal_exclusion(self):
+        pay = self.pay(2)
+        pay["items"].append({"id": "cmsg_AGENT00000000000000009", "author": "agent", "at": AT})
+        ledger.reconcile(pay, self.SINCE, self.p, now=AT)
+        self.assertEqual(self.state()["status"], "OK")

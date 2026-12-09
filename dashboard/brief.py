@@ -210,8 +210,11 @@ def ledger_items(it, st, rows, now):
         it.add("fact", "ledger", f"기록판 수집 실패 또는 상태 불명: {ss.get('error') or '원인 미상'} (마지막 시도 {ss.get('last_sync_at')})", ev)
     else:
         it.add("fact", "ledger", f"기록판 수집 정상(마지막 {ss.get('last_sync_at')}, 덧붙임 {ss.get('appended')}건), 원본의 마지막 입력 시각 {ss.get('last_input_at') or '없음'}", ev)
-    rc = (ss or {}).get("reconcile")
-    if not rc:
+    rc = (ss or {}).get("reconcile") if isinstance(ss, dict) else None
+    if rc is not None and not isinstance(rc, dict):
+        it.add("unverified", "ledger", "원문 대조 상태 파일 형식 오류 — 조회 상태·누락 건수 모름 (0건이 아님)", ev)
+        rc = None
+    elif not rc:
         it.add("unverified", "ledger", "원문 대조(reconcile) 상태 없음 — 조회 상태·완전성·누락 건수 모두 모름 (0건이 아님)", ev)
     elif rc.get("status") == "NOT_RUN":
         it.add("unverified", "ledger", f"원문 대조 NOT_RUN ({rc.get('at')}): {rc.get('error') or '사유 미상'} — 누락 건수 모름(0건이 아님), 마지막 성공 {rc.get('last_success_at') or '없음'}", ev)
@@ -222,6 +225,8 @@ def ledger_items(it, st, rows, now):
         if not full:
             it.add("estimate", "ledger", "전체 조회 성공이 아니라 누락 건수는 하한이다", basis=[f])
     ok_at = _parse((rc or {}).get("last_success_at")) if rc else None
+    if ok_at and ok_at > now + timedelta(minutes=5):
+        ok_at = None  # 미래 시각 = 믿지 않음
     if rc and (ok_at is None or now - ok_at > timedelta(hours=RECONCILE_STALE_H)):
         e = it.add("estimate", "ledger", f"{RECONCILE_STALE_H}시간 넘게 전체 조회 성공이 없음 — 예약 회차 미실행 또는 조회 실패일 수 있음(정상 간격 최대 12시간, 실패 시 상한 보장 없음)", ev)
     srt, wait = pending_approvals(rows, now)
