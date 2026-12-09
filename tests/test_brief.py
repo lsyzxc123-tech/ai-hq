@@ -596,7 +596,7 @@ class Expanded(Base):
 
     def test_new_panels_exist_and_pass_check(self):
         b = self.build()
-        for n in ("units", "now", "orders", "progress", "blocked", "next", "verify", "freshness"):
+        for n in ("units", "now", "orders", "progress", "blocked", "next", "verify", "freshness", "metrics"):
             self.assertIn(n, b["panels"])
         self.assertEqual(brief.check_brief(b), [])
 
@@ -724,6 +724,49 @@ class Expanded(Base):
         r.write_text(REG, encoding="utf-8")
         led = next(x for x in self.build(risk_path=r)["panels"]["freshness"]["rows"] if x["input"] == "risk_register")
         self.assertIsNone(led["at"])
+
+    def test_metrics_six_indicators_separate_and_workload_unknown(self):
+        self.ledger(at=NOW - timedelta(hours=100))
+        pn = self.build(units_path=self._yaml(UNITS), roadmap_path=self._road(), stages_path=self.w("g.json", GSTAGES), orders_path=self.orders([]))["panels"]["metrics"]
+        ids = [r["id"] for r in pn["rows"]]
+        self.assertEqual(ids, ["checklist", "stage_state", "real_verified", "blocked_unverified", "waiting_user", "last_data", "workload_progress"])
+        by = {r["id"]: r for r in pn["rows"]}
+        self.assertEqual(by["real_verified"]["value"], [0, 3])  # 합성 PASS 는 실제 검증률에 안 들어감
+        self.assertIn("합성 PASS 관문 2개", by["real_verified"]["text"])
+        self.assertIn("UNKNOWN", by["workload_progress"]["text"])
+        self.assertIn("완성도·작업량 아님", by["checklist"]["text"])
+        self.assertIn("'없음'이라는 뜻은 아님", by["waiting_user"]["text"])  # 기록판이 낡으면 0건을 '없음'으로 읽지 않게
+        self.assertTrue(all(r["evidence"] for r in pn["rows"]))
+
+    def test_metrics_real_needs_pass_without_fail_and_readable_evidence(self):
+        def gs(gates):
+            return self.w("gx.json", {"stages": [], "gates": gates})
+        mixed = [{"id": "A", "kind": "blocker", "status": "open", "evidence": [{"level": "real", "result": "PASS"}, {"level": "real", "result": "FAIL"}]},
+                 {"id": "B", "kind": "blocker", "status": "open", "evidence": [{"level": "real", "result": "PASS"}]}]
+        r = next(x for x in self.build(stages_path=gs(mixed))["panels"]["metrics"]["rows"] if x["id"] == "real_verified")
+        self.assertEqual(r["value"], [1, 2])  # FAIL 이 남은 관문은 안 셈
+        self.assertIn("gates.py 미적용", r["text"])  # 기록 형식 기준임을 밝힘
+        for bad in ([], [{"id": "C", "evidence": ["문자열"]}]):
+            r = next(x for x in self.build(stages_path=gs(bad))["panels"]["metrics"]["rows"] if x["id"] == "real_verified")
+            self.assertIsNone(r["value"])
+            self.assertIn("UNKNOWN", r["text"])
+
+    def test_metrics_old_approval_needed_order_still_counted(self):
+        rows = [{"id": "o20261101000000aaaa", "at": "2026-11-01T00:00:00Z", "status": "승인 필요", "text": "오래된", "answer": "", "source": "Claude"}]
+        r = next(x for x in self.build(orders_path=self.orders(rows))["panels"]["metrics"]["rows"] if x["id"] == "waiting_user")
+        self.assertIn("지시 승인 필요 1건", r["text"])
+
+    def test_metrics_checklist_keeps_counts_when_pct_none(self):
+        pn = {"progress": {"status": "ok", "rows": [{"project": "P", "pct": None, "done": 2, "total": 4}, {"project": "Q", "pct": None, "text": "x"}]}}
+        r = brief.panel_metrics(NOW, pn, None, {"status": "missing"}, None, {"status": "missing"}, {"status": "missing"}, [], None, {}, {})["rows"][0]
+        self.assertIn("P 2/4", r["text"])
+        self.assertIn("항목 없음 1곳", r["text"])
+
+    def test_metrics_missing_inputs_say_unknown(self):
+        pn = self.build()["panels"]["metrics"]
+        txt = " ".join(r["text"] for r in pn["rows"])
+        for k in ("① 체크리스트 완료율: UNKNOWN", "② 개발 단계 상태: UNKNOWN", "③ 실제 운영 검증률: UNKNOWN"):
+            self.assertIn(k, txt)
 
     def test_broken_input_does_not_kill_other_panels(self):
         b = self.build(stages_path=self.w("g.json", {"gates": "x", "stages": 3}), schedules_path=self.w("s.json", {"tasks": [5, None, {"id": "x", "cron": "bad"}]}))
