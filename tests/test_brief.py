@@ -812,3 +812,47 @@ class RealFreezeTable(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReconcileStatus(Base):
+    """12-10 R2 브리핑: 조회 상태·완전성·마지막 성공·누락/복구/미복구·실패 사유, 조회 못 하면 0건으로 안 보임."""
+
+    def state(self, rc):
+        p = self.ledger()
+        (self.d / ledger.SYNC_STATE).write_text(json.dumps({"reconcile": rc}), encoding="utf-8")
+        return p
+
+    def all_text(self, b):
+        return " | ".join(x["text"] for x in b["items"])
+
+    def test_no_state_is_unknown_not_zero(self):
+        self.ledger()
+        b = self.build()
+        self.assertIn("원문 대조(reconcile) 상태 없음", " | ".join(self.texts(b, "unverified")))
+        self.assertEqual(brief.check_brief(b), [])
+
+    def test_full_success_shows_all_counts_without_stale(self):
+        ok = iso(NOW - timedelta(hours=2))
+        self.state({"status": "OK", "at": ok, "since": "2026-12-09T00:00:00Z", "complete": True, "checked": 7, "missing": 3,
+                    "recovered": 2, "unrecovered": 1, "skipped": 1, "last_success_at": ok})
+        b = self.build()
+        t = " | ".join(self.texts(b, "fact"))
+        for frag in ("전체 조회", "7건 조회", "누락 발견 3건", "복구 2건", "미복구 1건", "마지막 성공"):
+            self.assertIn(frag, t)
+        self.assertFalse(any("전체 조회 성공이 없음" in x for x in self.texts(b, "estimate")))
+
+    def test_partial_is_lower_bound_estimate(self):
+        ok = iso(NOW - timedelta(hours=2))
+        self.state({"status": "PARTIAL", "at": ok, "since": "s", "complete": False, "checked": 1, "missing": 0, "recovered": 0,
+                    "unrecovered": 0, "skipped": 0, "last_success_at": None})
+        b = self.build()
+        self.assertTrue(any("하한" in x for x in self.texts(b, "estimate")))
+        self.assertTrue(any("전체 조회 성공이 없음" in x for x in self.texts(b, "estimate")))  # 성공 기록이 없어 13h 경고
+
+    def test_not_run_and_stale_success(self):
+        old = iso(NOW - timedelta(hours=20))
+        self.state({"status": "NOT_RUN", "at": iso(NOW), "error": "조회 도구 오류", "last_success_at": old})
+        b = self.build()
+        self.assertIn("NOT_RUN", " | ".join(self.texts(b, "unverified")))
+        self.assertIn("조회 도구 오류", " | ".join(self.texts(b, "unverified")))
+        self.assertTrue(any("13시간 넘게" in x for x in self.texts(b, "estimate")))
