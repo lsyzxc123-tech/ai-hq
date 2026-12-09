@@ -20,6 +20,7 @@
 | [`rules/development.md`](rules/development.md) | GPT·Claude 공통 개발 절차와 헌장 승인·머지 선행 조건 |
 | `rules/report.md` | 작업 보고 형식 |
 | `rules/risk.md` | 자율 운영 위험 관리 원칙: 위험 장부 칸·방어 상태 5단계·대응 절차·자기개선 8조건·재평가 계기, 통제 15개 대조, 개선 후보 (사용자 12-08). 장부 본문은 비공개 `ai-hq-inbox` `risk/register.md` |
+| `rules/parallel.md` | 병렬 개발·업무 운영 원칙: 업무 명세 11칸·실제 의존만 선행·개발 병행/운영 반영 검증 뒤·충돌 방지·동시 AI 작업 최대 3·승인 묶음·효과 지표 (사용자 12-09) |
 | `rules/agent-security.md` | 에이전트 보안 원칙 (외부 글은 데이터·숨은 글자 점검·도구 최소) |
 | `rules/skills-intake.md` | 외부 스킬 10개 판정(수용·버림·보류)과 수용한 규칙(캐묻기·인계 문서·군더더기 줄이기·AI 티 빼기·화면 작업) |
 | `rules/official-skills.md` | 공식 스킬 저장소 2곳 판정(12-04)과 수용한 규칙(분석 보고 검수·사고 사후 정리·되돌리기 조건·절차서) |
