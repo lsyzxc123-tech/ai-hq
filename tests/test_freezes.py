@@ -1,0 +1,99 @@
+"""동결 현황 통합표 시험 (네트워크 없음): python -m unittest tests.test_freezes"""
+import copy
+import sys
+import unittest
+from pathlib import Path
+
+HQ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HQ / "dashboard"))
+import freezes  # noqa: E402
+
+TBL = freezes.load()
+
+
+class Real(unittest.TestCase):
+    def test_real_table_passes(self):
+        err, _ = freezes.check(TBL)
+        self.assertEqual(err, [])
+
+    def test_five_sources_present(self):
+        ids = {x["id"] for x in TBL["items"]}
+        for need in ("a2-baseline", "securities-review-freeze", "numleak-pending", "r7-gate-watch", "revenue-ban"):
+            self.assertIn(need, ids)
+
+    def test_memory_sources_never_checked(self):
+        for x in TBL["items"]:
+            if x["source_repo"] in freezes.NO_FILE:
+                self.assertEqual(x["verified_by"], "unchecked")
+
+    def test_det_files_untouched_by_this_work(self):
+        import discover
+        import json
+        fz = json.loads((HQ / "registry" / "a2_freeze.json").read_text(encoding="utf-8"))
+        self.assertEqual(discover.det_hash(), fz["det_hash"])
+
+
+class Breaks(unittest.TestCase):
+    def mut(self, i, **kw):
+        t = copy.deepcopy(TBL)
+        for x in t["items"]:
+            if x["id"] == i:
+                x.update(kw)
+        return freezes.check(t)[0]
+
+    def test_a2_date_mismatch(self):
+        self.assertTrue(self.mut("a2-baseline", since="2026-12-08"))
+
+    def test_numleak_date_mismatch(self):
+        self.assertTrue(self.mut("numleak-pending", until="2026-12-20"))
+
+    def test_bad_date_format(self):
+        self.assertTrue(self.mut("revenue-ban", until="2027/11/25"))
+        self.assertTrue(self.mut("revenue-ban", until="2027-13-40"))
+
+    def test_until_before_since(self):
+        self.assertTrue(self.mut("revenue-ban", until="2026-01-01"))
+
+    def test_missing_source_file(self):
+        self.assertTrue(self.mut("revenue-ban", source_path="rules/없는파일.md"))
+
+    def test_source_lacks_date(self):
+        self.assertTrue(self.mut("revenue-ban", until="2027-11-26"))
+
+    def test_memory_cannot_be_checked(self):
+        self.assertTrue(self.mut("momentum-hold", verified_by="checked"))
+
+    def test_extra_or_missing_key(self):
+        self.assertTrue(self.mut("revenue-ban", 추가="x"))
+        t = copy.deepcopy(TBL)
+        del t["items"][0]["note"]
+        self.assertTrue(freezes.check(t)[0])
+
+    def test_duplicate_id(self):
+        t = copy.deepcopy(TBL)
+        t["items"][1]["id"] = t["items"][0]["id"]
+        self.assertTrue(freezes.check(t)[0])
+
+    def test_no_pct_or_money_in_public_text(self):  # 공개 저장소: 한도·수치성 글자 방지
+        for x in TBL["items"]:
+            for k in ("scope", "release_condition", "note"):
+                self.assertNotIn("$", x[k])
+                self.assertNotIn("%", x[k])
+
+    def test_sibling_source_checked(self):  # CI 에는 형제 저장소가 없어서 가짜 폴더로 대조 경로를 시험
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for x in TBL["items"]:
+                if x["source_repo"] in ("ai-securities", "ai-hq-inbox"):
+                    p = Path(d) / x["source_repo"] / x["source_path"]
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(f"기간 {x['until']} 까지", encoding="utf-8")
+            self.assertEqual(freezes.check(TBL, siblings=d), ([], []))
+            sec = Path(d) / "ai-securities" / ".claude/rules/compliance.md"
+            sec.write_text("기간 2026-12-18 까지 112-19", encoding="utf-8")
+            err, _ = freezes.check(TBL, siblings=d)
+            self.assertTrue(any("securities-review-freeze" in e for e in err))
+
+
+if __name__ == "__main__":
+    unittest.main()

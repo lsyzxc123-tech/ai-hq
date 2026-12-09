@@ -55,3 +55,9 @@
 - 서명 승인: 공개 키 `registry/approver.pub` = `<공개 키>` 줄 + `ref <cmsg_…>` 줄(사용자가 지문을 올린 채팅 메시지, 사용자 PC 에서 `tools/approve.py keygen`, 바꾸면 보안 승인 대상), 장부 `ai-hq-inbox/approvals/signed.jsonl`. 없으면 audit 승인 UNVERIFIED. 저장소 변수 `HQ_APPROVER_FP`(지문 고정)가 없거나 다르면 역시 전부 불인정. 서명 줄은 대상·범위(환경)·버전(`approve.py version`)·만료(최대 90일)에 묶임. 실제 결과 파일도 사용자 서명(`approve.py attest`, what `evidence:<sha256>`)이 있어야 실제 PASS.
 - `activations`: 기능 활성화(A3·A4·REAL·LESSON·ISOLATION) `state` off/on·`after`. 승인은 줄에 적지 않고 그 기능의 승인 관문(`<id>/signed`)에. `environments`: 실제 검증 환경 이름 → 지문.
 - 확인: `python dashboard/gates.py` · 검사 `tests/test_stages.py`·`tests/test_hq_phase8.py` GateEvidence.
+
+## 동결 통합표 (`registry/freezes.json`)
+흩어진 동결·보류를 한 표로 가리킨다(범위·시작·해제일·해제 조건·원본 위치). 원본은 고치지 않고, 공개 저장소라 기준·수치는 적지 않는다.
+- 칸: `id`·`name`·`scope`·`since`·`until`(날짜 또는 null)·`release_condition`·`source_repo`·`source_path`·`verified_by`(`checked`=원본을 직접 읽어 대조, `unchecked`=대화 지시 등 파일 없음)·`note`.
+- 검사: `python dashboard/freezes.py check [형제저장소폴더]` — 칸·날짜 형식·id 중복, `a2_freeze.json`(시작일)·`numleak_pending.json`(해제일)과 일치, ai-hq 원본 파일·날짜 존재. 형제 폴더를 주면 다른 저장소 원본도 대조, 없으면 건너뜀(NOT_RUN)으로 표시. 보기: `python dashboard/freezes.py show`.
+- 동결이 생기거나 날짜가 바뀌면 원본과 이 표를 같은 PR 에서 고친다. 대시보드·예약 연결은 A2 판정(12-21) 뒤.
