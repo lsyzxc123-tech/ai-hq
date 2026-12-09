@@ -166,6 +166,8 @@ def evaluate(task, now, runs=None, jobs=None, commits=None, out_commits=None, ho
         return found
 
     start = now - timedelta(hours=horizon_h)
+    if task.get("active_from"):  # 예약이 생기기 전 회차는 판정하지 않음 (새 워크플로가 '미실행'으로 오탐되지 않게)
+        start = max(start, _t(task["active_from"]))
     times = slots(task["cron"], start, now)
     if kind == "commits":
         ev = _commit_times(commits, task.get("commit_prefix"))
