@@ -204,7 +204,7 @@
   {
    "id": "P9",
    "track": "growth",
-   "name": "실제 수익 창출 검증",
+   "name": "수요 근거·수익화 준비도 검증",
    "state": "planned",
    "synthetic": false,
    "evidence": [],
@@ -213,7 +213,7 @@
   {
    "id": "P10",
    "track": "growth",
-   "name": "사업 수익성·손익분기점 검증",
+   "name": "사업 지속 가능성·비용 구조 검증",
    "state": "planned",
    "synthetic": false,
    "evidence": [],
@@ -231,7 +231,7 @@
   {
    "id": "P12",
    "track": "growth",
-   "name": "수익 기반 사업 확장",
+   "name": "근거 기반 사업 확장",
    "state": "planned",
    "synthetic": false,
    "evidence": [],
@@ -1185,7 +1185,7 @@
  "tracks": {
   "enterprise": "기반 구축: 기업 운영 기반·통제 (Phase 0~8)",
   "autonomy": "기반 구축: 검증 기반 자율 운영 (A1~A4)",
-  "growth": "사업 성장: 향후 계획만 (Phase 9~14). 실제 매출·순이익·현금 흐름·위험 대비 성과·투자 수익률로 평가. KPI·진입·종료 기준은 실제 사업 자료 확보 뒤 확정 (사용자 12-07)"
+  "growth": "사업 성장: 향후 계획만 (Phase 9~14). 2027-11-25 까지 수익 창출 금지(사용자 12-09) — 그 전엔 수요 근거·수익화 준비도·안정성·자동화·품질·비용·보안으로 평가, 매출·순이익·현금 흐름 평가는 명시 승인으로 수익화한 뒤. KPI·진입·종료 기준은 실제 사업 자료 확보 뒤 확정 (사용자 12-07)"
  },
  "evidence_rules": {
   "levels": {
