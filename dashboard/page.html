@@ -1625,7 +1625,7 @@ hq('ledgerChain', (el) => {
   if (c.status === 'loading') return;
   const x = c.status === 'ok' && c.data && c.data[0];
   if (!x || !x.exists) return el.replaceChildren(document.createTextNode('기록판이 아직 없거나 이 화면에서는 못 읽음 (사이트 화면에서 보임).'));
-  el.replaceChildren(document.createTextNode(x.ok ? '사슬 정상 · ' + x.events + '줄 · 끝 해시 ' + x.head : '⚠ 사슬 깨짐 — ' + x.broken_at + '번째 줄부터 믿지 말고 확인 필요 (Claude 에게 "기록판 확인해줘")'));
+  el.replaceChildren(document.createTextNode(x.ok ? '사슬 정상 · ' + x.events + '줄 · 끝 해시 ' + x.head + (x.assurance ? ' · 승인 근거 ' + Object.entries(x.assurance).filter(([, n]) => n).map(([k, n]) => k + ' ' + n).join(' ') : '') : '⚠ 사슬 깨짐 — ' + x.broken_at + '번째 줄부터 믿지 말고 확인 필요 (Claude 에게 "기록판 확인해줘")'));
   el.classList.toggle('bad', !x.ok);
 });
 hq('ledgerList', (el) => {
@@ -1635,7 +1635,7 @@ hq('ledgerList', (el) => {
   if (!rows.length) return el.replaceChildren(mk('li', 'hq-empty', '기록이 없습니다.'));
   el.replaceChildren(...rows.map((e) => {
     const li = mk('li'); const t = mk('span', 'hq-small t', fmtT(e.at)), tag = mk('span', 'hq-tag ' + (LEDGER_CLS[e.state] ?? ''), String(e.label || e.state));
-    const text = String(e.kind) + ' ' + String(e.ref) + (e.note ? ' · ' + String(e.note) : '') + ' · ' + String(e.state);
+    const text = String(e.kind) + ' ' + String(e.ref) + (e.note ? ' · ' + String(e.note) : '') + ' · ' + String(e.state) + (e.assurance ? ' · 근거 ' + String(e.assurance) : '');
     const body = String(e.evidence).startsWith('https://') ? mk('a', null, text) : mk('span', null, text);
     if (body.tagName === 'A') { body.href = e.evidence; body.target = '_blank'; body.rel = 'noopener'; }
     li.append(t, tag, body); return li;
