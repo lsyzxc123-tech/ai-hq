@@ -149,22 +149,32 @@ def ledger_items(it, st, rows, now):
             it.add("recommendation", "ledger", "채팅에서 받은 지시·승인은 ledger.py order/approve 로 기록 (기록 없으면 claim 이 막음)", basis=[e])
     else:
         it.add("unverified", "ledger", "기록판에 시각이 있는 줄이 없음 — 최신 여부는 모름", ev)
-    latest = {}
-    for r in sorted(rows, key=lambda r: r.get("seq", 0)):
-        if r.get("kind") in ("지시", "승인"):
-            latest[(r["kind"], str(r.get("ref")), str(r.get("req", "")), str(r.get("target", "")))] = r
+    srt = sorted(rows, key=lambda r: r.get("seq", 0) if isinstance(r.get("seq"), int) else 0)
+    voided = {r.get("of") for r in srt if r.get("kind") == "정정"}  # 정정된 줄은 ledger.check 처럼 없는 줄로 본다
+    srt = [r for r in srt if r.get("seq") not in voided]
 
-    def live(r):
+    def open_(r):
         exp = _parse(r.get("expires"))
-        return not (exp and exp < now)
-    wait = [r for r in latest.values() if r.get("state") == "AWAITING_APPROVAL" and live(r)]
+        return not (exp and now >= exp)  # ledger._check_rows 와 같은 만료 경계
+    wait = []
+    latest = {}
+    for r in srt:
+        if r.get("kind") == "지시":
+            latest[str(r.get("ref"))] = r
+    wait += [r for r in latest.values() if r.get("state") == "AWAITING_APPROVAL"]
+    for i, r in enumerate(srt):
+        if r.get("kind") == "승인" and r.get("state") == "AWAITING_APPROVAL" and r.get("actor") != "user" and open_(r):
+            later_human = any(x.get("kind") == "승인" and x.get("actor") == "user" and str(x.get("ref")) == str(r.get("ref"))
+                              and str(x.get("target")) == str(r.get("target")) for x in srt[i + 1:])
+            if not later_human:  # 같은 업무·대상에 사람 결정이 뒤따르면 그 권고는 처리된 것
+                wait.append(r)
     if wait:
-        ids = ", ".join(f"{r['kind']} {r.get('ref')}" for r in wait[:MAX_LIST]) + (f" 외 {len(wait) - MAX_LIST}건" if len(wait) > MAX_LIST else "")
+        ids = ", ".join(f"{r['kind']} {r.get('ref')}" + (f" → {r['target']}" if r.get("target") else "") for r in wait[:MAX_LIST]) + (f" 외 {len(wait) - MAX_LIST}건" if len(wait) > MAX_LIST else "")
         a = it.add("fact", "ledger", f"승인 대기 {len(wait)}건: {ids}", ev)
         it.add("recommendation", "ledger", "대기 중인 승인 건을 사용자에게 묶어서 올릴 것", basis=[a])
     else:
         it.add("fact", "ledger", "기록판 기준 승인 대기 0건 (기록되지 않은 채팅 승인은 보이지 않음)", ev)
-    human = [r for r in sorted(rows, key=lambda r: r.get("seq", 0)) if r.get("kind") == "승인" and r.get("actor") == "user"]
+    human = [r for r in srt if r.get("kind") == "승인" and r.get("actor") == "user"]
     for r in human[-DECISIONS_SHOWN:]:
         it.add("fact", "ledger", f"사용자 결정 기록 {r.get('at')}: {r.get('ref')} → {r.get('label')} ({r.get('target')})", ev)
     if not human:
@@ -212,7 +222,7 @@ def freeze_items(it, fz_st, fz, now, hash_now):
     if not fz["active"]:
         it.add("fact", "freeze", "A2 고정 꺼짐 (active=false)", ev)
         return
-    f = it.add("fact", "freeze", f"A2 그림자 기준선 고정 중: 시도 {fz.get('attempt')}, 시작 {fz.get('attempt_start')}", ev)
+    f = it.add("fact", "freeze", f"A2 그림자 기준선 고정 중: 시도 {fz.get('attempt', '번호 없음')}, 시작 {fz.get('attempt_start', '시각 없음')}", ev)
     if hash_now is None:
         it.add("unverified", "freeze", "고정 파일 해시를 계산하지 못함 — 동결 위반 여부는 모름", ev)
     elif not isinstance(fz.get("det_hash"), str) or not fz.get("det_hash"):
@@ -257,15 +267,18 @@ def table_items(it, st, tb, now):
     if not isinstance(items, list):
         it.add("unverified", "freeze", "동결 통합표 모양이 달라 읽지 못함", ev)
         return
-    it.add("fact", "freeze", f"동결 통합표 {len(items)}곳 (기록 {tb.get('updated', '날짜 없음')})", ev)
+    raw = len(items)
     items = [x for x in items if isinstance(x, dict)]
+    it.add("fact", "freeze", f"동결 통합표 {len(items)}곳 (기록 {tb.get('updated', '날짜 없음')})", ev)
+    if raw != len(items):
+        it.add("unverified", "freeze", f"동결 통합표에 모양이 이상한 항목 {raw - len(items)}개 — 읽지 못함", ev)
     unchecked = [x.get("id") for x in items if x.get("verified_by") != "checked"]
     if unchecked:
         it.add("unverified", "freeze", f"원본과 직접 대조하지 않은 동결: {', '.join(map(str, unchecked[:MAX_LIST]))}", ev)
     for x in items:
-        u = _parse(x["until"] + "T00:00:00") if isinstance(x.get("until"), str) and x.get("until") else None
+        u = _parse(x["until"][:10] + "T00:00:00") if isinstance(x.get("until"), str) and x.get("until") else None
         if u and now <= u <= now + timedelta(days=FREEZE_SOON_D):
-            a = it.add("fact", "freeze", f"동결 해제 예정이 {FREEZE_SOON_D}일 안: {x.get('name')} ({x.get('until')})", ev)
+            a = it.add("fact", "freeze", f"동결 해제 예정이 {FREEZE_SOON_D}일 안: {x.get('name') or x.get('id') or '이름 없음'} ({x.get('until')})", ev)
             it.add("recommendation", "freeze", "해제 조건을 원본에서 확인 (날짜가 돼도 자동 해제 X)", basis=[a])
 
 

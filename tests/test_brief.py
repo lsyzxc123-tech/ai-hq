@@ -295,6 +295,33 @@ class Malformed(Base):
         ledger.record(old, p)
         self.assertTrue(any("승인 대기 0건" in t for t in self.texts(self.build(ledger_path=p), "fact")))
 
+    def test_corrected_ai_pending_not_counted(self):
+        ai = ledger.approval_entry("T2", "", "REQ-A", "승인", "ai", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=1)))
+        p = self.ledger(extra=[ai])
+        seq = [r["seq"] for r in ledger.read(p) if r.get("kind") == "승인"][0]
+        self.assertTrue(any("승인 대기 1건" in t for t in self.texts(self.build(), "fact")))
+        ledger.record(ledger.correction_entry(seq, "잘못 씀", path=p, at=iso(NOW - timedelta(minutes=10))), p)
+        self.assertTrue(any("승인 대기 0건" in t for t in self.texts(self.build(), "fact")))
+
+    def test_ai_pending_cleared_by_human_on_same_task_target_even_if_req_differs(self):
+        ai = ledger.approval_entry("T2", "", "REQ-A", "승인", "ai", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=1)))
+        hu = ledger.approval_entry("T2", MSG, "REQ-B", "승인", "user", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(minutes=5)))
+        self.ledger(extra=[ai, hu])
+        self.assertTrue(any("승인 대기 0건" in t for t in self.texts(self.build(), "fact")))
+
+    def test_expiry_boundary_matches_ledger(self):
+        ai = ledger.approval_entry("T2", "", "REQ-A", "승인", "ai", "ai-hq#1", SHA, "범위", "0", iso(NOW), at=iso(NOW - timedelta(hours=1)))
+        self.ledger(extra=[ai])
+        self.assertTrue(any("승인 대기 0건" in t for t in self.texts(self.build(), "fact")))
+
+    def test_table_counts_and_datetime_until(self):
+        self.ledger()
+        tb = {"items": [{"id": "a", "until": "2026-12-12T00:00:00Z", "verified_by": "checked"}, "x", None]}
+        b = self.build(table_path=self.w("t.json", tb))
+        self.assertTrue(any("1곳" in t for t in self.texts(b, "fact")))
+        self.assertTrue(any("모양이 이상한 항목 2개" in t for t in self.texts(b, "unverified")))
+        self.assertTrue(any("7일 안" in t and "a (" in t for t in self.texts(b, "fact")))
+
     def test_usage_one_old_repo_makes_it_unknown(self):
         self.ledger()
         u = [{"month": "2026-12", "used": 1, "included": 2, "state": "정상", "by_repo": [
