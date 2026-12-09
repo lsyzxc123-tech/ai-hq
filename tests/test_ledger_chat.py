@@ -42,7 +42,7 @@ class Base(unittest.TestCase):
 
     def check(self, task="t1", target="ai-hq#152", sha=SHA, **kw):
         kw.setdefault("cost", 0)
-        return ledger.check(task, target, sha, path=self.path, now=kw.pop("now", NOW), **kw)
+        return ledger.check_at(task, target, sha, path=self.path, now=kw.pop("now", NOW), **kw)
 
     def ok(self):
         v = ledger.verify(self.path)
@@ -213,7 +213,7 @@ class ReviewFixes(Base):
 
     def test_cost_required(self):
         ledger.record(appr(cost=0), self.path)
-        ok, why = ledger.check("t1", "ai-hq#152", SHA, path=self.path, now=NOW)
+        ok, why = ledger.check_at("t1", "ai-hq#152", SHA, path=self.path, now=NOW)
         self.assertFalse(ok)
         self.assertIn("비용", why)
 
@@ -249,12 +249,12 @@ class ReviewFixes(Base):
 
     def test_same_attempt_id_claim_twice(self):
         ledger.record(appr(), self.path)
-        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "A1", 0, path=self.path, now=NOW)[0])
-        ok, why = ledger.claim("t1", "ai-hq#152", SHA, "A1", 0, path=self.path, now=NOW)
+        self.assertTrue(ledger.claim_at("t1", "ai-hq#152", SHA, "A1", 0, path=self.path, now=NOW)[0])
+        ok, why = ledger.claim_at("t1", "ai-hq#152", SHA, "A1", 0, path=self.path, now=NOW)
         self.assertFalse(ok)
         ledger.record(ledger.attempt_entry("t1", "A1", "FAILED", "ai-hq#152", SHA, at=AT), self.path)
-        self.assertFalse(ledger.claim("t1", "ai-hq#152", SHA, "A1", 0, path=self.path, now=NOW)[0])  # 실패 뒤 같은 id 재사용 금지
-        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "A2", 0, path=self.path, now=NOW)[0])
+        self.assertFalse(ledger.claim_at("t1", "ai-hq#152", SHA, "A1", 0, path=self.path, now=NOW)[0])  # 실패 뒤 같은 id 재사용 금지
+        self.assertTrue(ledger.claim_at("t1", "ai-hq#152", SHA, "A2", 0, path=self.path, now=NOW)[0])
 
     def test_malformed_row_blocks(self):
         e = appr()
@@ -268,7 +268,7 @@ class ReviewFixes(Base):
         res = []
 
         def go(i):
-            res.append(ledger.claim("t1", "ai-hq#152", SHA, f"run{i}", 0, path=self.path, now=NOW)[0])
+            res.append(ledger.claim_at("t1", "ai-hq#152", SHA, f"run{i}", 0, path=self.path, now=NOW)[0])
         ts = [threading.Thread(target=go, args=(i,)) for i in range(8)]
         for t in ts:
             t.start()
@@ -279,7 +279,7 @@ class ReviewFixes(Base):
         self.ok()
 
     def test_claim_blocked_writes_nothing(self):
-        ok, why = ledger.claim("t1", "ai-hq#152", SHA, "run1", 0, path=self.path, now=NOW)
+        ok, why = ledger.claim_at("t1", "ai-hq#152", SHA, "run1", 0, path=self.path, now=NOW)
         self.assertFalse(ok)
         self.assertFalse(self.path.exists() and ledger.read(self.path))
 
@@ -359,11 +359,11 @@ class Review3(Base):
 
     def test_completed_sha_not_rerun_via_newline_variant(self):
         ledger.record(appr(), self.path)
-        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "x1", 0, path=self.path, now=NOW)[0])
+        self.assertTrue(ledger.claim_at("t1", "ai-hq#152", SHA, "x1", 0, path=self.path, now=NOW)[0])
         ledger.record(ledger.attempt_entry("t1", "x1", "COMPLETED", "ai-hq#152", SHA, at=AT), self.path)
         with self.assertRaises(ledger.LedgerError):
             appr(task="t1\n", msg=MSG2 + "\n")
-        self.assertFalse(ledger.claim("t1", "ai-hq#152", SHA, "x2", 0, path=self.path, now=NOW)[0])
+        self.assertFalse(ledger.claim_at("t1", "ai-hq#152", SHA, "x2", 0, path=self.path, now=NOW)[0])
 
     def test_future_dated_approval_blocked(self):
         ledger.record(ledger.approval_entry("t1", MSG, "r1", "승인", "user", "ai-hq#152", SHA, "s", 0,
@@ -381,15 +381,15 @@ class Review3(Base):
         ledger.record(appr(), self.path)
         ledger.record(ledger.attempt_entry("t1", "x1", "FAILED", "ai-hq#152", SHA, at=AT), self.path)
         ledger.record(ledger.attempt_entry("t1", "x1", "RUNNING", "ai-hq#152", SHA, at=AT), self.path)
-        ok, why = ledger.claim("t1", "ai-hq#152", SHA, "x9", 0, path=self.path, now=NOW)
+        ok, why = ledger.claim_at("t1", "ai-hq#152", SHA, "x9", 0, path=self.path, now=NOW)
         self.assertFalse(ok)
         self.assertIn("실행 중", why)
 
     def test_failed_after_running_frees_rerun(self):
         ledger.record(appr(), self.path)
-        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "x1", 0, path=self.path, now=NOW)[0])
+        self.assertTrue(ledger.claim_at("t1", "ai-hq#152", SHA, "x1", 0, path=self.path, now=NOW)[0])
         ledger.record(ledger.attempt_entry("t1", "x1", "FAILED", "ai-hq#152", SHA, at=AT), self.path)
-        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "x2", 0, path=self.path, now=NOW)[0])
+        self.assertTrue(ledger.claim_at("t1", "ai-hq#152", SHA, "x2", 0, path=self.path, now=NOW)[0])
 
     def test_line_breaking_chars_never_written(self):
         ledger.record(appr(), self.path)
@@ -427,12 +427,12 @@ class ClaimFailures(Base):
     고아 RUNNING 은 탐지·차단만 하고 자동으로 풀지 않는다 (사람이 실제 결과를 확인하고 기록)."""
 
     def claim(self, attempt, path=None, now=NOW):
-        return ledger.claim("t1", "ai-hq#152", SHA, attempt, 0, path=path or self.path, now=now)
+        return ledger.claim_at("t1", "ai-hq#152", SHA, attempt, 0, path=path or self.path, now=now)
 
     def test_killed_right_after_claim(self):
         ledger.record(appr(), self.path)
         code = ("import sys, os; sys.path.insert(0, sys.argv[1]); import ledger; from datetime import datetime, timezone; "
-                "from pathlib import Path; ok, why = ledger.claim('t1', 'ai-hq#152', sys.argv[3], 'x1', 0, path=Path(sys.argv[2]), "
+                "from pathlib import Path; ok, why = ledger.claim_at('t1', 'ai-hq#152', sys.argv[3], 'x1', 0, path=Path(sys.argv[2]), "
                 "now=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)); os._exit(9 if ok else 3)")
         r = subprocess.run([sys.executable, "-c", code, str(HQ / "dashboard"), str(self.path), SHA])
         self.assertEqual(r.returncode, 9)  # 실행권 확보 직후 강제 종료
