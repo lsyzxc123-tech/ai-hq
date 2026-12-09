@@ -32,6 +32,14 @@
    "status": "확인된 위험·조치 대기",
    "why": "위험 R8 확정 건. 증권사 평가 동결이라 12-19 판정 뒤 engine_params 로 옮기고 재검증. 12-20 부터 미해결이면 경보 다시 켜짐",
    "ref": "사용자 2026-12-09 00:51 KST 조건부 승인 (영구 허용 아님)"
+  },
+  {
+   "key": "price-tag-atlas-pipeline|tests/fixtures/caption_pauses.json|큰 숫자(잔고·금액)|지금 파일",
+   "digest": "53f901b992a8365c",
+   "until": "2026-12-19",
+   "status": "조건부 임시 보류 (UNVERIFIED 근거표)",
+   "why": "자막 쉼 구간 측정값 한 줄과 비공개 수치의 우연한 일치로 판단. 파일 허용 아님, 자동 연장 없음. 12-20 부터 경보 다시 켜짐. 근거 ai-hq-inbox risk/register.md",
+   "ref": "사용자 2026-12-09 21:58 KST 승인 (임시 보류 방식, 영구 허용 아님)"
   }
  ]
 }
