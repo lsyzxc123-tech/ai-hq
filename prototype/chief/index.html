@@ -499,6 +499,88 @@ td{padding:8px 4px;border-bottom:1px solid var(--ds-line);vertical-align:top}td.
    "total": 2,
    "unknown": [],
    "why": ""
+  },
+  "metrics": {
+   "status": "ok",
+   "asof": "2026-12-09T23:00:00Z",
+   "source": [
+    "roadmap.md",
+    "stages.json",
+    "ledger"
+   ],
+   "rows": [
+    {
+     "kind": "indicator",
+     "id": "checklist",
+     "value": null,
+     "text": "① 체크리스트 완료율(완성도·작업량 아님): 가상 A 1/3 · 항목 없음 1곳",
+     "evidence": [
+      "roadmap.md"
+     ]
+    },
+    {
+     "kind": "indicator",
+     "id": "stage_state",
+     "value": null,
+     "text": "② 개발 단계 상태: active 1 · done 3 (done 중 합성 단계 3)",
+     "evidence": [
+      "stages.json"
+     ]
+    },
+    {
+     "kind": "indicator",
+     "id": "real_verified",
+     "value": [
+      0,
+      5
+     ],
+     "text": "③ 실제 운영 검증률: 관문 0/5개에 실제 PASS 근거 (합성 PASS 근거 관문 3개는 포함 안 함)",
+     "evidence": [
+      "stages.json"
+     ]
+    },
+    {
+     "kind": "indicator",
+     "id": "blocked_unverified",
+     "value": null,
+     "text": "④ 차단·미검증: 열린 차단 관문 2개 · 브리핑 미검증 항목 1개 · 위험 장부 NOT_VERIFIED 1건·UNPROTECTED 0건",
+     "evidence": [
+      "stages.json"
+     ]
+    },
+    {
+     "kind": "indicator",
+     "id": "waiting_user",
+     "value": null,
+     "text": "⑤ 사용자 결정 대기: 기록판 승인 대기 1건 · 지시 승인 필요 0건 · 열린 승인 관문 1개 (기록판 밖 채팅 승인은 안 보임)",
+     "evidence": [
+      "ledger"
+     ]
+    },
+    {
+     "kind": "indicator",
+     "id": "last_data",
+     "value": null,
+     "text": "⑥ 최종 데이터 갱신: 가장 늦은 roadmap 2026-12-09T22:00:00Z · 가장 오래된 ledger 2026-11-01T00:00:00Z · 시각 모름 risk_register",
+     "evidence": [
+      "inputs"
+     ]
+    },
+    {
+     "kind": "indicator",
+     "id": "workload_progress",
+     "value": null,
+     "text": "작업량 기반 프로젝트 진행률: UNKNOWN — 작업량·공수 입력이 없고 체크 항목 수는 작업량이 아님",
+     "evidence": [
+      "roadmap.md"
+     ]
+    }
+   ],
+   "total": 7,
+   "unknown": [
+    "작업량 기반 진행률(입력 없음)"
+   ],
+   "why": ""
   }
  }
 }</script>
@@ -536,7 +618,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"
 const B=JSON.parse($("brief-sample").textContent); /* brief.py 가 쓰는 brief.json 과 같은 모양 (tests 가 check_brief 로 확인) */
 const TAG={fact:"fact",estimate:"est",unverified:"unv",recommendation:"ai"};
 const hoursOld=(a,n)=>(Date.parse(n)-Date.parse(a))/36e5;
-const OPS=[["units","전체 프로젝트·부서 상태"],["now","지금 수행 중인 업무"],["orders","사용자 지시·처리 상태"],["progress","단계별 진행률과 산정 근거"],["blocked","승인 대기·차단 사유"],["next","다음 실행 예정"],["verify","검증 결과"],["freshness","마지막 자료 갱신 시각"]];
+const OPS=[["metrics","완성도 지표 6종 (서로 더하지 않음)"],["units","전체 프로젝트·부서 상태"],["now","지금 수행 중인 업무"],["orders","사용자 지시·처리 상태"],["progress","단계별 진행률과 산정 근거"],["blocked","승인 대기·차단 사유"],["next","다음 실행 예정"],["verify","검증 결과"],["freshness","마지막 자료 갱신 시각"]];
 function opsRender(){
  $("ops").innerHTML=OPS.map(([k,t])=>{const p=B.panels[k];
   const st=p.status==="ok"?'<span class="chip fact">근거 있음</span>':p.status==="empty"?'<span class="chip">0건</span>':'<span class="chip unv">UNKNOWN</span>';

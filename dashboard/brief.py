@@ -336,7 +336,7 @@ def _guard(it, area, name, fn, *args):
 
 
 # --- 칸(panels): 결정·프로젝트·완료·비용·위험. 항목 목록(items)과 달리 화면 칸 하나에 쓰는 구조 자료 ---
-PANELS = ("decisions", "projects", "done", "cost", "risk", "units", "now", "orders", "progress", "blocked", "next", "verify", "freshness")
+PANELS = ("decisions", "projects", "done", "cost", "risk", "units", "now", "orders", "progress", "blocked", "next", "verify", "freshness", "metrics")
 PANEL_ROWS = 5
 RISK_GRADES = ("상", "중", "하")
 RISK_STATES = ("PROTECTED", "NOT_VERIFIED", "PARTIAL", "UNPROTECTED", "NOT_APPLICABLE")
@@ -607,7 +607,7 @@ def panel_progress(st, reg, rst, rm, now, rpath):
         step = f" · 현재 단계 {cur['order']} {cur['name']} ({cur['done']}/{cur['total']})" if cur else ""
         rows.append({"kind": "progress", "project": sec, "pct": avg, "flat_pct": flat, "done": p["done"], "total": p["total"],
                      "basis": f"roadmap.md '## {sec}' 체크 {p['done']}/{p['total']} = 전체 {flat}%, 항목 있는 단계 {len(ph_)}개의 단계별 % 평균 {avg}% — 항목 수 비율, 작업량·기간 비율 아님",
-                     "text": f"{sec} — 단계 평균 {avg}% · 전체 항목 {p['done']}/{p['total']} ({flat}%){step}", "evidence": [f"roadmap.md#{sec}"]})
+                     "text": f"{sec} — 체크리스트 완료율 {flat}% ({p['done']}/{p['total']}) · 단계 평균 {avg if avg is not None else 'UNKNOWN'}% (작업량·완성도 아님){step}", "evidence": [f"roadmap.md#{sec}"]})
     t = roadmap_updated(rpath)
     if not t:
         unk.append("roadmap.md 마지막 갱신 시각(머리 줄을 못 읽음)")
@@ -759,6 +759,77 @@ def fresh_times(now, st, rows, ords, cs, cu, rms, rs, gs, stg, ts, tb, rpath):
     return out
 
 
+def panel_metrics(now, pn, stg, gst, ords, ost, lst, lrows, rc, fresh, counts):
+    """완성도 지표 6종을 따로 낸다 (12-10 사용자 판정 5절). 서로 더하거나 평균 내지 않는다.
+    체크리스트 완료율은 '항목 수 비율'일 뿐 프로젝트 완성도·작업량이 아니다 → 작업량 기반 진행률은 입력이 없어 UNKNOWN."""
+    rows, unk = [], []
+    pr = pn.get("progress", {})
+    if pr.get("status") == "ok":
+        items = [r for r in pr["rows"] if isinstance(r.get("done"), int) and isinstance(r.get("total"), int) and r["total"]]
+        none = [r for r in pr["rows"] if r not in items]
+        rows.append({"kind": "indicator", "id": "checklist", "value": None, "evidence": ["roadmap.md"],
+                     "text": "① 체크리스트 완료율(완성도·작업량 아님): " + " · ".join(f"{r['project']} {r['done']}/{r['total']}" for r in items) + (f" · 항목 없음 {len(none)}곳" if none else "")})
+    else:
+        rows.append({"kind": "indicator", "id": "checklist", "value": None, "evidence": ["roadmap.md"], "text": "① 체크리스트 완료율: UNKNOWN (로드맵 또는 조직 명부를 못 읽음)"})
+    if gst["status"] == "ok" and isinstance(stg, dict) and isinstance(stg.get("stages"), list) and isinstance(stg.get("gates"), list):
+        sc = {}
+        for x in stg["stages"]:
+            if isinstance(x, dict):
+                sc[x.get("state")] = sc.get(x.get("state"), 0) + 1
+        syn_done = sum(1 for x in stg["stages"] if isinstance(x, dict) and x.get("state") == "done" and x.get("synthetic") is True)
+        nosyn = sum(1 for x in stg["stages"] if isinstance(x, dict) and x.get("state") == "done" and "synthetic" not in x)
+        rows.append({"kind": "indicator", "id": "stage_state", "value": None, "evidence": ["stages.json"],
+                     "text": "② 개발 단계 상태: " + " · ".join(f"{k} {v}" for k, v in sorted(sc.items(), key=lambda kv: str(kv[0]))) + f" (done 중 합성 단계 {syn_done}" + (f" · 합성 여부 미기재 {nosyn}" if nosyn else "") + ")"})
+        gates = [g for g in stg["gates"] if isinstance(g, dict)]
+        bad_ev = sum(1 for g in gates if not isinstance(g.get("evidence", []), list) or any(not isinstance(e, dict) for e in g.get("evidence", [])))
+        ev = lambda g: [e for e in (g.get("evidence") or []) if isinstance(e, dict)] if isinstance(g.get("evidence", []), list) else []
+        # real PASS 가 있고 같은 관문에 real FAIL·NOT_RUN 기록이 남아 있지 않은 것만. 결과 지문·SHA 판정(gates.py)은 안 거친 '기록 형식 기준' 이다.
+        real_g = sum(1 for g in gates if any(e.get("level") == "real" and e.get("result") == "PASS" for e in ev(g))
+                     and not any(e.get("level") == "real" and e.get("result") != "PASS" for e in ev(g)))
+        syn_g = sum(1 for g in gates if any(e.get("level") == "synthetic" and e.get("result") == "PASS" for e in ev(g)))
+        if not gates or bad_ev:
+            rows.append({"kind": "indicator", "id": "real_verified", "value": None, "evidence": ["stages.json"],
+                         "text": "③ 실제 운영 검증률: UNKNOWN (" + ("관문 0개" if not gates else f"근거 모양을 못 읽은 관문 {bad_ev}개") + ")"})
+        else:
+            rows.append({"kind": "indicator", "id": "real_verified", "value": [real_g, len(gates)], "evidence": ["stages.json"],
+                         "text": f"③ 실제 운영 검증률(기록 형식 기준, 지문·SHA 판정 gates.py 미적용): 관문 {real_g}/{len(gates)}개에 실제 PASS 기록 (합성 PASS 관문 {syn_g}개는 포함 안 함)"})
+        blk = sum(1 for g in gates if g.get("status") == "open" and g.get("kind") == "blocker")
+        vopen = sum(1 for g in gates if g.get("status") == "open" and g.get("kind") == "verify")
+        apv = sum(1 for g in gates if g.get("status") == "open" and g.get("kind") == "approval")
+    else:
+        rows.append({"kind": "indicator", "id": "stage_state", "value": None, "evidence": ["stages.json"], "text": "② 개발 단계 상태: UNKNOWN (단계 표 못 읽음)"})
+        rows.append({"kind": "indicator", "id": "real_verified", "value": None, "evidence": ["stages.json"], "text": "③ 실제 운영 검증률: UNKNOWN (관문 표 못 읽음)"})
+        blk = apv = vopen = None
+    unv = counts.get("unverified")
+    risk = (rc or {}).get("states", {})
+    rows.append({"kind": "indicator", "id": "blocked_unverified", "value": None, "evidence": ["stages.json", "risk_register", "brief.items"],
+                 "text": "④ 차단·미검증: 열린 차단 관문 " + (f"{blk}개 · 열린 검증 관문 {vopen}개" if blk is not None else "UNKNOWN") + f" · 브리핑 미검증 항목 {unv}개 · 위험 장부 NOT_VERIFIED "
+                         + (f"{risk.get('NOT_VERIFIED', 0)}건·UNPROTECTED {risk.get('UNPROTECTED', 0)}건" + (f" (못 읽은 행 {rc['skipped_rows']}개 제외)" if rc.get("skipped_rows") else "") if rc else "UNKNOWN")})
+    waits = []
+    if lst["status"] == "ok" and lst.get("chain_ok"):
+        waits.append(f"기록판 승인 대기 {len(pending_approvals(lrows or [], now)[1])}건")
+    else:
+        waits.append("기록판 승인 대기 UNKNOWN")
+    if ost["status"] == "ok" and ords is not None:
+        waits.append(f"지시 승인 필요 {sum(1 for o in ords if isinstance(o, dict) and o.get('status') == '승인 필요')}건(마지막 상태 기준, 24시간 제한 없음)")
+    else:
+        waits.append("지시 승인 필요 UNKNOWN")
+    waits.append(f"열린 승인 관문 {apv}개" if apv is not None else "열린 승인 관문 UNKNOWN")
+    lt = fresh.get("ledger", (None, ""))[0]
+    stale = f" · 기록판 마지막 기록 {int((now - lt).total_seconds() // 3600)}시간 전이라 '0건'이 '없음'이라는 뜻은 아님" if lt and (now - lt) > timedelta(hours=LEDGER_STALE_H) else ""
+    rows.append({"kind": "indicator", "id": "waiting_user", "value": None, "evidence": ["ledger", "orders.jsonl", "stages.json"],
+                 "text": "⑤ 사용자 결정 대기: " + " · ".join(waits) + " (기록판 밖 채팅 승인은 안 보임)" + stale})
+    known = sorted([(t, n) for n, (t, _) in fresh.items() if t])
+    miss = [n for n, (t, _) in fresh.items() if not t]
+    rows.append({"kind": "indicator", "id": "last_data", "value": None, "evidence": ["inputs"],
+                 "text": "⑥ 최종 데이터 갱신: " + (f"가장 늦은 {known[-1][1]} {_iso(known[-1][0])} · 가장 오래된 {known[0][1]} {_iso(known[0][0])}" if known else "시각을 읽은 입력 없음")
+                         + (f" · 시각 모름 {', '.join(miss)}" if miss else "")})
+    rows.append({"kind": "indicator", "id": "workload_progress", "value": None, "evidence": ["roadmap.md"],
+                 "text": "작업량 기반 프로젝트 진행률: UNKNOWN — 작업량·공수 입력이 없고 체크 항목 수는 작업량이 아님"})
+    unk.append("작업량 기반 진행률(입력 없음)")
+    return _panel(rows, ["roadmap.md", "stages.json", "ledger", "orders.jsonl", "risk_register"], _iso(now), unk, limit=len(rows))
+
+
 def safe_fresh(*a):
     try:
         return fresh_times(*a)
@@ -821,6 +892,10 @@ def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=No
             panels[name] = _unknown([name], f"자료 모양이 예상과 달라 처리하지 못함({type(e).__name__})")
     items = it.rows
     counts = {k: sum(1 for x in items if x["kind"] == k) for k in KINDS}
+    try:
+        panels["metrics"] = panel_metrics(now, panels, stg, gs, ords, os_, st, rows, rc, safe_fresh(now, st, rows, ords, cs, cu, rms, rs, gs, stg, ts, tb, roadmap_path or HQ / "roadmap.md"), counts)
+    except Exception as e:  # noqa: BLE001
+        panels["metrics"] = _unknown(["metrics"], f"자료 모양이 예상과 달라 처리하지 못함({type(e).__name__})")
     withev = [x for x in items if x["kind"] in ("fact", "unverified")]
     return {"version": VERSION, "generated_at": _iso(now), "generated_kst": now.astimezone(KST).strftime("%Y-%m-%d %H:%M KST"),
             "mode": "read_only", "llm": False, "inputs": inputs, "counts": counts,
