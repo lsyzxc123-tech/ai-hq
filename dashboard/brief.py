@@ -203,8 +203,8 @@ def ledger_items(it, st, rows, now):
     ss = st.get("sync")
     if not ss:
         it.add("unverified", "ledger", "기록판 수집 상태 파일이 없음 — '입력 없음'인지 '수집 실패'인지 모름", ev)
-    elif ss.get("source_ok") is False:
-        it.add("fact", "ledger", f"기록판 수집 실패: {ss.get('error') or '원인 미상'} (마지막 시도 {ss.get('last_sync_at')})", ev)
+    elif ss.get("source_ok") is not True:
+        it.add("fact", "ledger", f"기록판 수집 실패 또는 상태 불명: {ss.get('error') or '원인 미상'} (마지막 시도 {ss.get('last_sync_at')})", ev)
     else:
         it.add("fact", "ledger", f"기록판 수집 정상(마지막 {ss.get('last_sync_at')}, 덧붙임 {ss.get('appended')}건), 원본의 마지막 입력 시각 {ss.get('last_input_at') or '없음'}", ev)
     srt, wait = pending_approvals(rows, now)

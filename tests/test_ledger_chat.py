@@ -562,3 +562,7 @@ class IntakeAndSyncStateTest(unittest.TestCase):
             yield
         st = ledger.write_sync_state(self.p, 0, order_rows=boom(), decision_rows=[], now=AT)
         self.assertFalse(st["source_ok"])
+
+    def test_intake_rejects_non_list(self):
+        with self.assertRaises(ledger.LedgerError):
+            ledger.intake({"id": MSG}, self.p)
