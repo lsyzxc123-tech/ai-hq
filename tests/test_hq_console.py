@@ -206,6 +206,17 @@ class ExecutorBinding(ConsoleBase):
                                                             {"label": "w2", "capacity": 8}, n, self.q.instance))
         self.assertEqual(self.q.claim(w2)[0], b)  # 앞의 sub 작업에 막히지 않음
 
+    def test_bound_worker_not_starved_by_backlog_of_other_resource(self):
+        # 재현 근거: 다른 자원 대기 작업이 claim 후보 한도(64)보다 많으면 묶인 워커가 자기 작업을 못 집었음
+        for i in range(70):
+            self.req(f"a{i}", value=i)  # sub (먼저)
+        b, _ = self.req("b", t=task(kind="tally"))  # calc
+        self.admin("bind", principal=EXEC2, resource="calc", bound=True)
+        n = self.nonce()
+        w2 = self.q.register_worker(EXEC2, "w2", 8, n, sign(self.keys[EXEC2], "worker",
+                                                            {"label": "w2", "capacity": 8}, n, self.q.instance))
+        self.assertEqual(self.q.claim(w2)[0], b)
+
     def test_worker_registration_is_signed_and_service_only(self):
         with self.assertRaises(PermissionError):
             self.q.register("anon")
