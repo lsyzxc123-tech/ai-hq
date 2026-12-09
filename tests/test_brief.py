@@ -451,6 +451,79 @@ class Panels(Base):
         self.assertEqual(brief.check_brief(b), [])
 
 
+class Review2(Base):
+    """독립 검토 지적 회귀: 등급 유출, 열 위치 상속, 건너뛴 행, 승인 자격·만료가 ledger 와 같게."""
+
+    def risk(self, text):
+        self.ledger()
+        r = self.d / "r.md"
+        r.write_text(text, encoding="utf-8")
+        return self.build(risk_path=r)
+
+    def test_free_text_grade_not_leaked(self):
+        txt = REG.replace("| 하 |", "| SECRET-GRADE-TEXT |")
+        b = self.risk(txt)
+        self.assertNotIn("SECRET-GRADE-TEXT", json.dumps(b, ensure_ascii=False))
+        self.assertEqual(b["panels"]["risk"]["rows"][0]["counts"]["grades"].get("기타"), 1)
+
+    def test_next_table_does_not_inherit_columns(self):
+        txt = REG + "\n다른 표\n| 이름 | 메모 | 점수 | 값 | 비고 | 한줄 | 한줄2 | 한줄3 | 한줄4 | 한줄5 | PARTIAL | 끝 |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n| LEAK-A | LEAK-B | LEAK-C | x | x | LEAK-D | x | x | x | x | PARTIAL | - |\n"
+        b = self.risk(txt)
+        dump = json.dumps(b, ensure_ascii=False)
+        for w in ("LEAK-A", "LEAK-B", "LEAK-C", "LEAK-D"):
+            self.assertNotIn(w, dump)
+        self.assertEqual(b["panels"]["risk"]["rows"][0]["counts"]["total"], 4)
+
+    def test_skipped_rows_counted(self):
+        txt = REG + "| 이름|안에 | 파이프 | 조건 | 관측됨 | 1 | 상 | 예 | — | — | 본사 | PROTECTED | — |\n| 모름 | 대 | 조 | 가 | 1 | 상 | 예 | — | — | 본사 | WEIRD | — |\n"
+        b = self.risk(txt)
+        pn = b["panels"]["risk"]
+        self.assertEqual(pn["rows"][0]["counts"]["skipped_rows"], 2)
+        self.assertTrue(any("못 읽은 위험 행 2개" in u for u in pn["unknown"]))
+
+    def test_expiry_uses_72h_cap_and_unreadable_not_pending(self):
+        long = ledger.approval_entry("T2", "", "R", "승인", "ai", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=50)), at=iso(NOW - timedelta(hours=20)))
+        p = self.ledger(extra=[long])
+        self.assertTrue(any("승인 대기 1건" in t for t in self.texts(self.build(), "fact")))
+        # 72시간 상한: 기록 80시간 전, 만료는 아직 안 지난 것으로 적혀 있어도 대기 아님
+        q = self.d / "q.jsonl"
+        ledger.record(ledger.order_entry("T1", MSG, "x", at=iso(NOW - timedelta(hours=1))), q)
+        row = ledger.approval_entry("T2", "", "R", "승인", "ai", "ai-hq#1", SHA, "범위", "0", iso(NOW - timedelta(hours=9)), at=iso(NOW - timedelta(hours=80)))
+        row["expires"] = iso(NOW + timedelta(days=30))  # 기록 뒤 72시간을 넘긴 만료(손으로 고친 줄)
+        row = {k: v for k, v in row.items() if k != "key"}
+        row["key"] = "k-long"
+        ledger.record(row, q)
+        self.assertTrue(any("승인 대기 0건" in t for t in self.texts(self.build(ledger_path=q), "fact")))
+        bad = dict(row, key="k-bad", expires="2026-12-12T00:00:00+09:00")
+        r2 = self.d / "r2.jsonl"
+        ledger.record(ledger.order_entry("T1", MSG, "x", at=iso(NOW - timedelta(hours=1))), r2)
+        ledger.record(dict(bad, at=iso(NOW - timedelta(hours=2))), r2)
+        self.assertTrue(any("승인 대기 0건" in t for t in self.texts(self.build(ledger_path=r2), "fact")))
+
+    def test_unqualified_user_row_is_not_a_decision(self):
+        ai = ledger.approval_entry("T2", "", "R", "승인", "ai", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=3)))
+        hu = ledger.approval_entry("T2", MSG, "R2", "승인", "user", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=2)), provenance="UNVERIFIED")
+        self.ledger(extra=[ai, hu])
+        b = self.build()
+        self.assertFalse([t for t in self.texts(b, "fact") if "사용자 결정 기록" in t])
+        self.assertTrue(any("승인 대기 1건" in t for t in self.texts(b, "fact")))  # UNVERIFIED 사람 줄은 권고를 처리하지 못함
+        self.assertEqual(b["panels"]["decisions"]["rows"][0]["kind"], "pending")
+
+    def test_reused_message_id_is_not_a_decision(self):
+        a = ledger.approval_entry("T2", MSG, "R1", "승인", "user", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=3)))
+        c = ledger.approval_entry("T3", MSG, "R2", "승인", "user", "ai-hq#2", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=2)))
+        self.ledger(extra=[a, c])
+        self.assertFalse([r for r in self.build()["panels"]["decisions"]["rows"] if r["kind"] == "decided"])
+
+    def test_done_total_counts_all_and_stage_evidence_string(self):
+        extra = [ledger.attempt_entry(f"T{i}", f"A{i}", "COMPLETED", "ai-hq#1", SHA, at=iso(NOW - timedelta(minutes=i + 1))) for i in range(7)]
+        self.ledger(extra=extra)
+        pn = self.build(stages_path=self.w("s.json", {"stages": [{"id": "S", "name": "n", "state": "active", "evidence": "abc"}]}))["panels"]
+        self.assertEqual(pn["done"]["total"], 7)
+        self.assertEqual(len(pn["done"]["rows"]), brief.PANEL_ROWS)
+        self.assertEqual(pn["projects"]["rows"][1]["evidence"], ["stages.json"])
+
+
 class ReadOnly(Base):
     def test_inputs_unchanged(self):
         p = self.ledger()

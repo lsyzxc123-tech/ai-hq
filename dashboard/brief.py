@@ -123,21 +123,45 @@ def default_det_hash():
 
 
 # --- 칸별 항목 ---
+def _uses(rows):
+    u = {}
+    for r in rows:
+        if r.get("kind") == "승인" and r.get("msg"):
+            u[r["msg"]] = u.get(r["msg"], 0) + 1
+    return u
+
+
+def qualified_human(r, uses):
+    """ledger._check_rows 의 사람 승인 자격과 같게: 채팅 줄 + chat_cited + 사용자 원문 id + 그 원문이 승인 줄 하나에만 쓰임."""
+    import ledger
+    return (r.get("kind") == "승인" and r.get("actor") == "user" and r.get("source") == "chat" and r.get("provenance") == "chat_cited"
+            and bool(ledger.CMSG_RE.match(r.get("msg") or "")) and uses.get(r.get("msg"), 0) == 1)
+
+
+def effective_expiry(r):
+    """ledger 와 같게 min(expires, 기록 시각+72h). 못 읽으면 None(= 막힘으로 보고 대기에 안 셈)."""
+    import ledger
+    e, a = _parse(r.get("expires")), _parse(r.get("at"))
+    if not e or not a:
+        return None
+    return min(e, a + timedelta(hours=ledger.MAX_APPROVAL_H))
+
+
 def pending_approvals(rows, now):
     """→ (정정 줄 뺀 시간순 줄, 승인 대기 줄 목록). 정정된 줄은 없는 줄, 만료 경계는 ledger._check_rows 와 같게(now >= 만료),
     같은 업무·대상에 사람 결정이 뒤따른 AI 권고는 처리된 것."""
     srt = sorted(rows, key=lambda r: r.get("seq", 0) if isinstance(r.get("seq"), int) else 0)
     voided = {r.get("of") for r in srt if r.get("kind") == "정정"}
     srt = [r for r in srt if r.get("seq") not in voided]
-    wait, latest = [], {}
+    uses, wait, latest = _uses(srt), [], {}
     for r in srt:
         if r.get("kind") == "지시":
             latest[str(r.get("ref"))] = r
     wait += [r for r in latest.values() if r.get("state") == "AWAITING_APPROVAL"]
     for i, r in enumerate(srt):
-        exp = _parse(r.get("expires"))
-        if r.get("kind") == "승인" and r.get("state") == "AWAITING_APPROVAL" and r.get("actor") != "user" and not (exp and now >= exp):
-            if not any(x.get("kind") == "승인" and x.get("actor") == "user" and str(x.get("ref")) == str(r.get("ref"))
+        exp = effective_expiry(r)
+        if r.get("kind") == "승인" and r.get("state") == "AWAITING_APPROVAL" and r.get("actor") != "user" and exp and now < exp:
+            if not any(qualified_human(x, uses) and str(x.get("ref")) == str(r.get("ref"))
                        and str(x.get("target")) == str(r.get("target")) for x in srt[i + 1:]):
                 wait.append(r)
     return srt, wait
@@ -176,7 +200,8 @@ def ledger_items(it, st, rows, now):
         it.add("recommendation", "ledger", "대기 중인 승인 건을 사용자에게 묶어서 올릴 것", basis=[a])
     else:
         it.add("fact", "ledger", "기록판 기준 승인 대기 0건 (기록되지 않은 채팅 승인은 보이지 않음)", ev)
-    human = [r for r in srt if r.get("kind") == "승인" and r.get("actor") == "user"]
+    uses = _uses(srt)
+    human = [r for r in srt if qualified_human(r, uses)]
     for r in human[-DECISIONS_SHOWN:]:
         it.add("fact", "ledger", f"사용자 결정 기록 {r.get('at')}: {r.get('ref')} → {r.get('label')} ({r.get('target')})", ev)
     if not human:
@@ -297,6 +322,7 @@ def _guard(it, area, name, fn, *args):
 # --- 칸(panels): 결정·프로젝트·완료·비용·위험. 항목 목록(items)과 달리 화면 칸 하나에 쓰는 구조 자료 ---
 PANELS = ("decisions", "projects", "done", "cost", "risk")
 PANEL_ROWS = 5
+RISK_GRADES = ("상", "중", "하")
 RISK_STATES = ("PROTECTED", "NOT_VERIFIED", "PARTIAL", "UNPROTECTED", "NOT_APPLICABLE")
 
 
@@ -311,6 +337,10 @@ def _unknown(source, why, unknown=None):
     return {"status": "UNKNOWN", "asof": None, "source": source, "rows": [], "total": 0, "unknown": list(unknown or []), "why": why}
 
 
+def _s(v):
+    return v if isinstance(v, str) else "?"
+
+
 def panel_decisions(st, rows, now):
     if st["status"] != "ok":
         return _unknown(["ledger"], f"기록판을 읽지 못함({st['status']})", ["승인 대기", "사용자 결정"])
@@ -319,7 +349,8 @@ def panel_decisions(st, rows, now):
     srt, wait = pending_approvals(rows, now)
     out = [{"kind": "pending", "text": f"{r['kind']} {r.get('ref')}" + (f" → {r['target']}" if r.get("target") else ""),
             "at": r.get("at"), "evidence": [f"ledger#{r.get('seq')}"]} for r in wait if isinstance(r.get("seq"), int)]
-    human = [r for r in srt if r.get("kind") == "승인" and r.get("actor") == "user" and isinstance(r.get("seq"), int)]
+    uses = _uses(srt)
+    human = [r for r in srt if qualified_human(r, uses) and isinstance(r.get("seq"), int)]
     out += [{"kind": "decided", "text": f"{r.get('ref')} → {r.get('label')} ({r.get('target')})", "at": r.get("at"),
              "evidence": [f"ledger#{r['seq']}"]} for r in human[-DECISIONS_SHOWN:]]
     return _panel(out, ["ledger"], st["asof"], ["기록판에 안 들어온 채팅 승인·지시"], "")
@@ -330,9 +361,9 @@ def panel_done(st, rows, now):
         return _unknown(["ledger"], "기록판을 읽지 못했거나 사슬이 깨짐", ["완료 업무"])
     srt, _ = pending_approvals(rows, now)
     done = [r for r in srt if r.get("state") == "COMPLETED" and r.get("kind") in ("지시", "실행") and isinstance(r.get("seq"), int)]
-    out = [{"text": f"{r.get('ref')} · {r.get('label')}", "at": r.get("at"),
+    out = [{"text": f"{_s(r.get('ref'))} · {_s(r.get('label'))}", "at": _s(r.get("at")),
             "evidence": [f"ledger#{r['seq']}"] + ([r["evidence"]] if isinstance(r.get("evidence"), str) and r["evidence"].startswith("https://") else [])}
-           for r in done[-PANEL_ROWS:][::-1]]
+           for r in done[::-1]]
     return _panel(out, ["ledger"], st["asof"], ["기록판 밖에서 끝난 일(PR 머지 등)"])
 
 
@@ -347,8 +378,8 @@ def panel_projects(st, stg):
             "evidence": ["stages.json"]}]
     for x in stages:
         if x.get("state") == "active":
-            ev = [e for e in (x.get("evidence") or []) if isinstance(e, str)]
-            out.append({"kind": "active", "text": f"{x.get('id')} {x.get('name')} — 진행 중" + (" (합성 시험 단계)" if x.get("synthetic") else ""),
+            ev = [e for e in x["evidence"] if isinstance(e, str) and e.strip()] if isinstance(x.get("evidence"), list) else []
+            out.append({"kind": "active", "text": f"{x.get('id') if isinstance(x.get('id'), (str, int)) else '번호 없음'} {x.get('name') if isinstance(x.get('name'), str) else '이름 없음'} — 진행 중" + (" (합성 시험 단계)" if x.get("synthetic") else ""),
                         "evidence": ["stages.json"] + ev})
     return _panel(out, ["stages.json"], st["asof"], ["하위 사업(PTA·증권사 등) 진행률은 각 로드맵 원본에서 따로 읽어야 함"])
 
@@ -378,22 +409,26 @@ def read_risk_counts(path):
         text = path.read_text(encoding="utf-8")
     except OSError as e:
         return {"name": "risk_register", "status": "unreadable", "asof": None, "error": type(e).__name__}, None
-    states, grades, total, hi_open = {}, {}, 0, 0
+    states, grades, total, hi_open, skipped = {}, {}, 0, 0, 0
     col_state = col_grade = None
     for line in text.splitlines():
         if not line.startswith("|"):
+            col_state = col_grade = None  # 표가 끝나면 열 위치를 버림 (다른 표가 물려받지 않게)
             continue
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if "등급" in cells and any(c.startswith("상태") for c in cells):
             col_grade = cells.index("등급")
             col_state = next(i for i, c in enumerate(cells) if c.startswith("상태"))
+            ncols = len(cells)
             continue
-        if col_state is None or len(cells) <= max(col_state, col_grade) or set("".join(cells)) <= set("-: "):
+        if col_state is None or set("".join(cells)) <= set("-: "):
             continue
-        word = cells[col_state].replace("*", "").split()[0] if cells[col_state].strip() else ""
-        if word not in RISK_STATES:
+        word = cells[col_state].replace("*", "").split()[0] if len(cells) > col_state and cells[col_state].strip() else ""
+        if len(cells) != ncols or word not in RISK_STATES:
+            skipped += 1  # 못 읽은 행은 조용히 빼지 않고 센다
             continue
         grade = cells[col_grade].replace("*", "").strip()
+        grade = grade if grade in RISK_GRADES else "기타"  # 등급은 허용된 낱말만 내보냄 (자유 문구 유출 방지)
         total += 1
         states[word] = states.get(word, 0) + 1
         grades[grade] = grades.get(grade, 0) + 1
@@ -401,16 +436,23 @@ def read_risk_counts(path):
             hi_open += 1
     if not total:
         return {"name": "risk_register", "status": "unreadable", "asof": None, "error": "no_rows"}, None
-    return {"name": "risk_register", "status": "ok", "asof": None}, {"total": total, "states": states, "grades": grades, "high_not_protected": hi_open}
+    mt = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+    return {"name": "risk_register", "status": "ok", "asof": _iso(mt)}, {"total": total, "states": states, "grades": grades,
+                                                                     "high_not_protected": hi_open, "skipped_rows": skipped}
 
 
 def panel_risk(st, counts, now):
     if st["status"] != "ok" or not counts:
         return _unknown(["risk_register"], f"위험 장부를 읽지 못함({st['status']}) — 건수·상태 모름", ["위험 건수", "방어 상태"])
     order = [x for x in RISK_STATES if x in counts["states"]]
+    asof = st.get("asof") or _iso(now)
+    age = (now - _parse(asof)).days if _parse(asof) else None
     row = {"text": f"위험 {counts['total']}건: " + " · ".join(f"{x} {counts['states'][x]}" for x in order)
-                   + f" — 등급 상이면서 보호 안 된 것 {counts['high_not_protected']}건", "evidence": ["risk_register"], "counts": counts}
-    return _panel([row], ["risk_register"], _iso(now), ["위험 이름·내용(비공개 장부에만)"])
+                   + f" — 등급 상이면서 보호 안 된 것 {counts['high_not_protected']}건"
+                   + (f" · 못 읽은 행 {counts['skipped_rows']}개(건수에서 빠짐)" if counts.get("skipped_rows") else "")
+                   + (f" · 장부 파일 {age}일 전 수정" if age and age >= 1 else ""), "evidence": ["risk_register"], "counts": counts}
+    unk = ["위험 이름·내용(비공개 장부에만)"] + ([f"못 읽은 위험 행 {counts['skipped_rows']}개"] if counts.get("skipped_rows") else [])
+    return _panel([row], ["risk_register"], asof, unk)
 
 
 def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=None, table_path=None, usage_path=None, det_hash=default_det_hash,
@@ -442,8 +484,6 @@ def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=No
     gs, stg = read_json("stages", stages_path or HQ / "registry" / "stages.json", now)
     inputs.append(gs)
     rs, rc = read_risk_counts(risk_path or (orders.INBOX / "risk" / "register.md"))
-    if rs["status"] == "ok":
-        rs["asof"] = _iso(now)
     inputs.append(rs)
     panels = {}
     for name, fn, args in (("decisions", panel_decisions, (st, rows or [], now)), ("projects", panel_projects, (gs, stg)),
