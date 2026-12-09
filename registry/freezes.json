@@ -1,0 +1,91 @@
+{
+ "version": 1,
+ "updated": "2026-12-09",
+ "about": "동결·보류 통합표. 원본은 그대로 두고 범위·날짜·원본 위치만 가리킨다. 기준·수치는 적지 않는다(공개 저장소). 검사: python dashboard/freezes.py check [형제 저장소 폴더]. 고치는 법은 registry/README.md 아래 '동결 통합표'.",
+ "items": [
+  {
+   "id": "revenue-ban",
+   "name": "수익 창출 금지 기간",
+   "scope": "수익화 활성화·유료 판매·광고 수익·결제 수취·실매매·타인 명의 우회·승인 없는 상업 활동",
+   "since": "2026-12-09",
+   "until": "2027-11-25",
+   "release_condition": "날짜 도달만으로 해제 안 됨. 법적 요건 확인 뒤 사용자 명시 승인",
+   "source_repo": "ai-hq",
+   "source_path": "rules/approval.md",
+   "verified_by": "checked",
+   "note": "섀도·페이퍼·수요 조사·무료 공개·수익화 준비는 허용"
+  },
+  {
+   "id": "a2-baseline",
+   "name": "A2 그림자 기준선 고정 파일",
+   "scope": "discover.DET_FILES 와 그림자 예약 내용·횟수. A2 관련 PR 금지, 해시가 달라지면 PR 시험 실패",
+   "since": "2026-12-09",
+   "until": "2026-12-21",
+   "release_condition": "이르면 이 날 09:13 KST 뒤 판정. 판정 끝나 active=false 이거나 사용자 재시작 승인(attempt 올림)",
+   "source_repo": "ai-hq",
+   "source_path": "registry/a2_freeze.json",
+   "verified_by": "checked",
+   "note": "until 은 판정 가능 최소일이라 판정이 늦으면 늘려야 함"
+  },
+  {
+   "id": "securities-review-freeze",
+   "name": "증권사 재점검 동결",
+   "scope": "증권사 agents·prompts·firm 종목 목록 파일 전부(수정·삭제·이름 변경·새 파일). 증권사 엔진 의존성 고정 PR 도 이 날 뒤",
+   "since": "2026-11-26",
+   "until": "2026-12-19",
+   "release_condition": "3차 판정 뒤 영구 규칙은 사용자가 다시 정함. 판정일이 밀리면 날짜도 PR 로 다시",
+   "source_repo": "ai-securities",
+   "source_path": ".claude/rules/compliance.md",
+   "verified_by": "checked",
+   "note": "원본 '기간 한정 규칙' 칸. 12-09 main c8be3de 에서 읽어 대조"
+  },
+  {
+   "id": "numleak-pending",
+   "name": "numleak 확인된 위험 경보 쉼",
+   "scope": "공개 엔진 숫자 유출 확정 건의 경보를 날짜까지 쉼. 값 교체는 증권사 동결이 끝난 뒤",
+   "since": "2026-12-09",
+   "until": "2026-12-19",
+   "release_condition": "다음 날부터 미해결이면 경보 자동 재개. 내용이 바뀌면 즉시 경보",
+   "source_repo": "ai-hq",
+   "source_path": "dashboard/numleak_pending.json",
+   "verified_by": "checked",
+   "note": "영구 허용 아님"
+  },
+  {
+   "id": "r7-gate-watch",
+   "name": "엔진 게이트 변경 보류 (12-10 관측)",
+   "scope": "엔진 워크플로 예약 회차 게이트 변경. 관측이 정상이어도 설계 결함은 해결 처리 안 함",
+   "since": "2026-12-09",
+   "until": "2026-12-10",
+   "release_condition": "12-10 관측 뒤 적용 범위·승인 필요 여부를 정함. 증권사 엔진은 위 재점검 동결 뒤",
+   "source_repo": "ai-hq-inbox",
+   "source_path": "risk/register.md",
+   "verified_by": "checked",
+   "note": "원본은 위험 장부의 예약 회차 실행 제어 줄"
+  },
+  {
+   "id": "signing-key-hold",
+   "name": "서명 키·승인자 지문 등록 보류",
+   "scope": "승인 서명 키와 승인자 지문 등록",
+   "since": "2026-12-09",
+   "until": null,
+   "release_condition": "A1 호스트 쓰기 단계 승인 뒤 사용자 지시",
+   "source_repo": "project-memory",
+   "source_path": "사용자 2026-12-09 00:38 KST 지시",
+   "verified_by": "unchecked",
+   "note": "원본이 파일이 아니라 대화 지시라 대조 불가"
+  },
+  {
+   "id": "momentum-hold",
+   "name": "모멘텀 v2 시작 보류",
+   "scope": "momentum-bot v2 머지·실행",
+   "since": "2026-12-04",
+   "until": null,
+   "release_condition": "Claude 사용량 한도 초기화 뒤 사용자 시작 지시",
+   "source_repo": "project-memory",
+   "source_path": "사용자 2026-12-04 지시",
+   "verified_by": "unchecked",
+   "note": "원본이 대화 지시라 대조 불가"
+  }
+ ]
+}
