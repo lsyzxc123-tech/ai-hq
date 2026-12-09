@@ -344,3 +344,79 @@ class Extra(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Review3(Base):
+    """독립 검증 3차 결함: 끝 줄바꿈 · 미래 시각 · 끝 줄 순서 · 줄 끊는 글자 · 원문 재사용(행위자 무관)."""
+
+    def test_trailing_newline_rejected(self):
+        for kw in ({"msg": MSG + "\n"}, {"task": "t1\n"}, {"sha": SHA + "\n"}, {"target": "ai-hq#152\n"}):
+            with self.assertRaises(ledger.LedgerError, msg=kw):
+                appr(**kw)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.attempt_entry("t1\n", "x1", "RUNNING", "ai-hq#152", SHA, at=AT)
+        self.assertFalse(ledger.check_rows([], "t1", "ai-hq#152", SHA + "\n", NOW, 0)[0])
+
+    def test_completed_sha_not_rerun_via_newline_variant(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "x1", 0, path=self.path, now=NOW)[0])
+        ledger.record(ledger.attempt_entry("t1", "x1", "COMPLETED", "ai-hq#152", SHA, at=AT), self.path)
+        with self.assertRaises(ledger.LedgerError):
+            appr(task="t1\n", msg=MSG2 + "\n")
+        self.assertFalse(ledger.claim("t1", "ai-hq#152", SHA, "x2", 0, path=self.path, now=NOW)[0])
+
+    def test_future_dated_approval_blocked(self):
+        ledger.record(ledger.approval_entry("t1", MSG, "r1", "승인", "user", "ai-hq#152", SHA, "s", 0,
+                                            "2026-12-23T00:00:00Z", at="2026-12-20T00:00:00Z"), self.path)
+        ok, why = self.check()
+        self.assertFalse(ok)
+        self.assertIn("미래", why)
+
+    def test_small_clock_skew_allowed(self):
+        ledger.record(ledger.approval_entry("t1", MSG, "r1", "승인", "user", "ai-hq#152", SHA, "s", 0,
+                                            "2026-12-10T12:00:00Z", at="2026-12-09T12:03:00Z"), self.path)
+        self.assertTrue(self.check()[0])
+
+    def test_failed_before_running_does_not_hide_open_run(self):
+        ledger.record(appr(), self.path)
+        ledger.record(ledger.attempt_entry("t1", "x1", "FAILED", "ai-hq#152", SHA, at=AT), self.path)
+        ledger.record(ledger.attempt_entry("t1", "x1", "RUNNING", "ai-hq#152", SHA, at=AT), self.path)
+        ok, why = ledger.claim("t1", "ai-hq#152", SHA, "x9", 0, path=self.path, now=NOW)
+        self.assertFalse(ok)
+        self.assertIn("실행 중", why)
+
+    def test_failed_after_running_frees_rerun(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "x1", 0, path=self.path, now=NOW)[0])
+        ledger.record(ledger.attempt_entry("t1", "x1", "FAILED", "ai-hq#152", SHA, at=AT), self.path)
+        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "x2", 0, path=self.path, now=NOW)[0])
+
+    def test_line_breaking_chars_never_written(self):
+        ledger.record(appr(), self.path)
+        for ch in (" ", " ", "\x85", "\x1c"):
+            with self.assertRaises(ledger.LedgerError):
+                ledger.attempt_entry("t1", "x1", "RUNNING", "ai-hq#152", SHA, evidence="https://x" + ch + "y", at=AT)
+            with self.assertRaises(ledger.LedgerError):
+                ledger.approval_entry("t1", MSG2, "r" + ch, "승인", "user", "ai-hq#152", SHA, "s", 0, EXP, at=AT)
+            with self.assertRaises(ledger.LedgerError):
+                ledger.attempt_entry("t1", "x1", "RUNNING", "ai-hq#152", SHA, at=AT + ch)
+            e = ledger.order_entry("t1", MSG2, "n", at=AT)
+            e["note"] = "a" + ch + "b"  # 입력 검사를 건너뛴 줄도 쓰기 단계에서 막힘 (\x1c 는 json 이 \u001c 로 바꿔 안전)
+            if ch == "\x1c":
+                continue
+            with self.assertRaises(ledger.LedgerError):
+                ledger.record(e, self.path)
+        self.ok()
+        self.assertTrue(self.check()[0])
+
+    def test_message_reused_by_unverified_or_ai_row_blocks(self):
+        ledger.record(appr(), self.path)
+        ledger.record(appr(provenance="UNVERIFIED", req="other"), self.path)
+        self.assertFalse(self.check()[0])
+
+    def test_pr_url_odd_target(self):
+        with self.assertRaises(ledger.LedgerError):
+            appr(target="ai-hq:x#1#2")
+        e = appr(target="ai-hq:docs/a.md")
+        self.assertEqual(e["evidence"], "")
+        self.assertTrue(appr()["evidence"].endswith("/ai-hq/pull/152"))

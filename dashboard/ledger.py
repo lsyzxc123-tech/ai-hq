@@ -73,7 +73,7 @@ def _digest(prev, row):
 def read(path=PATH):
     rows = []
     if path.exists():
-        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for n, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):  # splitlines 는 U+2028 등에서도 끊음
             if line.strip():
                 try:
                     rows.append(json.loads(line))
@@ -160,10 +160,12 @@ def sync(path=PATH, order_rows=None, decision_rows=None, now=None, heads=None):
 
 LOCK_WAIT_S = 20
 MAX_APPROVAL_H = 72  # 승인 기본 만료 (승인처리 72시간과 같음). 더 긴 만료는 기록하지 않음
-CMSG_RE = re.compile(r"^cmsg_[A-Za-z0-9]{8,80}$")
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-TARGET_RE = re.compile(r"^[A-Za-z0-9_.\-]+(#\d+|:[^\s]{1,200})$")
-TASK_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,80}$")
+CMSG_RE = re.compile(r"^cmsg_[A-Za-z0-9]{8,80}\Z")  # \Z: 끝 줄바꿈("…\n")도 거부
+SHA_RE = re.compile(r"^[0-9a-f]{40}\Z")
+TARGET_RE = re.compile(r"^[A-Za-z0-9_.\-]+(#\d+|:[^\s#]{1,200})\Z")
+PR_TARGET_RE = re.compile(r"^([A-Za-z0-9_.\-]+)#(\d+)\Z")
+SKEW = timedelta(minutes=5)  # 시계 차이 허용
+TASK_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,80}\Z")
 DECISIONS = {"승인": ("QUEUED", "승인"), "거절": ("CANCELLED", "거절"), "보류": ("BLOCKED", "보류")}
 ATTEMPT_STATES = ("RUNNING", "COMPLETED", "FAILED")
 PROVENANCE = ("chat_cited", "UNVERIFIED")
@@ -229,7 +231,10 @@ def _append(path, entries, guard=None):
             row["prev"] = prev
             row["hash"] = _digest(prev, row)
             prev = row["hash"]
-            out.append(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+            line = json.dumps(row, ensure_ascii=False, sort_keys=True)
+            if len(line.splitlines()) != 1:  # U+2028 등: 옛 코드(splitlines)가 읽으면 사슬이 깨짐 → 쓰지 않음
+                raise LedgerError("줄을 끊는 글자(U+2028 등)가 들어 있음 — 기록 안 함")
+            out.append(line + "\n")
             added += 1
         if not added:
             return 0
@@ -282,25 +287,32 @@ def _cost(v):
     return c
 
 
+def _at(at):
+    at = at or _now()
+    _iso(at, "at")
+    return at
+
+
 def order_entry(task, msg, note, at=None, provenance="chat_cited"):
+    at = _at(at)
     _need(TASK_RE.match(task or ""), "task 형식 오류")
     _need(CMSG_RE.match(msg or ""), "msg 는 사용자 원문 메시지 id (cmsg_…)")
     _need(provenance in PROVENANCE, "provenance 는 chat_cited 또는 UNVERIFIED")
-    return {"at": at or _now(), "kind": "지시", "ref": task, "state": "RECEIVED", "label": "채팅 지시", "note": _clip(note, 40),
+    return {"at": at, "kind": "지시", "ref": task, "state": "RECEIVED", "label": "채팅 지시", "note": _clip(note, 40),
             "evidence": "", "source": "chat", "task": task, "msg": msg, "provenance": provenance,
             "key": _key("o", task, msg)}
 
 
 def approval_entry(task, msg, req, decision, actor, target, sha, scope, cost, expires, at=None, provenance="chat_cited", note=""):
     """사람 승인(actor=user)·AI 권고(actor=ai) 줄. AI 권고는 상태가 AWAITING_APPROVAL 이고 check 가 세지 않는다."""
-    at = at or _now()
+    at = _at(at)
     _need(TASK_RE.match(task or ""), "task 형식 오류")
     _need(decision in DECISIONS, "decision 은 승인·거절·보류")
     _need(actor in ("user", "ai"), "actor 는 user(사람 원문) 또는 ai(권고)")
     _need(provenance in PROVENANCE, "provenance 는 chat_cited 또는 UNVERIFIED")
     _need(TARGET_RE.match(target or ""), "target 은 저장소#번호 또는 저장소:경로")
     _need(SHA_RE.match((sha or "").lower()), "sha 는 40자 커밋 해시 (짧은 해시 금지)")
-    _need(bool(req) and len(str(req)) <= 120, "req(승인 요청 id) 필요")
+    _need(bool(req) and len(str(req)) <= 120 and str(req) == _clip(req, 120), "req(승인 요청 id) 필요, 한 줄 120자 이하")
     _need(bool(scope) and len(str(scope)) <= 200, "scope(허용 범위) 필요, 200자 이하")
     if actor == "user":
         _need(CMSG_RE.match(msg or ""), "사람 승인은 사용자 원문 메시지 id(cmsg_…) 필수")
@@ -309,29 +321,31 @@ def approval_entry(task, msg, req, decision, actor, target, sha, scope, cost, ex
     _need(exp - at_t <= timedelta(hours=MAX_APPROVAL_H), f"만료는 기록 뒤 {MAX_APPROVAL_H}시간 이내 (더 길면 다시 승인)")
     state, label = DECISIONS[decision] if actor == "user" else ("AWAITING_APPROVAL", "AI 권고")
     return {"at": at, "kind": "승인", "ref": task, "state": state, "label": label, "note": _clip(note or scope),
-            "evidence": _pr_url(*target.split("#")) if "#" in target else "", "source": "chat", "task": task,
+            "evidence": _pr_url(*PR_TARGET_RE.match(target).groups()) if PR_TARGET_RE.match(target) else "", "source": "chat", "task": task,
             "msg": msg or "", "req": str(req), "decision": decision, "actor": actor, "target": target, "sha": sha.lower(),
             "scope": _clip(scope), "cost_usd": _cost(cost), "expires": expires, "provenance": provenance,
             "key": _key("a", task, msg or "", str(req), decision, actor, target, sha.lower(), expires, str(_cost(cost)), provenance)}
 
 
 def attempt_entry(task, attempt, state, target, sha, result="", evidence="", at=None):
+    at = _at(at)
     _need(TASK_RE.match(task or ""), "task 형식 오류")
     _need(TASK_RE.match(attempt or ""), "attempt(실행 시도 id) 형식 오류")
     _need(state in ATTEMPT_STATES, "state 는 RUNNING·COMPLETED·FAILED")
     _need(TARGET_RE.match(target or ""), "target 형식 오류")
     _need(SHA_RE.match((sha or "").lower()), "sha 는 40자 커밋 해시")
-    _need(not evidence or evidence.startswith("https://"), "evidence 는 https 주소")
-    return {"at": at or _now(), "kind": "실행", "ref": task, "state": state, "label": f"실행 {state}", "note": _clip(result),
+    _need(not evidence or URL_RE.fullmatch(evidence), "evidence 는 공백 없는 https 주소 하나")
+    return {"at": at, "kind": "실행", "ref": task, "state": state, "label": f"실행 {state}", "note": _clip(result),
             "evidence": evidence, "source": "chat", "task": task, "attempt": attempt, "target": target, "sha": sha.lower(),
             "key": _key("x", task, attempt, state, target, sha.lower())}
 
 
 def correction_entry(seq, why, path=PATH, at=None):
+    at = _at(at)
     rows = [r for r in read(path) if "_bad" not in r]
     _need(any(r.get("seq") == seq for r in rows), f"{seq}번째 줄이 없음")
     _need(bool(why), "정정 사유 필요")
-    return {"at": at or _now(), "kind": "정정", "ref": f"seq:{seq}", "state": "CANCELLED", "label": "정정", "note": _clip(why),
+    return {"at": at, "kind": "정정", "ref": f"seq:{seq}", "state": "CANCELLED", "label": "정정", "note": _clip(why),
             "evidence": "", "source": "chat", "of": seq, "key": _key("c", seq)}
 
 
@@ -363,8 +377,9 @@ def _check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
     human = [r for r in rows if r.get("kind") == "승인" and r.get("actor") == "user" and r.get("provenance") == "chat_cited"
              and CMSG_RE.match(r.get("msg") or "")]
     uses = {}
-    for r in human:
-        uses[r["msg"]] = uses.get(r["msg"], 0) + 1
+    for r in rows:  # 행위자·출처 상관없이 같은 원문 id 를 쓴 승인 줄은 전부 셈
+        if r.get("kind") == "승인" and r.get("msg"):
+            uses[r["msg"]] = uses.get(r["msg"], 0) + 1
     mine = [r for r in human if r.get("task") == task]
     live = [r for r in mine if r["seq"] not in voided]
     if not live:
@@ -385,6 +400,8 @@ def _check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
         return False, f"승인 대상({last.get('target')})과 실행 대상({target})이 다름 — 재승인 필요"
     if last.get("sha") != sha:
         return False, f"승인 뒤 SHA 바뀜 (승인 {last.get('sha', '')[:12]} ≠ 지금 {sha[:12]}) — 재승인 필요"
+    if _iso(last.get("at"), "at") > now + SKEW:
+        return False, "승인 기록 시각이 미래 — 막음"
     if now >= exp:
         return False, f"승인 만료 ({exp.strftime('%Y-%m-%dT%H:%M:%SZ')}) — 재승인 필요"
     ap = last.get("cost_usd")
@@ -393,8 +410,10 @@ def _check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
     runs = [r for r in rows if r.get("kind") == "실행" and r.get("task") == task and r.get("sha") == sha]  # 정정해도 중복 실행 막음은 그대로
     if any(r.get("state") == "COMPLETED" for r in runs):
         return False, "같은 업무·SHA 가 이미 완료됨 — 중복 실행 막음"
-    open_ = {r.get("attempt") for r in runs if r.get("state") == "RUNNING"} - \
-            {r.get("attempt") for r in runs if r.get("state") in ("COMPLETED", "FAILED")}
+    latest = {}
+    for r in sorted(runs, key=lambda r: r["seq"]):  # 시도마다 가장 나중 줄의 상태 (끝 줄이 먼저 와도 속지 않음)
+        latest[r.get("attempt")] = r.get("state")
+    open_ = {a for a, st in latest.items() if st == "RUNNING"}
     if open_ - {attempt}:
         return False, f"같은 업무·SHA 가 실행 중 ({', '.join(sorted(open_))}) — 중복 실행 막음"
     return True, f"통과: 승인 {last['seq']}번째 줄 (원문 {last.get('msg')}, 만료 {exp.strftime('%Y-%m-%dT%H:%M:%SZ')})"
