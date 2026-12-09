@@ -49,6 +49,8 @@ class Base(unittest.TestCase):
         kw.setdefault("freeze_path", self.w("fz.json", FZ))
         kw.setdefault("table_path", self.d / "none.json")
         kw.setdefault("usage_path", self.d / "nouse.json")
+        kw.setdefault("risk_path", self.d / "norisk.md")
+        kw.setdefault("stages_path", self.d / "nostages.json")
         kw.setdefault("det_hash", lambda: "h" * 16)
         return brief.build(now=NOW, **kw)
 
@@ -339,6 +341,187 @@ class Malformed(Base):
         bad = json.loads(json.dumps(b))
         bad["items"].append({"id": "z-1", "kind": "estimate", "label": "추정", "area": "z", "text": "t", "basis": [["x"]]})
         self.assertTrue(brief.check_brief(bad))  # 죽지 않고 문제로 보고
+
+
+REG = """# 위험 장부 (합성)
+| 위험 | 대상 | 발생 조건 | 가능성 | 영향 | 등급 | 예방 | 탐지 | 대응·복구 | 담당 | 상태 (근거) | 잔여 위험 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| SECRET-NAME-ONE | 가상대상 | 조건 | 관측됨 | 1 | 상 | 비밀 예방 문구 | — | — | 본사 | PROTECTED (근거 비밀) | — |
+| SECRET-NAME-TWO | 가상대상 | 조건 | 관측됨 | 1 | **상** | 예방 | — | — | 본사 | NOT_VERIFIED (근거) | — |
+| SECRET-NAME-THREE | 가상대상 | 조건 | 조건 있음 | 3 | 하 | 예방 | — | — | 본사 | PARTIAL | — |
+| SECRET-NAME-FOUR | 가상대상 | 조건 | 조건 있음 | 2 | 중 | 예방 | — | — | 본사 | UNPROTECTED (계획만) | — |
+"""
+STAGES = {"stages": [{"id": "S1", "name": "가상 단계", "state": "active", "synthetic": True, "evidence": ["ai-hq#1"]},
+                     {"id": "S2", "name": "끝난 단계", "state": "done", "evidence": []}]}
+
+
+class Panels(Base):
+    def p(self, **kw):
+        return self.build(**kw)["panels"]
+
+    def test_all_five_panels_and_check(self):
+        self.ledger()
+        b = self.build()
+        self.assertEqual(set(b["panels"]), set(brief.PANELS))
+        self.assertEqual(brief.check_panels(b["panels"]), [])
+        self.assertEqual(brief.check_brief(b), [])
+
+    def test_everything_missing_is_unknown_with_reason(self):
+        b = self.build(ledger_path=self.d / "no.jsonl")
+        for name in ("decisions", "done", "projects", "cost", "risk"):
+            pn = b["panels"][name]
+            self.assertEqual(pn["status"], "UNKNOWN", name)
+            self.assertTrue(pn["why"] and pn["unknown"] and not pn["rows"])
+        self.assertEqual(brief.check_brief(b), [])
+
+    def test_risk_counts_only_no_names(self):
+        self.ledger()
+        r = self.d / "reg.md"
+        r.write_text(REG, encoding="utf-8")
+        b = self.build(risk_path=r)
+        pn = b["panels"]["risk"]
+        self.assertEqual(pn["status"], "ok")
+        c = pn["rows"][0]["counts"]
+        self.assertEqual((c["total"], c["states"]["PROTECTED"], c["states"]["NOT_VERIFIED"], c["high_not_protected"]), (4, 1, 1, 1))
+        dump = json.dumps(b, ensure_ascii=False)
+        for secret in ("SECRET-NAME", "가상대상", "비밀 예방", "근거 비밀"):
+            self.assertNotIn(secret, dump)
+        self.assertTrue(any(i["name"] == "risk_register" and i["status"] == "ok" for i in b["inputs"]))
+
+    def test_risk_garbage_is_unknown(self):
+        self.ledger()
+        r = self.d / "reg.md"
+        r.write_text("그냥 글\n| a | b |\n", encoding="utf-8")
+        self.assertEqual(self.p(risk_path=r)["risk"]["status"], "UNKNOWN")
+
+    def test_projects_panel(self):
+        self.ledger()
+        pn = self.p(stages_path=self.w("st.json", STAGES))["projects"]
+        self.assertEqual(pn["status"], "ok")
+        texts = " ".join(x["text"] for x in pn["rows"])
+        self.assertIn("active 1", texts)
+        self.assertIn("합성 시험 단계", texts)
+        self.assertEqual(self.p(stages_path=self.w("bad.json", {"stages": "x"}))["projects"]["status"], "UNKNOWN")
+
+    def test_decisions_and_done(self):
+        ai = ledger.approval_entry("T2", "", "REQ-A", "승인", "ai", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=1)))
+        hu = ledger.approval_entry("T5", MSG, "REQ-B", "승인", "user", "ai-hq#5", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=2)))
+        ok = ledger.attempt_entry("T5", "A9", "COMPLETED", "ai-hq#5", SHA, "끝", "https://github.com/x/y/pull/5", at=iso(NOW - timedelta(minutes=30)))
+        self.ledger(extra=[ai, hu, ok])
+        pn = self.p()
+        kinds = [r["kind"] for r in pn["decisions"]["rows"]]
+        self.assertIn("pending", kinds)
+        self.assertIn("decided", kinds)
+        for r in pn["decisions"]["rows"]:
+            self.assertTrue(r["evidence"][0].startswith("ledger#"))
+        self.assertEqual(pn["done"]["status"], "ok")
+        self.assertIn("https://github.com/x/y/pull/5", pn["done"]["rows"][0]["evidence"])
+
+    def test_empty_is_not_ok_and_not_hidden(self):
+        self.ledger()
+        pn = self.p()
+        self.assertEqual(pn["done"]["status"], "empty")
+        self.assertTrue(pn["done"]["unknown"])
+
+    def test_cost_stale_unknown_and_fresh(self):
+        self.ledger()
+        old = self.w("u1.json", [{"month": "2026-12", "used": 1, "included": 2, "state": "정상", "by_repo": [{"measured_kst": "2026-12-03 09:00"}]}])
+        self.assertEqual(self.p(usage_path=old)["cost"]["status"], "UNKNOWN")
+        new = self.w("u2.json", [{"month": "2026-12", "used": 1, "included": 2, "state": "정상", "by_repo": [{"measured_kst": "2026-12-09 20:00"}]}])
+        pn = self.p(usage_path=new)["cost"]
+        self.assertEqual(pn["status"], "ok")
+        self.assertIn("AI API 지출", pn["unknown"])  # 지출 원장 없음은 0 이 아니라 모름
+
+    def test_check_panels_catches(self):
+        self.ledger()
+        b = self.build()
+        pn = json.loads(json.dumps(b["panels"]))
+        pn["decisions"] = {"status": "ok", "asof": "x", "source": [], "rows": [{"text": "근거 없음", "evidence": []}], "total": 1, "unknown": [], "why": ""}
+        self.assertTrue(brief.check_panels(pn))
+        pn = json.loads(json.dumps(b["panels"]))
+        pn["cost"] = {"status": "UNKNOWN", "asof": None, "source": [], "rows": [], "total": 0, "unknown": [], "why": ""}
+        self.assertTrue(brief.check_panels(pn))
+        pn = json.loads(json.dumps(b["panels"]))
+        del pn["risk"]
+        self.assertTrue(brief.check_panels(pn))
+
+    def test_panel_crash_isolated(self):
+        self.ledger()
+        b = self.build(stages_path=self.w("s.json", {"stages": [{"id": 1, "state": ["x"], "evidence": 5}, {"state": "active", "evidence": 5}]}))
+        self.assertEqual(brief.check_brief(b), [])
+
+
+class Review2(Base):
+    """독립 검토 지적 회귀: 등급 유출, 열 위치 상속, 건너뛴 행, 승인 자격·만료가 ledger 와 같게."""
+
+    def risk(self, text):
+        self.ledger()
+        r = self.d / "r.md"
+        r.write_text(text, encoding="utf-8")
+        return self.build(risk_path=r)
+
+    def test_free_text_grade_not_leaked(self):
+        txt = REG.replace("| 하 |", "| SECRET-GRADE-TEXT |")
+        b = self.risk(txt)
+        self.assertNotIn("SECRET-GRADE-TEXT", json.dumps(b, ensure_ascii=False))
+        self.assertEqual(b["panels"]["risk"]["rows"][0]["counts"]["grades"].get("기타"), 1)
+
+    def test_next_table_does_not_inherit_columns(self):
+        txt = REG + "\n다른 표\n| 이름 | 메모 | 점수 | 값 | 비고 | 한줄 | 한줄2 | 한줄3 | 한줄4 | 한줄5 | PARTIAL | 끝 |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n| LEAK-A | LEAK-B | LEAK-C | x | x | LEAK-D | x | x | x | x | PARTIAL | - |\n"
+        b = self.risk(txt)
+        dump = json.dumps(b, ensure_ascii=False)
+        for w in ("LEAK-A", "LEAK-B", "LEAK-C", "LEAK-D"):
+            self.assertNotIn(w, dump)
+        self.assertEqual(b["panels"]["risk"]["rows"][0]["counts"]["total"], 4)
+
+    def test_skipped_rows_counted(self):
+        txt = REG + "| 이름|안에 | 파이프 | 조건 | 관측됨 | 1 | 상 | 예 | — | — | 본사 | PROTECTED | — |\n| 모름 | 대 | 조 | 가 | 1 | 상 | 예 | — | — | 본사 | WEIRD | — |\n"
+        b = self.risk(txt)
+        pn = b["panels"]["risk"]
+        self.assertEqual(pn["rows"][0]["counts"]["skipped_rows"], 2)
+        self.assertTrue(any("못 읽은 위험 행 2개" in u for u in pn["unknown"]))
+
+    def test_expiry_uses_72h_cap_and_unreadable_not_pending(self):
+        long = ledger.approval_entry("T2", "", "R", "승인", "ai", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=50)), at=iso(NOW - timedelta(hours=20)))
+        p = self.ledger(extra=[long])
+        self.assertTrue(any("승인 대기 1건" in t for t in self.texts(self.build(), "fact")))
+        # 72시간 상한: 기록 80시간 전, 만료는 아직 안 지난 것으로 적혀 있어도 대기 아님
+        q = self.d / "q.jsonl"
+        ledger.record(ledger.order_entry("T1", MSG, "x", at=iso(NOW - timedelta(hours=1))), q)
+        row = ledger.approval_entry("T2", "", "R", "승인", "ai", "ai-hq#1", SHA, "범위", "0", iso(NOW - timedelta(hours=9)), at=iso(NOW - timedelta(hours=80)))
+        row["expires"] = iso(NOW + timedelta(days=30))  # 기록 뒤 72시간을 넘긴 만료(손으로 고친 줄)
+        row = {k: v for k, v in row.items() if k != "key"}
+        row["key"] = "k-long"
+        ledger.record(row, q)
+        self.assertTrue(any("승인 대기 0건" in t for t in self.texts(self.build(ledger_path=q), "fact")))
+        bad = dict(row, key="k-bad", expires="2026-12-12T00:00:00+09:00")
+        r2 = self.d / "r2.jsonl"
+        ledger.record(ledger.order_entry("T1", MSG, "x", at=iso(NOW - timedelta(hours=1))), r2)
+        ledger.record(dict(bad, at=iso(NOW - timedelta(hours=2))), r2)
+        self.assertTrue(any("승인 대기 0건" in t for t in self.texts(self.build(ledger_path=r2), "fact")))
+
+    def test_unqualified_user_row_is_not_a_decision(self):
+        ai = ledger.approval_entry("T2", "", "R", "승인", "ai", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=3)))
+        hu = ledger.approval_entry("T2", MSG, "R2", "승인", "user", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=2)), provenance="UNVERIFIED")
+        self.ledger(extra=[ai, hu])
+        b = self.build()
+        self.assertFalse([t for t in self.texts(b, "fact") if "사용자 결정 기록" in t])
+        self.assertTrue(any("승인 대기 1건" in t for t in self.texts(b, "fact")))  # UNVERIFIED 사람 줄은 권고를 처리하지 못함
+        self.assertEqual(b["panels"]["decisions"]["rows"][0]["kind"], "pending")
+
+    def test_reused_message_id_is_not_a_decision(self):
+        a = ledger.approval_entry("T2", MSG, "R1", "승인", "user", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=3)))
+        c = ledger.approval_entry("T3", MSG, "R2", "승인", "user", "ai-hq#2", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=2)))
+        self.ledger(extra=[a, c])
+        self.assertFalse([r for r in self.build()["panels"]["decisions"]["rows"] if r["kind"] == "decided"])
+
+    def test_done_total_counts_all_and_stage_evidence_string(self):
+        extra = [ledger.attempt_entry(f"T{i}", f"A{i}", "COMPLETED", "ai-hq#1", SHA, at=iso(NOW - timedelta(minutes=i + 1))) for i in range(7)]
+        self.ledger(extra=extra)
+        pn = self.build(stages_path=self.w("s.json", {"stages": [{"id": "S", "name": "n", "state": "active", "evidence": "abc"}]}))["panels"]
+        self.assertEqual(pn["done"]["total"], 7)
+        self.assertEqual(len(pn["done"]["rows"]), brief.PANEL_ROWS)
+        self.assertEqual(pn["projects"]["rows"][1]["evidence"], ["stages.json"])
 
 
 class ReadOnly(Base):

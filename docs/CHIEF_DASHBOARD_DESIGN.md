@@ -38,7 +38,7 @@
 
 ## 4. 입력 계약 (실제 `dashboard/brief.py` 확인, #160 1f79f08)
 **브리핑 칸 = brief.json 그대로.** 최상위 `version, generated_at(UTC Z), generated_kst, mode("read_only"), llm(false), inputs[{name,status,asof}], counts, headline, evidence_coverage, items`. 항목 `{id, kind: fact|estimate|unverified|recommendation, label(사실·추정·미검증·AI 권고), area, text}` + 사실·미검증은 `evidence[입력 이름]`, 추정·권고는 `basis[항목 id]`, 권고는 `action:"none"`. 시제품 표본은 같은 모양이며 시험(`test_sample_brief_matches_real_contract`)이 `brief.check_brief` 로 검사하고 `brief.build` 와 최상위 칸이 같은지 본다. 초기 설계의 `fact/est/unv/ai` 이름은 틀려서 실제 `fact/estimate/unverified/recommendation` 으로 고침.
-**brief.json 에 없는 칸(그대로 합성)**: 결정할 것(승인 원장·decisions.csv), 프로젝트 진행(roadmap·data/*.json), 비용(data/costs.json), 지시(orders.jsonl), 완료(ledger), 병렬 작업. 위험·동결은 `registry/freezes.json` 직접. 이 칸들의 입력 JSON 은 L1 합치기 스크립트가 만든다 — brief.py 는 결정·프로젝트·완료를 내지 않는다(**확인된 한계**).
+**brief.json 에 없는 칸(그대로 합성)**: 결정할 것(승인 원장·decisions.csv), 프로젝트 진행(roadmap·data/*.json), 비용(data/costs.json), 지시(orders.jsonl), 완료(ledger), 병렬 작업. 위험·동결은 `registry/freezes.json` 직접. **갱신(brief.py 확장):** brief.json 최상위 `panels` 에 `decisions·projects·done·cost·risk` 5칸이 들어간다. 칸 = `{status: ok|empty|UNKNOWN, asof, source[], rows[{text, evidence[], …}], total, unknown[], why}`. 근거 없는 줄은 칸에 안 넣고, 못 읽었거나 낡으면 `UNKNOWN`+이유, 읽었는데 0건이면 `empty`. 위험 칸은 비공개 장부의 건수·상태만. 아직 brief.json 에 없는 칸: 지시(orders.jsonl)·병렬 작업·하위 사업별 진행률(각 로드맵 원본)·AI/구독 지출(원장 없음 → UNKNOWN).
 낡음: `generated_at` 이 UTC 이므로 시제품 비교 기준(합성 시각)을 실제 연결 때 `Date.now()` 로 바꾼다. `brief.py` 는 오프셋 붙은 시각을 거부하므로 합치기도 UTC `Z` 로 통일.
 
 ## 5. 지시문 4절 대조
