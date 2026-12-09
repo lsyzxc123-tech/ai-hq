@@ -84,6 +84,8 @@ def read_ledger(path, now):
         ok, n, last, bad = ledger.verify(path)
         rows = [r for r in ledger.read(path) if "_bad" not in r and isinstance(r, dict)]
         orph = ledger.orphans(path, now) if ok else []
+        runs = [r for r in ledger.read(path) if r.get("source") == "chat" and r.get("kind") == "실행" and "seq" in r] if ok else []
+        open_runs = ledger._open_runs(runs, now) if ok else []
     except Exception as e:  # noqa: BLE001 — 읽기 실패는 '모름'으로
         return {"name": "ledger", "status": "unreadable", "asof": None, "error": type(e).__name__}, None
     sync_state = None  # 보조 상태 파일(ledger_sync.json): 없거나 못 읽으면 None = 수집 상태 모름
@@ -94,7 +96,7 @@ def read_ledger(path, now):
     except (OSError, ValueError):
         pass
     return {"name": "ledger", "status": "ok", "asof": _iso(now), "chain_ok": ok, "events": n, "broken_at": bad,
-            "head": (last or "")[:12], "orphans": orph, "sync": sync_state}, rows
+            "head": (last or "")[:12], "orphans": orph, "open_runs": open_runs, "sync": sync_state}, rows
 
 
 def read_json(name, path, now):
@@ -334,16 +336,16 @@ def _guard(it, area, name, fn, *args):
 
 
 # --- 칸(panels): 결정·프로젝트·완료·비용·위험. 항목 목록(items)과 달리 화면 칸 하나에 쓰는 구조 자료 ---
-PANELS = ("decisions", "projects", "done", "cost", "risk")
+PANELS = ("decisions", "projects", "done", "cost", "risk", "units", "now", "orders", "progress", "blocked", "next", "verify", "freshness")
 PANEL_ROWS = 5
 RISK_GRADES = ("상", "중", "하")
 RISK_STATES = ("PROTECTED", "NOT_VERIFIED", "PARTIAL", "UNPROTECTED", "NOT_APPLICABLE")
 
 
-def _panel(rows, source, asof, unknown=None, why=""):
+def _panel(rows, source, asof, unknown=None, why="", limit=None):
     """상태: ok(근거 있는 줄이 있음) · empty(읽었고 0건) · UNKNOWN(못 읽음·근거 없음). 근거 없는 줄은 칸에 넣지 않는다."""
     rows = [r for r in rows if isinstance(r.get("evidence"), list) and r["evidence"]]
-    return {"status": "ok" if rows else "empty", "asof": asof, "source": source, "rows": rows[:PANEL_ROWS],
+    return {"status": "ok" if rows else "empty", "asof": asof, "source": source, "rows": rows[:limit or PANEL_ROWS],
             "total": len(rows), "unknown": list(unknown or []), "why": why}
 
 
@@ -365,8 +367,9 @@ def panel_decisions(st, rows, now):
             "at": r.get("at"), "evidence": [f"ledger#{r.get('seq')}"]} for r in wait if isinstance(r.get("seq"), int)]
     uses = _uses(srt)
     human = [r for r in srt if qualified_human(r, uses) and isinstance(r.get("seq"), int)]
-    out += [{"kind": "decided", "text": f"{r.get('ref')} → {r.get('label')} ({r.get('target')})", "at": r.get("at"),
-             "evidence": [f"ledger#{r['seq']}"]} for r in human[-DECISIONS_SHOWN:]]
+    import ledger
+    out += [{"kind": "decided", "text": f"{r.get('ref')} → {r.get('label')} ({r.get('target')}) · 근거 {ledger.assurance_of(r)}", "at": r.get("at"),
+             "assurance": ledger.assurance_of(r), "evidence": [f"ledger#{r['seq']}"]} for r in human[-DECISIONS_SHOWN:]]
     return _panel(out, ["ledger"], st["asof"], ["기록판에 안 들어온 채팅 승인·지시"], "")
 
 
@@ -469,15 +472,313 @@ def panel_risk(st, counts, now):
     return _panel([row], ["risk_register"], asof, unk)
 
 
+# --- 칸 확장 (P1 12-10): 부서 상태·현재 업무·지시·진행률·차단·다음 예정·검증·자료 시각. 설계·완료 조건 docs/BRIEFING_EXPANSION.md ---
+ORDER_TEXT_MAX = 60   # 지시 글은 보관함(비공개) brief.json 에만 가고, 그래도 앞 60자만
+ORDER_STALE_MIN = 30  # orders.py 의 '처리 중 30분 넘으면 죽은 회차'와 같게
+FRESH_LIMIT_H = {"ledger": LEDGER_STALE_H, "actions_usage": USAGE_STALE_H, "roadmap": 168, "risk_register": 168}
+NO_CHAT = "채팅 스레드에서 지금 하는 작업(저장소에 기록 안 남음)"
+
+
+def _one(v, n=ORDER_TEXT_MAX):
+    return " ".join(str(v or "").split())[:n]
+
+
+def roadmap_updated(path):
+    """roadmap.md 머리의 '마지막 갱신: **YYYY-MM-DD HH:MM KST**' 줄 → UTC 시각 또는 None. 파일 수정 시각(체크아웃 시각)은 자료 시각이 아니라 쓰지 않는다."""
+    import re
+    try:
+        m = re.search(r"마지막 갱신:\s*\*\*(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) KST\*\*", Path(path).read_text(encoding="utf-8")[:3000])
+        return datetime.strptime(f"{m.group(1)}T{m.group(2)}", "%Y-%m-%dT%H:%M").replace(tzinfo=KST).astimezone(timezone.utc) if m else None
+    except (OSError, ValueError):
+        return None
+
+
+def read_orders(path, now):
+    import orders
+    path = Path(path)
+    if not path.exists():
+        return {"name": "orders", "status": "missing", "asof": None}, None
+    try:
+        return {"name": "orders", "status": "ok", "asof": _iso(now)}, orders.current(path)
+    except Exception as e:  # noqa: BLE001
+        return {"name": "orders", "status": "unreadable", "asof": None, "error": type(e).__name__}, None
+
+
+def read_units(path, now):
+    import registry
+    try:
+        reg = registry.load(path) if path else registry.load()
+        return {"name": "units", "status": "ok", "asof": _iso(now)}, reg
+    except Exception as e:  # noqa: BLE001
+        return {"name": "units", "status": "unreadable", "asof": None, "error": type(e).__name__}, None
+
+
+def read_roadmap(path, now):
+    import roadmap
+    path = Path(path)
+    if not path.exists():
+        return {"name": "roadmap", "status": "missing", "asof": None}, None
+    try:
+        return {"name": "roadmap", "status": "ok", "asof": _iso(now)}, roadmap.parse(path.read_text(encoding="utf-8").replace("`", ""))
+    except Exception as e:  # noqa: BLE001
+        return {"name": "roadmap", "status": "unreadable", "asof": None, "error": type(e).__name__}, None
+
+
+def panel_units(st, reg):
+    if st["status"] != "ok" or not reg:
+        return _unknown(["registry/units.yaml"], f"조직 명부를 못 읽음({st['status']})", ["부서·프로젝트 상태"])
+    import registry
+    us = [u for u in registry.units(reg) if isinstance(u, dict) and u.get("id")]
+    cnt = {}
+    for u in us:
+        cnt[u.get("status")] = cnt.get(u.get("status"), 0) + 1
+    rows = [{"kind": "summary", "text": f"명부 {len(us)}곳: " + " · ".join(f"{k} {v}" for k, v in sorted(cnt.items(), key=lambda kv: str(kv[0]))), "evidence": ["registry/units.yaml"]}]
+    for u in us:
+        rows.append({"kind": "unit", "id": u["id"], "status": u.get("status"), "text": f"{_s(u.get('name'))} ({u['id']}) — {_s(u.get('status'))}"
+                     + (f" · 상위 {u['parent']}" if u.get("parent") else ""), "evidence": [f"registry/units.yaml#{u['id']}"]})
+    return _panel(rows, ["registry/units.yaml"], st["asof"], ["부서별 실제 가동 여부(명부 status 는 운영 상태 선언일 뿐 실행 증거가 아님)"], limit=len(rows))
+
+
+def _stale_open(o, now):
+    """처리 중인데 30분 넘었거나, 시각을 못 읽거나 미래면(믿을 수 없음) 의심으로 본다."""
+    if o.get("status") != "처리 중":
+        return False
+    t = _parse(o.get("updated") or o.get("at"))
+    return (not t) or t > now + timedelta(minutes=5) or now - t > timedelta(minutes=ORDER_STALE_MIN)
+
+
+def panel_orders(st, ords, now):
+    if st["status"] != "ok" or ords is None:
+        return _unknown(["orders.jsonl"], f"지시 기록을 못 읽음({st['status']})", ["사용자 지시와 처리 상태"])
+    import orders
+    vis = sorted(orders.visible(ords, now), key=lambda o: o["status"] not in orders.OPEN)
+    rows = [{"kind": "order", "id": o["id"], "status": o["status"], "at": o.get("at"), "updated": o.get("updated"),
+             "text": f"[{o['status']}] {_one(o.get('text')) or '(글 없음)'}" + (" — 30분 넘게 처리 중, 죽은 회차 의심(시각 이상 포함)" if _stale_open(o, now) else ""),
+             "evidence": [f"orders.jsonl#{o['id']}"]} for o in vis]
+    open_n = sum(1 for o in ords if o["status"] in orders.OPEN)
+    rows.insert(0, {"kind": "summary", "text": f"지시 {len(ords)}건 중 대기·처리 중 {open_n}건 (끝난 지시는 24시간만 화면에 둠)", "evidence": ["orders.jsonl"]})
+    return _panel(rows, ["orders.jsonl"], st["asof"], ["기록판·보관함에 안 들어온 채팅 지시"], limit=8)
+
+
+def panel_now(ost, ords, lst, lrows, now):
+    rows, unk = [], [NO_CHAT]
+    if ost["status"] == "ok" and ords is not None:
+        for o in ords:
+            if o["status"] == "처리 중":
+                rows.append({"kind": "order", "text": f"지시 처리 중: {_one(o.get('text')) or '(글 없음)'} (시작 {o.get('updated')})" + (" — 30분 넘음, 죽은 회차 의심" if _stale_open(o, now) else ""),
+                             "evidence": [f"orders.jsonl#{o['id']}"]})
+    else:
+        unk.append(f"지시 기록 못 읽음({ost['status']})")
+    if lst["status"] == "ok" and lst.get("chain_ok"):
+        import ledger
+        for o in lst.get("open_runs", []):
+            rows.append({"kind": "run", "text": f"실행 {o.get('task')} 시도 {o.get('attempt')} — {o.get('at')} 부터 RUNNING" + (f", {ledger.ORPHAN_H}시간 넘음(고아 의심)" if o.get("orphan") else ""),
+                         "evidence": [f"ledger#{o.get('seq')}"]})
+    else:
+        unk.append(f"기록판 못 읽음({lst['status']}) — 실행 중 여부 모름")
+    if not rows and len(unk) > 1:
+        return _unknown(["orders.jsonl", "ledger"], "입력 일부를 못 읽어 '없음'을 확인할 수 없음", unk)
+    return _panel(rows, ["orders.jsonl", "ledger"], ost.get("asof") or lst.get("asof"), unk)
+
+
+def panel_progress(st, reg, rst, rm, now, rpath):
+    if st["status"] != "ok" or not reg or rst["status"] != "ok" or rm is None:
+        return _unknown(["roadmap.md", "registry/units.yaml"], f"로드맵 또는 명부를 못 읽음(명부 {st['status']}·로드맵 {rst['status']})", ["프로젝트별 진행률"])
+    import registry
+    byname = {p["name"]: p for p in rm}
+    rows, unk, seen = [], [], set()
+    for u in registry.units(reg):
+        sec = registry.section(reg, u["id"]) if isinstance(u, dict) and u.get("id") else None
+        if not sec:
+            unk.append(f"{_s(u.get('name'))}({u.get('id')}): 로드맵 칸 지정 없음 — 진행률 UNKNOWN")
+            continue
+        if sec in seen:
+            continue
+        seen.add(sec)
+        p = byname.get(sec)
+        if not p or not p["total"]:
+            rows.append({"kind": "progress", "project": sec, "pct": None, "text": f"{sec} — 진행률 UNKNOWN (로드맵에 체크 항목 없음)", "evidence": ["registry/units.yaml"]})
+            unk.append(f"{sec} 진행률(근거 항목 없음)")
+            continue
+        cur = next((ph for ph in p["phases"] if ph.get("current")), None)
+        ph_ = [ph for ph in p["phases"] if ph["total"]]
+        avg = round(sum(ph["pct"] for ph in ph_) / len(ph_)) if ph_ else None  # 항목 없는 단계는 평균에서 뺀다
+        flat = round(p["done"] / p["total"] * 100)
+        step = f" · 현재 단계 {cur['order']} {cur['name']} ({cur['done']}/{cur['total']})" if cur else ""
+        rows.append({"kind": "progress", "project": sec, "pct": avg, "flat_pct": flat, "done": p["done"], "total": p["total"],
+                     "basis": f"roadmap.md '## {sec}' 체크 {p['done']}/{p['total']} = 전체 {flat}%, 항목 있는 단계 {len(ph_)}개의 단계별 % 평균 {avg}% — 항목 수 비율, 작업량·기간 비율 아님",
+                     "text": f"{sec} — 단계 평균 {avg}% · 전체 항목 {p['done']}/{p['total']} ({flat}%){step}", "evidence": [f"roadmap.md#{sec}"]})
+    t = roadmap_updated(rpath)
+    if not t:
+        unk.append("roadmap.md 마지막 갱신 시각(머리 줄을 못 읽음)")
+    return _panel(rows, ["roadmap.md", "registry/units.yaml"], _iso(t) if t else None, unk + ["항목이 적을수록 한 항목의 비중이 커짐 — 퍼센트를 일정 예측으로 읽지 말 것"], limit=len(rows) or 1)
+
+
+def panel_blocked(lst, lrows, now, ost, ords, gst, stg):
+    rows, unk = [], []
+    if lst["status"] == "ok" and lst.get("chain_ok"):
+        _, wait = pending_approvals(lrows or [], now)
+        for r in wait:
+            if isinstance(r.get("seq"), int):
+                rows.append({"kind": "approval", "text": f"승인 대기: {r.get('kind')} {r.get('ref')}" + (f" → {r['target']}" if r.get("target") else "") + f" — 이유: 사용자 결정 전({r.get('state')})", "evidence": [f"ledger#{r['seq']}"]})
+    else:
+        unk.append(f"기록판 승인 대기(못 읽음: {lst['status']})")
+    if ost["status"] == "ok" and ords is not None:
+        import orders as _o
+        for o in _o.visible(ords, now):
+            if o["status"] in ("승인 필요", "막힘"):
+                rows.append({"kind": "order", "text": f"지시 {o['status']}: {_one(o.get('text')) or '(글 없음)'} — {_one(o.get('answer'), 100) or '이유 기록 없음'}", "evidence": [f"orders.jsonl#{o['id']}"]})
+    else:
+        unk.append(f"지시 기록(못 읽음: {ost['status']})")
+    if gst["status"] == "ok" and isinstance(stg, dict) and isinstance(stg.get("gates"), list):
+        for g in stg["gates"]:
+            if isinstance(g, dict) and g.get("status") == "open" and g.get("kind") in ("blocker", "approval") and isinstance(g.get("id"), str):
+                need = g.get("required_for")
+                rows.append({"kind": g["kind"], "text": f"{'승인 필요' if g['kind'] == 'approval' else '차단 조건'} {g['id']}: {_one(g.get('title'), 90)}" + (f" — 막는 대상 {', '.join(map(str, need))}" if isinstance(need, list) and need else ""),
+                             "evidence": [f"stages.json#{g['id']}"]})
+    else:
+        unk.append(f"운영 관문 표(못 읽음: {gst['status']})")
+    if not rows and unk:
+        return _unknown(["ledger", "orders.jsonl", "stages.json"], "입력 일부를 못 읽어 '없음'을 확인할 수 없음", unk)
+    return _panel(rows, ["ledger", "orders.jsonl", "stages.json"], now and _iso(now), unk + ["기록판에 안 들어온 채팅 승인 대기"], limit=10)
+
+
+def _cron_set(f, lo, hi):
+    out = set()
+    for part in f.split(","):
+        if part == "*":
+            out |= set(range(lo, hi + 1))
+        elif "-" in part:
+            a, b = part.split("-")
+            out |= set(range(int(a), int(b) + 1))
+        else:
+            out.add(int(part))
+    return out
+
+
+def next_cron(cron, now):
+    """UTC cron(분 시 일 월 요일, 요일 0=일) 다음 시각. 일·월은 '*' 만 지원(schedules.json 이 그렇게만 씀) — 다르면 ValueError."""
+    m, h, dom, mon, dow = cron.split()
+    if dom != "*" or mon != "*":
+        raise ValueError("cron 일·월 칸은 * 만 지원")
+    ms, hs, ds = _cron_set(m, 0, 59), _cron_set(h, 0, 23), {d % 7 for d in _cron_set(dow, 0, 7)}
+    t = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    for _ in range(8 * 24 * 60):
+        if t.minute in ms and t.hour in hs and (t.isoweekday() % 7) in ds:
+            return t
+        t += timedelta(minutes=1)
+    raise ValueError("8일 안에 다음 회차 없음")
+
+
+def panel_next(sst, sch, fst, fz, now):
+    if sst["status"] != "ok" or not isinstance(sch, dict) or not isinstance(sch.get("tasks"), list):
+        return _unknown(["schedules.json"], f"예약 표를 못 읽음({sst['status']})", ["다음 실행 예정"])
+    rows, unk = [], []
+    for t in sch["tasks"]:
+        if not isinstance(t, dict) or not t.get("id"):
+            continue
+        if not t.get("cron"):
+            unk.append(f"{t['id']}: 회차(cron) 없는 감시 — 예정 시각 없음")
+            continue
+        try:
+            n = next_cron(t["cron"], now)
+        except (ValueError, TypeError) as e:
+            unk.append(f"{t['id']}: 다음 회차 계산 못 함({_one(e, 40)})")
+            continue
+        rows.append((n, {"kind": "schedule", "at": _iso(n), "text": f"{_s(t.get('name'))} — {n.astimezone(KST).strftime('%m-%d %H:%M KST')} 예정 (cron {t['cron']} UTC, {int((n - now).total_seconds() // 60)}분 뒤)",
+                         "evidence": [f"schedules.json#{t['id']}"]}))
+    out = [r for _, r in sorted(rows, key=lambda x: x[0])]
+    if fst["status"] == "ok" and isinstance(fz, dict):
+        for it_ in fz.get("items", []):
+            if isinstance(it_, dict) and it_.get("id") == "a2-baseline" and it_.get("until") and str(it_["until"]) >= now.astimezone(KST).strftime("%Y-%m-%d"):
+                out.append({"kind": "date", "text": f"A2 판정: 이르면 {it_['until']} (조건: {_one(it_.get('release_condition'), 80)})", "evidence": ["freezes.json#a2-baseline"]})
+    else:
+        unk.append("동결표를 못 읽어 A2 판정 예정일 모름")
+    return _panel(out, ["schedules.json", "freezes.json"], sst["asof"], unk + ["예정 시각은 cron 기준 — GitHub 예약은 96·110분 늦게 시작한 실측이 있어 실제 시작 보장 아님", "사용자 승인을 기다리는 작업의 시작일은 정해진 게 없음"], limit=len(out) or 1)
+
+
+def panel_verify(gst, stg):
+    if gst["status"] != "ok" or not isinstance(stg, dict) or not isinstance(stg.get("gates"), list) or not isinstance(stg.get("stages"), list):
+        return _unknown(["stages.json"], f"단계·관문 표를 못 읽음({gst['status']})", ["검증 결과"])
+    lv = {}
+    for g in stg["gates"]:
+        for e in (g.get("evidence") or []) if isinstance(g, dict) else []:
+            if isinstance(e, dict):
+                k = (str(e.get("level")), str(e.get("result")))
+                lv[k] = lv.get(k, 0) + 1
+    real = sum(v for (l, r), v in lv.items() if l == "real" and r == "PASS")
+    other = sum(v for (l, r), v in lv.items() if l not in ("synthetic",) and not (l == "real" and r == "PASS"))
+    syn = sum(v for (l, r), v in lv.items() if l == "synthetic" and r == "PASS")
+    synfail = sum(v for (l, r), v in lv.items() if l == "synthetic" and r != "PASS")
+    og = [g for g in stg["gates"] if isinstance(g, dict) and g.get("status") == "open"]
+    rows = [{"kind": "summary", "text": f"관문 근거: 합성 PASS {syn}건 · 합성 PASS 아님 {synfail}건 · 실제 운영 PASS {real}건 · 그 밖의 근거(승인 기록 등) {other}건 (합성 시험 통과는 실제 운영 검증이 아님)", "evidence": ["stages.json"]},
+            {"kind": "summary", "text": f"열린 관문 {len(og)}개 / 전체 {len(stg['gates'])}개", "evidence": ["stages.json"]}]
+    for x in stg["stages"]:
+        if isinstance(x, dict) and x.get("state") == "active" and isinstance(x.get("verify"), dict):
+            v = x["verify"]
+            rows.append({"kind": "stage", "text": f"{_s(x.get('id'))} {_s(x.get('name'))}: " + (" · ".join(f"{k} {v[k]}" for k in sorted(v)) or "기록 없음") + (" (합성)" if x.get("synthetic") else " (합성 여부 미기재)"), "evidence": [f"stages.json#{x.get('id')}"]})
+    return _panel(rows, ["stages.json"], None, ["실제 운영 관측 결과(운영 관측 기록 입력 없음 — 합성과 섞지 않음)", "스레드 독립 검토 결과의 상세"], limit=8)
+
+
+def panel_freshness(now, inputs, rows_by):
+    """입력마다 '자료 안의 마지막 시각'. 읽은 시각(inputs.asof)이 아니라 자료 시각이다. rows_by = {입력: (시각 또는 None, 설명)}."""
+    out = []
+    for name, (t, why) in rows_by.items():
+        if t:
+            age = (now - t).total_seconds() / 3600
+            lim = FRESH_LIMIT_H.get(name)
+            flag = f" — 낡음(기준 {lim}시간)" if lim and age > lim else ""
+            out.append({"kind": "fresh", "input": name, "at": _iso(t), "stale": bool(lim and age > lim), "text": f"{name}: 자료 시각 {_iso(t)} ({age:.0f}시간 전){flag}", "evidence": [name]})
+        else:
+            out.append({"kind": "fresh", "input": name, "at": None, "stale": None, "text": f"{name}: 자료 시각 모름 ({why})", "evidence": [name]})
+    return _panel(out, ["inputs"], _iso(now), [], limit=len(out) or 1)
+
+
+def _date_t(v):
+    return _parse(v + "T00:00:00Z") if isinstance(v, str) and len(v) == 10 else None
+
+
+def fresh_times(now, st, rows, ords, cs, cu, rms, rs, gs, stg, ts, tb, rpath):
+    """입력 → (자료 안의 마지막 시각 또는 None, 모르는 이유). 미래 시각은 믿지 않는다."""
+    ok = lambda t: t if t and t <= now + timedelta(minutes=5) else None
+    out = {}
+    lt = ok(max([t for t in (_parse(r.get("at")) for r in (rows or []) if isinstance(r, dict)) if t], default=None)) if st["status"] == "ok" else None
+    out["ledger"] = (lt, "기록판 못 읽음 또는 시각 있는 줄 없음")
+    ot = ok(max([t for t in (_parse(o.get("updated") or o.get("at")) for o in (ords or [])) if t], default=None)) if os_ok(ords) else None
+    out["orders"] = (ot, "지시 기록 못 읽음 또는 시각 없음")
+    ut = None
+    if cs["status"] == "ok" and isinstance(cu, list) and cu and isinstance(cu[0], dict):
+        ts_ = [_parse(str(r.get("measured_kst", "")).replace(" ", "T") + ":00") for r in (cu[0].get("by_repo") or []) if isinstance(r, dict)]
+        ts_ = [t.replace(tzinfo=KST) for t in ts_ if t]
+        ut = ok(max(ts_, default=None))
+    out["actions_usage"] = (ut, "측정 시각을 못 읽음")
+    out["roadmap"] = (ok(roadmap_updated(rpath)) if rms["status"] == "ok" else None, "머리의 마지막 갱신 줄을 못 읽음")
+    out["stages"] = (ok(_date_t(stg.get("updated"))) if gs["status"] == "ok" and isinstance(stg, dict) else None, "stages.json updated 칸 없음(날짜만 있음)")
+    out["freezes"] = (ok(_date_t(tb.get("updated"))) if ts["status"] == "ok" and isinstance(tb, dict) else None, "freezes.json updated 칸 없음(날짜만 있음)")
+    out["risk_register"] = (None, "자료 안에 시각이 없음(파일 수정 시각은 체크아웃마다 바뀌어 쓰지 않음)")
+    return out
+
+
+def safe_fresh(*a):
+    try:
+        return fresh_times(*a)
+    except Exception:  # noqa: BLE001 — 시각 계산이 죽어도 브리핑 전체는 낸다
+        return {}
+
+
+def os_ok(ords):
+    return isinstance(ords, list)
+
+
 def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=None, table_path=None, usage_path=None, det_hash=default_det_hash,
-          stages_path=None, risk_path=None):
+          stages_path=None, risk_path=None, orders_path=None, units_path=None, roadmap_path=None, schedules_path=None):
     """브리핑 dict. 모든 입력은 읽기만. watch_runner=None 이면 예약 감시를 건너뜀."""
     import orders
     now = now or _now()
     ledger_path = ledger_path or (orders.INBOX / "ledger.jsonl")
     inputs, it = [], _Items()
     st, rows = read_ledger(ledger_path, now)
-    inputs.append({k: v for k, v in st.items() if k != "orphans"})
+    inputs.append({k: v for k, v in st.items() if k not in ("orphans", "open_runs")})
     _guard(it, "ledger", "기록판", ledger_items, it, st, rows, now)
     ws, found, lost = read_watch(now, watch_runner)
     inputs.append(ws)
@@ -499,9 +800,21 @@ def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=No
     inputs.append(gs)
     rs, rc = read_risk_counts(risk_path or (orders.INBOX / "risk" / "register.md"))
     inputs.append(rs)
+    os_, ords = read_orders(orders_path or (orders.INBOX / "orders.jsonl"), now)
+    inputs.append(os_)
+    us_, reg = read_units(units_path, now)
+    inputs.append(us_)
+    rms, rm = read_roadmap(roadmap_path or HQ / "roadmap.md", now)
+    inputs.append(rms)
+    ss, sch = read_json("schedules", schedules_path or HERE / "schedules.json", now)
+    inputs.append(ss)
     panels = {}
     for name, fn, args in (("decisions", panel_decisions, (st, rows or [], now)), ("projects", panel_projects, (gs, stg)),
-                           ("done", panel_done, (st, rows or [], now)), ("cost", panel_cost, (cs, cu, now)), ("risk", panel_risk, (rs, rc, now))):
+                           ("done", panel_done, (st, rows or [], now)), ("cost", panel_cost, (cs, cu, now)), ("risk", panel_risk, (rs, rc, now)),
+                           ("units", panel_units, (us_, reg)), ("now", panel_now, (os_, ords, st, rows, now)), ("orders", panel_orders, (os_, ords, now)),
+                           ("progress", panel_progress, (us_, reg, rms, rm, now, roadmap_path or HQ / "roadmap.md")), ("blocked", panel_blocked, (st, rows, now, os_, ords, gs, stg)),
+                           ("next", panel_next, (ss, sch, ts, tb, now)), ("verify", panel_verify, (gs, stg)),
+                           ("freshness", panel_freshness, (now, inputs, safe_fresh(now, st, rows, ords, cs, cu, rms, rs, gs, stg, ts, tb, roadmap_path or HQ / "roadmap.md")))):
         try:
             panels[name] = fn(*args)
         except Exception as e:  # noqa: BLE001 — 칸 하나가 죽어도 나머지는 낸다
@@ -574,7 +887,7 @@ def check_brief(b):
 
 
 def check_panels(panels):
-    """칸 약속: 5개가 다 있고, ok 칸의 줄은 전부 근거가 있으며, 근거가 없으면 UNKNOWN/empty — 숨기지 않는다."""
+    """칸 약속: 정해진 칸이 다 있고, ok 칸의 줄은 전부 근거가 있으며, 근거가 없으면 UNKNOWN/empty — 숨기지 않는다."""
     if not isinstance(panels, dict) or set(panels) != set(PANELS):
         return ["panels 칸 구성이 다름"]
     errs = []

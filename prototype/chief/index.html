@@ -64,6 +64,7 @@ td{padding:8px 4px;border-bottom:1px solid var(--ds-line);vertical-align:top}td.
   <section class="card"><div class="hd"><h2>위험·동결</h2><span class="small">원본은 registry/freezes.json · 위험 장부</span></div><div id="risks"></div><div class="src" id="risksrc"></div></section>
  </div>
  <div class="col">
+  <section class="card"><div class="hd"><h2>본사 운영 현황</h2><span class="small">부서·업무·지시·진행률·차단·예정·검증·자료 시각</span></div><div id="ops"></div><div class="src" id="opssrc"></div></section>
   <section class="card"><div class="hd"><h2>비서실장 채팅</h2><span class="small ro">읽기 전용</span></div>
    <div class="chat" id="chat" role="log" tabindex="0"></div>
    <form class="chatin" id="chatform"><input id="chatinput" aria-label="비서실장에게 말하기" placeholder="예: 상태 / 대기 / 목표 …"><button class="pri">보내기</button></form>
@@ -75,8 +76,7 @@ td{padding:8px 4px;border-bottom:1px solid var(--ds-line);vertical-align:top}td.
  </div>
 </div>
 </div>
-<script type="application/json" id="brief-sample">
-{
+<script type="application/json" id="brief-sample">{
  "version": 1,
  "generated_at": "2026-12-09T23:00:00Z",
  "generated_kst": "2026-12-10 08:00 KST",
@@ -272,10 +272,236 @@ td{padding:8px 4px;border-bottom:1px solid var(--ds-line);vertical-align:top}td.
      }
     }
    ]
+  },
+  "units": {
+   "status": "ok",
+   "asof": "2026-12-09T23:00:00Z",
+   "source": [
+    "registry/units.yaml"
+   ],
+   "rows": [
+    {
+     "kind": "summary",
+     "text": "명부 3곳 (합성): active 2 · paused 1",
+     "evidence": [
+      "registry/units.yaml"
+     ]
+    },
+    {
+     "kind": "unit",
+     "text": "가상 본부 (hq) — active",
+     "evidence": [
+      "registry/units.yaml#hq"
+     ]
+    },
+    {
+     "kind": "unit",
+     "text": "가상 프로젝트 (p1) — paused · 상위 hq",
+     "evidence": [
+      "registry/units.yaml#p1"
+     ]
+    }
+   ],
+   "total": 3,
+   "unknown": [
+    "부서별 실제 가동 여부(명부 status 는 선언일 뿐)"
+   ],
+   "why": ""
+  },
+  "now": {
+   "status": "ok",
+   "asof": "2026-12-09T23:00:00Z",
+   "source": [
+    "orders.jsonl",
+    "ledger"
+   ],
+   "rows": [
+    {
+     "kind": "order",
+     "text": "지시 처리 중: 예시 지시 (시작 2026-12-09T22:50:00Z)",
+     "evidence": [
+      "orders.jsonl#o20261209225000aaaa"
+     ]
+    }
+   ],
+   "total": 1,
+   "unknown": [
+    "채팅 스레드에서 지금 하는 작업(저장소에 기록 안 남음)"
+   ],
+   "why": ""
+  },
+  "orders": {
+   "status": "ok",
+   "asof": "2026-12-09T23:00:00Z",
+   "source": [
+    "orders.jsonl"
+   ],
+   "rows": [
+    {
+     "kind": "summary",
+     "text": "지시 2건 중 대기·처리 중 1건",
+     "evidence": [
+      "orders.jsonl"
+     ]
+    },
+    {
+     "kind": "order",
+     "text": "[처리 중] 예시 지시",
+     "evidence": [
+      "orders.jsonl#o20261209225000aaaa"
+     ]
+    }
+   ],
+   "total": 2,
+   "unknown": [
+    "기록판·보관함에 안 들어온 채팅 지시"
+   ],
+   "why": ""
+  },
+  "progress": {
+   "status": "ok",
+   "asof": "2026-12-09T23:00:00Z",
+   "source": [
+    "roadmap.md",
+    "registry/units.yaml"
+   ],
+   "rows": [
+    {
+     "kind": "progress",
+     "project": "가상 A",
+     "pct": 33,
+     "done": 1,
+     "total": 3,
+     "basis": "roadmap.md '## 가상 A' 체크 항목 1/3 — 항목 수 비율, 작업량·기간 비율 아님",
+     "text": "가상 A — 33% (체크 1/3) · 현재 단계 1 첫 단계 (1/3)",
+     "evidence": [
+      "roadmap.md#가상 A"
+     ]
+    },
+    {
+     "kind": "progress",
+     "project": "가상 B",
+     "pct": null,
+     "text": "가상 B — 진행률 UNKNOWN (로드맵에 체크 항목 없음)",
+     "evidence": [
+      "registry/units.yaml"
+     ]
+    }
+   ],
+   "total": 2,
+   "unknown": [
+    "가상 B 진행률(근거 항목 없음)"
+   ],
+   "why": ""
+  },
+  "blocked": {
+   "status": "ok",
+   "asof": "2026-12-09T23:00:00Z",
+   "source": [
+    "ledger",
+    "orders.jsonl",
+    "stages.json"
+   ],
+   "rows": [
+    {
+     "kind": "blocker",
+     "text": "차단 조건 G-SAMPLE: 실제 호스트 검증 전 — 막는 대상 C2",
+     "evidence": [
+      "stages.json#G-SAMPLE"
+     ]
+    },
+    {
+     "kind": "approval",
+     "text": "승인 필요 G-SAMPLE2: 모델 호출 연결·비용",
+     "evidence": [
+      "stages.json#G-SAMPLE2"
+     ]
+    }
+   ],
+   "total": 2,
+   "unknown": [
+    "기록판에 안 들어온 채팅 승인 대기"
+   ],
+   "why": ""
+  },
+  "next": {
+   "status": "ok",
+   "asof": "2026-12-09T23:00:00Z",
+   "source": [
+    "schedules.json",
+    "freezes.json"
+   ],
+   "rows": [
+    {
+     "kind": "schedule",
+     "text": "가상 예약 — 12-10 09:13 KST 예정 (cron 13 0 * * * UTC, 73분 뒤)",
+     "at": "2026-12-10T00:13:00Z",
+     "evidence": [
+      "schedules.json#sample"
+     ]
+    }
+   ],
+   "total": 1,
+   "unknown": [
+    "예정 시각은 cron 기준 — 실제 시작 보장 아님"
+   ],
+   "why": ""
+  },
+  "verify": {
+   "status": "ok",
+   "asof": null,
+   "source": [
+    "stages.json"
+   ],
+   "rows": [
+    {
+     "kind": "summary",
+     "text": "관문 근거: 합성 PASS 2건 · 합성 PASS 아님 0건 · 실제 운영 PASS 0건 (합성 시험 통과는 실제 운영 검증이 아님)",
+     "evidence": [
+      "stages.json"
+     ]
+    }
+   ],
+   "total": 1,
+   "unknown": [
+    "실제 운영 관측 결과(운영 관측 기록 입력 없음 — 합성과 섞지 않음)"
+   ],
+   "why": ""
+  },
+  "freshness": {
+   "status": "ok",
+   "asof": "2026-12-09T23:00:00Z",
+   "source": [
+    "inputs"
+   ],
+   "rows": [
+    {
+     "kind": "fresh",
+     "input": "ledger",
+     "at": "2026-11-01T00:00:00Z",
+     "stale": true,
+     "text": "ledger: 자료 시각 2026-11-01T00:00:00Z (900시간 전) — 낡음(기준 72시간)",
+     "evidence": [
+      "ledger"
+     ]
+    },
+    {
+     "kind": "fresh",
+     "input": "orders",
+     "at": null,
+     "stale": null,
+     "text": "orders: 자료 시각 모름 (지시 기록 못 읽음 또는 시각 없음)",
+     "evidence": [
+      "orders"
+     ]
+    }
+   ],
+   "total": 2,
+   "unknown": [],
+   "why": ""
   }
  }
-}
-</script>
+}</script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -310,6 +536,16 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"
 const B=JSON.parse($("brief-sample").textContent); /* brief.py 가 쓰는 brief.json 과 같은 모양 (tests 가 check_brief 로 확인) */
 const TAG={fact:"fact",estimate:"est",unverified:"unv",recommendation:"ai"};
 const hoursOld=(a,n)=>(Date.parse(n)-Date.parse(a))/36e5;
+const OPS=[["units","전체 프로젝트·부서 상태"],["now","지금 수행 중인 업무"],["orders","사용자 지시·처리 상태"],["progress","단계별 진행률과 산정 근거"],["blocked","승인 대기·차단 사유"],["next","다음 실행 예정"],["verify","검증 결과"],["freshness","마지막 자료 갱신 시각"]];
+function opsRender(){
+ $("ops").innerHTML=OPS.map(([k,t])=>{const p=B.panels[k];
+  const st=p.status==="ok"?'<span class="chip fact">근거 있음</span>':p.status==="empty"?'<span class="chip">0건</span>':'<span class="chip unv">UNKNOWN</span>';
+  const rows=p.rows.map(r=>`<div class="row">${r.pct===null?'<span class="chip unv">UNKNOWN</span> ':""}${r.stale?'<span class="chip bad">낡음</span> ':""}${esc(r.text)}${typeof r.pct==="number"?`<div class="bar"><i style="width:${r.pct}%"></i></div><details><summary>산정 근거</summary><div class="small">${esc(r.basis)}</div></details>`:""}</div>`).join("");
+  const why=p.status==="UNKNOWN"?`<div class="small">${esc(p.why)}</div>`:"";
+  const unk=p.unknown.length?`<details><summary>모르는 것 ${p.unknown.length}</summary><div class="small">${p.unknown.map(esc).join("<br>")}</div></details>`:"";
+  return `<div style="margin-bottom:12px"><h3>${esc(t)} ${st}</h3><div class="small">출처 ${esc(p.source.join(", "))} · 읽은 시각 ${p.asof?esc(p.asof):"모름"}${p.total>p.rows.length?` · ${p.rows.length}/${p.total}줄 표시`:""}</div>${rows}${why}${unk}</div>`;}).join("");
+ $("opssrc").innerHTML=`<span class="chip syn">합성</span> 출처 dashboard/brief.py panels 형식 · 근거 없는 수치는 만들지 않고 UNKNOWN 으로 표시`;
+}
 function srcLine(key){const s=D.src[key];const old=hoursOld(D.as_of,D.now)>D.stale_hours;
  return `<span class="chip syn">합성</span> 출처 ${esc(s[0])} · 자료 ${esc(s[1])} ${old?'<span class="chip bad">오래됨</span>':''}`;}
 function render(){
@@ -346,6 +582,7 @@ function render(){
  $("donesrc").innerHTML=srcLine("done");
  $("par").innerHTML=D.parallel.map(p=>`<div class="row"><strong>${esc(p.id)}</strong> ${esc(p.x)} <span class="chip ${p.s.startsWith('BLOCKED')?'bad':''}">${esc(p.s)}</span> <span class="small">칸 ${esc(p.slot)}</span></div>`).join("");
  $("parsrc").innerHTML=srcLine("par");
+ opsRender();
  for(const id of ["decisions","brief","projects","costs","par"]){const el=$(id);el.parentElement.id=id+"-card";}
 }
 /* 승인·거절·보류: 기존 Console.parse 의 정확한 명령 글만 보여 준다. 서명·전송 없음. */

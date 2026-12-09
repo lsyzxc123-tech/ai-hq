@@ -281,3 +281,72 @@ class FreezeUntouched(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AssuranceD2(Base):
+    """D2 (사용자 12-10): 승인 근거 수준 칸. 지금 입증되는 상태만 쓰고, 판정(check·claim)은 이 칸을 보지 않는다."""
+
+    def test_new_rows_unsigned_old_rows_unknown_not_backfilled(self):
+        new = appr()
+        self.assertEqual(new["assurance"], "UNSIGNED")
+        self.assertEqual(ledger.assurance_of({**new, "seq": 1}), "UNSIGNED")
+        old = {k: v for k, v in new.items() if k != "assurance"}
+        self.assertEqual(ledger.assurance_of({**old, "seq": 1}), "UNKNOWN")  # 근거 없이 UNSIGNED 로 소급 안 함
+        self.assertEqual(ledger.assurance_of({"kind": "지시", "source": "chat"}), "UNKNOWN")
+
+    def test_unprovable_states_are_invalid_not_trusted(self):
+        for claimed in ("VERIFIED", "SIGNED_UNVERIFIED", "아무거나", None, 5):
+            r = {**appr(), "assurance": claimed}
+            self.assertEqual(ledger.assurance_of(r), "INVALID", claimed)
+        self.assertEqual(ledger.assurance_of({**appr(), "cost_usd": float("nan")}), "INVALID")  # 형식 불량
+        self.assertEqual(ledger.assurance_of({**appr(), "key": "forged"}), "INVALID")
+
+    def test_five_states_exist_but_only_three_producible(self):
+        self.assertEqual(set(ledger.ASSURANCE), {"UNKNOWN", "UNSIGNED", "SIGNED_UNVERIFIED", "VERIFIED", "INVALID"})
+        seen = {ledger.assurance_of({**appr(), "assurance": v}) for v in ("UNSIGNED", "VERIFIED", "SIGNED_UNVERIFIED")}
+        seen.add(ledger.assurance_of({k: v for k, v in appr().items() if k != "assurance"}))
+        self.assertEqual(seen, {"UNSIGNED", "INVALID", "UNKNOWN"})  # VERIFIED·SIGNED_UNVERIFIED 는 만들 수 없음
+
+    def test_decisions_identical_with_or_without_field(self):
+        """하위 호환·롤백: 칸을 지워도(옛 코드가 보는 모양) 판정 결과가 같다. 칸의 값이 뭐든 판정에 안 쓰인다."""
+        def scenarios(strip, junk=None):
+            p = Path(self.dir.name) / f"s_{strip}_{junk}.jsonl"
+            def mod(e):
+                e = dict(e)
+                if strip:
+                    e.pop("assurance", None)
+                if junk:
+                    e["assurance"] = junk
+                return e
+            ledger.record(mod(appr()), p)
+            out = [ledger.check_at(T, TG, SHA, NOW, path=p, cost=0), ledger.check_at(T, TG, SHA2, NOW, path=p, cost=0),
+                   ledger.check_at(T, TG, SHA, NOW, path=p, cost=5)]
+            out.append(ledger.claim_at(T, TG, SHA, "r1", 0, NOW, path=p))
+            out.append(ledger.claim_at(T, TG, SHA, "r2", 0, NOW, path=p))
+            return [(o[0], o[1].split(" (")[0].split("—")[0]) for o in out], ledger.verify(p)[0]
+        base = scenarios(False)
+        self.assertEqual(scenarios(True), base)
+        self.assertEqual(scenarios(False, "UNSIGNED"), base)
+
+    def test_old_reader_still_verifies_new_file(self):
+        ledger.record(appr(), self.path)
+        key_before = appr()["key"]
+        self.assertEqual(key_before, ledger.read(self.path)[0]["key"])  # key·해시 사슬에 새 칸이 영향 없음(키 계산에 안 들어감)
+        self.assertTrue(ledger.verify(self.path)[0])
+
+    def test_view_and_counts(self):
+        ledger.record(appr(), self.path)
+        forge(self.path, {k: v for k, v in appr(msg=MSG2, req="r2").items() if k != "assurance"})
+        forge(self.path, {**appr(msg="cmsg_TESTUSER0000000000000003", req="r3"), "assurance": "VERIFIED"})
+        ev, chain = ledger.view(self.path)
+        self.assertEqual([e["assurance"] for e in ev][::-1], ["UNSIGNED", "UNKNOWN", "INVALID"])
+        self.assertEqual(chain[0]["assurance"], {"UNKNOWN": 1, "UNSIGNED": 1, "SIGNED_UNVERIFIED": 0, "VERIFIED": 0, "INVALID": 1})
+
+    def test_briefing_shows_assurance(self):
+        import brief
+        ledger.record(appr(), self.path)
+        st, rows = brief.read_ledger(self.path, NOW)
+        pan = brief.panel_decisions(st, rows, NOW)
+        dec = [i for i in pan["rows"] if i.get("kind") == "decided"]
+        self.assertTrue(dec, pan)
+        self.assertEqual(dec[0]["assurance"], "UNSIGNED")

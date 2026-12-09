@@ -180,7 +180,9 @@ class Regression(Base):
         self.assertEqual(old.sync(self.path, orders, decisions, now=now), 0)
         ev, chain = ledger.view(self.path)
         self.assertEqual(chain[0]["events"], 3)
-        self.assertEqual(set(ev[0]), {"seq", "at", "kind", "ref", "state", "label", "note", "evidence"})  # 화면 칸은 그대로
+        base = {"seq", "at", "kind", "ref", "state", "label", "note", "evidence"}
+        self.assertEqual(set(ev[0]), base | {"assurance"})  # 새 채팅 승인 줄만 근거 수준 칸이 하나 더 (D2, 사용자 12-10 승인)
+        self.assertTrue(all(set(e) == base for e in ev[1:]))  # 옛 sync 줄의 화면 칸은 그대로
 
 
 class ReviewFixes(Base):
