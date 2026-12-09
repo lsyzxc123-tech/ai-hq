@@ -33,9 +33,21 @@ class ChiefProto(unittest.TestCase):
         for button in ("승인</button>", "거절</button>", "보류</button>"):
             self.assertIn(button, HTML)
 
-    def test_fact_estimate_unverified_ai_tags(self):
-        for tag in ("사실", "추정", "미검증", "AI 권고"):
-            self.assertIn(f'["{tag}"', HTML)
+    def test_sample_brief_matches_real_contract(self):
+        # 시제품의 브리핑 표본이 dashboard/brief.py 의 실제 검사(check_brief)를 통과해야 한다
+        import sys
+        sys.path.insert(0, str(HQ / "dashboard"))
+        import brief
+        m = re.search(r'<script type="application/json" id="brief-sample">(.*?)</script>', HTML, re.S)
+        sample = json.loads(m.group(1))
+        self.assertEqual(brief.check_brief(sample), [])
+        self.assertEqual({x["kind"] for x in sample["items"]}, set(brief.KINDS))
+        real = brief.build(watch_runner=None)  # 실제 모양과 최상위 칸이 같은지
+        self.assertEqual(set(sample), set(real))
+        for key in ("kind", "label", "area", "text"):
+            self.assertTrue(all(key in x for x in sample["items"]))
+        for kind, cls in (("fact", "fact"), ("estimate", "est"), ("unverified", "unv"), ("recommendation", "ai")):
+            self.assertIn(f'{kind}:"{cls}"', HTML)
 
     def test_every_card_has_source_line(self):
         self.assertEqual(len(re.findall(r'<section class="card">', HTML)), 9)
