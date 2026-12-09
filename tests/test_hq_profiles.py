@@ -57,12 +57,12 @@ class QueueProfiles(unittest.TestCase):
         q = self.open(SMALL)
         s = q.register("w", capacity=8)
         q.submit("lo", {"value": 1})
-        q.submit("hi1", {"value": 2}, priority=8)
-        q.submit("hi2", {"value": 3}, priority=8)
+        q.submit("hi1", {"value": 2}, priority=SMALL.high_priority)   # 경계값 7 자체도 예약 칸 사용
+        q.submit("hi2", {"value": 3}, priority=SMALL.high_priority)
         got = self.drain_claims(q, s)
         self.assertEqual(len(got), SMALL.max_running)             # 상한 2 를 넘지 않음
         running = {r[0] for r in q.db.execute("SELECT request_key FROM jobs WHERE state='running'")}
-        self.assertIn("hi1", running)
+        self.assertEqual(running, {"hi1", "hi2"})                  # 낮은 우선순위는 밀림
 
     def test_profile_switch_keeps_data_and_widens_cap(self):
         q = self.open(SMALL)
@@ -88,7 +88,6 @@ class QueueProfiles(unittest.TestCase):
         q.submit("a", {"value": 1}, priority=9)
         self.free = SMALL.min_free_mb - 1
         self.assertIsNone(q.claim(s))
-        q.free = None
         q._free_mb = lambda: None                                  # 못 읽으면 닫힌 쪽
         self.assertIsNone(q.claim(s))
         q._free_mb = lambda: SMALL.min_free_mb

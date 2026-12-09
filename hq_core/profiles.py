@@ -75,7 +75,10 @@ class Profiled:
             % (running, p.max_running - p.reserve, p.high_priority, running, p.max_running))
 
     def claim(self, worker):
-        free = self._free_mb()
+        try:
+            free = self._free_mb()
+        except Exception:
+            free = None          # 못 읽으면 닫힌 쪽
         if free is None or free < self.profile.min_free_mb:
             return None          # wait: queued work stays queued
         return super().claim(worker)
