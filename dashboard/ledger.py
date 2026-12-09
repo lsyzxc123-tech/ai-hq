@@ -171,6 +171,11 @@ TASK_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,80}\Z")
 DECISIONS = {"승인": ("QUEUED", "승인"), "거절": ("CANCELLED", "거절"), "보류": ("BLOCKED", "보류")}
 ATTEMPT_STATES = ("RUNNING", "COMPLETED", "FAILED")
 PROVENANCE = ("chat_cited", "UNVERIFIED")
+# 승인 근거 수준 (사용자 12-10 D2). 표시용 칸이고 check·claim 판정에는 쓰지 않는다 (기존 승인·실행 동작 불변).
+# 지금 코드로 입증할 수 있는 값은 UNSIGNED(새 줄: 서명 없이 채팅 글자로 기록됨)·UNKNOWN(칸 없는 옛 줄: 소급하지 않음)·INVALID(형식 불량·입증 못 하는 값 주장)뿐.
+# SIGNED_UNVERIFIED·VERIFIED 는 서명 검증 코드(D3, 재심사 대기)가 생기기 전에는 만들 수도 인정할 수도 없다.
+ASSURANCE = ("UNKNOWN", "UNSIGNED", "SIGNED_UNVERIFIED", "VERIFIED", "INVALID")
+WRITABLE_ASSURANCE = ("UNSIGNED",)
 
 
 def _lock(path):
@@ -327,7 +332,7 @@ def approval_entry(task, msg, req, decision, actor, target, sha, scope, cost, ex
     return {"at": at, "kind": "승인", "ref": task, "state": state, "label": label, "note": _clip(note or scope),
             "evidence": _pr_url(*PR_TARGET_RE.match(target).groups()) if PR_TARGET_RE.match(target) else "", "source": "chat", "task": task,
             "msg": msg or "", "req": str(req), "decision": decision, "actor": actor, "target": target, "sha": sha.lower(),
-            "scope": _clip(scope), "cost_usd": _cost(cost), "expires": expires, "provenance": provenance,
+            "scope": _clip(scope), "cost_usd": _cost(cost), "expires": expires, "provenance": provenance, "assurance": "UNSIGNED",
             "key": _key("a", task, msg or "", str(req), decision, actor, target, sha.lower(), expires, str(_cost(cost)), provenance)}
 
 
@@ -382,6 +387,27 @@ def _row_problem(r):
     except Exception as e:  # noqa: BLE001 — 모르는 모양은 전부 불량
         return f"읽기 오류 {type(e).__name__}"
     return None
+
+
+def assurance_of(r):
+    """승인 줄의 근거 수준 → ASSURANCE 중 하나. 줄에 적힌 글자를 믿지 않고 지금 입증되는 것만 돌려준다 (읽기만).
+    칸 없음=UNKNOWN(옛 줄, UNSIGNED 로 소급 안 함) · 형식 불량=INVALID · 적힌 값이 UNSIGNED 뿐 허용 · 서명 상태를 주장하는 값은 입증 못 하므로 INVALID."""
+    if not isinstance(r, dict) or r.get("kind") != "승인" or r.get("source") != "chat":
+        return "UNKNOWN"
+    if _row_problem(r):
+        return "INVALID"
+    if "assurance" not in r:
+        return "UNKNOWN"
+    return "UNSIGNED" if r["assurance"] in WRITABLE_ASSURANCE else "INVALID"
+
+
+def assurance_counts(rows):
+    """채팅 승인 줄(사람·AI 권고 모두)의 근거 수준 개수 → {상태: 수}. 5개 상태를 항상 다 적는다."""
+    c = dict.fromkeys(ASSURANCE, 0)
+    for r in rows:
+        if isinstance(r, dict) and r.get("kind") == "승인" and r.get("source") == "chat":
+            c[assurance_of(r)] += 1
+    return c
 
 
 def check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
@@ -606,10 +632,12 @@ def view(path=PATH, limit=80):
     """대시보드용: (최근 줄 최신순, 사슬 상태 한 칸)."""
     ok, n, last, bad = verify(path)
     rows = [r for r in read(path) if "_bad" not in r]
-    ev = [{k: r.get(k, "") for k in ("seq", "at", "kind", "ref", "state", "label", "note", "evidence")} for r in rows[-limit:]][::-1]
+    ev = [{**{k: r.get(k, "") for k in ("seq", "at", "kind", "ref", "state", "label", "note", "evidence")},  # 기존 칸 그대로
+           **({"assurance": assurance_of(r)} if r.get("kind") == "승인" and r.get("source") == "chat" else {})} for r in rows[-limit:]][::-1]
     a = audit(path) if ok else {"violations": [], "unclaimed": []}
     chain = {"ok": ok, "events": n, "head": (last or "")[:12], "broken_at": bad, "exists": path.exists(),
-             "claim_violations": len(a["violations"]), "unclaimed": len(a["unclaimed"])}
+             "claim_violations": len(a["violations"]), "unclaimed": len(a["unclaimed"]),
+             "assurance": assurance_counts(rows)}
     return ev, [chain]
 
 

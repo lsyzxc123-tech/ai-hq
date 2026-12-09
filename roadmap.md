@@ -882,7 +882,7 @@
 - [x] #124 검토 반영: 서명 승인 = 대상·환경·버전·만료, 지문 고정 필수, 실제 증거 환경 혼합 금지, 운영 분리 점검 (12-07)
 - [ ] 서명 승인 공개 키 등록 registry/approver.pub + 저장소 변수 HQ_APPROVER_FP (너: 사용자 PC 에서 keygen)
 - [~] 승인 주체 인증 A4 (actor 무서명) 설계: 대안 6개 비교·추천 = 기존 Ed25519 서명을 기록판 승인에 연결, 비서실장 위임장 포함 (docs/A4_APPROVER_AUTH_DESIGN.md, 설계만·구현 D1~D4 승인 대기, 12-09)
-- [~] A4 fail-closed 구현 (사용자 12-10 P0, 합성 검증까지·운영 활성화 NOT_RUN): ledger.py — claim 줄에 승인 근거 기록, `attempt` 는 claim 뒤 COMPLETED·FAILED 만, 승인 줄 필드·key 재검증(손조작 거부), 운영 함수에서 시각 주입 제거, `audit`(claim 재확인·UNCLAIMED 집계), 합성 시험 29개·독립 검토 1회 반영 (docs/A4_FAILCLOSED_SPEC.md). A4 P0 = PARTIAL (사용자 12-10): claim 안 부르는 실행 길·actor 무서명은 S4·D3(재심사 대기)·D4 — 운영 안전성 완료 선언 X. D2(assurance 칸)는 별도 작업
+- [~] A4 fail-closed 구현 (사용자 12-10 P0, 합성 검증까지·운영 활성화 NOT_RUN): ledger.py — claim 줄에 승인 근거 기록, `attempt` 는 claim 뒤 COMPLETED·FAILED 만, 승인 줄 필드·key 재검증(손조작 거부), 운영 함수에서 시각 주입 제거, `audit`(claim 재확인·UNCLAIMED 집계), 합성 시험 29개·독립 검토 1회 반영 (docs/A4_FAILCLOSED_SPEC.md). A4 P0 = PARTIAL (사용자 12-10): claim 안 부르는 실행 길·actor 무서명은 S4·D3(재심사 대기)·D4 — 운영 안전성 완료 선언 X. D2(assurance 5상태: 입증되는 UNSIGNED·UNKNOWN·INVALID만 사용, 판정 불변, 화면·브리핑 표시)는 12-10 구현·합성 검증, D3 는 설계 검토·검증 계획만(docs/A4_D3_REVIEW_PLAN.md)
 - [ ] C3 진입 전 실제 검증 도구: 외부 단조 기준점 복원·이관·단일 사용자 {관문 G-P2-RESTORE}
 - [ ] Phase 8 실행 파일 지문 불일치 시 시작 거부 (실제 호스트) {관문 G-P8-INTEGRITY}
 - [ ] Phase 8 저장소·로그·화면·백업 유출 실제 점검 {관문 G-P8-LEAK}

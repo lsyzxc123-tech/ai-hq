@@ -38,3 +38,7 @@ fail closed: 쓰기 실패·읽기 불량 줄·사슬 깨짐·알 수 없는 예
 
 ## 5. 독립 검토 1회 결과 반영 (12-10, 재현한 결함 4개 수정)
 D1 근거 칸 없는 `via=claim` 줄이 '옛 형식'으로 통과 → 위반 처리(운영 기록판 claim 0건이라 예외 불필요) · D2 과거 시각을 적은 claim → 실행 줄 시각 역행 탐지 · D3 source≠chat 실행 줄 → 전부 UNCLAIMED 집계 · D4 같은 시도 종료 줄 중복 → 위반. 시험 추가 4개. 여전히 서명 없이는 `at` 자체를 믿을 수 있는 증거가 없음(같은 한계 §4).
+
+## 6. D2 (사용자 12-10 판정 3절): 승인 근거 수준 칸
+승인 줄에 `assurance` 칸 + 기록판 화면·브리핑 표시. 상태 5개(UNKNOWN·UNSIGNED·SIGNED_UNVERIFIED·VERIFIED·INVALID) 중 **지금 입증되는 것만** 쓴다: 새 줄 = UNSIGNED(서명 없이 채팅 글자로 기록됨), 칸 없는 옛 줄 = UNKNOWN(소급 UNSIGNED 금지), 형식 불량·입증 못 하는 값(VERIFIED 등을 줄에 적은 경우) = INVALID. SIGNED_UNVERIFIED·VERIFIED 는 서명 검증 코드(D3)가 없어 만들지도 인정하지도 않음. 줄에 적힌 글자를 믿지 않고 `assurance_of` 가 매번 계산. **check·claim 판정은 이 칸을 보지 않음** — 칸 유무·값에 따른 판정 동일 시험으로 확인(하위 호환·롤백). 표시: `ledger.view` 의 승인 줄·chain 집계, `page.html` 기록판 카드, 브리핑 '결정' 칸. 변경 시험: 기존 `test_10_legacy_format_compat` 는 '새 채팅 승인 줄만 칸 1개 추가'로 고침(승인된 변경이며 판정 약화 아님).
+D3 는 구현하지 않음: `docs/A4_D3_REVIEW_PLAN.md`(설계 검토·검증 계획만).

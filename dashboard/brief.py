@@ -353,8 +353,9 @@ def panel_decisions(st, rows, now):
             "at": r.get("at"), "evidence": [f"ledger#{r.get('seq')}"]} for r in wait if isinstance(r.get("seq"), int)]
     uses = _uses(srt)
     human = [r for r in srt if qualified_human(r, uses) and isinstance(r.get("seq"), int)]
-    out += [{"kind": "decided", "text": f"{r.get('ref')} → {r.get('label')} ({r.get('target')})", "at": r.get("at"),
-             "evidence": [f"ledger#{r['seq']}"]} for r in human[-DECISIONS_SHOWN:]]
+    import ledger
+    out += [{"kind": "decided", "text": f"{r.get('ref')} → {r.get('label')} ({r.get('target')}) · 근거 {ledger.assurance_of(r)}", "at": r.get("at"),
+             "assurance": ledger.assurance_of(r), "evidence": [f"ledger#{r['seq']}"]} for r in human[-DECISIONS_SHOWN:]]
     return _panel(out, ["ledger"], st["asof"], ["기록판에 안 들어온 채팅 승인·지시"], "")
 
 
