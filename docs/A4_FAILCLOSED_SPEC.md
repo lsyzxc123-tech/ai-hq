@@ -42,3 +42,12 @@ D1 근거 칸 없는 `via=claim` 줄이 '옛 형식'으로 통과 → 위반 처
 ## 6. D2 (사용자 12-10 판정 3절): 승인 근거 수준 칸
 승인 줄에 `assurance` 칸 + 기록판 화면·브리핑 표시. 상태 5개(UNKNOWN·UNSIGNED·SIGNED_UNVERIFIED·VERIFIED·INVALID) 중 **지금 입증되는 것만** 쓴다: 새 줄 = UNSIGNED(서명 없이 채팅 글자로 기록됨), 칸 없는 옛 줄 = UNKNOWN(소급 UNSIGNED 금지), 형식 불량·입증 못 하는 값(VERIFIED 등을 줄에 적은 경우) = INVALID. SIGNED_UNVERIFIED·VERIFIED 는 서명 검증 코드(D3)가 없어 만들지도 인정하지도 않음. 줄에 적힌 글자를 믿지 않고 `assurance_of` 가 매번 계산. **check·claim 판정은 이 칸을 보지 않음** — 칸 유무·값에 따른 판정 동일 시험으로 확인(하위 호환·롤백). 표시: `ledger.view` 의 승인 줄·chain 집계, `page.html` 기록판 카드, 브리핑 '결정' 칸. 변경 시험: 기존 `test_10_legacy_format_compat` 는 '새 채팅 승인 줄만 칸 1개 추가'로 고침(승인된 변경이며 판정 약화 아님).
 D3 는 구현하지 않음: `docs/A4_D3_REVIEW_PLAN.md`(설계 검토·검증 계획만).
+
+### D2 구현 완료 vs 검증 완료 (12-10 08:05 판정 반영)
+| 항목 | 상태 | 근거 |
+|---|---|---|
+| 구현 | 완료 | ai-hq #171 (4dbaaa4) |
+| 합성 검증 | PASS | 전체 시험 + D2 시험 10개. 칸 유무·값에 따른 check·claim 판정 동일, 칸 없는 옛 모양 줄(P0-B 시기 코드 be1f39b·69e86e6 가 실제로 쓴 줄 포함)은 전부 UNKNOWN, INVALID 0 |
+| 실제 운영 검증 | NOT_RUN | 운영 기록판(40줄)에 채팅 승인 줄 0건 → 분류 대상이 없어 INVALID 0·UNKNOWN 0 은 '검증됨'이 아니라 '대상 없음' |
+| 정의 | INVALID = 형식 불량이거나 입증 못 하는 값(SIGNED_UNVERIFIED·VERIFIED)을 줄이 주장한 것을 **실제로 확인한 경우만**. 칸이 없거나 모르는 건 UNKNOWN. UNSIGNED = 새 줄(이 코드가 서명 없이 기록) |
+| 사용 금지 | SIGNED_UNVERIFIED·VERIFIED 는 만들지도 인정하지도 않음(D3 승인·검증 근거 확보 전) |

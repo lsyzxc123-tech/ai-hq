@@ -350,3 +350,26 @@ class AssuranceD2(Base):
         dec = [i for i in pan["rows"] if i.get("kind") == "decided"]
         self.assertTrue(dec, pan)
         self.assertEqual(dec[0]["assurance"], "UNSIGNED")
+
+
+class AssuranceNoFalseInvalid(Base):
+    """사용자 12-10 08:05: 검증 근거 없는 기록을 INVALID 로 분류하지 않는다. 칸이 생기기 전(P0-B 시기) 모양의 줄은 전부 UNKNOWN."""
+
+    def test_pre_d2_row_shapes_are_unknown_never_invalid(self):
+        shapes = [appr(), appr(actor="ai", msg="", req="r2", cost="UNKNOWN"), appr(decision="거절", msg=MSG2, req="r3"),
+                  appr(decision="보류", msg="cmsg_TESTUSER0000000000000003", req="r4"), appr(provenance="UNVERIFIED", req="past", msg=MSG2 + "x"),
+                  appr(target="ai-hq:docs/x.md", cost=1.5, req="r5", msg="cmsg_TESTUSER0000000000000004")]
+        for i, e in enumerate(shapes, 1):
+            old = {k: v for k, v in e.items() if k != "assurance"}
+            self.assertEqual(ledger.assurance_of({**old, "seq": i}), "UNKNOWN", old)
+        counts = ledger.assurance_counts([{**{k: v for k, v in e.items() if k != "assurance"}, "seq": i} for i, e in enumerate(shapes, 1)])
+        self.assertEqual(counts["INVALID"], 0)
+        self.assertEqual(counts["UNKNOWN"], len(shapes))
+
+    def test_sync_rows_and_non_chat_rows_not_counted(self):
+        rows = [{"seq": 1, "kind": "승인", "ref": "ai-hq#1", "state": "QUEUED"}, {"seq": 2, "kind": "지시", "source": "chat"}]
+        self.assertEqual(ledger.assurance_counts(rows), dict.fromkeys(ledger.ASSURANCE, 0))
+
+    def test_invalid_only_when_actually_confirmed_bad(self):
+        self.assertEqual(ledger.assurance_of({**appr(), "seq": 1, "assurance": "VERIFIED"}), "INVALID")  # 입증 못 하는 값을 줄이 주장함 = 확인된 불량
+        self.assertEqual(ledger.assurance_of({**appr(), "seq": 1, "cost_usd": -1}), "INVALID")  # 형식 불량 확인
