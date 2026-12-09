@@ -15,7 +15,7 @@
 
 ## 2. 완료 조건 (각각 시험 1개 이상, 전부 PASS 여야 완료)
 - C1 (H1): `attempt` 명령은 COMPLETED·FAILED 만, 같은 task·attempt·target·sha 의 claim 줄이 있고 아직 끝나지 않았을 때만 기록. RUNNING 직접 기록·claim 없는 종료 기록은 거부.
-- C2 (H2): claim 줄에 `via=claim`·`approval_seq`·`approval_msg`·`cost_usd`·`actor_basis`(chat_unsigned) 기록. `audit` 가 모든 claim 줄을 그 시각 기준으로 다시 확인해 위반(승인 없음·만료·SHA 불일치·비용 초과·승인 줄이 claim 뒤)을 보고, claim 아닌 실행 줄은 UNCLAIMED 로 센다. 위반·UNCLAIMED 가 있으면 종료 코드 1.
+- C2 (H2): claim 줄에 `via=claim`·`approval_seq`·`approval_msg`·`cost_usd` 기록 (assurance 칸은 사용자 12-10 D2 승인 범위라 여기서 쓰지 않음). `audit` 가 모든 claim 줄을 그 시각 기준으로 다시 확인해 위반(승인 없음·만료·SHA 불일치·비용 초과·승인 줄이 claim 뒤)을 보고, claim 아닌 실행 줄은 UNCLAIMED 로 센다. 위반·UNCLAIMED 가 있으면 종료 코드 1.
 - C3 (H3): 승인 줄 재검증(필드 형식·유한 비용·만료 ≤ 기록+72h·key 재계산 일치·`decision` 값). 같은 task 에 형식 불량 승인 줄이 있으면 막음(무시하지 않음).
 - C4 (H4): 운영 경로(`claim`·`check`·CLI)는 시스템 시계만 쓴다. 시각 주입은 `claim_at`·`check_at`(시험 전용 이름)로만.
 - C5 (H5): ASCII 정규식·ASCII 시각 형식만.
@@ -32,6 +32,9 @@ fail closed: 쓰기 실패·읽기 불량 줄·사슬 깨짐·알 수 없는 예
 
 ## 4. 이 PR 이 해결하지 못하는 것 (숨기지 않기)
 1. **claim 을 아예 부르지 않고 실행하는 길**: 막지 못함(S4: 실행하는 쪽이 확인). 이 PR 은 그 우회를 **사후에 드러내는** `audit`(UNCLAIMED 집계)까지.
-2. **`--actor user` 글자·원문 id 가 진짜 사람 것인지**: 서명 없이는 증명 불가(D3 서명 도구·D4 강제). `actor_basis=chat_unsigned` 로 표시만.
+2. **`--actor user` 글자·원문 id 가 진짜 사람 것인지**: 서명 없이는 증명 불가(D3 서명 도구·D4 강제). D2 에서 assurance 칸으로 표시(별도 작업).
 3. **`HQ_INBOX` 로 다른(가짜) 기록판을 가리키는 길**: 운영 환경 변수는 같은 AI 세션이 바꿀 수 있어 코드로 못 막음 → S4.
 4. 실제 운영 기록판에는 아직 채팅 승인·실행 줄이 0건(40줄 전부 sync 줄)이라 운영 검증 NOT_RUN.
+
+## 5. 독립 검토 1회 결과 반영 (12-10, 재현한 결함 4개 수정)
+D1 근거 칸 없는 `via=claim` 줄이 '옛 형식'으로 통과 → 위반 처리(운영 기록판 claim 0건이라 예외 불필요) · D2 과거 시각을 적은 claim → 실행 줄 시각 역행 탐지 · D3 source≠chat 실행 줄 → 전부 UNCLAIMED 집계 · D4 같은 시도 종료 줄 중복 → 위반. 시험 추가 4개. 여전히 서명 없이는 `at` 자체를 믿을 수 있는 증거가 없음(같은 한계 §4).

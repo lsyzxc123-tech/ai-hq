@@ -526,9 +526,8 @@ def claim_at(task, target, sha, attempt, cost, now, path=PATH):
         res["r"] = (ok, why)
         if not ok:
             raise LedgerError(why)
-        # 승인 근거를 claim 줄에 남긴다 → audit 가 나중에 같은 확인을 다시 해 볼 수 있음. actor 는 서명이 아니라 채팅 글자 (D3·D4 전까지)
-        entry.update({"via": "claim", "approval_seq": last["seq"], "approval_msg": last.get("msg"), "cost_usd": _cost(cost),
-                      "actor_basis": "chat_unsigned"})
+        # 승인 근거를 claim 줄에 남긴다 → audit 가 나중에 같은 확인을 다시 해 볼 수 있음 (assurance 칸은 D2 승인 범위라 여기서 쓰지 않음)
+        entry.update({"via": "claim", "approval_seq": last["seq"], "approval_msg": last.get("msg"), "cost_usd": _cost(cost)})
     try:
         added = _append(path, [entry], guard=guard)
     except LedgerError as e:
@@ -556,30 +555,41 @@ def finish(task, attempt, state, target, sha, result="", evidence="", path=PATH,
 
 def audit(path=PATH):
     """읽기만: claim 줄마다 그 시각 기준으로 확인을 다시 해 보고, claim 을 안 거친 실행 줄(UNCLAIMED)을 센다.
-    → {chain_ok, claims, replayed, legacy, violations[…], unclaimed[seq…]}. 위반이나 UNCLAIMED 가 있으면 통과가 아니다."""
+    → {chain_ok, claims, replayed, violations[…], unclaimed[seq…]}. 위반이나 UNCLAIMED 가 있으면 통과가 아니다."""
     ok, _, _, bad = verify(path)
-    out = {"chain_ok": ok, "claims": 0, "replayed": 0, "legacy": 0, "violations": [], "unclaimed": []}
+    out = {"chain_ok": ok, "claims": 0, "replayed": 0, "violations": [], "unclaimed": []}
     if not ok:
         out["violations"].append({"seq": bad, "why": "사슬 깨짐"})
         return out
     allrows = read(path)
+    last_at = None  # 실행 줄 시각은 앞 줄보다 거꾸로 갈 수 없다 (과거 시각을 적어 만료를 피하는 손조작 탐지)
     for i, r in enumerate(allrows):
-        if r.get("source") != "chat" or r.get("kind") != "실행":
+        if r.get("kind") != "실행":  # source 와 무관하게 실행 줄은 전부 본다
             continue
         try:
+            if r.get("source") != "chat":
+                out["unclaimed"].append(r["seq"])
+                continue
+            at_t = _iso(r.get("at"), "at")
+            if last_at is not None and at_t < last_at - SKEW:
+                out["violations"].append({"seq": r["seq"], "why": "실행 줄 시각이 앞 줄보다 과거 — 손조작 의심"})
+            last_at = at_t if last_at is None else max(last_at, at_t)
             same = [x for x in allrows[:i] if x.get("source") == "chat" and x.get("kind") == "실행" and x.get("task") == r.get("task")
                     and x.get("attempt") == r.get("attempt") and x.get("state") == "RUNNING" and x.get("via") == "claim"
                     and x.get("target") == r.get("target") and x.get("sha") == r.get("sha")]
             if r.get("state") != "RUNNING":
                 if not same:
                     out["unclaimed"].append(r["seq"])
+                elif any(x.get("kind") == "실행" and x.get("task") == r.get("task") and x.get("attempt") == r.get("attempt")
+                         and x.get("state") in ("COMPLETED", "FAILED") for x in allrows[:i]):
+                    out["violations"].append({"seq": r["seq"], "why": "같은 시도에 종료 줄이 두 번"})
                 continue
             if r.get("via") != "claim":
                 out["unclaimed"].append(r["seq"])
                 continue
             out["claims"] += 1
-            if "approval_seq" not in r or "cost_usd" not in r:
-                out["legacy"] += 1
+            if "approval_seq" not in r or "cost_usd" not in r:  # 옛 형식 예외 없음 (운영 기록판에 claim 0건): 근거 없는 claim 줄 = 위반
+                out["violations"].append({"seq": r["seq"], "why": "claim 줄에 승인 근거 칸이 없음"})
                 continue
             good, why, last = _check_core(allrows[:i], r["task"], r["target"], r["sha"], _iso(r["at"], "at"), r["cost_usd"], None)
             out["replayed"] += 1
@@ -639,7 +649,7 @@ def main(argv=None):
         r = audit()
         print(json.dumps(r, ensure_ascii=False))
         bad_n = len(r["violations"]) + len(r["unclaimed"])
-        print(f"claim {r['claims']}건(다시 확인 {r['replayed']}, 옛 형식 {r['legacy']}) · 위반 {len(r['violations'])} · claim 안 거친 실행 줄 {len(r['unclaimed'])}")
+        print(f"claim {r['claims']}건(다시 확인 {r['replayed']}) · 위반 {len(r['violations'])} · claim 안 거친 실행 줄 {len(r['unclaimed'])}")
         sys.exit(1 if bad_n else 0)
     if a.cmd == "orphans":
         found = orphans()

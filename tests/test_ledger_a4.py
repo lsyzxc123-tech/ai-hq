@@ -99,7 +99,7 @@ class Forgery(Base):
         self.assertEqual((a["violations"], a["unclaimed"]), ([], []))
         p = Path(self.dir.name) / "post.jsonl"
         forge(p, {**ledger.attempt_entry(T, "r1", "RUNNING", TG, SHA, at="2026-12-09T12:00:00Z"), "via": "claim", "approval_seq": 2,
-                  "approval_msg": MSG, "cost_usd": 0.0, "actor_basis": "chat_unsigned"})
+                  "approval_msg": MSG, "cost_usd": 0.0})
         forge(p, appr())
         a = ledger.audit(p)
         self.assertEqual(len(a["violations"]), 1)
@@ -174,15 +174,43 @@ class Bypass(Base):
         self.assertTrue(self.claim()[0])
         ledger.finish(T, "r1", "COMPLETED", TG, SHA, path=self.path)
         row = [x for x in ledger.read(self.path) if x.get("via") == "claim"][0]
-        self.assertEqual((row["approval_seq"], row["approval_msg"], row["actor_basis"]), (1, MSG, "chat_unsigned"))
+        self.assertEqual((row["approval_seq"], row["approval_msg"]), (1, MSG))
+        self.assertNotIn("actor_basis", row)  # assurance 칸은 D2 범위
         a = ledger.audit(self.path)
         self.assertEqual((a["claims"], a["replayed"], a["violations"], a["unclaimed"]), (1, 1, [], []))
         self.assertEqual(self.cli("audit").returncode, 0)
 
     def test_forged_claim_without_valid_approval_flagged(self):
         forge(self.path, {**ledger.attempt_entry(T, "r1", "RUNNING", TG, SHA, at=AT), "via": "claim", "approval_seq": 7,
-                          "approval_msg": MSG, "cost_usd": 0.0, "actor_basis": "chat_unsigned"})
+                          "approval_msg": MSG, "cost_usd": 0.0})
         self.assertEqual(len(ledger.audit(self.path)["violations"]), 1)
+
+    def test_review_d1_claim_without_basis_fields_is_violation(self):
+        for extra in ({"via": "claim"}, {"via": "claim", "approval_seq": 1}, {"via": "claim", "cost_usd": 0.0}):
+            p = Path(self.dir.name) / f"d1_{len(extra)}_{sorted(extra)[0]}.jsonl"
+            ledger.record(ledger.attempt_entry(T, "x1", "RUNNING", TG, SHA, at=AT, extra=extra), p)
+            ledger.finish(T, "x1", "COMPLETED", TG, SHA, path=p)  # 가드는 속아도
+            a = ledger.audit(p)
+            self.assertTrue(a["violations"], extra)  # audit 가 잡음
+            self.assertEqual(ledger.audit.__name__, "audit")
+
+    def test_review_d2_backdated_claim_flagged(self):
+        ledger.record(appr(), self.path)
+        ledger.record(ledger.attempt_entry(T, "r0", "RUNNING", "ai-hq#1", SHA2, at="2026-12-09T12:30:00Z"), self.path)
+        forge(self.path, {**ledger.attempt_entry(T, "r1", "RUNNING", TG, SHA, at="2026-12-09T12:00:00Z"), "via": "claim",
+                          "approval_seq": 1, "approval_msg": MSG, "cost_usd": 0.0})
+        self.assertTrue(any("과거" in v["why"] for v in ledger.audit(self.path)["violations"]))
+
+    def test_review_d3_non_chat_execution_row_counted(self):
+        forge(self.path, {**ledger.attempt_entry(T, "r1", "COMPLETED", TG, SHA, at=AT), "source": "sync"})
+        self.assertEqual(len(ledger.audit(self.path)["unclaimed"]), 1)
+
+    def test_review_d4_double_terminal_flagged(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(self.claim()[0])
+        ledger.finish(T, "r1", "FAILED", TG, SHA, path=self.path)
+        ledger.record(ledger.attempt_entry(T, "r1", "COMPLETED", TG, SHA, at="2026-12-09T12:05:00Z"), self.path)
+        self.assertTrue(any("두 번" in v["why"] for v in ledger.audit(self.path)["violations"]))
 
     def test_production_functions_take_no_clock(self):
         import inspect
