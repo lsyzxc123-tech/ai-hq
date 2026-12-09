@@ -89,7 +89,8 @@ def _check_source(it, root, siblings, skipped):
     if it["until"] and not rel.endswith(".json"):  # json 원본은 아래 전용 검사가 대조
         txt = p.read_text(encoding="utf-8")
         u = it["until"]
-        if u not in txt and u[5:] not in txt and f"{int(u[5:7])}/{int(u[8:])}" not in txt:
+        forms = [re.escape(u), rf"(?<![\d-]){u[5:]}(?![\d])", rf"(?<![\d/]){int(u[5:7])}/{int(u[8:])}(?![\d])"]
+        if not any(re.search(f, txt) for f in forms):
             return [f"{i}: 원본에 날짜 {u} 가 없음 ({repo}/{rel})"]
     return []
 

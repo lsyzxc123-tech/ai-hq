@@ -80,6 +80,20 @@ class Breaks(unittest.TestCase):
                 self.assertNotIn("$", x[k])
                 self.assertNotIn("%", x[k])
 
+    def test_sibling_source_checked(self):  # CI 에는 형제 저장소가 없어서 가짜 폴더로 대조 경로를 시험
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for x in TBL["items"]:
+                if x["source_repo"] in ("ai-securities", "ai-hq-inbox"):
+                    p = Path(d) / x["source_repo"] / x["source_path"]
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(f"기간 {x['until']} 까지", encoding="utf-8")
+            self.assertEqual(freezes.check(TBL, siblings=d), ([], []))
+            sec = Path(d) / "ai-securities" / ".claude/rules/compliance.md"
+            sec.write_text("기간 2026-12-18 까지 112-19", encoding="utf-8")
+            err, _ = freezes.check(TBL, siblings=d)
+            self.assertTrue(any("securities-review-freeze" in e for e in err))
+
 
 if __name__ == "__main__":
     unittest.main()
