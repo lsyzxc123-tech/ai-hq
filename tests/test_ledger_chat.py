@@ -1,0 +1,422 @@
+"""승인·지시 원장 채팅 입력 경로(P0-B) 회귀 시험: python -m unittest tests.test_ledger_chat
+사용자 12-09 지정 10개: 중복 승인 메시지 · 동일 업무 중복 실행 · 승인 뒤 SHA 변경 · 승인 만료 · AI 권고의 승인 오인 · 원장 기록 실패 ·
+기록 도중 강제 종료 · 동시 기록 충돌 · 승인 성공 뒤 실행 실패 · 기존 원장 형식과의 호환성. 그 밖에 정정·소급(UNVERIFIED)·비용 범위."""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+HQ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HQ / "dashboard"))
+
+import ledger  # noqa: E402
+
+SHA = "a" * 40
+SHA2 = "b" * 40
+MSG = "cmsg_TESTUSER0000000000000001"  # 시험용 가짜 id
+MSG2 = "cmsg_TESTUSER0000000000000002"
+NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+AT = "2026-12-09T11:00:00Z"
+EXP = "2026-12-10T11:00:00Z"
+
+
+def appr(task="t1", msg=MSG, decision="승인", actor="user", sha=SHA, target="ai-hq#152", cost=0, expires=EXP, req="cmsg_card0000001",
+         provenance="chat_cited"):
+    return ledger.approval_entry(task, msg, req, decision, actor, target, sha, "문서·코드 PR 머지", cost, expires, at=AT, provenance=provenance)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / "ledger.jsonl"
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def check(self, task="t1", target="ai-hq#152", sha=SHA, **kw):
+        kw.setdefault("cost", 0)
+        return ledger.check(task, target, sha, path=self.path, now=kw.pop("now", NOW), **kw)
+
+    def ok(self):
+        v = ledger.verify(self.path)
+        self.assertTrue(v[0], v)
+        return v
+
+
+class Regression(Base):
+    def test_01_duplicate_approval_message(self):
+        self.assertEqual(ledger.record(appr(), self.path), 1)
+        self.assertEqual(ledger.record(appr(), self.path), 0)  # 같은 원문·요청·결정 → 한 줄
+        self.assertEqual(self.ok()[1], 1)
+        self.assertTrue(self.check()[0])
+
+    def test_02_duplicate_execution(self):
+        ledger.record(appr(), self.path)
+        ledger.record(ledger.attempt_entry("t1", "run1", "RUNNING", "ai-hq#152", SHA, at=AT), self.path)
+        ok, why = self.check(attempt="run2")
+        self.assertFalse(ok)
+        self.assertIn("실행 중", why)
+        self.assertTrue(self.check(attempt="run1")[0])  # 같은 시도 자신은 통과
+        ledger.record(ledger.attempt_entry("t1", "run1", "COMPLETED", "ai-hq#152", SHA, at=AT), self.path)
+        ok, why = self.check(attempt="run3")
+        self.assertFalse(ok)
+        self.assertIn("이미 완료", why)
+        self.assertEqual(ledger.record(ledger.attempt_entry("t1", "run1", "COMPLETED", "ai-hq#152", SHA, at=AT), self.path), 0)
+
+    def test_03_sha_changed_after_approval(self):
+        ledger.record(appr(), self.path)
+        ok, why = self.check(sha=SHA2)
+        self.assertFalse(ok)
+        self.assertIn("SHA 바뀜", why)
+        ok, why = self.check(target="ai-hq#153")
+        self.assertFalse(ok)
+        self.assertIn("대상", why)
+        self.assertFalse(self.check(sha=SHA[:12])[0])  # 짧은 해시 금지
+
+    def test_04_expired(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(self.check(now=datetime(2026, 12, 10, 10, 59, tzinfo=timezone.utc))[0])
+        ok, why = self.check(now=datetime(2026, 12, 10, 11, 0, tzinfo=timezone.utc))
+        self.assertFalse(ok)
+        self.assertIn("만료", why)
+        with self.assertRaises(ledger.LedgerError):
+            appr(expires="2026-12-09T10:00:00Z")  # 기록 시각보다 이른 만료
+
+    def test_05_ai_recommendation_is_not_approval(self):
+        ledger.record(appr(actor="ai", msg=""), self.path)
+        ok, why = self.check()
+        self.assertFalse(ok)
+        self.assertIn("AI 권고", why)
+        row = ledger.read(self.path)[0]
+        self.assertEqual(row["state"], "AWAITING_APPROVAL")
+        with self.assertRaises(ledger.LedgerError):
+            appr(msg="")  # 사람 승인은 원문 id 필수
+        with self.assertRaises(ledger.LedgerError):
+            appr(msg="승인합니다")
+        ledger.record(appr(provenance="UNVERIFIED", req="past"), self.path)  # 확인 못 한 과거 기록은 소급 승인 아님
+        self.assertFalse(self.check()[0])
+
+    def test_06_record_failure_blocks(self):
+        with mock.patch("ledger.os.replace", side_effect=OSError("디스크 가득")):
+            with self.assertRaises(OSError):
+                ledger.record(appr(), self.path)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(sorted(p.name for p in Path(self.dir.name).iterdir()), ["ledger.jsonl.lock"])  # 임시 파일 안 남음 (잠금 파일은 늘 있음, 잠금은 풀림)
+        ok, why = self.check()
+        self.assertFalse(ok)
+        r = subprocess.run([sys.executable, str(HQ / "dashboard" / "ledger.py"), "check", "--task", "t1", "--target", "ai-hq#152",
+                            "--sha", SHA, "--cost", "0"], capture_output=True, text=True, env={**os.environ, "HQ_INBOX": self.dir.name})
+        self.assertEqual(r.returncode, 1)
+
+    def test_07_killed_mid_write(self):
+        ledger.record(appr(), self.path)
+        good = self.path.read_text(encoding="utf-8")
+        # (a) 새 방식: 임시 파일에 쓰다 죽으면 원본은 그대로
+        with mock.patch("ledger.os.fsync", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                ledger.record(ledger.attempt_entry("t1", "r", "RUNNING", "ai-hq#152", SHA, at=AT), self.path)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), good)
+        self.assertTrue(self.check()[0])
+        # (b) 옛 방식 append 가 끊겨 반쪽 줄이 남은 경우 → 사슬 깨짐, 쓰기·실행 모두 막힘
+        self.path.write_text(good + '{"seq": 2, "at": "2026-12-09T11:0', encoding="utf-8")
+        self.assertFalse(ledger.verify(self.path)[0])
+        self.assertFalse(self.check()[0])
+        with self.assertRaises(ledger.LedgerError):
+            ledger.record(ledger.attempt_entry("t1", "r", "RUNNING", "ai-hq#152", SHA, at=AT), self.path)
+
+    def test_08_concurrent_writers(self):
+        errs = []
+
+        def w(i):
+            try:
+                ledger.record(ledger.attempt_entry(f"t{i}", f"a{i}", "RUNNING", "ai-hq#152", SHA, at=AT), self.path)
+            except Exception as e:  # pragma: no cover
+                errs.append(e)
+        ts = [threading.Thread(target=w, args=(i,)) for i in range(16)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(errs, [])
+        self.assertEqual(self.ok()[1], 16)
+        # 다른 기계와 충돌 → origin 으로 되돌린 뒤 같은 명령 다시: key 가 같아 한 번만 남음
+        before = self.path.read_text(encoding="utf-8")
+        ledger.record(appr(), self.path)
+        self.path.write_text(before, encoding="utf-8")  # push 거절 → reset
+        ledger.record(appr(), self.path)
+        ledger.record(appr(), self.path)
+        self.assertEqual(sum(1 for r in ledger.read(self.path) if r["kind"] == "승인"), 1)
+        self.ok()
+
+    def test_09_approved_then_execution_failed(self):
+        ledger.record(appr(), self.path)
+        ledger.record(ledger.attempt_entry("t1", "run1", "RUNNING", "ai-hq#152", SHA, at=AT), self.path)
+        ledger.record(ledger.attempt_entry("t1", "run1", "FAILED", "ai-hq#152", SHA, result="CI 실패", at=AT), self.path)
+        ok, why = self.check(attempt="run2")
+        self.assertTrue(ok, why)  # 실패는 완료가 아님 → 같은 승인 범위에서 새 시도 가능
+        rows = [r for r in ledger.read(self.path) if r["kind"] == "실행"]
+        self.assertEqual([r["state"] for r in rows], ["RUNNING", "FAILED"])
+
+    def test_10_legacy_format_compat(self):
+        mod_path = HQ / "tests" / "fixtures" / "ledger_v1_bbd0a80.py"  # 채팅 경로 전 코드 고정 사본
+        spec = importlib.util.spec_from_file_location("ledger_old", mod_path)
+        old = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(old)
+        orders = [{"id": "o2026120404072791op", "at": "2026-12-04T04:07:36Z", "status": "대기", "text": "지시"}]
+        decisions = [{"at": "2026-12-03T09:22:42Z", "repo": "ai-securities", "number": "100", "decision": "승인", "status": "처리 대기", "note": ""}]
+        now = datetime(2026, 12, 4, tzinfo=timezone.utc)
+        self.assertEqual(old.sync(self.path, orders, decisions, now=now), 2)       # 옛 코드로 만든 기록판
+        self.assertTrue(ledger.verify(self.path)[0])                               # 새 코드가 읽음
+        ledger.record(appr(), self.path)                                           # 새 형식 줄 덧붙임
+        self.assertEqual(ledger.sync(self.path, orders, decisions, now=now), 0)    # 새 sync 도 같은 key 는 안 씀
+        self.assertTrue(old.verify(self.path)[0])                                  # 옛 코드도 새 파일을 정상으로 봄
+        self.assertEqual(old.sync(self.path, orders, decisions, now=now), 0)
+        ev, chain = ledger.view(self.path)
+        self.assertEqual(chain[0]["events"], 3)
+        self.assertEqual(set(ev[0]), {"seq", "at", "kind", "ref", "state", "label", "note", "evidence"})  # 화면 칸은 그대로
+
+
+class ReviewFixes(Base):
+    """독립 검증 1차 결함 재현 (12-09)."""
+    def test_ai_correction_cannot_revive_rejected(self):
+        ledger.record(appr(), self.path)
+        ledger.record(appr(decision="거절", msg=MSG2, req="cmsg_card0000009"), self.path)
+        self.assertFalse(self.check()[0])
+        ledger.record(ledger.correction_entry(2, "오기", self.path, at=AT), self.path)  # 거절 줄 정정
+        ok, why = self.check()
+        self.assertFalse(ok)
+        self.assertIn("정정", why)
+
+    def test_message_reuse_for_new_sha_or_expiry_blocked(self):
+        ledger.record(appr(), self.path)
+        ledger.record(appr(sha=SHA2, req="cmsg_cardNEW00001"), self.path)  # 같은 원문으로 다른 SHA
+        ok, why = self.check(sha=SHA2)
+        self.assertFalse(ok)
+        self.assertIn("원문", why)
+        with self.assertRaises(ledger.LedgerError):
+            appr(expires="2099-01-01T00:00:00Z")  # 72시간 넘는 만료는 못 씀
+
+    def test_message_reuse_cannot_extend_expiry(self):
+        ledger.record(appr(expires="2026-12-09T12:00:00Z"), self.path)
+        self.assertTrue(self.check(now=datetime(2026, 12, 9, 11, 30, tzinfo=timezone.utc))[0])
+        ledger.record(appr(expires="2026-12-12T10:00:00Z", req="cmsg_cardNEW00002"), self.path)  # 같은 원문으로 만료 늘리기
+        ok, why = self.check(now=datetime(2026, 12, 9, 11, 30, tzinfo=timezone.utc))
+        self.assertFalse(ok)
+        self.assertIn("원문", why)
+
+    def test_cost_required(self):
+        ledger.record(appr(cost=0), self.path)
+        ok, why = ledger.check("t1", "ai-hq#152", SHA, path=self.path, now=NOW)
+        self.assertFalse(ok)
+        self.assertIn("비용", why)
+
+    def test_key_collision_free(self):
+        a = ledger.approval_entry("t:cmsg_AAAAAAAA1", "cmsg_BBBBBBBB1", "r", "승인", "user", "ai-hq#1", SHA, "s", 0, EXP, at=AT)
+        b = ledger.approval_entry("t", "cmsg_AAAAAAAA1", "cmsg_BBBBBBBB1:r", "승인", "user", "ai-hq#1", SHA, "s", 0, EXP, at=AT)
+        self.assertNotEqual(a["key"], b["key"])
+        x = ledger.attempt_entry("a:b", "c", "RUNNING", "ai-hq#1", SHA, at=AT)
+        y = ledger.attempt_entry("a", "b:c", "RUNNING", "ai-hq#1", SHA, at=AT)
+        self.assertNotEqual(x["key"], y["key"])
+
+    def test_corrected_record_then_new_human_approval(self):
+        ledger.record(appr(expires="2026-12-09T11:30:00Z"), self.path)  # 만료를 잘못 적음
+        ledger.record(ledger.correction_entry(1, "만료 오기", self.path, at=AT), self.path)
+        self.assertFalse(self.check()[0])
+        ledger.record(appr(msg=MSG2, req="cmsg_card0000010"), self.path)
+        self.assertTrue(self.check()[0])
+
+    def test_correction_cannot_lift_duplicate_guard(self):
+        ledger.record(appr(), self.path)
+        ledger.record(ledger.attempt_entry("t1", "run1", "COMPLETED", "ai-hq#152", SHA, at=AT), self.path)
+        self.assertFalse(self.check()[0])
+        ledger.record(ledger.correction_entry(2, "다른 업무 실행을 잘못 적음", self.path, at=AT), self.path)
+        self.assertFalse(self.check()[0])  # 정정해도 중복 실행 막음은 그대로 (다시 하려면 새 업무 id + 새 승인)
+
+    def test_replay_after_rejection_blocked(self):
+        ledger.record(appr(), self.path)
+        ledger.record(appr(decision="거절", msg=MSG2, req="cmsg_card0000011"), self.path)
+        ledger.record(appr(req="cmsg_cardREPLAY01"), self.path)  # 옛 승인 원문을 새 요청 id 로 다시
+        ok, why = self.check()
+        self.assertFalse(ok)
+        self.assertIn("원문", why)
+
+    def test_same_attempt_id_claim_twice(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "A1", 0, path=self.path, now=NOW)[0])
+        ok, why = ledger.claim("t1", "ai-hq#152", SHA, "A1", 0, path=self.path, now=NOW)
+        self.assertFalse(ok)
+        ledger.record(ledger.attempt_entry("t1", "A1", "FAILED", "ai-hq#152", SHA, at=AT), self.path)
+        self.assertFalse(ledger.claim("t1", "ai-hq#152", SHA, "A1", 0, path=self.path, now=NOW)[0])  # 실패 뒤 같은 id 재사용 금지
+        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "A2", 0, path=self.path, now=NOW)[0])
+
+    def test_malformed_row_blocks(self):
+        e = appr()
+        e["cost_usd"] = None
+        ledger.record(e, self.path)
+        ok, why = self.check()
+        self.assertFalse(ok)
+
+    def test_claim_is_atomic(self):
+        ledger.record(appr(), self.path)
+        res = []
+
+        def go(i):
+            res.append(ledger.claim("t1", "ai-hq#152", SHA, f"run{i}", 0, path=self.path, now=NOW)[0])
+        ts = [threading.Thread(target=go, args=(i,)) for i in range(8)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(res.count(True), 1)  # 한 시도만 통과
+        self.assertEqual(sum(1 for r in ledger.read(self.path) if r["kind"] == "실행"), 1)
+        self.ok()
+
+    def test_claim_blocked_writes_nothing(self):
+        ok, why = ledger.claim("t1", "ai-hq#152", SHA, "run1", 0, path=self.path, now=NOW)
+        self.assertFalse(ok)
+        self.assertFalse(self.path.exists() and ledger.read(self.path))
+
+    def test_leftover_lock_file_does_not_block(self):
+        """죽은 쓰기가 남긴 잠금 파일: OS 잠금은 프로세스와 같이 풀리므로 파일이 있어도 바로 쓴다."""
+        lock = self.path.with_name(self.path.name + ".lock")
+        lock.write_text("999999 0\n")
+        self.assertEqual(ledger.record(appr(), self.path), 1)
+        code = ("import sys,os;sys.path.insert(0,%r);import ledger;from pathlib import Path;"
+                "l,fd=ledger._lock(Path(%r));os._exit(0)") % (str(HQ / "dashboard"), str(self.path))
+        subprocess.run([sys.executable, "-c", code], check=True)  # 잠근 채 강제 종료
+        self.assertEqual(ledger.record(ledger.attempt_entry("t1", "r9", "RUNNING", "ai-hq#152", SHA, at=AT), self.path), 1)
+
+
+class Extra(Base):
+    def test_correction_voids_without_editing(self):
+        ledger.record(appr(), self.path)
+        first = self.path.read_text(encoding="utf-8")
+        ledger.record(ledger.correction_entry(1, "잘못된 대상 기록", self.path, at=AT), self.path)
+        self.assertTrue(self.path.read_text(encoding="utf-8").startswith(first))  # 지난 줄 그대로
+        self.assertFalse(self.check()[0])
+        ledger.record(appr(req="cmsg_card0000002"), self.path)  # 같은 원문으로 다시 적기 → 막음
+        self.assertFalse(self.check()[0])
+        ledger.record(appr(msg=MSG2, req="cmsg_card0000005"), self.path)  # 새 사람 원문
+        self.assertTrue(self.check()[0])  # 마지막 결정(MSG2, 한 번만 쓰임) 기준 통과
+        
+
+    def test_latest_human_decision_wins(self):
+        ledger.record(appr(), self.path)
+        ledger.record(appr(decision="보류", msg=MSG2, req="cmsg_card0000003"), self.path)
+        ok, why = self.check()
+        self.assertFalse(ok)
+        self.assertIn("보류", why)
+
+    def test_cost_bounds(self):
+        ledger.record(appr(cost=0.5), self.path)
+        self.assertTrue(self.check(cost="0.4")[0])
+        self.assertFalse(self.check(cost="0.6")[0])
+        self.assertFalse(self.check(cost="UNKNOWN")[0])
+        ledger.record(appr(cost="UNKNOWN", msg=MSG2, req="cmsg_card0000004"), self.path)
+        self.assertFalse(self.check(cost="0.01")[0])  # 모름은 0 이 아님
+        self.assertTrue(self.check(cost="0")[0])
+
+    def test_other_task_not_reused(self):
+        ledger.record(appr(task="t1"), self.path)
+        self.assertFalse(self.check(task="t2")[0])
+
+    def test_order_row_and_cli(self):
+        env = {**os.environ, "HQ_INBOX": self.dir.name}
+        r = subprocess.run([sys.executable, str(HQ / "dashboard" / "ledger.py"), "order", "--task", "p0", "--msg", MSG, "--note", "P0 개발 승인"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = subprocess.run([sys.executable, str(HQ / "dashboard" / "ledger.py"), "approve", "--task", "p0", "--msg", "bad", "--req", "x",
+                            "--decision", "승인", "--actor", "user", "--target", "ai-hq#1", "--sha", SHA, "--scope", "s", "--cost", "0",
+                            "--expires", "2099-01-01T00:00:00Z"], capture_output=True, text=True, env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("기록 실패", r.stderr)
+        rows = ledger.read(self.path)
+        self.assertEqual([(x["kind"], x["state"], x["msg"]) for x in rows], [("지시", "RECEIVED", MSG)])
+        self.assertNotIn("text", json.dumps(rows))  # 원문 전체는 안 넣음
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class Review3(Base):
+    """독립 검증 3차 결함: 끝 줄바꿈 · 미래 시각 · 끝 줄 순서 · 줄 끊는 글자 · 원문 재사용(행위자 무관)."""
+
+    def test_trailing_newline_rejected(self):
+        for kw in ({"msg": MSG + "\n"}, {"task": "t1\n"}, {"sha": SHA + "\n"}, {"target": "ai-hq#152\n"}):
+            with self.assertRaises(ledger.LedgerError, msg=kw):
+                appr(**kw)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.attempt_entry("t1\n", "x1", "RUNNING", "ai-hq#152", SHA, at=AT)
+        self.assertFalse(ledger.check_rows([], "t1", "ai-hq#152", SHA + "\n", NOW, 0)[0])
+
+    def test_completed_sha_not_rerun_via_newline_variant(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "x1", 0, path=self.path, now=NOW)[0])
+        ledger.record(ledger.attempt_entry("t1", "x1", "COMPLETED", "ai-hq#152", SHA, at=AT), self.path)
+        with self.assertRaises(ledger.LedgerError):
+            appr(task="t1\n", msg=MSG2 + "\n")
+        self.assertFalse(ledger.claim("t1", "ai-hq#152", SHA, "x2", 0, path=self.path, now=NOW)[0])
+
+    def test_future_dated_approval_blocked(self):
+        ledger.record(ledger.approval_entry("t1", MSG, "r1", "승인", "user", "ai-hq#152", SHA, "s", 0,
+                                            "2026-12-23T00:00:00Z", at="2026-12-20T00:00:00Z"), self.path)
+        ok, why = self.check()
+        self.assertFalse(ok)
+        self.assertIn("미래", why)
+
+    def test_small_clock_skew_allowed(self):
+        ledger.record(ledger.approval_entry("t1", MSG, "r1", "승인", "user", "ai-hq#152", SHA, "s", 0,
+                                            "2026-12-10T12:00:00Z", at="2026-12-09T12:03:00Z"), self.path)
+        self.assertTrue(self.check()[0])
+
+    def test_failed_before_running_does_not_hide_open_run(self):
+        ledger.record(appr(), self.path)
+        ledger.record(ledger.attempt_entry("t1", "x1", "FAILED", "ai-hq#152", SHA, at=AT), self.path)
+        ledger.record(ledger.attempt_entry("t1", "x1", "RUNNING", "ai-hq#152", SHA, at=AT), self.path)
+        ok, why = ledger.claim("t1", "ai-hq#152", SHA, "x9", 0, path=self.path, now=NOW)
+        self.assertFalse(ok)
+        self.assertIn("실행 중", why)
+
+    def test_failed_after_running_frees_rerun(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "x1", 0, path=self.path, now=NOW)[0])
+        ledger.record(ledger.attempt_entry("t1", "x1", "FAILED", "ai-hq#152", SHA, at=AT), self.path)
+        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "x2", 0, path=self.path, now=NOW)[0])
+
+    def test_line_breaking_chars_never_written(self):
+        ledger.record(appr(), self.path)
+        for ch in (" ", " ", "\x85", "\x1c"):
+            with self.assertRaises(ledger.LedgerError):
+                ledger.attempt_entry("t1", "x1", "RUNNING", "ai-hq#152", SHA, evidence="https://x" + ch + "y", at=AT)
+            with self.assertRaises(ledger.LedgerError):
+                ledger.approval_entry("t1", MSG2, "r" + ch, "승인", "user", "ai-hq#152", SHA, "s", 0, EXP, at=AT)
+            with self.assertRaises(ledger.LedgerError):
+                ledger.attempt_entry("t1", "x1", "RUNNING", "ai-hq#152", SHA, at=AT + ch)
+            e = ledger.order_entry("t1", MSG2, "n", at=AT)
+            e["note"] = "a" + ch + "b"  # 입력 검사를 건너뛴 줄도 쓰기 단계에서 막힘 (\x1c 는 json 이 \u001c 로 바꿔 안전)
+            if ch == "\x1c":
+                continue
+            with self.assertRaises(ledger.LedgerError):
+                ledger.record(e, self.path)
+        self.ok()
+        self.assertTrue(self.check()[0])
+
+    def test_message_reused_by_unverified_or_ai_row_blocks(self):
+        ledger.record(appr(), self.path)
+        ledger.record(appr(provenance="UNVERIFIED", req="other"), self.path)
+        self.assertFalse(self.check()[0])
+
+    def test_pr_url_odd_target(self):
+        with self.assertRaises(ledger.LedgerError):
+            appr(target="ai-hq:x#1#2")
+        e = appr(target="ai-hq:docs/a.md")
+        self.assertEqual(e["evidence"], "")
+        self.assertTrue(appr()["evidence"].endswith("/ai-hq/pull/152"))

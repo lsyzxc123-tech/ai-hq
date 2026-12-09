@@ -1,0 +1,32 @@
+name: 본사 예약 작업 회차 확인
+
+# 감시 자체 미실행 확인 (P0-A, 사용자 2026-12-09 승인). 본사 하루 3번 예약 작업(Claude, KST 09·15·21시 13분)이 회차마다
+# 비공개 보관함에 남기는 커밋을 이 독립 경로(공개 저장소 Actions, 무료)에서 읽기만 한다 (dashboard/schedwatch.py watcher-check).
+# 지난 회차 2번 연속 기록이 없거나 확인을 못 하면 이 실행을 실패로 끝내 GitHub 실패 알림으로 드러낸다.
+# 깨우기·재실행·쓰기는 하지 않는다. heal.py 자동 복구 허용 목록에 넣지 않는다 (복구 정책 그대로). 출력은 공개 로그에 남기지 않는다.
+on:
+  schedule:
+    - cron: "31 2,8,14 * * *"   # 예약 작업 회차 기한(+2시간) 뒤
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hq-watcher
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with: { path: ai-hq, persist-credentials: false }
+      - name: 예약 작업 회차 기록 확인 (읽기만)
+        env:
+          GH_TOKEN: ${{ secrets.HQ_INBOX_TOKEN }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "읽기 토큰 없음"; exit 1; }
+          python ai-hq/dashboard/schedwatch.py watcher-check >/dev/null 2>&1 || { echo "예약 작업 회차 기록 2회 연속 없음 또는 확인 못 함"; exit 1; }
+          echo "정상"
