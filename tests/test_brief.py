@@ -1,0 +1,283 @@
+"""비서실장 브리핑(PAR-C) 시험: python -m unittest tests.test_brief
+네트워크·LLM 없음. 사실·추정·미검증·권고가 섞이지 않는지, 입력 없음·낡음이 '모름'인지, 읽기 전용인지 본다."""
+import ast
+import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HQ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HQ / "dashboard"))
+
+import brief  # noqa: E402
+import ledger  # noqa: E402
+
+UTC = timezone.utc
+NOW = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+SHA = "a" * 40
+MSG = "cmsg_011KNf4YMzqt3h8gs45bJ8CPQ58B1VFtUqWXaHQbvdC4wx"
+FZ = {"active": True, "attempt": 2, "attempt_start": "2026-12-09T00:00:00Z", "det_hash": "h" * 16}
+
+
+def iso(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = Path(self.tmp.name)
+
+    def w(self, name, obj):
+        p = self.d / name
+        p.write_text(json.dumps(obj), encoding="utf-8")
+        return p
+
+    def ledger(self, at=NOW - timedelta(hours=1), extra=()):
+        p = self.d / "ledger.jsonl"
+        ledger.record(ledger.order_entry("T1", MSG, "시험 지시", at=iso(at)), p)
+        for e in extra:
+            ledger.record(e, p)
+        return p
+
+    def build(self, **kw):
+        kw.setdefault("ledger_path", self.d / "ledger.jsonl")
+        kw.setdefault("watch_runner", lambda now: ([], []))
+        kw.setdefault("freeze_path", self.w("fz.json", FZ))
+        kw.setdefault("table_path", self.d / "none.json")
+        kw.setdefault("usage_path", self.d / "nouse.json")
+        kw.setdefault("det_hash", lambda: "h" * 16)
+        return brief.build(now=NOW, **kw)
+
+    def texts(self, b, kind):
+        return [x["text"] for x in b["items"] if x["kind"] == kind]
+
+
+class Separation(Base):
+    def test_all_kinds_pass_check_and_never_mix(self):
+        self.ledger(at=NOW - timedelta(hours=100))
+        b = self.build()
+        self.assertEqual(brief.check_brief(b), [])
+        self.assertTrue(self.texts(b, "estimate"))  # 낡은 기록판 → 추정
+        self.assertTrue(self.texts(b, "recommendation"))
+        for x in b["items"]:
+            self.assertEqual(x["label"], brief.LABEL[x["kind"]])
+            if x["kind"] == "fact":
+                self.assertTrue(x["evidence"])
+                self.assertNotIn("basis", x)
+            if x["kind"] in ("estimate", "recommendation"):
+                self.assertNotIn("evidence", x)
+
+    def test_estimate_basis_is_fact_and_recommendation_has_no_action(self):
+        self.ledger(at=NOW - timedelta(hours=100))
+        b = self.build()
+        kind = {x["id"]: x["kind"] for x in b["items"]}
+        for x in b["items"]:
+            if x["kind"] == "estimate":
+                self.assertTrue(all(kind[t] == "fact" for t in x["basis"]))
+            if x["kind"] == "recommendation":
+                self.assertEqual(x["action"], "none")
+                self.assertTrue(all(kind[t] != "recommendation" for t in x["basis"]))
+
+    def test_check_catches_violations(self):
+        b = self.build()
+        bad = json.loads(json.dumps(b))
+        bad["items"][0]["evidence"] = []
+        self.assertTrue(brief.check_brief(bad))
+        bad = json.loads(json.dumps(b))
+        bad["items"].append({"id": "x-1", "kind": "recommendation", "label": "AI 권고", "area": "x", "text": "t", "basis": ["없음"], "action": "run"})
+        errs = " ".join(brief.check_brief(bad))
+        self.assertIn("없는 근거", errs)
+        self.assertIn("실행을 담음", errs)
+        bad = json.loads(json.dumps(b))
+        bad["items"].append({"id": "x-2", "kind": "estimate", "label": "추정", "area": "x", "text": "t", "basis": [b["items"][0]["id"]]})
+        bad["items"][0]["kind"], bad["items"][0]["label"] = "unverified", "미검증"
+        self.assertIn("추정은 사실만", " ".join(brief.check_brief(bad)))
+        bad = json.loads(json.dumps(b))
+        bad["llm"] = True
+        self.assertTrue(brief.check_brief(bad))
+
+
+class Unknowns(Base):
+    def test_missing_inputs_are_unverified_not_zero(self):
+        b = self.build(ledger_path=self.d / "no.jsonl", watch_runner=None)
+        un = self.texts(b, "unverified")
+        self.assertTrue(any("기록판" in t for t in un))
+        self.assertTrue(any("예약 감시" in t for t in un))
+        self.assertTrue(any("동결 통합표" in t for t in un))
+        facts = " ".join(self.texts(b, "fact"))
+        self.assertNotIn("승인 대기 0건", facts)
+        self.assertNotIn("0건", facts)
+        self.assertEqual(brief.check_brief(b), [])
+
+    def test_unreadable_inputs(self):
+        p = self.d / "bad.json"
+        p.write_text("{not json", encoding="utf-8")
+        b = self.build(freeze_path=p, table_path=p, watch_runner=lambda now: 1 / 0)
+        st = {i["name"]: i["status"] for i in b["inputs"]}
+        self.assertEqual((st["a2_freeze"], st["freezes"], st["schedwatch"]), ("unreadable", "unreadable", "unreadable"))
+        self.assertTrue(any("못 읽" in t for t in self.texts(b, "unverified")))
+
+    def test_unreadable_repo_is_unverified(self):
+        self.ledger()
+        b = self.build(watch_runner=lambda now: ([], ["some-repo"]))
+        self.assertTrue(any("some-repo" in t for t in self.texts(b, "unverified")))
+
+    def test_hash_failure_is_unverified(self):
+        self.ledger()
+        b = self.build(det_hash=lambda: 1 / 0)
+        self.assertTrue(any("해시를 계산하지 못함" in t for t in self.texts(b, "unverified")))
+
+
+class Facts(Base):
+    def test_fresh_ledger_no_stale_estimate(self):
+        self.ledger()
+        b = self.build()
+        self.assertFalse(self.texts(b, "estimate"))
+        self.assertTrue(any("승인 대기 0건" in t for t in self.texts(b, "fact")))
+
+    def test_broken_chain(self):
+        p = self.ledger()
+        p.write_text(p.read_text(encoding="utf-8").replace("시험 지시", "고침"), encoding="utf-8")
+        b = self.build()
+        self.assertTrue(any("깨짐" in t for t in self.texts(b, "fact")))
+        self.assertTrue(any("더 쓰지 말" in t for t in self.texts(b, "recommendation")))
+        self.assertEqual(brief.check_brief(b), [])
+
+    def test_awaiting_approval_listed(self):
+        e = ledger.approval_entry("T2", "", "REQ1", "승인", "ai", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=1)))
+        self.ledger(extra=[e])
+        b = self.build()
+        self.assertTrue(any("승인 대기 1건" in t for t in self.texts(b, "fact")))
+
+    def test_orphan_detected(self):
+        e = ledger.attempt_entry("T3", "A1", "RUNNING", "ai-hq#1", SHA, at=iso(NOW - timedelta(hours=10)))
+        self.ledger(at=NOW - timedelta(hours=11), extra=[e])
+        b = self.build()
+        self.assertTrue(any("고아 의심" in t for t in self.texts(b, "fact")))
+
+    def test_watch_findings(self):
+        self.ledger()
+        f = {"task": "t", "name": "대시보드", "slot": NOW - timedelta(hours=3), "states": ["MISSED"], "at": NOW, "note": ""}
+        b = self.build(watch_runner=lambda now: ([f], []))
+        self.assertTrue(any("대시보드" in t and "예약 미실행" in t for t in self.texts(b, "fact")))
+        self.assertTrue(any("자동 복구 확대 X" in t for t in self.texts(b, "recommendation")))
+
+    def test_late_only_gets_no_recommendation(self):
+        self.ledger()
+        f = {"task": "t", "name": "n", "slot": None, "states": ["LATE"], "at": NOW, "note": ""}
+        b = self.build(watch_runner=lambda now: ([f], []))
+        self.assertFalse([t for t in self.texts(b, "recommendation") if "자동 복구" in t])
+
+    def test_freeze_hash_mismatch(self):
+        self.ledger()
+        b = self.build(det_hash=lambda: "x" * 16)
+        self.assertTrue(any("동결 위반" in t for t in self.texts(b, "fact")))
+        self.assertTrue(any("되돌릴 것" in t for t in self.texts(b, "recommendation")))
+
+    def test_freeze_table(self):
+        self.ledger()
+        tb = {"version": 1, "updated": "2026-12-09", "items": [
+            {"id": "a2", "name": "A2", "until": "2026-12-12", "verified_by": "checked"},
+            {"id": "sec", "name": "증권사", "until": None, "verified_by": "unchecked"}]}
+        b = self.build(table_path=self.w("tb.json", tb))
+        self.assertTrue(any("2곳" in t for t in self.texts(b, "fact")))
+        self.assertTrue(any("sec" in t for t in self.texts(b, "unverified")))
+        self.assertTrue(any("7일 안" in t for t in self.texts(b, "fact")))
+
+    def test_headline_and_coverage(self):
+        self.ledger()
+        b = self.build()
+        n = b["counts"]
+        self.assertEqual(sum(n.values()), len(b["items"]))
+        self.assertIn(f"사실 {n['fact']}", b["headline"])
+        num, den = b["evidence_coverage"].split("/")
+        self.assertEqual(num, den)
+
+
+class Cost(Base):
+    def usage(self, measured, state="초과"):
+        return self.w("u.json", [{"month": "2026-12", "used": 2029, "included": 2000, "state": state,
+                                  "by_repo": [{"repo": "r", "measured_kst": measured}]}])
+
+    def test_stale_usage_is_unknown(self):
+        self.ledger()
+        b = self.build(usage_path=self.usage("2026-12-03 09:15"))
+        self.assertTrue(any("낡음" in t for t in self.texts(b, "unverified")))
+        self.assertFalse([t for t in self.texts(b, "fact") if "Actions" in t])
+        self.assertEqual(brief.check_brief(b), [])
+
+    def test_fresh_usage_over_limit(self):
+        self.ledger()
+        b = self.build(usage_path=self.usage("2026-12-09 20:00"))
+        self.assertTrue(any("2029/2000" in t for t in self.texts(b, "fact")))
+        self.assertTrue(any("Actions 실행 금지" in t for t in self.texts(b, "recommendation")))
+
+    def test_missing_usage(self):
+        self.ledger()
+        b = self.build()
+        self.assertTrue(any("Actions 사용량" in t for t in self.texts(b, "unverified")))
+
+    def test_user_decisions_listed_or_unknown(self):
+        self.ledger()
+        self.assertTrue(any("사용자 결정 줄이 없음" in t for t in self.texts(self.build(), "unverified")))
+        e = ledger.approval_entry("T2", MSG, "REQ1", "승인", "user", "ai-hq#1", SHA, "범위", "0", iso(NOW + timedelta(hours=10)), at=iso(NOW - timedelta(hours=2)))
+        self.ledger(extra=[e])
+        self.assertTrue(any("사용자 결정 기록" in t for t in self.texts(self.build(), "fact")))
+
+
+class ReadOnly(Base):
+    def test_inputs_unchanged(self):
+        p = self.ledger()
+        fz, tb = self.w("fz2.json", FZ), self.w("tb2.json", {"items": []})
+        before = {x: (x.read_bytes(), x.stat().st_mtime_ns) for x in (p, fz, tb)}
+        self.build(freeze_path=fz, table_path=tb)
+        self.assertEqual(before, {x: (x.read_bytes(), x.stat().st_mtime_ns) for x in (p, fz, tb)})
+
+    def test_source_has_no_write_or_llm_calls(self):
+        src = (HQ / "dashboard" / "brief.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        mods = {n.names[0].name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import)}
+        mods |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+        for bad in ("anthropic", "openai", "requests", "urllib", "http", "subprocess", "socket"):
+            self.assertNotIn(bad, mods)
+        attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        for bad in ("record", "claim", "sync", "_append", "attempt_entry", "approval_entry", "order_entry", "correction_entry"):
+            self.assertNotIn(bad, attrs)  # 기록판에 쓰는 함수는 부르지 않는다
+
+    def test_does_not_touch_frozen_files(self):
+        import discover
+        import subprocess
+        out = subprocess.run(["git", "diff", "--name-only", "origin/main", "--", *discover.DET_FILES], cwd=HQ, capture_output=True, text=True)
+        if out.returncode == 0:
+            self.assertEqual(out.stdout.strip(), "")
+
+
+class Write(Base):
+    def test_write_roundtrip_and_refuses_bad(self):
+        self.ledger()
+        b = self.build()
+        out = brief.write(b, self.d / "brief.json")
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["items"], b["items"])
+        self.assertFalse(list(self.d.glob("*.tmp*")))
+        b["items"][0]["evidence"] = []
+        with self.assertRaises(ValueError):
+            brief.write(b, self.d / "brief2.json")
+        self.assertFalse((self.d / "brief2.json").exists())
+
+    def test_main_no_net_show(self):
+        import io
+        import contextlib
+        import orders
+        from unittest import mock
+        buf = io.StringIO()
+        with mock.patch.object(orders, "INBOX", self.d), contextlib.redirect_stdout(buf):
+            brief.main(["--no-net"])
+        self.assertEqual(json.loads(buf.getvalue())["mode"], "read_only")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,356 @@
+"""비서실장 읽기 전용 브리핑 (PAR-C, 2026-12-09): 지금 중요한 것 한 장 → 보관함 brief.json.
+
+**읽기·권고 전용.** 기록판·예약 감시·A2 고정 정보를 읽기만 하고, 승인·실행·재실행·알림 발송·원장 쓰기를 하지 않는다. LLM 호출 없음(결정적 집계, 비용 $0).
+예약·채팅 게시에 연결하지 않았다 — 연결은 P0 실운영 검증(12-10)과 A2 판정(12-21) 뒤 별도 승인. 고정 파일(discover.DET_FILES)은 읽기만 한다.
+
+항목 4종 (섞지 않는다):
+  fact            사실 — 방금 읽은 입력에서 그대로 나온 값. 근거(evidence: 입력 이름·시각)가 반드시 있다.
+  estimate        추정 — 사실에서 이어 생각한 것. 근거 항목(basis)을 가리킨다. 틀릴 수 있다.
+  unverified      미검증 — 입력이 없거나 못 읽었거나 낡아서 '모름'. 0 이나 정상으로 적지 않는다.
+  recommendation  AI 권고 — 규칙이 만든 제안(사람이 결정). 근거 항목(basis)을 가리키고, 스스로 실행하지 않는다 (action 은 항상 "none").
+검사 `check_brief` 가 이 약속을 지키는지 본다 (쓰기 전에 실패하면 쓰지 않는다).
+
+실행:
+  python dashboard/brief.py            # 브리핑 JSON 을 화면에만 (파일 안 씀)
+  python dashboard/brief.py write      # 보관함 brief.json 에 씀 (--out 으로 다른 곳)
+  python dashboard/brief.py --no-net   # 예약 감시(GitHub 읽기)를 건너뜀 → 그 칸은 '미검증'
+"""
+import argparse
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+HQ = HERE.parent
+sys.path.insert(0, str(HERE))
+
+VERSION = 1
+KST = timezone(timedelta(hours=9))
+KINDS = ("fact", "estimate", "unverified", "recommendation")
+LABEL = {"fact": "사실", "estimate": "추정", "unverified": "미검증", "recommendation": "AI 권고"}
+LEDGER_STALE_H = 72  # 승인 유효 기간(72h)과 같게: 이보다 오래 새 줄이 없으면 채팅 승인이 안 들어오는지 의심
+FREEZE_SOON_D = 7
+USAGE_STALE_H = 48  # Actions 사용량 측정이 이보다 오래되면 값은 '모름' (12-03 측정값이 그대로 남아 있던 적 있음)
+DECISIONS_SHOWN = 3
+MAX_LIST = 5
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _iso(t):
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse(s):
+    try:
+        return datetime.strptime(str(s)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    except (ValueError, TypeError):
+        return None
+
+
+class _Items:
+    def __init__(self):
+        self.rows = []
+
+    def add(self, kind, area, text, evidence=None, basis=None):
+        n = sum(1 for r in self.rows if r["area"] == area) + 1
+        item = {"id": f"{area}-{n}", "kind": kind, "label": LABEL[kind], "area": area, "text": text}
+        if kind in ("fact", "unverified"):
+            item["evidence"] = list(evidence or [])
+        if kind in ("estimate", "recommendation"):
+            item["basis"] = list(basis or [])
+        if kind == "recommendation":
+            item["action"] = "none"
+        self.rows.append(item)
+        return item["id"]
+
+
+# --- 입력 읽기: 모두 읽기만. 실패는 예외 대신 상태로 ---
+def read_ledger(path, now):
+    """→ (입력 상태, rows). 없으면 missing, 읽다 실패하면 unreadable."""
+    import ledger
+    path = Path(path)
+    if not path.exists():
+        return {"name": "ledger", "status": "missing", "asof": None}, None
+    try:
+        ok, n, last, bad = ledger.verify(path)
+        rows = [r for r in ledger.read(path) if "_bad" not in r]
+        orph = ledger.orphans(path, now) if ok else []
+    except Exception as e:  # noqa: BLE001 — 읽기 실패는 '모름'으로
+        return {"name": "ledger", "status": "unreadable", "asof": None, "error": type(e).__name__}, None
+    return {"name": "ledger", "status": "ok", "asof": _iso(now), "chain_ok": ok, "events": n, "broken_at": bad,
+            "head": (last or "")[:12], "orphans": orph}, rows
+
+
+def read_json(name, path, now):
+    path = Path(path)
+    if not path.exists():
+        return {"name": name, "status": "missing", "asof": None}, None
+    try:
+        return {"name": name, "status": "ok", "asof": _iso(now)}, json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return {"name": name, "status": "unreadable", "asof": None, "error": type(e).__name__}, None
+
+
+def read_watch(now, runner):
+    """runner(now) → (findings, unreadable repos). runner 가 None 이면 건너뜀, 예외면 못 읽음."""
+    if runner is None:
+        return {"name": "schedwatch", "status": "skipped", "asof": None}, None, []
+    try:
+        found, lost = runner(now)
+    except Exception as e:  # noqa: BLE001
+        return {"name": "schedwatch", "status": "unreadable", "asof": None, "error": type(e).__name__}, None, []
+    return {"name": "schedwatch", "status": "ok", "asof": _iso(now)}, found, lost
+
+
+def default_watch(now):
+    import schedwatch
+    found, lost = schedwatch.run_all(now)
+    return schedwatch.pick(found, now, all_=True), lost
+
+
+def default_det_hash():
+    import discover
+    return discover.det_hash()
+
+
+# --- 칸별 항목 ---
+def ledger_items(it, st, rows, now):
+    ev = ["ledger"]
+    if st["status"] != "ok":
+        it.add("unverified", "ledger", f"작업 기록판을 읽지 못함({st['status']}) — 지시·승인 상태는 모름", ev)
+        return
+    n = st["events"]
+    if not st["chain_ok"]:
+        a = it.add("fact", "ledger", f"기록판 사슬이 {st['broken_at']}번째 줄에서 깨짐 (전체 {n}줄)", ev)
+        it.add("recommendation", "ledger", "사람이 그 줄을 확인할 때까지 기록판에 더 쓰지 말 것 (승인 필요 작업은 막힘)", basis=[a])
+        return
+    it.add("fact", "ledger", f"기록판 사슬 정상, {n}줄", ev)
+    last = max((_parse(r.get("at")) for r in rows if _parse(r.get("at"))), default=None)
+    if last:
+        age = now - last
+        f = it.add("fact", "ledger", f"마지막 줄 시각 {_iso(last)} ({int(age.total_seconds() // 3600)}시간 전)", ev)
+        if age > timedelta(hours=LEDGER_STALE_H):
+            e = it.add("estimate", "ledger", f"{LEDGER_STALE_H}시간 넘게 새 줄이 없음 — 채팅 지시·승인이 기록판에 안 들어오고 있을 수 있음", basis=[f])
+            it.add("recommendation", "ledger", "채팅에서 받은 지시·승인은 ledger.py order/approve 로 기록 (기록 없으면 claim 이 막음)", basis=[e])
+    else:
+        it.add("unverified", "ledger", "기록판에 시각이 있는 줄이 없음 — 최신 여부는 모름", ev)
+    latest = {}
+    for r in sorted(rows, key=lambda r: r.get("seq", 0)):
+        if r.get("kind") in ("지시", "승인"):
+            latest[(r["kind"], r.get("ref"))] = r
+    wait = [r for r in latest.values() if r.get("state") == "AWAITING_APPROVAL"]
+    if wait:
+        ids = ", ".join(f"{r['kind']} {r.get('ref')}" for r in wait[:MAX_LIST]) + (f" 외 {len(wait) - MAX_LIST}건" if len(wait) > MAX_LIST else "")
+        a = it.add("fact", "ledger", f"승인 대기 {len(wait)}건: {ids}", ev)
+        it.add("recommendation", "ledger", "대기 중인 승인 건을 사용자에게 묶어서 올릴 것", basis=[a])
+    else:
+        it.add("fact", "ledger", "기록판 기준 승인 대기 0건 (기록되지 않은 채팅 승인은 보이지 않음)", ev)
+    human = [r for r in sorted(rows, key=lambda r: r.get("seq", 0)) if r.get("kind") == "승인" and r.get("actor") == "user"]
+    for r in human[-DECISIONS_SHOWN:]:
+        it.add("fact", "ledger", f"사용자 결정 기록 {r.get('at')}: {r.get('ref')} → {r.get('label')} ({r.get('target')})", ev)
+    if not human:
+        it.add("unverified", "ledger", "기록판에 사용자 결정 줄이 없음 — 과거 채팅 승인은 소급 기록하지 않아 결정 이력은 모름", ev)
+    for o in st.get("orphans", [])[:MAX_LIST]:
+        a = it.add("fact", "ledger", f"고아 의심 실행: {o['task']} · 시도 {o['attempt']} · {o['at']} 부터 RUNNING", ev)
+        it.add("recommendation", "ledger", "결과를 사람이 확인한 뒤 기록 (자동 해제 없음)", basis=[a])
+
+
+def watch_items(it, st, found, lost):
+    ev = ["schedwatch"]
+    if st["status"] != "ok":
+        why = {"skipped": "건너뜀", "unreadable": "못 읽음"}.get(st["status"], st["status"])
+        it.add("unverified", "watch", f"예약 감시 결과 없음({why}) — 예약 누락·지연은 모름", ev)
+        return
+    for repo in lost:
+        it.add("unverified", "watch", f"{repo} 를 못 읽음 — 그 업무는 판정 못 함", ev)
+    if not found:
+        it.add("fact", "watch", "예약 감시: 읽은 업무에서 지난 30시간 이상 0건", ev)
+        return
+    import schedwatch
+    ids = []
+    for f in found[:MAX_LIST]:
+        when = f["slot"].astimezone(KST).strftime("%m-%d %H:%M") + " 회차" if f.get("slot") else "업무 전체"
+        st_txt = "·".join(schedwatch.LABEL[s] for s in f["states"])
+        ids.append(it.add("fact", "watch", f"{f['name']} · {when} · {st_txt}", ev))
+    if len(found) > MAX_LIST:
+        it.add("fact", "watch", f"그 밖에 {len(found) - MAX_LIST}건 더 있음 (schedwatch.py --all)", ev)
+    bad = [f for f in found if set(f["states"]) - {"LATE"}]
+    if bad:
+        it.add("recommendation", "watch", f"지연 말고 이상 {len(bad)}건: 원인을 보고 재실행 여부는 사람이 결정 (자동 복구 확대 X)", basis=ids[:1])
+
+
+def freeze_items(it, fz_st, fz, now, hash_now):
+    ev = ["a2_freeze.json"]
+    if fz_st["status"] != "ok":
+        it.add("unverified", "freeze", f"A2 고정 정보를 못 읽음({fz_st['status']})", ev)
+        return
+    if not fz.get("active"):
+        it.add("fact", "freeze", "A2 고정 꺼짐 (active=false)", ev)
+        return
+    f = it.add("fact", "freeze", f"A2 그림자 기준선 고정 중: 시도 {fz.get('attempt')}, 시작 {fz.get('attempt_start')}", ev)
+    if hash_now is None:
+        it.add("unverified", "freeze", "고정 파일 해시를 계산하지 못함 — 동결 위반 여부는 모름", ev)
+    elif hash_now == fz.get("det_hash"):
+        it.add("fact", "freeze", "고정 파일 해시가 기록값과 같음", ev + ["discover.det_hash"])
+    else:
+        a = it.add("fact", "freeze", "고정 파일 해시가 기록값과 다름 — 동결 위반", ev + ["discover.det_hash"])
+        it.add("recommendation", "freeze", "고정 파일 변경을 되돌릴 것 (A2 1차 FAIL 과 같은 실수 방지). 되돌리기 PR 만 허용", basis=[a])
+
+
+def cost_items(it, st, usage, now):
+    ev = ["actions_usage.json"]
+    if st["status"] != "ok" or not isinstance(usage, list) or not usage or not isinstance(usage[0], dict):
+        it.add("unverified", "cost", f"GitHub Actions 사용량 자료를 못 읽음({st['status']}) — 무료 한도 잔량은 모름", ev)
+        return
+    u = usage[0]
+    times = [_parse(str(r.get("measured_kst", "")).replace(" ", "T") + ":00") for r in u.get("by_repo", []) if isinstance(r, dict)]
+    times = [t.replace(tzinfo=KST) for t in times if t]
+    newest = max(times, default=None)
+    if newest is None or now - newest > timedelta(hours=USAGE_STALE_H):
+        when = newest.strftime("%Y-%m-%d %H:%M KST") if newest else "측정 시각 없음"
+        a = it.add("unverified", "cost", f"Actions 사용량 자료가 낡음(마지막 측정 {when}) — 지금 한도 상태는 모름", ev)
+        it.add("recommendation", "cost", "비공개 저장소 Actions 는 계속 금지하고, 사용량 측정을 새로 돌려 확인 (공개 저장소 시험만 사용)", basis=[a])
+        return
+    f = it.add("fact", "cost", f"Actions {u.get('month')} 사용 {u.get('used')}/{u.get('included')}분 ({u.get('state')}, 측정 {newest.strftime('%m-%d %H:%M')} KST)", ev)
+    if u.get("state") in ("초과", "경고"):
+        it.add("recommendation", "cost", "비공개 저장소 Actions 실행 금지 유지, 추가 과금 여부는 사용자가 확인", basis=[f])
+
+
+def table_items(it, st, tb, now):
+    ev = ["freezes.json"]
+    if st["status"] != "ok":
+        it.add("unverified", "freeze", f"동결 통합표(registry/freezes.json)를 못 읽음({st['status']}) — 동결 5곳은 각 원본에서 따로 확인해야 함", ev)
+        return
+    items = tb.get("items") if isinstance(tb, dict) else None
+    if not isinstance(items, list):
+        it.add("unverified", "freeze", "동결 통합표 모양이 달라 읽지 못함", ev)
+        return
+    it.add("fact", "freeze", f"동결 통합표 {len(items)}곳 (기록 {tb.get('updated', '날짜 없음')})", ev)
+    unchecked = [x.get("id") for x in items if x.get("verified_by") != "checked"]
+    if unchecked:
+        it.add("unverified", "freeze", f"원본과 직접 대조하지 않은 동결: {', '.join(map(str, unchecked[:MAX_LIST]))}", ev)
+    for x in items:
+        u = _parse((x.get("until") or "") + "T00:00:00") if x.get("until") else None
+        if u and now <= u <= now + timedelta(days=FREEZE_SOON_D):
+            a = it.add("fact", "freeze", f"동결 해제 예정이 {FREEZE_SOON_D}일 안: {x.get('name')} ({x.get('until')})", ev)
+            it.add("recommendation", "freeze", "해제 조건을 원본에서 확인 (날짜가 돼도 자동 해제 X)", basis=[a])
+
+
+def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=None, table_path=None, usage_path=None, det_hash=default_det_hash):
+    """브리핑 dict. 모든 입력은 읽기만. watch_runner=None 이면 예약 감시를 건너뜀."""
+    import orders
+    now = now or _now()
+    ledger_path = ledger_path or (orders.INBOX / "ledger.jsonl")
+    inputs, it = [], _Items()
+    st, rows = read_ledger(ledger_path, now)
+    inputs.append({k: v for k, v in st.items() if k != "orphans"})
+    ledger_items(it, st, rows, now)
+    ws, found, lost = read_watch(now, watch_runner)
+    inputs.append(ws)
+    watch_items(it, ws, found, lost)
+    fs, fz = read_json("a2_freeze", freeze_path or HQ / "registry" / "a2_freeze.json", now)
+    inputs.append(fs)
+    try:
+        h = det_hash() if fs["status"] == "ok" else None
+    except Exception:  # noqa: BLE001
+        h = None
+    freeze_items(it, fs, fz or {}, now, h)
+    cs, cu = read_json("actions_usage", usage_path or HERE / "data" / "actions_usage.json", now)
+    inputs.append(cs)
+    cost_items(it, cs, cu, now)
+    ts, tb = read_json("freezes", table_path or HQ / "registry" / "freezes.json", now)
+    inputs.append(ts)
+    table_items(it, ts, tb, now)
+    items = it.rows
+    counts = {k: sum(1 for x in items if x["kind"] == k) for k in KINDS}
+    withev = [x for x in items if x["kind"] in ("fact", "unverified")]
+    return {"version": VERSION, "generated_at": _iso(now), "generated_kst": now.astimezone(KST).strftime("%Y-%m-%d %H:%M KST"),
+            "mode": "read_only", "llm": False, "inputs": inputs, "counts": counts,
+            "headline": headline(items, counts), "evidence_coverage": f"{sum(1 for x in withev if x['evidence'])}/{len(withev)}",
+            "items": items}
+
+
+def headline(items, counts):
+    recs = [x for x in items if x["kind"] == "recommendation"]
+    base = f"사실 {counts['fact']} · 추정 {counts['estimate']} · 미검증 {counts['unverified']} · 권고 {counts['recommendation']}"
+    return base + (f" — 먼저: {recs[0]['text']}" if recs else " — 권고 없음")
+
+
+def check_brief(b):
+    """브리핑이 약속을 지키는지 → 문제 목록(빈 목록이면 통과)."""
+    errs, seen = [], set()
+    items = b.get("items", [])
+    ids = {x.get("id") for x in items}
+    kind_of = {x.get("id"): x.get("kind") for x in items}
+    for x in items:
+        i, k = x.get("id"), x.get("kind")
+        if i in seen:
+            errs.append(f"{i}: id 중복")
+        seen.add(i)
+        if k not in KINDS:
+            errs.append(f"{i}: 알 수 없는 종류 {k}")
+            continue
+        if x.get("label") != LABEL[k]:
+            errs.append(f"{i}: 이름표가 종류와 다름")
+        if not str(x.get("text", "")).strip():
+            errs.append(f"{i}: 내용 없음")
+        if k in ("fact", "unverified") and not x.get("evidence"):
+            errs.append(f"{i}: {LABEL[k]}에 근거 없음")
+        if k in ("estimate", "recommendation"):
+            bs = x.get("basis") or []
+            if not bs:
+                errs.append(f"{i}: {LABEL[k]}에 근거 항목 없음")
+            for t in bs:
+                if t not in ids:
+                    errs.append(f"{i}: 없는 근거 {t}")
+                elif kind_of[t] == "recommendation":
+                    errs.append(f"{i}: 권고를 근거로 삼음")
+                elif k == "estimate" and kind_of[t] != "fact":
+                    errs.append(f"{i}: 추정은 사실만 근거로 삼음")
+        if k == "recommendation" and x.get("action") != "none":
+            errs.append(f"{i}: 권고가 실행을 담음")
+    if b.get("llm") is not False or b.get("mode") != "read_only":
+        errs.append("읽기 전용·LLM 없음 표시가 바뀜")
+    return errs
+
+
+def write(b, out):
+    """보관함에 한 번에 교체해 씀 (임시 파일 → 교체). 검사에 실패하면 쓰지 않는다."""
+    errs = check_brief(b)
+    if errs:
+        raise ValueError("브리핑 검사 실패: " + "; ".join(errs[:5]))
+    out = Path(out)
+    tmp = out.with_name(out.name + f".tmp{os.getpid()}")
+    tmp.write_text(json.dumps(b, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, out)
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", nargs="?", default="show", choices=["show", "write"])
+    ap.add_argument("--no-net", action="store_true")
+    ap.add_argument("--out")
+    a = ap.parse_args(argv)
+    import orders
+    b = build(watch_runner=None if a.no_net else default_watch)
+    if a.cmd == "write":
+        try:
+            p = write(b, a.out or (orders.INBOX / "brief.json"))
+        except (ValueError, OSError) as e:
+            sys.exit(f"브리핑 쓰기 실패: {e}")
+        print(f"썼음: {p} · {b['headline']}")
+        return
+    errs = check_brief(b)
+    print(json.dumps(b, ensure_ascii=False, indent=1))
+    if errs:
+        sys.exit("브리핑 검사 실패: " + "; ".join(errs[:5]))
+
+
+if __name__ == "__main__":
+    main()
