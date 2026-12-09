@@ -108,10 +108,9 @@ class Regression(Base):
             with self.assertRaises(OSError):
                 ledger.record(appr(), self.path)
         self.assertFalse(self.path.exists())
-        self.assertEqual(sorted(p.name for p in Path(self.dir.name).iterdir()), [])  # 임시 파일·잠금 안 남음
+        self.assertEqual(sorted(p.name for p in Path(self.dir.name).iterdir()), ["ledger.jsonl.lock"])  # 임시 파일 안 남음 (잠금 파일은 늘 있음, 잠금은 풀림)
         ok, why = self.check()
         self.assertFalse(ok)
-        self.assertFalse(list(Path(self.dir.name).glob("*.lock")))  # 잠금도 풀림
         r = subprocess.run([sys.executable, str(HQ / "dashboard" / "ledger.py"), "check", "--task", "t1", "--target", "ai-hq#152",
                             "--sha", SHA, "--cost", "0"], capture_output=True, text=True, env={**os.environ, "HQ_INBOX": self.dir.name})
         self.assertEqual(r.returncode, 1)
@@ -233,12 +232,36 @@ class ReviewFixes(Base):
         ledger.record(appr(msg=MSG2, req="cmsg_card0000010"), self.path)
         self.assertTrue(self.check()[0])
 
-    def test_corrected_completed_attempt_unblocks(self):
+    def test_correction_cannot_lift_duplicate_guard(self):
         ledger.record(appr(), self.path)
         ledger.record(ledger.attempt_entry("t1", "run1", "COMPLETED", "ai-hq#152", SHA, at=AT), self.path)
         self.assertFalse(self.check()[0])
         ledger.record(ledger.correction_entry(2, "다른 업무 실행을 잘못 적음", self.path, at=AT), self.path)
-        self.assertTrue(self.check()[0])
+        self.assertFalse(self.check()[0])  # 정정해도 중복 실행 막음은 그대로 (다시 하려면 새 업무 id + 새 승인)
+
+    def test_replay_after_rejection_blocked(self):
+        ledger.record(appr(), self.path)
+        ledger.record(appr(decision="거절", msg=MSG2, req="cmsg_card0000011"), self.path)
+        ledger.record(appr(req="cmsg_cardREPLAY01"), self.path)  # 옛 승인 원문을 새 요청 id 로 다시
+        ok, why = self.check()
+        self.assertFalse(ok)
+        self.assertIn("원문", why)
+
+    def test_same_attempt_id_claim_twice(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "A1", 0, path=self.path, now=NOW)[0])
+        ok, why = ledger.claim("t1", "ai-hq#152", SHA, "A1", 0, path=self.path, now=NOW)
+        self.assertFalse(ok)
+        ledger.record(ledger.attempt_entry("t1", "A1", "FAILED", "ai-hq#152", SHA, at=AT), self.path)
+        self.assertFalse(ledger.claim("t1", "ai-hq#152", SHA, "A1", 0, path=self.path, now=NOW)[0])  # 실패 뒤 같은 id 재사용 금지
+        self.assertTrue(ledger.claim("t1", "ai-hq#152", SHA, "A2", 0, path=self.path, now=NOW)[0])
+
+    def test_malformed_row_blocks(self):
+        e = appr()
+        e["cost_usd"] = None
+        ledger.record(e, self.path)
+        ok, why = self.check()
+        self.assertFalse(ok)
 
     def test_claim_is_atomic(self):
         ledger.record(appr(), self.path)
@@ -260,13 +283,15 @@ class ReviewFixes(Base):
         self.assertFalse(ok)
         self.assertFalse(self.path.exists() and ledger.read(self.path))
 
-    def test_stale_lock_recovered(self):
+    def test_leftover_lock_file_does_not_block(self):
+        """죽은 쓰기가 남긴 잠금 파일: OS 잠금은 프로세스와 같이 풀리므로 파일이 있어도 바로 쓴다."""
         lock = self.path.with_name(self.path.name + ".lock")
         lock.write_text("999999 0\n")
-        old = 1_000_000_000
-        os.utime(lock, (old, old))
         self.assertEqual(ledger.record(appr(), self.path), 1)
-        self.assertFalse(lock.exists())
+        code = ("import sys,os;sys.path.insert(0,%r);import ledger;from pathlib import Path;"
+                "l,fd=ledger._lock(Path(%r));os._exit(0)") % (str(HQ / "dashboard"), str(self.path))
+        subprocess.run([sys.executable, "-c", code], check=True)  # 잠근 채 강제 종료
+        self.assertEqual(ledger.record(ledger.attempt_entry("t1", "r9", "RUNNING", "ai-hq#152", SHA, at=AT), self.path), 1)
 
 
 class Extra(Base):
@@ -276,8 +301,11 @@ class Extra(Base):
         ledger.record(ledger.correction_entry(1, "잘못된 대상 기록", self.path, at=AT), self.path)
         self.assertTrue(self.path.read_text(encoding="utf-8").startswith(first))  # 지난 줄 그대로
         self.assertFalse(self.check()[0])
-        ledger.record(appr(req="cmsg_card0000002"), self.path)  # 다시 받은 승인
-        self.assertTrue(self.check()[0])
+        ledger.record(appr(req="cmsg_card0000002"), self.path)  # 같은 원문으로 다시 적기 → 막음
+        self.assertFalse(self.check()[0])
+        ledger.record(appr(msg=MSG2, req="cmsg_card0000005"), self.path)  # 새 사람 원문
+        self.assertTrue(self.check()[0])  # 마지막 결정(MSG2, 한 번만 쓰임) 기준 통과
+        
 
     def test_latest_human_decision_wins(self):
         ledger.record(appr(), self.path)

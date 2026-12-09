@@ -39,6 +39,7 @@ OWNER = "lsyzxc123-tech"
 KST = timezone(timedelta(hours=9))
 FAILED = {"failure", "timed_out", "startup_failure"}
 EARLY_MIN = 2
+RETRY_GRACE_MIN = 30
 LOOKBACK_H = 6.5
 HORIZON_H = 30
 SUMMARY_LOOKBACK_H = 24
@@ -179,7 +180,7 @@ def evaluate(task, now, runs=None, jobs=None, commits=None, out_commits=None, ho
         lo, hi = s - timedelta(minutes=EARLY_MIN), nxt - timedelta(minutes=EARLY_MIN)
         deadline = s + timedelta(minutes=task["deadline_min"])
         on_time = s + timedelta(minutes=task["on_time_min"])
-        states, at, note = [], deadline, ""
+        states, at, note, retry = [], deadline, "", False
         if kind == "commits":
             mine = [t for t in ev if lo <= t < hi]
             if not mine:
@@ -204,13 +205,16 @@ def evaluate(task, now, runs=None, jobs=None, commits=None, out_commits=None, ho
             elif work:
                 w = work[0]
                 ws = _t(w["created_at"])
+                latest_here = next((r for r in work if r["id"] == latest_work), None)
                 if ws > on_time:
                     states.append("LATE")
                     at, note = ws, f"{int((ws - s).total_seconds() // 60)}분 늦게 시작"
                 out = task.get("output")
-                if out is not None and (out.get("mode") != "latest" or w["id"] == latest_work):
-                    end = _t(w.get("updated_at") or w["created_at"]) + timedelta(minutes=out.get("within_min", 15))
-                    got = [t for t in _commit_times(out_commits) if ws <= t <= end]
+                ow = latest_here if (out or {}).get("mode") == "latest" else w  # 강제 push 저장소: 가장 최근 일한 실행만 본다
+                if out is not None and ow is not None:
+                    os_ = _t(ow["created_at"])
+                    end = _t(ow.get("updated_at") or ow["created_at"]) + timedelta(minutes=out.get("within_min", 15))
+                    got = [t for t in _commit_times(out_commits) if os_ <= t <= end]
                     if not got and now >= end:
                         states.append("OUTPUT_MISSING")
                         at = end
@@ -227,9 +231,13 @@ def evaluate(task, now, runs=None, jobs=None, commits=None, out_commits=None, ho
                     continue
                 last = mine[-1]
                 at = _t(last.get("updated_at") or last["created_at"])
+                if now < min(deadline, at + timedelta(minutes=RETRY_GRACE_MIN)):
+                    continue  # 실패·건너뜀 직후: 재실행·다음 실행이 올 수 있어 기한(또는 30분)까지 판정 보류
                 if "failed" in ks:
                     states.append("FAILED")
                     note = "일한 실행 없이 실패"
+                    lf = [r for r, k in kinds if k == "failed"][-1]
+                    retry = (lf.get("run_attempt") or 1) == 1 and now - _t(lf.get("updated_at") or lf["created_at"]) <= timedelta(hours=6)
                 if "skipped" in ks:
                     states.append("SKIPPED")
                     note = (note + " · " if note else "") + "일한 실행 없이 건너뜀"
@@ -239,7 +247,7 @@ def evaluate(task, now, runs=None, jobs=None, commits=None, out_commits=None, ho
         if states:
             if watcher and "MISSED" in states:
                 states.append("WATCHER_MISSING")
-            found.append({"task": tid, "name": name, "slot": s, "states": states, "at": at, "note": note})
+            found.append({"task": tid, "name": name, "slot": s, "states": states, "at": at, "note": note, "retry": retry})
     if kind == "runs" and task.get("output") and out_commits is not None:
         oc = _commit_times(out_commits)
         last_good = oc[-1] if oc else last_good
@@ -268,7 +276,7 @@ def pick(findings, now, all_=False, lookback_h=LOOKBACK_H, summary=False):
         return list(findings)
     if summary:
         lo = now - timedelta(hours=SUMMARY_LOOKBACK_H)
-        return [f for f in findings if f["at"] is not None and lo < f["at"] <= now]
+        return [f for f in findings if f["at"] is not None and (lo < f["at"] <= now or "STALE" in f["states"])]  # 오래된 자료는 지금도 열린 문제
     lo = now - timedelta(hours=lookback_h)
     k = now.astimezone(KST)
     morning = k.replace(hour=SUMMARY_HOURS[0], minute=13, second=0, microsecond=0)  # 아침 회차 예정 시각: 그 전 것은 요약 몫
@@ -343,13 +351,34 @@ def run_all(now=None, tasks=None, gh=_gh):
 
 
 def round_lines(now=None, gh=_gh, force_all=False):
-    """예약 작업 회차용 경보 줄 (없으면 빈 목록). KST 09시대는 24시간 요약."""
+    """예약 작업 회차용 경보 줄 (없으면 빈 목록). 이 함수는 그 예약 작업(hq-routine) 안의 gate 에서만 불린다.
+    - KST 09~11시 회차, 또는 오늘 아침(09:13) 회차가 안 돈 날의 첫 회차 = 24시간 요약.
+    - 자기 자신(hq-routine)의 지금 회차·오래된 자료는 빼고 본다 (돌고 있으니 살아 있음, 기록 커밋은 gate 뒤에 생김).
+    - heal 이 방금 재실행을 맡은 실패(허용 목록·첫 시도·6시간 안)는 요약이 아니면 빼고 heal 알림에 맡긴다.
+    - 못 읽은 저장소 줄은 요약 때만."""
     now = now or datetime.now(timezone.utc)
     found, lost = run_all(now, gh=gh)
-    summary = force_all or now.astimezone(KST).hour in SUMMARY_HOURS
+    tb = {t["id"]: t for t in load()}
+    rt = tb.get("hq-routine")
+    if rt:
+        cur = slots(rt["cron"], now - timedelta(hours=24), now + timedelta(minutes=EARLY_MIN))
+        cur = cur[-1] if cur else None
+        found = [f for f in found if not (f["task"] == "hq-routine" and (f["slot"] == cur or f["slot"] is None))]
+    k = now.astimezone(KST)
+    morning = k.replace(hour=SUMMARY_HOURS[0], minute=13, second=0, microsecond=0).astimezone(timezone.utc)
+    missed_morning = any(f["task"] == "hq-routine" and f["slot"] == morning and "MISSED" in f["states"] for f in found)
+    summary = force_all or k.hour in SUMMARY_HOURS or (now > morning and missed_morning)
     sel = pick(found, now, summary=summary)
+    if not summary:
+        try:
+            import heal
+            allow = heal.ALLOW
+        except Exception:
+            allow = set()
+        sel = [f for f in sel if not (f.get("retry") and f["states"] == ["FAILED"]
+                                      and (tb.get(f["task"], {}).get("repo"), tb.get(f["task"], {}).get("workflow")) in allow)]
     out = lines(sel)
-    if lost:
+    if lost and summary:
         out.append(f"- 감시가 못 읽은 저장소: {', '.join(lost)} (그 업무는 이번에 판정 못 함)")
     if out:
         head = "감시 경보: 지난 24시간 예약·실행 이상" if summary else "감시 경보: 새 예약·실행 이상"

@@ -161,23 +161,32 @@ class NormalSweep(unittest.TestCase):
         start, end = T("2026-12-07T00:00"), T("2026-12-11T00:00")
         dash_runs, rout = [], []
         for s in sw.slots(tb["hq-dashboard"]["cron"], start - timedelta(days=2), end):
-            dash_runs.append(run(s + timedelta(minutes=50)))
+            dash_runs.append(run(s + timedelta(minutes=96)))  # 실측 GitHub 지연
+            dash_runs.append(run(s + timedelta(minutes=130), event="workflow_dispatch"))  # 같은 창 지시·승인 깨우기
         for s in sw.slots(tb["hq-routine"]["cron"], start - timedelta(days=2), end):
             rout.append(commit(s + timedelta(minutes=3), "agenda: 그림자 회차"))
         pre = [run(t) for t in sw.slots("47 2,9,17,22 * * *", start - timedelta(days=2), end)]  # 사전 점검은 하루 몇 번만 뜸
         eng = tb["chart-daily"]
         eruns, eout = [], []
-        for s in sw.slots(eng["cron"], start - timedelta(days=4), end):
-            eruns.append(run(s + timedelta(minutes=1), event="workflow_dispatch"))
-            eout.append(commit(s + timedelta(minutes=6)))
+        for n, s in enumerate(sw.slots(eng["cron"], start - timedelta(days=4), end)):
+            if n % 2:
+                eruns.append(run(s + timedelta(minutes=1), "failure", event="workflow_dispatch"))  # 실패 뒤 재실행 성공
+                eruns.append(run(s + timedelta(minutes=10), event="workflow_dispatch"))
+                eout.append(commit(s + timedelta(minutes=15)))
+            else:
+                eruns.append(run(s + timedelta(minutes=1), event="workflow_dispatch"))
+                eout.append(commit(s + timedelta(minutes=6)))
         t = start
         bad = []
         while t < end:
-            dash_out = [commit(_t) for _t in [max([_t for _t in (s + timedelta(minutes=54) for s in sw.slots(tb["hq-dashboard"]["cron"], start - timedelta(days=2), end)) if _t <= t] or [start])]]
             seen = lambda xs: [x for x in xs if sw._t(x["created_at"]) + timedelta(minutes=3) <= t]  # noqa: E731
+            pubs = [sw._t(r["created_at"]) + timedelta(minutes=4) for r in seen(dash_runs)]  # 실행마다 게시, 강제 push 라 마지막 1개만 남음
+            dash_out = [commit(max(pubs))] if pubs else []
+            wruns = [run(x + timedelta(minutes=40)) for x in sw.slots(tb["hq-watcher"]["cron"], start - timedelta(days=2), end)]
             f = (sw.evaluate(tb["hq-dashboard"], t, runs=seen(dash_runs), out_commits=dash_out)
                  + sw.evaluate(tb["hq-routine"], t, commits=[c for c in rout if sw._t(c["commit"]["committer"]["date"]) <= t])
                  + sw.evaluate(tb["hq-precheck"], t, runs=seen(pre))
+                 + sw.evaluate(tb["hq-watcher"], t, runs=seen(wruns))
                  + sw.evaluate(eng, t, runs=seen(eruns), out_commits=[c for c in eout if sw._t(c["commit"]["committer"]["date"]) <= t]))
             got = sw.pick(f, t, summary=True)
             if got:
@@ -246,6 +255,56 @@ class States(unittest.TestCase):
 
 
 class Alerts(unittest.TestCase):
+    def _round(self, now, data):
+        def gh(path):
+            for k, v in data.items():
+                if k in path:
+                    return v
+            return {"jobs": []} if "/jobs" in path else None
+        orig = sw.load
+        sw.load = lambda path=None: [DASH, ROUTINE, {**ENGINE, "repo": "chart-ai-engine", "workflow": "chart-ai.yml"}]
+        try:
+            return sw.round_lines(now, gh=gh)
+        finally:
+            sw.load = orig
+
+    def test_routine_does_not_flag_itself(self):
+        cm = [commit("2026-12-08T12:15", "agenda: 그림자 회차"), commit("2026-12-09T00:15", "agenda: 그림자 회차")]
+        out = self._round(T("2026-12-09T08:40"), {"ai-hq-inbox/commits": cm,
+                                                 "hq-dashboard.yml/runs": {"workflow_runs": [run("2026-12-08T09:20"), run("2026-12-09T00:20")]},
+                                                 "ai-hq-dashboard/commits": [commit("2026-12-09T00:24")],
+                                                 "chart-ai.yml/runs": {"workflow_runs": [run("2026-12-08T22:08")]}, "chart-ai/commits": [commit("2026-12-08T22:12")]})
+        self.assertEqual(out, [])  # 06:13 회차가 2시간 넘게 늦게(08:40) 돌아도 자기 회차를 미실행으로 안 봄
+
+    def test_missed_morning_round_makes_next_round_summary(self):
+        cm = [commit("2026-12-08T12:15", "agenda: 그림자 회차")]  # 00:13 회차 없음 → 06:13 회차가 요약
+        out = self._round(T("2026-12-09T06:20"), {"ai-hq-inbox/commits": cm, "hq-dashboard.yml/runs": {"workflow_runs": [run("2026-12-08T09:20")]},
+                                                 "ai-hq-dashboard/commits": [commit("2026-12-08T09:24")],
+                                                 "chart-ai.yml/runs": {"workflow_runs": [run("2026-12-08T22:08")]}, "chart-ai/commits": [commit("2026-12-08T22:12")]})
+        self.assertTrue(out and "지난 24시간" in out[0])
+        self.assertTrue(any("12-09 09:07 회차" in l and "예약 미실행" in l for l in out))
+        self.assertTrue(any("예약 작업" in l and "12-09 09:13 회차" in l for l in out))
+
+    def test_heal_retry_failure_left_to_heal(self):
+        r = run("2026-12-09T05:50", "failure")
+        r["run_attempt"] = 1
+        found = self._round(T("2026-12-09T06:20"), {"ai-hq-inbox/commits": [commit("2026-12-09T00:15", "agenda: 그림자 회차")],
+                                                   "hq-dashboard.yml/runs": {"workflow_runs": [run("2026-12-08T09:20"), run("2026-12-09T00:20")]},
+                                                   "ai-hq-dashboard/commits": [commit("2026-12-09T00:24")],
+                                                   "chart-ai.yml/runs": {"workflow_runs": [run("2026-12-08T22:08")]},
+                                                   "chart-ai/commits": [commit("2026-12-08T22:12")]})
+        self.assertEqual(found, [])
+
+    def test_latest_mode_two_runs_in_slot(self):
+        runs = [run("2026-12-09T00:10"), run("2026-12-09T00:40", event="workflow_dispatch")]
+        st = states(sw.evaluate(DASH, T("2026-12-09T02:00"), runs=runs, out_commits=[commit("2026-12-08T09:24")]))
+        self.assertEqual(st["12-09 00:07"], ["OUTPUT_MISSING"])
+        self.assertNotIn("12-09 00:07", states(sw.evaluate(DASH, T("2026-12-09T02:00"), runs=runs, out_commits=[commit("2026-12-09T00:45")])))
+
+    def test_stale_repeated_in_summary(self):
+        found = [{"task": "a", "name": "A", "slot": None, "states": ["STALE"], "at": T("2026-12-07T18:00"), "note": ""}]
+        self.assertEqual(len(sw.pick(found, T("2026-12-09T00:14"), summary=True)), 1)  # 이틀째 이어지는 오래된 자료도 요약에 다시
+
     def test_summary_then_next_round_no_repeat(self):
         """아침 요약에 나온 것은 다음 회차(15:13 KST)에 다시 안 나오고, 지연은 요약에만."""
         found = [{"task": "a", "name": "A", "slot": T("2026-12-08T22:07"), "states": ["MISSED"], "at": T("2026-12-09T00:07"), "note": ""},
@@ -311,7 +370,7 @@ class Alerts(unittest.TestCase):
             return None
         sw._gh = fake
         try:
-            out = sw.round_lines(T("2026-12-09T03:00"), gh=fake)
+            out = sw.round_lines(T("2026-12-09T03:00"), gh=fake, force_all=True)
         finally:
             sw._gh = orig
         self.assertTrue(calls)

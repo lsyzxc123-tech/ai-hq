@@ -1,14 +1,16 @@
 {
- "about": "예약 감시(schedwatch.py)가 보는 업무별 예정 회차·기한 표. 읽기 전용 감시만 한다(깨우기·재실행은 heal.py·precheck.kick 그대로). 시각은 UTC cron(분 시 * * 요일, 요일 0=일). kind: runs = 워크플로 실행으로 판정, commits = 저장소 커밋(메시지 앞부분)으로 판정, fresh = 회차 없이 마지막 성공 시각만. on_time_min 안에 시작하면 정시, 그 뒤 다음 회차 전까지 시작하면 지연, deadline_min 까지 아무 실행이 없으면 예약 미실행. output = 실행 성공 뒤 within_min 안에 그 저장소에 커밋이 없으면 결과물 누락. stale_h = 마지막 정상 결과가 이보다 오래면 오래된 자료 (회차 사이 가장 긴 간격 + 기한보다 커야 오탐이 없다: 대시보드 15+3, 예약 작업 12+2, 사전 점검은 밤사이 12시간 무실행이 흔함). role watcher = 감시를 맡은 회차(미실행이면 감시 자체 미실행). 예약·워크플로를 바꾸면 이 표도 같이 고친다(tests/test_schedwatch.py 가 ai-hq 워크플로 cron 과 대조). A2 그림자 단계가 끝나면 hq-routine 의 commit_prefix 를 다시 정한다.",
+ "about": "예약 감시(schedwatch.py)가 보는 업무별 예정 회차·기한 표. 읽기 전용 감시만 한다(깨우기·재실행은 heal.py·precheck.kick 그대로). 시각은 UTC cron(분 시 * * 요일, 요일 0=일). kind: runs = 워크플로 실행으로 판정, commits = 저장소 커밋(메시지 앞부분)으로 판정, fresh = 회차 없이 마지막 성공 시각만. on_time_min 안에 시작하면 정시, 그 뒤 다음 회차 전까지 시작하면 지연, deadline_min 까지 아무 실행이 없으면 예약 미실행. output = 실행 성공 뒤 within_min 안에 그 저장소에 커밋이 없으면 결과물 누락. 대시보드 on_time 180분 = GitHub 예약 지연(12-08 실측 96·110분)이 흔해 기한 안 시작은 정상으로 본다. stale_h = 마지막 정상 결과가 이보다 오래면 오래된 자료 (회차 사이 가장 긴 간격 + 기한보다 커야 오탐이 없다: 대시보드 15+3, 예약 작업 12+2, 사전 점검은 밤사이 12시간 무실행이 흔함). role watcher = 감시를 맡은 회차(미실행이면 감시 자체 미실행). 예약·워크플로를 바꾸면 이 표도 같이 고친다(tests/test_schedwatch.py 가 ai-hq 워크플로 cron 과 대조). A2 그림자 단계가 끝나면 hq-routine 의 commit_prefix 를 다시 정한다.",
  "tasks": [
   {"id": "hq-dashboard", "name": "본사 대시보드 게시", "kind": "runs", "repo": "ai-hq", "workflow": "hq-dashboard.yml",
-   "cron": "7 0,9 * * *", "on_time_min": 60, "deadline_min": 180,
+   "cron": "7 0,9 * * *", "on_time_min": 180, "deadline_min": 180,
    "output": {"repo": "ai-hq-dashboard", "within_min": 15, "mode": "latest"}, "stale_h": 18},
   {"id": "hq-precheck", "name": "본사 사전 점검", "kind": "fresh", "repo": "ai-hq", "workflow": "hq-precheck.yml",
    "stale_h": 14, "role": "watcher"},
   {"id": "hq-routine", "name": "본사 하루 3번 예약 작업(Claude)", "kind": "commits", "repo": "ai-hq-inbox",
    "commit_prefix": "agenda: 그림자 회차", "cron": "13 0,6,12 * * *", "on_time_min": 30, "deadline_min": 120,
    "stale_h": 14, "role": "watcher"},
+  {"id": "hq-watcher", "name": "본사 예약 작업 회차 확인(Actions)", "kind": "runs", "repo": "ai-hq", "workflow": "hq-watcher.yml",
+   "cron": "31 2,8,14 * * *", "on_time_min": 180, "deadline_min": 300, "role": "watcher"},
   {"id": "swing-screener", "name": "스크리너", "kind": "runs", "repo": "swing-lab-engine", "workflow": "screener.yml",
    "cron": "37 22 * * 1-5", "on_time_min": 30, "deadline_min": 120, "output": {"repo": "swing-lab", "within_min": 15}},
   {"id": "chart-daily", "name": "차트 분석", "kind": "runs", "repo": "chart-ai-engine", "workflow": "chart-ai.yml",

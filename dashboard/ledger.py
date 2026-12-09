@@ -14,8 +14,9 @@
 - 승인 줄은 기록이지 권한이 아니다. 권한은 rules/approval.md 그대로이고, 이 줄은 '사람이 이 대상·SHA·범위·비용·만료로 승인했다'는 근거를 묶는다.
 - actor=ai(AI 권고) 줄은 어떤 경우에도 승인으로 세지 않는다. provenance=UNVERIFIED(확인 못 한 과거 기록) 줄도 세지 않는다. 과거 채팅 승인은 소급 기록하지 않는다.
 - 승인 필요 작업은 실행 직전 `claim`(확인 + RUNNING 기록, 잠금 안) 이 통과해야 한다: 사슬 정상 + 사람 승인 줄 + 대상·SHA 일치 + 만료 전(기록 뒤 최대 72시간)
-  + 이번 비용이 승인 범위 안(비용 미지정은 막음) + 같은 업무·SHA 의 완료·진행 중 실행 없음. 같은 원문 id 를 다른 대상·SHA·비용에 다시 쓰면 막고,
-  마지막 사람 결정(거절·보류 포함)이 정정되면 새 사람 승인이 있어야 한다.
+  + 이번 비용이 승인 범위 안(비용 미지정은 막음) + 같은 업무·SHA 의 완료·진행 중 실행 없음(정정해도 이 막음은 안 풀림) + 시도 id 는 한 번만.
+  한 사람 원문 id 는 승인 줄 하나에만 쓴다 (두 번 쓰이면 막음 → 다시 받으려면 새 원문). 마지막 사람 결정(거절·보류 포함)이 정정되면 새 사람 승인이 있어야 한다.
+  기계가 확인하는 범위 = 업무·대상·SHA·비용·만료. scope 칸은 사람이 읽는 기록이다.
   기록(쓰기·push)이 실패하면 check 에 승인이 안 보이므로 작업은 막힌다 (fail closed).
 - 지난 줄은 고치거나 지우지 않는다. 잘못 쓴 줄은 `correct` 로 정정 줄을 덧붙이고, 정정된 승인 줄은 check 가 무효로 본다.
 - 쓰기는 잠금 파일(같은 기계 동시 쓰기) + 임시 파일 뒤 교체(쓰다 끊겨도 반쪽 줄이 안 남음). 다른 기계와의 충돌은 git push 거절 →
@@ -158,7 +159,6 @@ def sync(path=PATH, order_rows=None, decision_rows=None, now=None, heads=None):
 
 
 LOCK_WAIT_S = 20
-LOCK_STALE_S = 120  # 이보다 오래된 잠금 = 죽은 쓰기가 남긴 것 → 지우고 진행 (쓰기 한 번은 1초 안)
 MAX_APPROVAL_H = 72  # 승인 기본 만료 (승인처리 72시간과 같음). 더 긴 만료는 기록하지 않음
 CMSG_RE = re.compile(r"^cmsg_[A-Za-z0-9]{8,80}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -170,23 +170,38 @@ PROVENANCE = ("chat_cited", "UNVERIFIED")
 
 
 def _lock(path):
+    """운영체제 파일 잠금 (프로세스가 죽으면 저절로 풀림 → 남은 잠금 파일을 지울 일이 없다). 잠금 파일은 지우지 않는다."""
     lock = path.with_name(path.name + ".lock")
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR)
     deadline = time.monotonic() + LOCK_WAIT_S
     while True:
         try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, f"{os.getpid()} {time.time():.0f}\n".encode())
+            if os.name == "nt":
+                import msvcrt
+                os.lseek(fd, 0, 0)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return lock, fd
-        except FileExistsError:
-            try:
-                if time.time() - lock.stat().st_mtime > LOCK_STALE_S:
-                    lock.unlink()
-                    continue
-            except FileNotFoundError:
-                continue
+        except OSError:
             if time.monotonic() > deadline:
-                raise LedgerError("기록판 잠금 대기 시간 초과 — 다른 쓰기가 끝났는지 확인 (오래된 .lock 파일이면 사람이 지움)")
-            time.sleep(0.05)
+                os.close(fd)
+                raise LedgerError("기록판 잠금 대기 시간 초과 — 다른 쓰기가 끝났는지 확인")
+            time.sleep(0.02)
+
+
+def _unlock(fd):
+    try:
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(fd, 0, 0)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 def _append(path, entries, guard=None):
@@ -232,11 +247,7 @@ def _append(path, entries, guard=None):
                 pass
         return added
     finally:
-        os.close(fd)
-        try:
-            os.unlink(lock)
-        except FileNotFoundError:
-            pass
+        _unlock(fd)
 
 
 def _now():
@@ -329,11 +340,15 @@ def record(entry, path=PATH):
     return _append(path, [entry])
 
 
-APPROVAL_SAME = ("task", "target", "sha", "decision", "cost_usd", "actor", "expires")  # 같은 원문 id 로 이 중 하나라도 다르면 막음
-
-
 def check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
-    """기록판 줄들로 승인 필요 작업 실행 가능 여부 → (통과, 이유). 하나라도 모르면 막는다."""
+    """기록판 줄들로 승인 필요 작업 실행 가능 여부 → (통과, 이유). 하나라도 모르거나 이상하면 막는다."""
+    try:
+        return _check_rows(all_rows, task, target, sha, now, cost, attempt)
+    except Exception as e:  # 형식이 이상한 줄 등 → 막음 (fail closed)
+        return False, f"확인 중 오류 ({type(e).__name__}) — 막음"
+
+
+def _check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
     sha = (sha or "").lower()
     if not SHA_RE.match(sha):
         return False, "sha 는 40자 커밋 해시 — 막음"
@@ -347,9 +362,9 @@ def check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
     voided = {r.get("of") for r in rows if r.get("kind") == "정정"}
     human = [r for r in rows if r.get("kind") == "승인" and r.get("actor") == "user" and r.get("provenance") == "chat_cited"
              and CMSG_RE.match(r.get("msg") or "")]
-    first_by_msg = {}
-    for r in sorted(human, key=lambda r: r["seq"]):
-        first_by_msg.setdefault(r["msg"], r)
+    uses = {}
+    for r in human:
+        uses[r["msg"]] = uses.get(r["msg"], 0) + 1
     mine = [r for r in human if r.get("task") == task]
     live = [r for r in mine if r["seq"] not in voided]
     if not live:
@@ -358,11 +373,10 @@ def check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
     last = max(live, key=lambda r: r["seq"])
     if any(r["seq"] in voided and r["seq"] > last["seq"] for r in mine):
         return False, "마지막 사람 결정이 정정됨 — 새 사람 승인 필요"
-    first = first_by_msg[last["msg"]]
-    if any(first.get(k) != last.get(k) for k in APPROVAL_SAME):
-        return False, f"같은 원문({last['msg']})이 다른 승인 내용에 다시 쓰임 — 새 사람 원문 필요"
+    if uses[last["msg"]] > 1:
+        return False, f"같은 원문({last['msg']})이 승인 줄 여러 개에 쓰임 — 한 원문은 한 결정만, 새 사람 원문 필요"
     try:
-        exp = min(_iso(last.get("expires"), "expires"), _iso(first.get("at"), "at") + timedelta(hours=MAX_APPROVAL_H))
+        exp = min(_iso(last.get("expires"), "expires"), _iso(last.get("at"), "at") + timedelta(hours=MAX_APPROVAL_H))
     except LedgerError:
         return False, "승인 만료 시각 못 읽음 — 막음"
     if last.get("decision") != "승인":
@@ -376,7 +390,7 @@ def check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
     ap = last.get("cost_usd")
     if c == "UNKNOWN" or (ap == "UNKNOWN" and c > 0) or (ap != "UNKNOWN" and c > ap):
         return False, f"비용 범위 밖 (승인 {ap}, 이번 {c}) — 재승인 필요"
-    runs = [r for r in rows if r.get("kind") == "실행" and r.get("task") == task and r.get("sha") == sha and r["seq"] not in voided]
+    runs = [r for r in rows if r.get("kind") == "실행" and r.get("task") == task and r.get("sha") == sha]  # 정정해도 중복 실행 막음은 그대로
     if any(r.get("state") == "COMPLETED" for r in runs):
         return False, "같은 업무·SHA 가 이미 완료됨 — 중복 실행 막음"
     open_ = {r.get("attempt") for r in runs if r.get("state") == "RUNNING"} - \
@@ -404,14 +418,21 @@ def claim(task, target, sha, attempt, cost, path=PATH, now=None):
     res = {}
 
     def guard(rows):
-        ok, why = check_rows(rows, task, target, sha, now, cost, attempt)
+        if any(r.get("kind") == "실행" and r.get("task") == task and r.get("attempt") == attempt for r in rows):
+            res["r"] = (False, f"시도 id {attempt} 는 이미 쓰임 — 새 시도 id 로")
+            raise LedgerError(res["r"][1])
+        ok, why = check_rows(rows, task, target, sha, now, cost, None)
         res["r"] = (ok, why)
         if not ok:
             raise LedgerError(why)
     try:
-        _append(path, [attempt_entry(task, attempt, "RUNNING", target, sha, at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))], guard=guard)
+        added = _append(path, [attempt_entry(task, attempt, "RUNNING", target, sha, at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))], guard=guard)
     except LedgerError as e:
         return False, res.get("r", (False, str(e)))[1]
+    except OSError as e:
+        return False, f"기록 실패 ({e}) — 막음"
+    if added != 1:
+        return False, "RUNNING 줄을 새로 쓰지 못함 — 막음"
     return res["r"]
 
 
