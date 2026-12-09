@@ -701,17 +701,26 @@ def write_sync_state(path, appended, error=None, order_rows=None, decision_rows=
 SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 
 
-def reconcile(items, since, path=PATH, now=None):
-    """예약 대조(R2): 서버가 채운 사용자 원문 목록(id·author·at·선택 body_sha256)과 기록판을 원문 id 로 대조해 누락만 intake 로 보충.
-    since(ISO UTC) 이후 원문만 다룬다 — 그 전 구간은 소급 기록하지 않고 UNKNOWN 으로 남긴다 (사용자 12-10: 근거 없는 소급 복구 금지).
-    원문 id 가 어느 지시·승인 줄에든 이미 있으면 건너뜀(중복 방지). author 가 user 가 아니면 건너뜀. 승인으로 해석하지 않는다.
-    결과를 사슬 밖 상태 파일에 남긴다 (조회 실패는 호출자가 write_reconcile_state(None) 로 NOT_RUN 기록).
-    → {"checked","already","appended","skipped"}"""
-    _need(isinstance(items, list), "원문 목록은 JSON 배열이어야 함")
-    _need(items, "원문 목록이 비어 있음 — 조회 실패일 수 있어 '0건 확인'으로 기록하지 않음")
+def reconcile(payload, since, path=PATH, now=None):
+    """예약 대조(R2): 서버가 채운 사용자 원문 목록과 기록판을 원문 id 로 대조해 누락 지시만 intake 식 줄로 보충한다.
+    payload = {"items":[{id,author,at,body_sha256?}], "complete":bool, "pages":int, "has_more":bool} 또는 목록만(완전성 미확인 = PARTIAL).
+    complete 가 True 이고 has_more 가 False 일 때만 '전체 조회 성공'. 부분 조회는 찾은 누락만 보충하되 상태는 PARTIAL (전체 성공으로 안 침).
+    since(ISO UTC) 이후만 다룬다 — 그 전 구간은 소급 안 함(UNKNOWN). 원문 id 가 어느 지시·승인 줄에든 있으면 건너뜀(잠금 안에서도 확인).
+    author 가 user 가 아니면 건너뜀. 본문은 받지도 쓰지도 않는다(정해진 칸만 읽음 → body_sha256 만 보관). 승인으로 해석하지 않는다.
+    기존 줄은 안 건드린다 (덧붙이기만). 결과는 사슬 밖 상태 파일에. 실패(예외)는 호출자가 NOT_RUN 으로 기록."""
+    if isinstance(payload, list):
+        items, complete = payload, False
+    else:
+        _need(isinstance(payload, dict) and isinstance(payload.get("items"), list), "원문 목록은 JSON 배열이거나 items 배열을 가진 객체")
+        items = payload["items"]
+        pg = payload.get("pages")
+        complete = payload.get("complete") is True and payload.get("has_more") is False and type(pg) is int and pg >= 1  # 페이지 수 없으면 완전성 미확인
+    _need(items or complete, "원문 목록이 비어 있고 전체 조회 완료 표시도 없음 — 조회 실패일 수 있어 '0건 확인'으로 기록하지 않음")
     since_dt = _iso(since, "since")
     have = {r.get("msg") for r in read(path) if isinstance(r, dict) and r.get("msg")}
-    out = {"checked": 0, "already": 0, "appended": 0, "skipped": []}
+    out = {"checked": 0, "already": 0, "missing": 0, "appended": 0, "skipped": [], "invalid": 0, "complete": complete,
+           "pages": payload.get("pages") if isinstance(payload, dict) and type(payload.get("pages")) is int else None,
+           "last_checked_at": None}
     fresh, seen = [], set()
     for it in items:
         mid = it.get("id") if isinstance(it, dict) else None
@@ -722,9 +731,12 @@ def reconcile(items, since, path=PATH, now=None):
             if at < since_dt:
                 continue  # since 이전 = 대조 범위 밖 (소급 안 함)
             out["checked"] += 1
+            if out["last_checked_at"] is None or it["at"] > out["last_checked_at"]:
+                out["last_checked_at"] = it["at"]
             if mid in have or mid in seen:
                 out["already"] += 1
                 continue
+            out["missing"] += 1
             sha = it.get("body_sha256")
             _need(sha is None or (isinstance(sha, str) and SHA256_RE.match(sha)), "body_sha256 는 64자 hex")
             e = order_entry("msg-" + (mid or "")[-16:], mid, "", at=it.get("at"))
@@ -734,13 +746,18 @@ def reconcile(items, since, path=PATH, now=None):
             fresh.append(e)
         except LedgerError as ex:
             out["skipped"].append((mid, str(ex)))
+            if "작성자가 user 가 아님" not in str(ex):
+                out["invalid"] += 1  # 형식 불량 = 확인하지 못한 항목 → 전체 성공으로 안 침 (user 아닌 글은 정상 제외)
     out["appended"] = _append(path, fresh, unique_msg=True) if fresh else 0
+    if out["invalid"]:
+        out["complete"] = False
     write_reconcile_state(path, out, since, now=now)
     return out
 
 
-def write_reconcile_state(path, result, since=None, now=None):
-    """reconcile 결과(또는 result=None → 조회 실패 NOT_RUN)를 ledger_sync.json 에 합쳐 씀. NOT_RUN 은 '기록 없음 0건'과 다르다."""
+def write_reconcile_state(path, result, since=None, now=None, error=None):
+    """reconcile 결과를 ledger_sync.json 에 합쳐 씀. result=None → 조회·대조 실패 NOT_RUN (다른 값은 0건이 아님, 마지막 성공 시각은 유지).
+    status: OK(전체 조회 성공) · PARTIAL(부분·완전성 미확인) · NOT_RUN. last_success_at 은 OK 일 때만 갱신."""
     target = Path(path).parent / SYNC_STATE
     try:
         st = json.loads(target.read_text(encoding="utf-8"))
@@ -748,9 +765,18 @@ def write_reconcile_state(path, result, since=None, now=None):
             st = {}
     except (OSError, ValueError):
         st = {}
-    st["reconcile"] = ({"status": "NOT_RUN", "at": now or _now()} if result is None else
-                       {"status": "OK", "at": now or _now(), "since": since, "checked": result["checked"],
-                        "already": result["already"], "appended": result["appended"], "skipped": len(result["skipped"])})
+    prev = st.get("reconcile") if isinstance(st.get("reconcile"), dict) else {}
+    at = now or _now()
+    if result is None:
+        rec = {"status": "NOT_RUN", "at": at, "error": (error or "조회 실패")[:120]}
+    else:
+        rec = {"status": "OK" if result["complete"] else "PARTIAL", "at": at, "since": since, "complete": result["complete"],
+               "pages": result.get("pages"), "checked": result["checked"], "already": result["already"],
+               "missing": result["missing"], "recovered": result["appended"],
+               "unrecovered": result["missing"] - result["appended"], "skipped": len(result["skipped"]),
+               "last_checked_at": result["last_checked_at"]}
+    rec["last_success_at"] = at if rec["status"] == "OK" else prev.get("last_success_at")
+    st["reconcile"] = rec
     tmp = target.with_name(f".{SYNC_STATE}.tmp")
     try:
         tmp.write_text(json.dumps(st, ensure_ascii=False, sort_keys=True), encoding="utf-8")
@@ -776,12 +802,12 @@ def main(argv=None):
             try:
                 data = json.loads(Path(a.file).read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                write_reconcile_state(PATH, None)
+                write_reconcile_state(PATH, None, error="원문 목록 파일을 못 읽음")
                 raise LedgerError("원문 목록을 못 읽음 — 대조 NOT_RUN")
             try:
                 r = reconcile(data, a.since)
             except Exception as e:  # noqa: BLE001 — 어떤 실패든 이전 OK 가 남지 않게 NOT_RUN 기록
-                write_reconcile_state(PATH, None)
+                write_reconcile_state(PATH, None, error=(str(e) or type(e).__name__))
                 raise LedgerError(f"대조 실패 — NOT_RUN: {str(e) or type(e).__name__}")
             for mid, why in r["skipped"]:
                 print(f"건너뜀 {mid}: {why}")

@@ -590,7 +590,7 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(ledger.read(self.p)[0]["body_sha256"], "a" * 64)
         r2 = ledger.reconcile(items, self.SINCE, self.p)
         self.assertEqual((r2["already"], r2["appended"]), (1, 0))
-        self.assertEqual(self.state()["reconcile"]["status"], "OK")
+        self.assertEqual(self.state()["reconcile"]["status"], "PARTIAL")  # 목록만 = 완전성 미확인
         self.assertTrue(ledger.verify(self.p)[0])
 
     def test_no_duplicate_with_order_or_approval_path(self):
@@ -606,7 +606,7 @@ class ReconcileTest(unittest.TestCase):
 
     def test_not_run_state_is_distinct_and_refuses_broken_chain(self):
         ledger.write_reconcile_state(self.p, None, now=AT)
-        self.assertEqual(self.state()["reconcile"], {"status": "NOT_RUN", "at": AT})
+        self.assertEqual(self.state()["reconcile"]["status"], "NOT_RUN")
         ledger.reconcile([{"id": MSG, "author": "user", "at": AT}], self.SINCE, self.p)
         self.p.write_text(self.p.read_text(encoding="utf-8").replace('"label": "채팅 지시"', '"label": "변조"'), encoding="utf-8")
         with self.assertRaises(ledger.LedgerError):
@@ -623,9 +623,11 @@ class ReconcileTest(unittest.TestCase):
     def test_sync_state_keeps_reconcile_and_empty_list_refused(self):
         ledger.reconcile([{"id": MSG, "author": "user", "at": AT}], self.SINCE, self.p)
         ledger.write_sync_state(self.p, 0, order_rows=[], decision_rows=[], now=AT)
-        self.assertEqual(self.state()["reconcile"]["status"], "OK")
+        self.assertEqual(self.state()["reconcile"]["status"], "PARTIAL")
         with self.assertRaises(ledger.LedgerError):
             ledger.reconcile([], self.SINCE, self.p)
+        with self.assertRaises(ledger.LedgerError):  # 빈 목록 + 완료 표시 없음
+            ledger.reconcile({"items": [], "complete": False}, self.SINCE, self.p)
 
     def test_unique_msg_inside_lock(self):
         # 대조 뒤 다른 경로가 같은 원문을 쓴 경우를 _append 가 잠금 안에서 거름
@@ -633,3 +635,118 @@ class ReconcileTest(unittest.TestCase):
         ledger.record(ledger.order_entry("other", MSG, "", at=AT), self.p)
         self.assertEqual(ledger._append(self.p, [e], unique_msg=True), 0)
         self.assertEqual(len(ledger.read(self.p)), 1)
+
+
+class ReconcileR2Test(unittest.TestCase):
+    """12-10 사용자 CONDITIONAL GO 3절 필수 검증: 완전성·페이지·마지막 지점·중단 재시도·부분 조회·동시 실행·민감정보·기존 기록 무변경."""
+    SINCE = "2026-12-09T00:00:00Z"
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.p = self.d / "ledger.jsonl"
+
+    def state(self):
+        return json.loads((self.d / ledger.SYNC_STATE).read_text(encoding="utf-8"))["reconcile"]
+
+    def pay(self, n, complete=True, has_more=False, pages=3):
+        return {"items": [{"id": f"cmsg_PAGE{i:020d}", "author": "user", "at": f"2026-12-09T{10 + i // 60:02d}:{i % 60:02d}:00Z"} for i in range(n)],
+                "complete": complete, "has_more": has_more, "pages": pages}
+
+    def test_full_multi_page_ok_and_last_checked_point(self):
+        r = ledger.reconcile(self.pay(130), self.SINCE, self.p, now=AT)
+        st = self.state()
+        self.assertEqual((st["status"], st["checked"], st["missing"], st["recovered"], st["unrecovered"], st["pages"]), ("OK", 130, 130, 130, 0, 3))
+        self.assertEqual(st["last_checked_at"], "2026-12-09T12:09:00Z")  # 가장 늦은 원문 시각
+        self.assertEqual(st["last_success_at"], AT)
+        self.assertEqual(ledger.reconcile(self.pay(130), self.SINCE, self.p)["appended"], 0)
+
+    def test_partial_fetch_never_counts_as_success(self):
+        ledger.reconcile(self.pay(5), self.SINCE, self.p, now=AT)  # 성공 1회
+        for pay in (self.pay(3, complete=False), self.pay(3, complete=True, has_more=True)):
+            ledger.reconcile(pay, self.SINCE, self.p, now="2026-12-09T20:00:00Z")
+            st = self.state()
+            self.assertEqual(st["status"], "PARTIAL")
+            self.assertEqual(st["last_success_at"], AT)  # 부분 조회는 마지막 성공 시각을 갱신하지 않음
+
+    def test_failure_is_not_run_and_keeps_last_success(self):
+        ledger.reconcile(self.pay(2), self.SINCE, self.p, now=AT)
+        ledger.write_reconcile_state(self.p, None, now="2026-12-09T20:00:00Z", error="조회 도구 오류")
+        st = self.state()
+        self.assertEqual((st["status"], st["error"], st["last_success_at"]), ("NOT_RUN", "조회 도구 오류", AT))
+        self.assertNotIn("checked", st)  # 0건으로 표시하지 않음
+
+    def test_complete_empty_window_is_ok_zero(self):
+        ledger.reconcile({"items": [], "complete": True, "has_more": False, "pages": 1}, self.SINCE, self.p, now=AT)
+        st = self.state()
+        self.assertEqual((st["status"], st["checked"]), ("OK", 0))
+
+    def test_interrupted_append_then_retry_has_no_duplicates(self):
+        real = ledger._append
+        calls = {"n": 0}
+
+        def boom(*a, **k):
+            calls["n"] += 1
+            raise OSError("중단")
+        with mock.patch.object(ledger, "_append", boom):
+            with self.assertRaises(OSError):
+                ledger.reconcile(self.pay(4), self.SINCE, self.p)
+        self.assertFalse(self.p.exists() and ledger.read(self.p))  # 반쪽 기록 없음
+        ledger.reconcile(self.pay(4), self.SINCE, self.p)
+        ledger.reconcile(self.pay(4), self.SINCE, self.p)
+        self.assertEqual(len(ledger.read(self.p)), 4)
+        self.assertTrue(ledger.verify(self.p)[0])
+
+    def test_sensitive_body_never_stored_and_existing_rows_unchanged(self):
+        ledger.record(ledger.order_entry("t0", MSG2, "기존", at=AT), self.p)
+        before = self.p.read_text(encoding="utf-8")
+        pay = self.pay(1)
+        pay["items"][0]["body"] = "SECRET-TOKEN-xyz"
+        pay["items"][0]["body_sha256"] = "c" * 64
+        ledger.reconcile(pay, self.SINCE, self.p)
+        after = self.p.read_text(encoding="utf-8")
+        self.assertTrue(after.startswith(before))  # 기존 줄 불변 (덧붙이기만)
+        self.assertNotIn("SECRET-TOKEN", after)
+        self.assertNotIn("SECRET-TOKEN", (self.d / ledger.SYNC_STATE).read_text(encoding="utf-8"))
+
+    def test_reconcile_creates_no_approval_or_budget_authority(self):
+        ledger.reconcile(self.pay(3), self.SINCE, self.p)
+        rows = ledger.read(self.p)
+        self.assertTrue(all(r["kind"] == "지시" and r["state"] == "RECEIVED" for r in rows))
+        self.assertFalse(ledger.check_at("msg-x", "ai-hq#1", SHA, NOW, path=self.p, cost=0)[0])
+
+    def test_concurrent_reconcile_and_intake_no_duplicate(self):
+        errs = []
+
+        def run(fn):
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001
+                errs.append(e)
+        payload = self.pay(25)
+        ts = [threading.Thread(target=run, args=(lambda: ledger.reconcile(payload, self.SINCE, self.p),)) for _ in range(3)]
+        ts += [threading.Thread(target=run, args=(lambda: ledger.intake(payload["items"], self.p),)) for _ in range(3)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(errs, [])
+        msgs = [r["msg"] for r in ledger.read(self.p)]
+        self.assertEqual(len(msgs), len(set(msgs)))
+        self.assertEqual(len(msgs), 25)
+        self.assertTrue(ledger.verify(self.p)[0])
+
+    def test_invalid_item_or_missing_pages_blocks_ok(self):
+        pay = self.pay(3)
+        pay["items"].append({"id": "bad", "author": "user", "at": AT})  # 형식 불량 = 확인 못 한 항목
+        ledger.reconcile(pay, self.SINCE, self.p, now=AT)
+        self.assertEqual((self.state()["status"], self.state()["last_success_at"]), ("PARTIAL", None))
+        for pg in (0, -1, None):
+            pay2 = self.pay(2, pages=pg)
+            if pg is None:
+                del pay2["pages"]
+            ledger.reconcile(pay2, self.SINCE, self.p)
+            self.assertEqual(self.state()["status"], "PARTIAL")
+
+    def test_non_user_items_are_normal_exclusion(self):
+        pay = self.pay(2)
+        pay["items"].append({"id": "cmsg_AGENT00000000000000009", "author": "agent", "at": AT})
+        ledger.reconcile(pay, self.SINCE, self.p, now=AT)
+        self.assertEqual(self.state()["status"], "OK")
