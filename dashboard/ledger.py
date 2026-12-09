@@ -641,16 +641,76 @@ def view(path=PATH, limit=80):
     return ev, [chain]
 
 
+def intake(items, path=PATH):
+    """사용자 원문 목록(서버가 복사한 cited: id·author·at)을 지시 줄로 한 번에 덧붙임 (멱등: 업무 id 가 원문 id 에서 정해져 같은 원문은 1줄).
+    주의: 같은 원문을 `order --task X` 로도 쓰면 key 가 달라 두 줄 — 한 원문은 한 경로로만. AI 가 요약·해석을 쓰지 않는다 (note 빈칸). author 가 user 가 아닌 항목·형식 오류 항목은 쓰지 않고 이유를 돌려준다 → (덧붙임 수, [(id, 이유)])."""
+    _need(isinstance(items, list), "원문 목록은 JSON 배열이어야 함")
+    new, skipped = [], []
+    for it in items:
+        mid = it.get("id") if isinstance(it, dict) else None
+        try:
+            _need(isinstance(it, dict), "항목이 객체가 아님")
+            _need(it.get("author") == "user", "작성자가 user 가 아님 (AI·다른 세션 글은 지시로 안 적음)")
+            new.append(order_entry("msg-" + (mid or "")[-16:], mid, "", at=it.get("at")))
+        except LedgerError as e:
+            skipped.append((mid, str(e)))
+    seen, uniq = set(), []
+    for e in new:
+        if e["key"] not in seen:
+            seen.add(e["key"])
+            uniq.append(e)
+    return (_append(path, uniq) if uniq else 0), skipped
+
+
+SYNC_STATE = "ledger_sync.json"
+
+
+def write_sync_state(path, appended, error=None, order_rows=None, decision_rows=None, now=None):
+    """sync 결과를 사슬 밖 상태 파일에 남김 — '입력 없음(appended 0, source_ok true)' 과 '수집 실패(source_ok false)' 를 가르기 위함.
+    source_ok = '원본을 예외 없이 읽음' (orders.read 는 없는 파일·깨진 줄을 건너뛰어 원본 소실은 못 잡음 — 한계).
+    last_input_at = 두 원본(지시·승인)에서 읽은 가장 늦은 시각 (읽지 못했으면 null). 사슬 줄이 아니라 권한 근거가 아니다."""
+    ok_src = error is None
+    last_in = None
+    try:
+        for r in list(orders.read() if order_rows is None else order_rows) + list(expiry.read() if decision_rows is None else decision_rows):
+            at = r.get("at") if isinstance(r, dict) else None
+            if isinstance(at, str) and ISO_RE.match(at) and (last_in is None or at > last_in):
+                last_in = at
+    except Exception:  # noqa: BLE001 — 원본을 못 읽음 = 수집 실패로 기록
+        ok_src, error = False, error or "원본 읽기 실패"
+    st = {"last_sync_at": now or _now(), "appended": appended, "source_ok": ok_src, "error": error, "last_input_at": last_in}
+    target = Path(path).parent / SYNC_STATE
+    tmp = target.with_name(f".{SYNC_STATE}.tmp")
+    try:
+        tmp.write_text(json.dumps(st, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError:
+        pass  # 상태 파일은 보조 — 못 써도 사슬·사전 점검은 계속
+    return st
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim", "orphans", "audit"])
+    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim", "orphans", "audit", "intake"])
     for k in ("task", "msg", "note", "req", "decision", "actor", "target", "sha", "scope", "cost", "expires", "attempt",
               "state", "result", "evidence", "why"):
         ap.add_argument(f"--{k}")
     ap.add_argument("--provenance", default="chat_cited")
+    ap.add_argument("--file")
     ap.add_argument("--seq", type=int)
     a = ap.parse_args(argv)
     try:
+        if a.cmd == "intake":
+            _need(a.file, "--file 필요")
+            try:
+                data = json.loads(Path(a.file).read_text(encoding="utf-8"))
+            except ValueError:
+                raise LedgerError("--file 이 JSON 이 아님")
+            n_new, skipped = intake(data)
+            for mid, why in skipped:
+                print(f"건너뜀 {mid}: {why}")
+            print(f"덧붙임 {n_new} · 건너뜀 {len(skipped)}")
+            return
         if a.cmd == "order":
             print(f"덧붙임 {record(order_entry(a.task, a.msg, a.note, provenance=a.provenance))}")
             return
@@ -693,9 +753,12 @@ def main(argv=None):
                 if h:
                     heads[(repo, int(num))] = h
         try:
-            print(f"덧붙임 {sync(heads=heads)}")
-        except LedgerError as e:
-            sys.exit(str(e))
+            n_new = sync(heads=heads)
+        except Exception as e:  # noqa: BLE001 — 어떤 실패든 '정상' 상태가 남지 않게 실패로 기록
+            write_sync_state(PATH, 0, error=(str(e) or type(e).__name__)[:120])
+            sys.exit(str(e) or type(e).__name__)
+        write_sync_state(PATH, n_new)
+        print(f"덧붙임 {n_new}")
     elif a.cmd == "verify":
         ok, n, last, bad = verify()
         print(f"{'정상' if ok else '깨짐'} · {n}줄 · 마지막 해시 {last[:12]}" + (f" · {bad}번째 줄" if bad else ""))

@@ -516,3 +516,55 @@ class ClaimFailures(Base):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("고아 의심 1건", r.stdout)
         self.assertEqual(len(ledger.read(self.path)), 2)  # 읽기만
+
+
+class IntakeAndSyncStateTest(unittest.TestCase):
+    """12-10 R1 intake(멱등·AI 작성자 거부) · R4 sync 상태 파일(입력 없음 vs 수집 실패)."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.p = self.d / "ledger.jsonl"
+
+    def items(self):
+        return [{"id": MSG, "author": "user", "at": AT}, {"id": MSG2, "author": "agent", "at": AT}]
+
+    def test_intake_idempotent_and_skips_non_user(self):
+        n, skipped = ledger.intake(self.items(), self.p)
+        self.assertEqual((n, len(skipped)), (1, 1))
+        self.assertEqual(ledger.intake(self.items(), self.p)[0], 0)
+        rows = ledger.read(self.p)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["msg"], rows[0]["note"], rows[0]["provenance"]), (MSG, "", "chat_cited"))
+        self.assertTrue(ledger.verify(self.p)[0])
+
+    def test_intake_never_makes_approval_and_rejects_bad_input(self):
+        ledger.intake(self.items(), self.p)
+        ok, why = ledger.check_at("msg-x", "ai-hq#1", SHA, NOW, path=self.p, cost=0)
+        self.assertFalse(ok)  # 지시 줄은 승인이 아님
+        n, sk = ledger.intake([{"id": "bad", "author": "user", "at": AT}, "x", {"id": MSG, "author": "user", "at": "어제"}], self.p)
+        self.assertEqual((n, len(sk)), (0, 3))
+
+    def test_intake_refuses_broken_chain(self):
+        ledger.intake(self.items(), self.p)
+        self.p.write_text(self.p.read_text(encoding="utf-8").replace('"label": "채팅 지시"', '"label": "변조"'), encoding="utf-8")
+        with self.assertRaises(ledger.LedgerError):
+            ledger.intake([{"id": MSG2, "author": "user", "at": AT}], self.p)
+
+    def test_sync_state_separates_no_input_from_failure(self):
+        st = ledger.write_sync_state(self.p, 0, order_rows=[{"at": "2026-12-04T06:15:40Z"}], decision_rows=[], now=AT)
+        self.assertEqual((st["appended"], st["source_ok"], st["last_input_at"]), (0, True, "2026-12-04T06:15:40Z"))
+        st = ledger.write_sync_state(self.p, 0, error="사슬 깨짐", order_rows=[], decision_rows=[], now=AT)
+        self.assertFalse(st["source_ok"])
+        self.assertEqual(json.loads((self.d / ledger.SYNC_STATE).read_text(encoding="utf-8"))["error"], "사슬 깨짐")
+        self.assertEqual(ledger.verify(self.p)[1], 0)  # 상태 파일은 사슬을 안 건드림
+
+    def test_sync_state_unreadable_source_is_failure(self):
+        def boom():
+            raise OSError("읽기 실패")
+            yield
+        st = ledger.write_sync_state(self.p, 0, order_rows=boom(), decision_rows=[], now=AT)
+        self.assertFalse(st["source_ok"])
+
+    def test_intake_rejects_non_list(self):
+        with self.assertRaises(ledger.LedgerError):
+            ledger.intake({"id": MSG}, self.p)

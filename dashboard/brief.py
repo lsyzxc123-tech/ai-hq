@@ -88,8 +88,15 @@ def read_ledger(path, now):
         open_runs = ledger._open_runs(runs, now) if ok else []
     except Exception as e:  # noqa: BLE001 — 읽기 실패는 '모름'으로
         return {"name": "ledger", "status": "unreadable", "asof": None, "error": type(e).__name__}, None
+    sync_state = None  # 보조 상태 파일(ledger_sync.json): 없거나 못 읽으면 None = 수집 상태 모름
+    try:
+        sync_state = json.loads((path.parent / ledger.SYNC_STATE).read_text(encoding="utf-8"))
+        if not isinstance(sync_state, dict):
+            sync_state = None
+    except (OSError, ValueError):
+        pass
     return {"name": "ledger", "status": "ok", "asof": _iso(now), "chain_ok": ok, "events": n, "broken_at": bad,
-            "head": (last or "")[:12], "orphans": orph, "open_runs": open_runs}, rows
+            "head": (last or "")[:12], "orphans": orph, "open_runs": open_runs, "sync": sync_state}, rows
 
 
 def read_json(name, path, now):
@@ -195,6 +202,13 @@ def ledger_items(it, st, rows, now):
             it.add("recommendation", "ledger", "채팅에서 받은 지시·승인은 ledger.py order/approve 로 기록 (기록 없으면 claim 이 막음)", basis=[e])
     else:
         it.add("unverified", "ledger", "기록판에 시각이 있는 줄이 없음 — 최신 여부는 모름", ev)
+    ss = st.get("sync")
+    if not ss:
+        it.add("unverified", "ledger", "기록판 수집 상태 파일이 없음 — '입력 없음'인지 '수집 실패'인지 모름", ev)
+    elif ss.get("source_ok") is not True:
+        it.add("fact", "ledger", f"기록판 수집 실패 또는 상태 불명: {ss.get('error') or '원인 미상'} (마지막 시도 {ss.get('last_sync_at')})", ev)
+    else:
+        it.add("fact", "ledger", f"기록판 수집 정상(마지막 {ss.get('last_sync_at')}, 덧붙임 {ss.get('appended')}건), 원본의 마지막 입력 시각 {ss.get('last_input_at') or '없음'}", ev)
     srt, wait = pending_approvals(rows, now)
     if wait:
         ids = ", ".join(f"{r['kind']} {r.get('ref')}" + (f" → {r['target']}" if r.get("target") else "") for r in wait[:MAX_LIST]) + (f" 외 {len(wait) - MAX_LIST}건" if len(wait) > MAX_LIST else "")
