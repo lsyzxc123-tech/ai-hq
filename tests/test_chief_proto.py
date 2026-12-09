@@ -17,7 +17,9 @@ class ChiefProto(unittest.TestCase):
 
     def test_read_only_no_network_no_storage(self):
         for bad in ("fetch(", "XMLHttpRequest", "sendBeacon", "WebSocket", "localStorage", "sessionStorage",
-                    "document.cookie", "http://", "https://", "<form action", "Authorization", "Bearer"):
+                    "document.cookie", "http://", "https://", "Authorization", "Bearer", "eval(", "new Function",
+                    "<script src", "<link", "<img", "<iframe", "window.open", "location.", "import(", "navigator.",
+                    "indexedDB", "@import", "url("):
             self.assertNotIn(bad, HTML, bad)
 
     def test_marked_synthetic_and_noindex(self):
@@ -38,6 +40,18 @@ class ChiefProto(unittest.TestCase):
     def test_every_card_has_source_line(self):
         self.assertEqual(len(re.findall(r'<section class="card">', HTML)), 9)
         self.assertEqual(len(re.findall(r'class="src"', HTML)), 9)
+
+    def test_commands_match_console(self):
+        # 화면이 안내하는 채팅 문법은 Console 의 정규식과 같아야 한다 (거절·보류·지시: 는 명령이 아님)
+        import sys
+        sys.path.insert(0, str(HQ))
+        from hq_core.console import Console
+        for ok in ("승인 #12", "상태", "대기", "목표 예시"):
+            self.assertTrue(Console.COMMANDS.match(ok) or Console.GOAL.match(ok), ok)
+        for bad in ("거절 D-1", "보류 D-1", "지시: 예시"):
+            self.assertFalse(Console.COMMANDS.match(bad) or Console.GOAL.match(bad), bad)
+        self.assertNotIn("지시: …", HTML)
+        self.assertNotIn("거절 ${d.id}", HTML)
 
     def test_unknown_never_shown_as_zero(self):
         self.assertIn("비용 모름", HTML)
