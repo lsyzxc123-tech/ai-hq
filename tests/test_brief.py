@@ -372,5 +372,18 @@ class Write(Base):
         self.assertEqual(json.loads(buf.getvalue())["mode"], "read_only")
 
 
+class RealFreezeTable(unittest.TestCase):
+    def test_real_table_is_readable_by_brief(self):
+        """PAR-D 가 만든 실제 registry/freezes.json 을 브리핑이 읽을 수 있다 (표 모양 호환)."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            led = Path(d) / "l.jsonl"
+            ledger.record(ledger.order_entry("T1", MSG, "x", at=iso(NOW - timedelta(hours=1))), led)
+            b = brief.build(now=NOW, ledger_path=led, watch_runner=None, usage_path=Path(d) / "n.json", det_hash=lambda: "h" * 16)
+        self.assertEqual(brief.check_brief(b), [])
+        self.assertEqual(next(i for i in b["inputs"] if i["name"] == "freezes")["status"], "ok")
+        self.assertTrue(any("동결 통합표" in x["text"] and x["kind"] == "fact" for x in b["items"]))
+
+
 if __name__ == "__main__":
     unittest.main()
