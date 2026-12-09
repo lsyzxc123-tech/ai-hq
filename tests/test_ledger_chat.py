@@ -420,3 +420,97 @@ class Review3(Base):
         e = appr(target="ai-hq:docs/a.md")
         self.assertEqual(e["evidence"], "")
         self.assertTrue(appr()["evidence"].endswith("/ai-hq/pull/152"))
+
+
+class ClaimFailures(Base):
+    """ChatGPT P0 검토 3절: claim 직후 종료 · 실행 성공 뒤 결과 기록 실패 · 원격 push 충돌 재검증.
+    고아 RUNNING 은 탐지·차단만 하고 자동으로 풀지 않는다 (사람이 실제 결과를 확인하고 기록)."""
+
+    def claim(self, attempt, path=None, now=NOW):
+        return ledger.claim("t1", "ai-hq#152", SHA, attempt, 0, path=path or self.path, now=now)
+
+    def test_killed_right_after_claim(self):
+        ledger.record(appr(), self.path)
+        code = ("import sys, os; sys.path.insert(0, sys.argv[1]); import ledger; from datetime import datetime, timezone; "
+                "from pathlib import Path; ok, why = ledger.claim('t1', 'ai-hq#152', sys.argv[3], 'x1', 0, path=Path(sys.argv[2]), "
+                "now=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)); os._exit(9 if ok else 3)")
+        r = subprocess.run([sys.executable, "-c", code, str(HQ / "dashboard"), str(self.path), SHA])
+        self.assertEqual(r.returncode, 9)  # 실행권 확보 직후 강제 종료
+        self.ok()
+        self.assertEqual([x["state"] for x in ledger.read(self.path) if x.get("kind") == "실행"], ["RUNNING"])
+        ok, why = self.claim("x2")
+        self.assertFalse(ok)
+        self.assertNotIn("고아", why)  # 아직 6시간 안
+        later = datetime(2026, 12, 9, 18, 30, tzinfo=timezone.utc)
+        ok, why = self.claim("x2", now=later)
+        self.assertFalse(ok)  # 고아여도 자동 해제 안 함
+        self.assertIn("고아 의심 x1", why)
+        self.assertEqual([o["attempt"] for o in ledger.orphans(self.path, now=later)], ["x1"])
+        self.assertEqual(ledger.orphans(self.path, now=NOW), [])
+        # 사람이 실제 결과를 확인하고 FAILED 기록 → 그때만 새 시도 가능
+        ledger.record(ledger.attempt_entry("t1", "x1", "FAILED", "ai-hq#152", SHA, result="종료 확인, 외부 변경 없음", at="2026-12-09T18:31:00Z"), self.path)
+        self.assertTrue(self.claim("x2", now=later)[0])
+        self.assertEqual(ledger.orphans(self.path, now=later), [])
+
+    def test_success_then_result_record_failed(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(self.claim("x1")[0])
+        # 외부 작업은 성공했는데 COMPLETED 기록이 실패
+        with mock.patch("ledger.os.replace", side_effect=OSError("push·디스크 실패")):
+            with self.assertRaises(OSError):
+                ledger.record(ledger.attempt_entry("t1", "x1", "COMPLETED", "ai-hq#152", SHA, at=AT), self.path)
+        self.ok()
+        ok, why = self.claim("x2")
+        self.assertFalse(ok)  # 결과를 모르면 RUNNING 으로 남아 재실행 막음 (중복 실행 없음)
+        self.assertIn("실행 중", why)
+        later = datetime(2026, 12, 9, 18, 30, tzinfo=timezone.utc)
+        self.assertEqual([o["attempt"] for o in ledger.orphans(self.path, now=later)], ["x1"])
+        # 사람이 결과물을 확인하고 COMPLETED 를 다시 기록 → 같은 승인으로 다시 실행 못 함
+        ledger.record(ledger.attempt_entry("t1", "x1", "COMPLETED", "ai-hq#152", SHA, evidence="https://github.com/o/r/pull/1",
+                                           at="2026-12-09T18:31:00Z"), self.path)
+        ok, why = self.claim("x3", now=later)
+        self.assertFalse(ok)
+        self.assertIn("이미 완료", why)
+        self.assertEqual(ledger.orphans(self.path, now=later), [])
+
+    def test_remote_push_conflict_revalidates(self):
+        import shutil
+        ledger.record(appr(), self.path)  # self.path = 원격(보관함 main) 역할
+        base = self.path.read_text(encoding="utf-8")
+        a = Path(self.dir.name) / "a.jsonl"
+        b = Path(self.dir.name) / "b.jsonl"
+        shutil.copy(self.path, a)
+        shutil.copy(self.path, b)
+
+        def push(local, seen):  # 원격이 내가 받은 뒤 바뀌었으면 거절 (강제 push 안 함)
+            if self.path.read_text(encoding="utf-8") != seen:
+                return False
+            shutil.copy(local, self.path)
+            return True
+
+        self.assertTrue(self.claim("xa", path=a)[0])
+        self.assertTrue(push(a, base))  # A 가 먼저 확정 → A 만 실행
+        self.assertTrue(self.claim("xb", path=b)[0])  # B 는 로컬에선 통과하지만
+        self.assertFalse(push(b, base))  # push 거절 → 실행 금지
+        shutil.copy(self.path, b)  # 원격으로 되돌린 뒤 다시 claim (재검증)
+        ok, why = self.claim("xb", path=b)
+        self.assertFalse(ok)
+        self.assertIn("실행 중", why)
+        self.assertTrue(ledger.verify(self.path)[0])
+        self.assertEqual([x["attempt"] for x in ledger.read(self.path) if x.get("kind") == "실행"], ["xa"])
+        # A 완료 뒤에도 같은 승인을 B 가 다시 쓰지 못함 (동일 승인 중복 소비 방지)
+        ledger.record(ledger.attempt_entry("t1", "xa", "COMPLETED", "ai-hq#152", SHA, at=AT), a)
+        self.assertTrue(push(a, self.path.read_text(encoding="utf-8")))
+        shutil.copy(self.path, b)
+        ok, why = self.claim("xb2", path=b)
+        self.assertFalse(ok)
+        self.assertIn("이미 완료", why)
+
+    def test_orphans_cli(self):
+        ledger.record(appr(), self.path)
+        ledger.record(ledger.attempt_entry("t1", "x1", "RUNNING", "ai-hq#152", SHA, at="2026-01-01T00:00:00Z"), self.path)
+        r = subprocess.run([sys.executable, str(HQ / "dashboard" / "ledger.py"), "orphans"], capture_output=True, text=True,
+                           env={**os.environ, "HQ_INBOX": self.dir.name})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("고아 의심 1건", r.stdout)
+        self.assertEqual(len(ledger.read(self.path)), 2)  # 읽기만

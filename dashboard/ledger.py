@@ -159,6 +159,7 @@ def sync(path=PATH, order_rows=None, decision_rows=None, now=None, heads=None):
 
 
 LOCK_WAIT_S = 20
+ORPHAN_H = 6  # RUNNING 이 이보다 오래면 고아 의심 (탐지·차단만, 자동 해제 안 함)
 MAX_APPROVAL_H = 72  # 승인 기본 만료 (승인처리 72시간과 같음). 더 긴 만료는 기록하지 않음
 CMSG_RE = re.compile(r"^cmsg_[A-Za-z0-9]{8,80}\Z")  # \Z: 끝 줄바꿈("…\n")도 거부
 SHA_RE = re.compile(r"^[0-9a-f]{40}\Z")
@@ -410,13 +411,40 @@ def _check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
     runs = [r for r in rows if r.get("kind") == "실행" and r.get("task") == task and r.get("sha") == sha]  # 정정해도 중복 실행 막음은 그대로
     if any(r.get("state") == "COMPLETED" for r in runs):
         return False, "같은 업무·SHA 가 이미 완료됨 — 중복 실행 막음"
-    latest = {}
-    for r in sorted(runs, key=lambda r: r["seq"]):  # 시도마다 가장 나중 줄의 상태 (끝 줄이 먼저 와도 속지 않음)
-        latest[r.get("attempt")] = r.get("state")
-    open_ = {a for a, st in latest.items() if st == "RUNNING"}
-    if open_ - {attempt}:
-        return False, f"같은 업무·SHA 가 실행 중 ({', '.join(sorted(open_))}) — 중복 실행 막음"
+    open_ = {o["attempt"]: o for o in _open_runs(runs, now)}
+    if set(open_) - {attempt}:
+        old = sorted(a for a, o in open_.items() if o["orphan"] and a != attempt)
+        hint = (f" · 고아 의심 {', '.join(old)} ({ORPHAN_H}시간 넘게 RUNNING) — 자동 해제 안 함: 사람이 실제 결과를 확인하고 "
+                f"attempt --state COMPLETED/FAILED 로 기록") if old else ""
+        return False, f"같은 업무·SHA 가 실행 중 ({', '.join(sorted(open_))}) — 중복 실행 막음{hint}"
     return True, f"통과: 승인 {last['seq']}번째 줄 (원문 {last.get('msg')}, 만료 {exp.strftime('%Y-%m-%dT%H:%M:%SZ')})"
+
+
+def _open_runs(runs, now):
+    """시도마다 가장 나중 줄 상태가 RUNNING 인 것 (끝 줄이 먼저 와도 속지 않음) → [{task, attempt, sha, target, at, seq, orphan}]."""
+    latest = {}
+    for r in sorted(runs, key=lambda r: r["seq"]):
+        latest[(r.get("task"), r.get("attempt"))] = r
+    out = []
+    for r in latest.values():
+        if r.get("state") != "RUNNING":
+            continue
+        first = min((x for x in runs if x.get("task") == r.get("task") and x.get("attempt") == r.get("attempt")
+                     and x.get("state") == "RUNNING"), key=lambda x: x["seq"])
+        try:
+            orphan = now - _iso(first.get("at"), "at") > timedelta(hours=ORPHAN_H)
+        except LedgerError:
+            orphan = True
+        out.append({"task": r.get("task"), "attempt": r.get("attempt"), "sha": r.get("sha"), "target": r.get("target"),
+                    "at": first.get("at"), "seq": r["seq"], "orphan": orphan})
+    return out
+
+
+def orphans(path=PATH, now=None):
+    """읽기만: ORPHAN_H 넘게 RUNNING 인 시도 목록 (claim 뒤 죽었거나 결과 기록이 실패한 경우). 해제는 사람이 결과 확인 뒤 기록."""
+    now = now or datetime.now(timezone.utc)
+    runs = [r for r in read(path) if r.get("source") == "chat" and r.get("kind") == "실행" and "seq" in r]
+    return [o for o in _open_runs(runs, now) if o["orphan"]]
 
 
 def check(task, target, sha, path=PATH, now=None, cost=None, attempt=None):
@@ -466,7 +494,7 @@ def view(path=PATH, limit=80):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim"])
+    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim", "orphans"])
     for k in ("task", "msg", "note", "req", "decision", "actor", "target", "sha", "scope", "cost", "expires", "attempt",
               "state", "result", "evidence", "why"):
         ap.add_argument(f"--{k}")
@@ -496,6 +524,12 @@ def main(argv=None):
             sys.exit(0 if ok else 1)
     except (LedgerError, OSError) as e:
         sys.exit(f"기록 실패: {e} — 승인 필요 작업은 하지 않는다")
+    if a.cmd == "orphans":
+        found = orphans()
+        for o in found:
+            print(f"고아 의심: {o['task']} · 시도 {o['attempt']} · {o['target']} · {o['sha'][:12]} · {o['at']} 부터 RUNNING")
+        print(f"고아 의심 {len(found)}건 (자동 해제 안 함)")
+        sys.exit(1 if found else 0)
     if a.cmd == "sync":
         heads = {}
         for (repo, num), (r, st, _) in expiry.effective_all().items():
