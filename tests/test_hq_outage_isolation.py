@@ -1,0 +1,246 @@
+"""본사 장애 격리 합성 시험 (슬롯 3, 2026-12-10). 시험만 — 운영 코드·예약·권한 변경 없음.
+
+물음: 본사(ai-hq 예약·사전 점검·A1 후보 중앙 쪽)가 죽거나 응답이 없거나 엉뚱한 값을 줘도,
+하위 엔진(chart·swing·earnings·증권사·PTA)의 기존 운영이 그대로 돌고 장애가 아래로 번지지 않는가.
+
+전부 합성이다: 실제 gh·네트워크·A1·비밀값을 쓰지 않는다 (가짜 gh 실행 파일, 주입한 응답).
+PASS 는 운영 PASS 가 아니다. 엔진 저장소 사본이 옆 폴더에 없으면 그 시험은 SKIP = NOT_RUN 이다
+(환경 변수 HQ_SIBLING_DIR 로 위치를 바꿀 수 있다).
+
+이미 있는 것은 복제하지 않는다: 예약 누락 판정은 test_schedwatch, 시험이 진짜 dispatch 를 쏘는 결함은 test_precheck,
+본사 내부 격리(부서 격리·전역 중지)는 test_hq_e2e 9·10. 여기는 '본사 쪽 장애가 엔진 쪽으로 번지는 길'만 본다.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+import yaml
+
+HQ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HQ / "dashboard"))
+import heal  # noqa: E402
+import precheck  # noqa: E402
+
+SIB = Path(os.environ.get("HQ_SIBLING_DIR") or HQ.parent)
+ENGINES = ["chart-ai-engine", "swing-lab-engine", "earnings-ai-engine"]  # gate.py 를 가진 세 엔진
+ALL_ENGINES = ENGINES + ["ai-securities-engine", "price-tag-atlas-pipeline"]
+NOW = datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc)  # 수요일
+
+
+def engine(name):
+    p = SIB / name
+    if not (p / ".github" / "workflows").is_dir():
+        raise unittest.SkipTest(f"{name} 사본 없음 (NOT_RUN)")
+    return p
+
+
+class EngineIndependence(unittest.TestCase):
+    """엔진 쪽 정적 사실: 본사를 부르지도, 본사 값을 읽지도 않는다."""
+
+    def test_no_engine_file_depends_on_hq(self):
+        pat = re.compile(r"ai-hq|units\.yaml|hq_core|HQ_READ|HQ_INBOX|HQ_[A-Z_]*TOKEN|ai-hq-inbox", re.I)
+        seen = 0
+        for name in ALL_ENGINES:
+            try:
+                root = engine(name)
+            except unittest.SkipTest:
+                continue
+            seen += 1
+            for f in list((root / ".github").rglob("*.yml")) + list((root / "tools").glob("*")):
+                if f.is_file():
+                    self.assertIsNone(pat.search(f.read_text(encoding="utf-8", errors="replace")), f"{name}/{f.name} 가 본사를 참조함")
+        if not seen:
+            self.skipTest("엔진 사본 없음 (NOT_RUN)")
+
+    def test_kicked_workflows_have_own_schedule_and_only_via_input(self):
+        """본사가 깨우는 워크플로(KICKS)는 ① 자기 cron 이 있어 본사가 죽어도 돌고 ② dispatch 입력이 via 하나뿐이라
+        본사 호출(ref=main + via=external)로는 다른 칸(예: 운영 전환·재개)을 못 건드린다."""
+        seen = 0
+        for repo, wf, _hm, _days in precheck.KICKS:
+            try:
+                root = engine(repo)
+            except unittest.SkipTest:
+                continue
+            f = root / ".github" / "workflows" / wf
+            if not f.exists():
+                continue  # 증권사 score.yml 처럼 아직 없는 경우는 따로 알림이 이미 있음
+            seen += 1
+            doc = yaml.safe_load(f.read_text(encoding="utf-8"))
+            on = doc.get(True, doc.get("on"))  # YAML 1.1 에서 on → True
+            self.assertTrue((on.get("schedule") or [{}])[0].get("cron"), f"{repo}/{wf}: 자기 예약 없음 → 본사가 죽으면 안 돎")
+            inputs = set(((on.get("workflow_dispatch") or {}).get("inputs") or {}).keys())
+            self.assertLessEqual(inputs, {"via"}, f"{repo}/{wf}: via 외 입력 {inputs - {'via'}} — 본사 깨우기가 권한을 넓힐 길")
+        if not seen:
+            self.skipTest("엔진 사본 없음 (NOT_RUN)")
+
+    def test_pta_is_not_kicked_by_hq(self):
+        """PTA(제작·업로드 경로)는 본사 깨우기 대상이 아니다. 본사가 죽든 잘못 깨우든 PTA 제작은 자기 정지 장치만 따른다."""
+        self.assertNotIn("price-tag-atlas-pipeline", {r for r, *_ in precheck.KICKS})
+        self.assertNotIn("price-tag-atlas", {r for r, *_ in precheck.KICKS})
+
+
+GATE_PROBE = textwrap.dedent("""
+    import sys, json
+    from datetime import datetime, timedelta, timezone
+    sys.path.insert(0, "tools"); sys.path.insert(0, ".")
+    import gate
+    t0 = datetime(2026, 12, 9, 0, 0, tzinfo=timezone.utc)
+    t = next((t0 + timedelta(minutes=15 * i) for i in range(96) if gate.M.window(t0 + timedelta(minutes=15 * i))), None)
+    out = {"t": t.isoformat() if t else None}
+    if t:
+        d = gate.decide
+        out["native_schedule_hq_silent"] = d("schedule", "", "true", t, [])[0]
+        out["kick_autorun_off"] = [d("workflow_dispatch", "external", v, t, [])[0] for v in ("", "false", "False", "TRUE", "1", "yes", "true ")]
+        out["native_autorun_off"] = d("schedule", "", "false", t, [])[0]
+        out["kick_after_success"] = d("workflow_dispatch", "external", "true", t, ["SUCCESS"])[0]
+        out["kick_repeat_while_running"] = d("workflow_dispatch", "external", "true", t, ["RUNNING"])[0]
+        out["kick_after_blocked"] = d("workflow_dispatch", "external", "true", t, ["FAILED"] * 9)[0]
+    print(json.dumps(out))
+""")
+
+
+class EngineGateWithoutHQ(unittest.TestCase):
+    """엔진 gate 판정 함수를 서브프로세스에서 실제로 돌린다 (엔진마다 같은 이름 모듈이 있어 한 프로세스에 섞지 않는다)."""
+
+    def probe(self, name):
+        root = engine(name)
+        r = subprocess.run([sys.executable, "-I", "-c", GATE_PROBE], cwd=root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+        return json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_engines_run_on_own_schedule_when_hq_is_silent(self):
+        for name in ENGINES:
+            with self.subTest(name):
+                o = self.probe(name)
+                self.assertIsNotNone(o["t"], "시험용 회차 창을 못 찾음")
+                self.assertTrue(o["native_schedule_hq_silent"])  # 본사 깨우기 없이도 자기 예약은 통과
+
+    def test_hq_kick_cannot_override_autorun_or_double_run(self):
+        """본사가 엉뚱한 값을 줘도(변수 꺼짐·철자 다른 값) 외부 깨우기는 통과 못 함. 이미 처리·진행·차단된 회차도 못 뚫음."""
+        for name in ENGINES:
+            with self.subTest(name):
+                o = self.probe(name)
+                self.assertEqual(o["kick_autorun_off"], [False] * 7)
+                self.assertFalse(o["native_autorun_off"])
+                self.assertFalse(o["kick_after_success"])
+                self.assertFalse(o["kick_repeat_while_running"])
+                self.assertFalse(o["kick_after_blocked"])
+
+    def test_gate_fails_closed_when_github_history_unreadable(self):
+        """회차 이력 조회가 깨지면(가짜 gh 가 실패) 통과가 아니라 닫힘. 엉뚱한 응답(JSON 아님)도 닫힘."""
+        for name in ENGINES:
+            for kind, body in (("gh 실패", "exit 1"), ("깨진 응답", "echo 'not json'")):
+                with self.subTest(f"{name} {kind}"):
+                    root = engine(name)
+                    with tempfile.TemporaryDirectory() as d:
+                        gh = Path(d) / "gh"
+                        gh.write_text(f"#!/bin/sh\n{body}\n")
+                        gh.chmod(0o755)
+                        out = Path(d) / "out"
+                        o = self.probe(name)
+                        env = {**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "x/y", "EVENT": "schedule",
+                               "VIA": "", "AUTORUN": "true", "GATE_NOW": o["t"], "GITHUB_OUTPUT": str(out), "RUN_ID": "1"}
+                        r = subprocess.run([sys.executable, "-I", "tools/gate.py", "gate", "w.yml", "run"], cwd=root, env=env,
+                                           capture_output=True, text=True, timeout=60)
+                        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+                        self.assertIn("go=false", out.read_text())
+
+
+class FakeProc:
+    def __init__(self, rc=0, out=""):
+        self.returncode, self.stdout = rc, out
+
+
+class HQWriteScope(unittest.TestCase):
+    """본사가 엔진에 쓰는 것(dispatch·재실행)은 입력 없는 ref=main + via=external, 실패 재실행뿐이다. 권한 확대 입력 없음."""
+
+    def test_dispatch_payload_is_only_ref_and_via(self):
+        calls = []
+        with mock.patch.object(precheck.subprocess, "run", lambda cmd, **k: calls.append(cmd) or FakeProc(0)):
+            self.assertTrue(precheck._dispatch("chart-ai-engine", "chart-ai.yml"))
+        cmd = calls[0]
+        fields = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-f"]
+        self.assertEqual(sorted(fields), ["inputs[via]=external", "ref=main"])
+        self.assertIn("POST", cmd)
+
+    def test_heal_writes_only_rerun_or_plain_dispatch(self):
+        posts = []
+        prob = {"repo": "r", "wf": "w", "file": "w.yml", "kind": "late", "run_id": None, "attempt": 0, "event": "schedule",
+                "age_h": 9, "thr_h": 2, "med_h": 1, "new": True, "private": False}
+        failed = {**prob, "kind": "failed", "run_id": 7, "attempt": 1}
+        with mock.patch.object(heal, "problems", lambda *a, **k: [prob, failed]), \
+                mock.patch.object(heal, "decide", lambda p, now=None: "dispatch" if p["kind"] == "late" else "rerun"):
+            heal.run_round(["r"], set(), lambda p: {"workflow_runs": []}, lambda p: posts.append(p) or True, NOW)
+        self.assertEqual(len(posts), 2)
+        self.assertTrue(posts[0].endswith("/actions/workflows/w.yml/dispatches?ref=main"))  # 입력 없음
+        self.assertTrue(posts[1].endswith("/actions/runs/7/rerun-failed-jobs"))
+        for p in posts:
+            self.assertNotRegex(p, r"inputs|production|resume|AUTORUN|variables|secrets")
+
+
+class HQSideBadInput(unittest.TestCase):
+    """본사 쪽 읽기 응답이 이상할 때 엔진에 쓰기가 나가지 않는가 (실제 gh·네트워크 0)."""
+
+    def run_kick(self, gh):
+        sent = []
+        with mock.patch.object(precheck, "_gh", gh), \
+                mock.patch.object(precheck, "_dispatch", lambda r, w, via=True: sent.append((r, w)) or True):
+            err = None
+            try:
+                precheck.kick(NOW)
+            except Exception as e:  # noqa: BLE001 - 어떤 예외든 아래서 따로 단정
+                err = e
+        return sent, err
+
+    def test_unreadable_or_empty_means_no_dispatch(self):
+        for label, gh in (("읽기 실패", lambda p, raw=False: None), ("빈 목록", lambda p, raw=False: {"workflow_runs": []}),
+                          ("키 없음", lambda p, raw=False: {})):
+            with self.subTest(label):
+                sent, err = self.run_kick(gh)
+                self.assertEqual(sent, [])
+                self.assertIsNone(err)
+
+    def test_garbage_response_never_dispatches(self):
+        """깨진 응답이면 예외가 나더라도 dispatch 는 0 (실패해도 엉뚱한 곳을 깨우지 않음)."""
+        for label, gh in (("시각 깨짐", lambda p, raw=False: {"workflow_runs": [{"created_at": "garbage"}]}),
+                          ("문자열", lambda p, raw=False: {"workflow_runs": "x"}),
+                          ("목록 응답", lambda p, raw=False: ["a"]),
+                          ("시간 초과", lambda p, raw=False: (_ for _ in ()).throw(subprocess.TimeoutExpired("gh", 60)))):
+            with self.subTest(label):
+                sent, _err = self.run_kick(gh)
+                self.assertEqual(sent, [])
+
+    def test_KNOWN_GAP_one_bad_reply_aborts_remaining_kicks(self):
+        """알려진 갭(2026-12-10, 운영 코드 결함 기록만 — 수정은 별도 승인): kick() 은 저장소별 예외를 안 잡아,
+        첫 저장소 응답이 깨지거나 시간 초과면 뒤 저장소 깨우기와 본사 사전 점검 깨우기가 통째로 빠진다.
+        영향은 '보조 깨우기 손실'까지: 엔진은 자기 cron 이 있어 돈다(위 시험). 고치면 이 시험은 반대로 바뀌어야 한다.
+        시험이 현재 사실을 고정한다 (test_hq_glue 의 알려진 갭 방식과 같음)."""
+        n = []
+
+        def gh(p, raw=False):
+            n.append(p)
+            raise subprocess.TimeoutExpired("gh", 60)
+        sent, err = self.run_kick(gh)
+        self.assertIsInstance(err, subprocess.TimeoutExpired)  # 갭: 예외가 그대로 올라옴
+        self.assertEqual(len(n), 1)  # 첫 저장소에서 멈춤, 나머지 3개·본사 점검은 조회도 안 함
+
+    def test_KNOWN_GAP_heal_round_aborts_on_unreadable_type(self):
+        """알려진 갭: heal.run_round 도 get 이 예외·비정상 타입을 주면 그 회차 전체가 멈춘다 (None 은 안전하게 건너뜀)."""
+        posts = []
+        with self.assertRaises(AttributeError):
+            heal.run_round(["a", "b"], set(), lambda p: ["not", "a", "dict"], lambda p: posts.append(p) or True, NOW)
+        self.assertEqual(posts, [])  # 그래도 쓰기는 0
+        log, alerts = heal.run_round(["a", "b"], set(), lambda p: None, lambda p: posts.append(p) or True, NOW)
+        self.assertEqual((log, alerts, posts), ([], [], []))  # None = 못 읽음은 조용히 건너뜀 (아침 요약이 '모름'으로 알림)
+
+
+if __name__ == "__main__":
+    unittest.main()
