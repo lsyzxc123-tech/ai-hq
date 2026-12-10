@@ -171,7 +171,8 @@ class HQWriteScope(unittest.TestCase):
         self.assertEqual(sorted(fields), ["inputs[via]=external", "ref=main"])
         self.assertIn("POST", cmd)
 
-    def test_heal_writes_only_rerun_or_plain_dispatch(self):
+    def test_heal_writes_only_plain_dispatch(self):
+        """#202 뒤: heal 은 실패 작업 재실행(rerun-failed-jobs)을 하지 않는다. decide 가 옛 값 'rerun' 을 줘도 쓰기 0."""
         posts = []
         prob = {"repo": "r", "wf": "w", "file": "w.yml", "kind": "late", "run_id": None, "attempt": 0, "event": "schedule",
                 "age_h": 9, "thr_h": 2, "med_h": 1, "new": True, "private": False}
@@ -179,11 +180,10 @@ class HQWriteScope(unittest.TestCase):
         with mock.patch.object(heal, "problems", lambda *a, **k: [prob, failed]), \
                 mock.patch.object(heal, "decide", lambda p, now=None: "dispatch" if p["kind"] == "late" else "rerun"):
             heal.run_round(["r"], set(), lambda p: {"workflow_runs": []}, lambda p: posts.append(p) or True, NOW)
-        self.assertEqual(len(posts), 2)
+        self.assertEqual(len(posts), 1)
         self.assertTrue(posts[0].endswith("/actions/workflows/w.yml/dispatches?ref=main"))  # 입력 없음
-        self.assertTrue(posts[1].endswith("/actions/runs/7/rerun-failed-jobs"))
         for p in posts:
-            self.assertNotRegex(p, r"inputs|production|resume|AUTORUN|variables|secrets")
+            self.assertNotRegex(p, r"rerun|inputs|production|resume|AUTORUN|variables|secrets")
 
 
 class HQSideBadInput(unittest.TestCase):
