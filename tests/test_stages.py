@@ -63,5 +63,54 @@ class Stages(unittest.TestCase):
                 self.assertNotEqual(s["state"], "planned", s["id"])
 
 
+class Completion(unittest.TestCase):
+    """합성 완료와 운영 완료를 섞지 않는다 (사용자 12-10 결정). 새 상태 엔진 없이 stages.json 칸 + 이 검사만."""
+    ORDER = ["PLANNED", "DESIGNED", "IMPLEMENTED", "SYNTHETIC_PASS", "OPERATIONAL_PASS", "STABLE"]
+
+    def real_pass(self, g):
+        ev = [e for e in g.get("evidence", []) if isinstance(e, dict)]
+        return any(e.get("level") == "real" and e.get("result") == "PASS" for e in ev) and not any(e.get("level") == "real" and e.get("result") != "PASS" for e in ev)
+
+    def test_levels_defined_in_order(self):
+        self.assertEqual(list(DATA["completions"]), self.ORDER)
+        self.assertEqual(set(DATA["completion_flags"]), {"BLOCKED", "FAIL", "NOT_RUN", "UNKNOWN", "FROZEN"})
+
+    def test_every_stage_has_known_completion_and_flags(self):
+        for s in DATA["stages"]:
+            self.assertIn(s["completion"], self.ORDER, s["id"])
+            self.assertTrue(set(s["flags"]) <= set(DATA["completion_flags"]), s["id"])
+
+    def test_operational_needs_real_pass_on_every_gate_of_the_stage(self):
+        for s in DATA["stages"]:
+            if s["completion"] in ("OPERATIONAL_PASS", "STABLE"):
+                gates = [g for g in DATA["gates"] if g["stage"] == s["id"] and g["kind"] != "approval"]
+                self.assertTrue(gates and all(self.real_pass(g) for g in gates), s["id"] + " 실제 PASS 없이 운영 완료로 표시")
+
+    def test_synthetic_pass_needs_synthetic_evidence(self):
+        for s in DATA["stages"]:
+            if s["completion"] in ("SYNTHETIC_PASS",):
+                self.assertTrue(s["synthetic"] and s["evidence"] and s["verify"].get("tests"), s["id"])
+
+    def test_blocked_and_not_run_flags_follow_gates(self):
+        for s in DATA["stages"]:
+            gates = [g for g in DATA["gates"] if g["stage"] == s["id"]]
+            blocked = any(g["kind"] == "blocker" and g["status"] == "open" for g in gates)
+            self.assertEqual("BLOCKED" in s["flags"], blocked, s["id"] + " BLOCKED 표시와 열린 차단 관문이 다름")
+            if s["completion"] in ("IMPLEMENTED", "SYNTHETIC_PASS") and not s.get("na_note"):
+                self.assertIn("NOT_RUN", s["flags"], s["id"] + " 실제 운영 검증 미실행 표시 빠짐")
+
+    def test_done_history_not_rewritten(self):
+        done = {s["id"] for s in DATA["stages"] if s["state"] == "done"}
+        self.assertTrue({"P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "A1"} <= done)  # 옛 완료 기록은 지우지 않음
+
+    def test_audit_no_longer_calls_synthetic_done_a_mismatch(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "dashboard"))
+        import roadmap
+        from datetime import date
+        found = roadmap.audit("# x", date(2026, 12, 10), stages_path=ROOT / "registry" / "stages.json")
+        self.assertFalse([m for k, m in found if k == "불일치" and "stages.json" in m])
+
+
 if __name__ == "__main__":
     unittest.main()

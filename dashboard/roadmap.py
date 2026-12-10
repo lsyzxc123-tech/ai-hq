@@ -196,7 +196,13 @@ def stage_indicators(path=None):
                    and not any(e.get("level") == "real" and e.get("result") != "PASS" for e in ev(g)))
         cnt = lambda st, k: sum(1 for g in gates if g.get("status") == st and g.get("kind") == k)
         stages = [x for x in d["stages"] if isinstance(x, dict)]
-        return {"real": real, "gates": len(gates), "blocker": cnt("open", "blocker"), "verify": cnt("open", "verify"),
+        order = list(d.get("completions") or [])
+        rank = lambda x: order.index(x.get("completion")) if x.get("completion") in order else -1
+        at_least = lambda lvl: sum(1 for x in stages if rank(x) >= order.index(lvl)) if lvl in order else None
+        unset = sum(1 for x in stages if x.get("completion") not in order)
+        return {"completion": {"synthetic": at_least("SYNTHETIC_PASS"), "operational": at_least("OPERATIONAL_PASS"), "stable": at_least("STABLE"), "unset": unset,
+                               "blocked": sum(1 for x in stages if "BLOCKED" in (x.get("flags") or []))},
+                "real": real, "gates": len(gates), "blocker": cnt("open", "blocker"), "verify": cnt("open", "verify"),
                 "approval": cnt("open", "approval"), "stages": len(stages),
                 "stages_done": sum(1 for x in stages if x.get("state") == "done"), "updated": d.get("updated", "")}
     except Exception:
@@ -212,6 +218,9 @@ def summary(projects, closed=(), stg=None):
     if stg:
         lines.append(f"실제 운영 검증률: 관문 {stg['real']}/{stg['gates']}개에 실제 PASS 기록 (합성 PASS 는 안 셈) · 개발 단계 상태: {stg['stages_done']}/{stg['stages']}단계 완료(stages.json {stg['updated']}) · "
                      f"열린 차단 {stg['blocker']} · 검증 {stg['verify']} · 승인 {stg['approval']}")
+        c = stg["completion"]
+        lines.append("완료 수준(단계 기준, 합성 완료와 운영 완료는 다름): " + (f"합성 검증 이상 {c['synthetic']}/{stg['stages']} · 실제 운영 검증 이상 {c['operational']}/{stg['stages']} · 안정 운영 {c['stable']}/{stg['stages']} · 막힘 표시 {c['blocked']}단계" + (f" · 수준 미기재 {c['unset']}단계(UNKNOWN)" if c["unset"] else "")
+                     if c["synthetic"] is not None else "UNKNOWN (stages.json completions 를 못 읽음)"))
     else:
         lines.append("실제 운영 검증률: UNKNOWN (registry/stages.json 을 못 읽음) · 작업량 기준 진행률: UNKNOWN (입력 없음)")
     lines += ["", "| 프로젝트 | 진행률 | 지금 여기 | 진행 중 | 바로 다음 | 다음 고비 |", "|---|---|---|---|---|---|"]
@@ -304,10 +313,14 @@ def audit(text, today=None, reg=None, stages_path=None):
     try:
         d = json.loads(Path(stages_path or STAGES).read_text(encoding="utf-8"))
         st = {x["id"]: x for x in d["stages"] if isinstance(x, dict)}
+        high = ("OPERATIONAL_PASS", "STABLE")
         bad = sorted({g["stage"] for g in d["gates"] if isinstance(g, dict) and g.get("status") == "open" and g.get("kind") == "blocker"
-                      and st.get(g.get("stage"), {}).get("state") == "done"})
+                      and st.get(g.get("stage"), {}).get("state") == "done" and st.get(g.get("stage"), {}).get("completion") in (None,) + high})
         if bad:
-            out.append(("불일치", f"stages.json: 완료(done) 단계 {', '.join(bad)} 에 열린 차단 관문이 있음 — 완료의 뜻(합성 완료 vs 운영 완료)을 구분해 적거나 상태 재검토"))
+            out.append(("불일치", f"stages.json: 완료(done) 단계 {', '.join(bad)} 에 열린 차단 관문이 있는데 완료 수준(completion)이 없거나 운영 완료로 적혀 있음 — 합성 완료(SYNTHETIC_PASS)와 운영 완료를 구분해 적기"))
+        lacking = sorted(x["id"] for x in st.values() if x.get("state") == "done" and x.get("completion") is None)
+        if lacking and not bad:
+            out.append(("확인 필요", f"stages.json 완료 단계 {', '.join(lacking)} 의 완료 수준(completion) 미기재"))
         age = (today - datetime.strptime(d.get("updated", ""), "%Y-%m-%d").date()).days
         if age > 3:
             out.append(("확인 필요", f"stages.json 마지막 갱신 {d['updated']} ({age}일 전)"))
