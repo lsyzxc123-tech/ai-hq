@@ -27,8 +27,8 @@
 ## 3. replay/decide.py 조사 결과 (코드 읽기, 실행 없음)
 - 유료 호출 3곳: `preflight`(messages.create 16토큰), `worst_cost`(count_tokens, 무료), `submit`(batches.create). 게이트 없음.
 - 좋은 점: 제출 전 최악 비용(`count_tokens`×글자 비례 ×1.10 + 출력 max_tokens 전부)과 `spent()+worst > COST_CAP_USD` 확인, 재제출 1회 제한.
-- 결함(코드 근거, 실행 재현은 아님 = 합성 재현 대기):
-  1. `batches.create` 직후 `write_json(STATE)` 전에 프로세스가 죽으면 배치는 만들어졌는데 `st["batches"]` 가 비어 있어 **다음 실행이 같은 배치를 다시 제출**할 수 있음(중복 과금 가능).
+- 결함(1번은 합성 재현 완료: `audit/cost-night-1211/synth_replay_double_submit.py`, 가짜 클라이언트로 `batches.create` 2회 호출 확인 · 나머지는 코드 읽기):
+  1. `batches.create` 직후 `write_json(STATE)` 전에 프로세스가 죽으면 배치는 만들어졌는데 `st["batches"]` 가 비어 있어 **다음 실행이 같은 배치를 다시 제출**할 수 있음(중복 과금 가능). 첫 배치는 기록이 없어 수거도 `spent()` 계산도 안 되므로 상한 $1 을 최악 약 2배 넘길 수 있음(실제 청구 UNKNOWN).
   2. `spent()` 는 수거된 결과만 합산. 제출했지만 아직 수거 안 된 배치의 최악 비용은 다음 제출의 상한 계산에 안 들어감(재제출은 수거 후라 현재 흐름에선 영향 작음).
   3. `collect()` 가 중간에 죽고 다시 돌면 `log_usage` 가 같은 결과를 두 번 기록(과대 계상, 안전한 방향) — 중복 방지 키 없음.
   4. `preflight` 의 응답은 성공 시에만 기록, 실패·끊김은 기록 없음(작음: 16토큰).
