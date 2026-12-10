@@ -30,14 +30,14 @@
 - 결함(1번은 합성 재현 완료: `audit/cost-night-1211/synth_replay_double_submit.py`, 가짜 클라이언트로 `batches.create` 2회 호출 확인 · 나머지는 코드 읽기):
   1. `batches.create` 직후 `write_json(STATE)` 전에 프로세스가 죽으면 배치는 만들어졌는데 `st["batches"]` 가 비어 있어 **다음 실행이 같은 배치를 다시 제출**할 수 있음(중복 과금 가능). 첫 배치는 기록이 없어 수거도 `spent()` 계산도 안 되므로 상한 $1 을 최악 약 2배 넘길 수 있음(실제 청구 UNKNOWN).
   2. `spent()` 는 수거된 결과만 합산. 제출했지만 아직 수거 안 된 배치의 최악 비용은 다음 제출의 상한 계산에 안 들어감(재제출은 수거 후라 현재 흐름에선 영향 작음).
-  3. `collect()` 가 중간에 죽고 다시 돌면 `log_usage` 가 같은 결과를 두 번 기록(과대 계상, 안전한 방향) — 중복 방지 키 없음.
+  3. `collect()` 가 중간에 죽고 다시 돌면 `log_usage` 가 같은 결과를 두 번 기록(과대 계상, 안전한 방향) — 중복 방지 키 없음. **합성 재현 완료**(`audit/cost-night-1211/synth_replay_collect_crash.py`: 결과 3건 → 사용량 행 5개, spent $0.0050 vs 실제 $0.0030).
   4. `preflight` 의 응답은 성공 시에만 기록, 실패·끊김은 기록 없음(작음: 16토큰).
   5. 배치 단가(`BATCH_PRICE`)는 코드 상수 — 가격표와 다르면 상한이 틀어짐(UNKNOWN).
 - 연결 시 필수 변경: 제출 **전에** 상태 파일에 "제출 시도 id" 를 쓰고 그 id 를 게이트 call_id 로 사용 → 크래시 후 재실행은 DuplicateCall 로 막힘.
 
 ## 4. chart 중첩 재시도 조사 결과
 - 계층: `ask_ai` 2회 × `ask_tool` 3회 × SDK `max_retries=6`.
-- 눈에 보이는 청구 호출 최대 6건(2×3, 각 max_tokens 3000). SDK 재시도까지 포함한 HTTP 시도는 이론상 최대 6×7=42. SDK 재시도는 429·5xx·연결 오류에서만 일어나며 서버가 처리했는지 알 수 없어 **실청구는 UNKNOWN**.
+- 눈에 보이는 청구 호출 최대 6건(2×3, 각 max_tokens 3000). SDK 재시도까지 포함한 HTTP 시도는 최대 18회(한 `ask_ai` 시도 안에서 도구 없는 응답 2번 + 과부하 1번×SDK 7회 = 9, 그것을 2번). 처음 적은 42는 틀린 계산이라 정정. 합성 재현 완료(`audit/cost-night-1211/synth_chart_nested_retries.py`, 소스의 실제 함수 + 가짜 SDK, 실 SDK 동작은 NOT_RUN). SDK 재시도는 429·5xx·연결 오류에서만 일어나며 서버가 처리했는지 알 수 없어 **실청구는 UNKNOWN**.
 - `ask_tool` 의 `ValueError`(도구 결과 없음) 재시도는 이미 청구된 응답을 버리고 다시 호출 → 같은 입력 토큰을 반복 청구.
 - `ask_ai` 의 문서 주석("재시도 토큰까지 합산")과 달리 실패한 시도의 토큰은 반환 합계에 안 들어감(`USAGE` 에는 들어감).
 - `tool_choice` 거부 시 `continue` 가 시도 횟수 1을 소모.
