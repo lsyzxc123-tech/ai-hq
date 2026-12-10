@@ -280,8 +280,9 @@ def audit(text, today=None, reg=None, stages_path=None):
     for p in parse(text):
         for ph in p["phases"]:
             for t in ph["now_items"] + ph["remaining"]:
-                d = last_date(t, today)
-                if d and d < today and "(너)" not in t and "보류" not in t and re.search(r"(?<![\d-])\d\d-\d\d", t):
+                t2 = re.sub(r"(?:사용자 |, )\d\d-\d\d(?: \d\d:\d\d)?\)", ")", t)  # 글을 쓴 날짜(기록)는 마감이 아님
+                d = last_date(t2, today)
+                if d and d < today and "(너)" not in t and "보류" not in t and re.search(r"(?<![\d-])\d\d-\d\d", t2):
                     out.append(("확인 필요", f"{p['name']} {ph['order']}단계 미완료인데 날짜 지남({d.strftime('%m-%d')}): {t[:60]}"))
     # 3. 명부 ↔ 로드맵 종료 표시
     if reg:
