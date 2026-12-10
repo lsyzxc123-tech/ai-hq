@@ -110,14 +110,29 @@ def run_round(repos, private, get, post, now=None):
     now = now or datetime.now(timezone.utc)
     log, alerts = [], []
     for repo in repos:
-        d = get(f"repos/{OWNER}/{repo}/actions/runs?per_page=40")
-        if d is None:
-            continue  # 못 읽음은 아침 요약이 '모름' 으로 따로 알림
-        for p in problems(repo, d.get("workflow_runs") or [], now, repo in private):
+        try:  # 저장소마다 따로: 조회 실패·시간 초과·깨진 응답은 그 저장소만 UNKNOWN, 나머지는 계속 (12-10 사용자 판정)
+            d = get(f"repos/{OWNER}/{repo}/actions/runs?per_page=40")
+            if d is None:
+                continue  # 못 읽음은 아침 요약이 '모름' 으로 따로 알림
+            runs = d.get("workflow_runs") if isinstance(d, dict) else None
+            if runs is None and isinstance(d, dict):
+                runs = []
+            if not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs):
+                raise TypeError("실행 목록 모양이 다름")
+            found = problems(repo, runs, now, repo in private)
+        except Exception as e:  # noqa: BLE001
+            log.append(f"복구: 확인 못 함(UNKNOWN) — {repo} ({type(e).__name__}), 이번 회차 이 저장소는 판정·쓰기 없음")
+            continue
+        for p in found:
             act = decide(p, now)
             tag = f"{repo} · {p['wf']}"
             if act == "dispatch":
-                ok = post(f"repos/{OWNER}/{repo}/actions/workflows/{p['file']}/dispatches?ref=main")
+                try:
+                    ok = post(f"repos/{OWNER}/{repo}/actions/workflows/{p['file']}/dispatches?ref=main")
+                except Exception as e:  # noqa: BLE001 — 호출 결과 불명: 다시 부르지 않음, 다음 회차가 실행 목록부터 대조
+                    log.append(f"복구: 빠진 예약 실행 깨움 결과 불명 ({type(e).__name__}) — {tag}, 자동 재시도 안 함")
+                    alerts.append(f"- 빨강 · {tag} · {why(p)} · 깨우기 결과 불명(재시도 안 함)")
+                    continue
                 log.append(f"복구: 빠진 예약 실행 깨움 {'호출함' if ok else '호출 실패'} — {tag}")
                 if not ok:
                     alerts.append(f"- 빨강 · {tag} · {why(p)} · 깨우기 호출도 실패")
