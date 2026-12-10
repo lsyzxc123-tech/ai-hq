@@ -289,15 +289,30 @@ def anchor(remote_text, init_expect=None):
         _unlock(fd)
 
 
+REMOTE_REF_RE = re.compile(r"^origin/([A-Za-z0-9._][A-Za-z0-9._/\-]{0,99})\Z")
+
+
 def remote_text(path=PATH, ref="origin/main"):
-    """보관함 git 에서 원격 판본을 받는다 (fetch 뒤 ref 의 원장 파일). 실패하면 LedgerError."""
+    """보관함 git 에서 원격 판본을 받는다 → 글자. 실패하면 LedgerError.
+    ref 는 origin/<브랜치> 만 받고, fetch 뒤 원격 추적 ref 가 `git ls-remote` 로 본 원격 브랜치 끝과 같은 커밋일 때만 그 커밋의 원장을 읽는다
+    (로컬 브랜치·HEAD·조작한 추적 ref 로 push 안 한 상태가 기준점에 섞이지 않게)."""
     path = Path(path)
+    m = REMOTE_REF_RE.match(ref or "")
+    _need(m and ".." not in ref, "ref 는 origin/<브랜치> 만")
+    branch = m.group(1)
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(path.parent), *args], check=True, capture_output=True, timeout=120).stdout
+
     try:
-        subprocess.run(["git", "-C", str(path.parent), "fetch", "-q", "origin"], check=True, capture_output=True, timeout=120)
-        out = subprocess.run(["git", "-C", str(path.parent), "show", f"{ref}:./{path.name}"], check=True, capture_output=True, timeout=60)
-    except (subprocess.SubprocessError, OSError) as e:
+        git("fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+        local = git("rev-parse", "--verify", "--end-of-options", f"refs/remotes/origin/{branch}^{{commit}}").decode().strip()
+        remote = git("ls-remote", "--end-of-options", "origin", f"refs/heads/{branch}").decode().split()
+        _need(len(remote) == 2 and SHA_RE.match(remote[0]) and remote[0] == local,
+              "원격 브랜치 끝과 받아 둔 판본이 다름 — 기준점 안 옮김")
+        return git("show", f"{local}:./{path.name}").decode("utf-8")
+    except (subprocess.SubprocessError, OSError, UnicodeDecodeError) as e:
         raise LedgerError(f"원격 판본을 못 받음 ({type(e).__name__}) — 기준점 안 옮김")
-    return out.stdout.decode("utf-8")
 
 
 def _append(path, entries, guard=None, unique_msg=False):
@@ -786,7 +801,17 @@ def ended(path=PATH, now=None, probe=GhProbe):
                 item.update(verdict="ENDED_UNVERIFIED", why=f"실행이 이 시도와 연결 안 됨({', '.join(bad)}) — 사람 확인", evidence=run)
                 continue
         done = bool(r) and r.get("status") == "completed"
-        if done and pr:
+        if done and pr:  # 종료 확인 뒤 PR 을 다시 본다 (두 조회 사이에 머지됐으면 FAILED 를 쓰지 않게)
+            pr = probe.pr(m.group(1), int(m.group(2)))
+            if pr is None:
+                item.update(verdict="UNKNOWN", why="PR 재조회 실패 — 판정 안 함")
+                continue
+            if pr["merged"] or pr["state"] != "open":
+                ok_done = pr["merged"] and pr["head"] == o["sha"]
+                item.update(verdict="ENDED_DONE" if ok_done else "CONFLICT",
+                            why="대상 PR 이 승인 SHA 로 머지됨" if ok_done else "재조회 때 PR 이 다른 SHA 로 머지됐거나 닫힘 — 사람 확인",
+                            evidence=(pr.get("url") or "") if ok_done else "")
+                continue
             item.update(verdict="ENDED_NOT_DONE", why=f"이 시도의 실행 종료({r.get('conclusion')}) 확인 · 대상 PR 미머지", evidence=run)
         elif done:
             item.update(verdict="ENDED_UNVERIFIED", why="실행 종료는 확인, 결과 확인 방법 없음 — 사람 확인", evidence=run)

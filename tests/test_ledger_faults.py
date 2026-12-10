@@ -181,6 +181,19 @@ class DeadAttempt(Base):
         self.assertEqual(self.states(), [])
 
 
+class Ordering(Base):
+    def test_pr_merged_between_lookups_is_not_failed(self):
+        """PR 조회(미머지) → 실행 조회(종료) 사이에 머지되면 FAILED 가 아니라 다시 본 결과로."""
+        ledger.record(appr(), self.path)
+        self.assertTrue(self.claim("x1", run=RUN)[0])
+        p = Probe(run={"status": "completed", "conclusion": "success"})
+        seq = [{"head": SHA, "state": "open", "merged": False}, {"head": SHA, "state": "closed", "merged": True, "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/152"}]
+        p.pr = lambda repo, number: dict(seq.pop(0) if len(seq) > 1 else seq[0])
+        later = NOW + timedelta(hours=1)
+        self.assertEqual(ledger.reap(self.path, now=later, probe=p)[0]["verdict"], "ENDED_DONE")
+        self.assertEqual(self.states(), [("x1", "RUNNING"), ("x1", "COMPLETED")])
+
+
 class ReviewFixes(Base):
     """독립 검토(12-11) 지적: run 주소 바인딩·끝 줄 추가 칸 제한·손으로 쓴 claim 금액."""
 
@@ -353,6 +366,30 @@ class Anchor(Base):
         for th in ths:
             th.join()
         self.assertEqual(json.loads(self.anchor.read_text())["n"], 7)  # 순서와 상관없이 가장 긴 판본, 후퇴 없음
+        self.assertLessEqual(len(errs), len(ths) - 1)  # 적어도 한 번은 전진 (거절은 더 짧은 판본만)
+
+    def test_anchor_update_is_serialized(self):
+        """잠금 안에서 확인·교체하는지: 확인 직후 끼어든 더 긴 판본이 짧은 판본에 덮이지 않아야 한다 (결정적)."""
+        self.init()
+        ledger.record(appr(), self.path)
+        short = self.path.read_text(encoding="utf-8")
+        ledger.record(appr(msg=MSG2, req="cmsg_card0000002"), self.path)
+        long_ = self.path.read_text(encoding="utf-8")
+        real = ledger._check_anchor
+        fired = []
+
+        def check_then_race(rows):
+            real(rows)
+            if not fired:  # 짧은 쪽이 확인을 마친 순간 다른 스레드가 긴 판본으로 전진 시도
+                fired.append(1)
+                t = threading.Thread(target=lambda: ledger.anchor(long_))
+                t.start()
+                t.join(0.5)
+                fired.append(t)
+        with mock.patch("ledger._check_anchor", side_effect=check_then_race):
+            ledger.anchor(short)
+        fired[1].join(5)
+        self.assertEqual(json.loads(self.anchor.read_text())["n"], 2)  # 잠금이 없으면 1 로 덮임
         self.assertEqual([p.name for p in self.anchor.parent.iterdir() if p.name.endswith(".tmp")], [])
 
     @unittest.skipUnless(shutil.which("git"), "git 필요")
@@ -398,6 +435,17 @@ class Anchor(Base):
             ok, why = ledger.claim_at("t1", TARGET, SHA, "xb2", 0.2, NOW, path=lb)
             self.assertFalse(ok)
             self.assertIn("실행 중", why)  # A 의 실행을 보고 막힘
+        # 로컬 브랜치·HEAD·임의 ref 로는 기준점을 못 옮김 (push 안 한 상태 유입 방지)
+        with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: str(anc_a)}):
+            ledger.finish("t1", "xa", "FAILED", TARGET, SHA, path=la, at="2026-12-09T12:10:00Z")
+            _git(a, "add", "ledger.jsonl")
+            _git(a, "commit", "-q", "-m", "local only")  # push 안 함
+            for ref in ("main", "HEAD", "-h", "origin/../main", "refs/heads/main", "origin/main --x"):
+                with self.assertRaises(ledger.LedgerError, msg=ref):
+                    ledger.anchor(ledger.remote_text(la, ref=ref))
+            _git(a, "update-ref", "refs/remotes/origin/main", "HEAD")  # 추적 ref 를 로컬 커밋으로 조작해도
+            self.assertEqual(ledger.anchor(ledger.remote_text(la)), 2)  # fetch 가 원격 끝으로 되돌리고 그 판본(2줄)만 씀
+            _git(a, "reset", "-q", "--hard", "origin/main")
         # 원격 끝 줄 잘림 + 강제 push (보호 규칙 없는 보관함 흉내) → 두 기계 모두 막힘, 기준점 후퇴 없음
         _git(a, "reset", "-q", "--hard", "HEAD~1")
         _git(a, "push", "-q", "-f", "origin", "HEAD:main")
