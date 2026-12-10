@@ -216,11 +216,19 @@ def kick(now=None):
         if runs is None:
             print(f"깨우기 확인 못 함: {repo}")
             continue
-        last = _parse(((runs.get("workflow_runs") or [{}])[0]).get("created_at"))
+        wr = runs.get("workflow_runs")
+        if not wr:  # 읽기는 됐는데 실행이 0건 = 새 워크플로·조회 이상·가짜 응답 → 깨우지 않고 알림만 (12-09: 시험이 빈 응답으로 진짜 dispatch 를 보냄)
+            print(f"깨우기 건너뜀: 실행 기록 0건 — {repo}/{wf} (사람이 확인)")
+            continue
+        last = _parse(wr[0].get("created_at"))
         if kick_due(now, last, hm, days):
             print(f"깨우기 {repo}/{wf}: " + ("호출함" if _dispatch(repo, wf) else "호출 실패"))
     runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?per_page=1")
-    last = _parse(((runs or {}).get("workflow_runs") or [{}])[0].get("created_at"))
+    wr = (runs or {}).get("workflow_runs")
+    if runs is not None and not wr:
+        print(f"깨우기 건너뜀: 실행 기록 0건 — {HQ_REPO}/{WORKFLOW} (사람이 확인)")
+        return
+    last = _parse(wr[0].get("created_at")) if wr else None
     if runs is not None and (not last or now - last > timedelta(minutes=PRECHECK_KICK_MIN)):
         print("깨우기 사전 점검: " + ("호출함" if _dispatch(HQ_REPO, WORKFLOW, via=False) else "호출 실패"))
 
