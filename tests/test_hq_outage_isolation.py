@@ -218,28 +218,59 @@ class HQSideBadInput(unittest.TestCase):
                 sent, _err = self.run_kick(gh)
                 self.assertEqual(sent, [])
 
-    def test_KNOWN_GAP_one_bad_reply_aborts_remaining_kicks(self):
-        """알려진 갭(2026-12-10, 운영 코드 결함 기록만 — 수정은 별도 승인): kick() 은 저장소별 예외를 안 잡아,
-        첫 저장소 응답이 깨지거나 시간 초과면 뒤 저장소 깨우기와 본사 사전 점검 깨우기가 통째로 빠진다.
-        영향은 '보조 깨우기 손실'까지: 엔진은 자기 cron 이 있어 돈다(위 시험). 고치면 이 시험은 반대로 바뀌어야 한다.
-        시험이 현재 사실을 고정한다 (test_hq_glue 의 알려진 갭 방식과 같음)."""
+    def test_one_bad_reply_is_isolated_rest_continue(self):
+        """(12-10 수정, 옛 KNOWN_GAP) 첫 저장소 응답이 시간 초과여도 그 저장소만 UNKNOWN, 나머지 저장소·본사 사전 점검은 계속 조회.
+        시간 초과 저장소는 깨우지 않고 같은 회차에 다시 묻지 않는다."""
         n = []
+        first = precheck.KICKS[0][0]
+        old = {"workflow_runs": [{"created_at": "2026-12-09T00:00:00Z"}]}  # 어제 실행만 = 오늘 몫 없음
 
         def gh(p, raw=False):
             n.append(p)
-            raise subprocess.TimeoutExpired("gh", 60)
-        sent, err = self.run_kick(gh)
-        self.assertIsInstance(err, subprocess.TimeoutExpired)  # 갭: 예외가 그대로 올라옴
-        self.assertEqual(len(n), 1)  # 첫 저장소에서 멈춤, 나머지 3개·본사 점검은 조회도 안 함
+            if f"/{first}/" in p:
+                raise subprocess.TimeoutExpired("gh", 60)
+            return old
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            sent, err = self.run_kick(gh)
+        self.assertIsNone(err)  # 예외가 위로 안 올라옴
+        self.assertEqual(len(n), len(precheck.KICKS) + 1)  # 모든 저장소 + 본사 점검 조회
+        self.assertEqual(sum(f"/{first}/" in p for p in n), 1)  # 결과 불명 저장소 재조회 없음
+        self.assertNotIn(first, {r for r, _ in sent})  # 그 저장소는 안 깨움
+        self.assertIn(f"UNKNOWN): {first}/", buf.getvalue())
 
-    def test_KNOWN_GAP_heal_round_aborts_on_unreadable_type(self):
-        """알려진 갭: heal.run_round 도 get 이 예외·비정상 타입을 주면 그 회차 전체가 멈춘다 (None 은 안전하게 건너뜀)."""
-        posts = []
-        with self.assertRaises(AttributeError):
-            heal.run_round(["a", "b"], set(), lambda p: ["not", "a", "dict"], lambda p: posts.append(p) or True, NOW)
-        self.assertEqual(posts, [])  # 그래도 쓰기는 0
+    def test_heal_round_isolates_bad_repo(self):
+        """(12-10 수정, 옛 KNOWN_GAP) heal.run_round: 한 저장소가 예외·비정상 타입이면 그 저장소만 UNKNOWN, 나머지는 판정 계속."""
+        posts, asked = [], []
+        bad = {"a": lambda: ["not", "a", "dict"], "b": lambda: (_ for _ in ()).throw(subprocess.TimeoutExpired("gh", 60)),
+               "c": lambda: {"workflow_runs": "x"}}
+
+        def get(p):
+            repo = p.split("/")[2]
+            asked.append(repo)
+            return bad[repo]() if repo in bad else {"workflow_runs": []}
+        log, alerts = heal.run_round(["a", "b", "c", "d"], set(), get, lambda p: posts.append(p) or True, NOW)
+        self.assertEqual(asked, ["a", "b", "c", "d"])  # 나머지도 계속 조회
+        self.assertEqual(posts, [])  # 쓰기 0
+        self.assertEqual(sum("UNKNOWN" in l for l in log), 3)
         log, alerts = heal.run_round(["a", "b"], set(), lambda p: None, lambda p: posts.append(p) or True, NOW)
         self.assertEqual((log, alerts, posts), ([], [], []))  # None = 못 읽음은 조용히 건너뜀 (아침 요약이 '모름'으로 알림)
+
+    def test_heal_dispatch_unknown_result_not_retried(self):
+        prob = {"repo": "ai-hq", "wf": "w", "file": "hq-dashboard.yml", "kind": "late", "run_id": None, "attempt": 0,
+                "event": "schedule", "age_h": 9, "thr_h": 2, "med_h": 1, "new": True, "private": False}
+        calls = []
+
+        def post(p):
+            calls.append(p)
+            raise subprocess.TimeoutExpired("gh", 60)
+        with mock.patch.object(heal, "problems", lambda *a, **k: [prob]):
+            log, alerts = heal.run_round(["ai-hq"], set(), lambda p: {"workflow_runs": []}, post, NOW)
+        self.assertEqual(len(calls), 1)  # 결과 불명 → 재시도 없음
+        self.assertTrue(any("결과 불명" in l for l in log))
+        self.assertEqual(len(alerts), 1)
 
 
 if __name__ == "__main__":

@@ -244,28 +244,60 @@ def _dispatch(repo, wf, via=True):
 
 
 def kick(now=None):
-    """빠진 정기 실행을 깨우고 한 줄씩 출력. 공개 저장소 Actions 만 건드림(무료)."""
+    """빠진 정기 실행을 깨우고 한 줄씩 출력. 공개 저장소 Actions 만 건드림(무료).
+    저장소마다 따로 판정: 조회 실패·시간 초과·깨진 응답은 그 저장소만 UNKNOWN(깨우지 않음)으로 두고 나머지는 계속 (12-10 사용자 판정)."""
     now = now or datetime.now(timezone.utc)
     for repo, wf, hm, days in KICKS:
-        runs = _gh(f"repos/{OWNER}/{repo}/actions/workflows/{wf}/runs?per_page=1")
-        if runs is None:
-            print(f"깨우기 확인 못 함: {repo}")
-            continue
-        wr = runs.get("workflow_runs")
-        if not wr:  # 읽기는 됐는데 실행이 0건 = 새 워크플로·조회 이상·가짜 응답 → 깨우지 않고 알림만 (12-09: 시험이 빈 응답으로 진짜 dispatch 를 보냄)
-            print(f"깨우기 건너뜀: 실행 기록 0건 — {repo}/{wf} (사람이 확인)")
-            continue
-        last = _parse(wr[0].get("created_at"))
-        if kick_due(now, last, hm, days):
-            print(f"깨우기 {repo}/{wf}: " + _kick_once(repo, wf))
+        line = _isolated(f"{repo}/{wf}", lambda: _kick_engine(repo, wf, hm, days, now))
+        if line:
+            print(line)
+    line = _isolated(f"{HQ_REPO}/{WORKFLOW}", lambda: _kick_self(now))
+    if line:
+        print(line)
+
+
+def _isolated(label, fn):
+    """한 저장소 판정을 감싸 예외를 그 저장소 UNKNOWN 한 줄로 바꿈. 깨우기 호출 뒤 예외여도 다시 부르지 않음(결과 불명)."""
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001 — 어떤 예외든 그 저장소만 멈추고 나머지는 계속
+        return f"깨우기 확인 못 함(UNKNOWN): {label} ({type(e).__name__}) — 이번 회차 안 깨움, 자동 재시도 안 함"
+
+
+def _kick_engine(repo, wf, hm, days, now):
+    runs = _gh(f"repos/{OWNER}/{repo}/actions/workflows/{wf}/runs?per_page=1")
+    if runs is None:
+        return f"깨우기 확인 못 함: {repo}"
+    wr = runs["workflow_runs"] if isinstance(runs, dict) and "workflow_runs" in runs else None
+    if wr is not None and not isinstance(wr, list):
+        raise TypeError("workflow_runs 가 목록이 아님")
+    if not wr:  # 읽기는 됐는데 실행이 0건 = 새 워크플로·조회 이상·가짜 응답 → 깨우지 않고 알림만 (12-09: 시험이 빈 응답으로 진짜 dispatch 를 보냄)
+        if not isinstance(runs, dict):
+            raise TypeError("응답이 객체가 아님")
+        return f"깨우기 건너뜀: 실행 기록 0건 — {repo}/{wf} (사람이 확인)"
+    if not isinstance(wr[0], dict):
+        raise TypeError("실행 기록이 객체가 아님")
+    last = _parse(wr[0].get("created_at"))
+    if kick_due(now, last, hm, days):
+        return f"깨우기 {repo}/{wf}: " + _kick_once(repo, wf)
+    return None
+
+
+def _kick_self(now):
     runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?per_page=1")
-    wr = (runs or {}).get("workflow_runs")
-    if runs is not None and not wr:
-        print(f"깨우기 건너뜀: 실행 기록 0건 — {HQ_REPO}/{WORKFLOW} (사람이 확인)")
-        return
-    last = _parse(wr[0].get("created_at")) if wr else None
-    if runs is not None and (not last or now - last > timedelta(minutes=PRECHECK_KICK_MIN)):
-        print("깨우기 사전 점검: " + _kick_once(HQ_REPO, WORKFLOW, via=False))
+    if runs is None:
+        return None
+    if not isinstance(runs, dict) or not isinstance(runs.get("workflow_runs", []), list):
+        raise TypeError("응답 모양이 다름")
+    wr = runs.get("workflow_runs")
+    if not wr:
+        return f"깨우기 건너뜀: 실행 기록 0건 — {HQ_REPO}/{WORKFLOW} (사람이 확인)"
+    if not isinstance(wr[0], dict):
+        raise TypeError("실행 기록이 객체가 아님")
+    last = _parse(wr[0].get("created_at"))
+    if not last or now - last > timedelta(minutes=PRECHECK_KICK_MIN):
+        return "깨우기 사전 점검: " + _kick_once(HQ_REPO, WORKFLOW, via=False)
+    return None
 
 
 def _kick_once(repo, wf, via=True):
