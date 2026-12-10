@@ -57,14 +57,15 @@ class ScopeExpansion(unittest.TestCase):
             self.assertIn("E2", codes(parent(unit="hq"), [sub(unit=uid)]), uid)  # sub() 기본은 mode 없음 = 수정으로 봄
 
     def test_archived_and_idea_read_only_ok(self):
-        for uid in ("bidbrief", "idea.bybit"):
+        for uid in ("bidbrief", "idea.bybit", "momentum"):
             self.assertEqual(codes(parent(unit="hq"), [sub(unit=uid, mode="read")]), [], uid)
             self.assertIn("E2", codes(parent(unit="hq"), [sub(unit=uid, mode="read", cost_usd=0.1)]), uid)
 
-    def test_paused_unit_blocked_even_for_read(self):
+    def test_paused_unit_read_only_ok_but_not_actions_or_cost(self):
         p = parent(unit="hq", targets=["momentum-bot"])
-        # 사용자 12-10 12:36: 격리·정지 부서는 읽기까지 차단(멈춤도 같이 막음)
-        self.assertIn("E2", codes(p, [sub(unit="momentum", targets=["momentum-bot"])]))
+        # 사용자 12-10 12:46 정정: paused 는 정지(suspended)와 다르다 — 부작용 없는 읽기만 허용
+        self.assertEqual(codes(p, [sub(unit="momentum", targets=["momentum-bot"], mode="read")]), [])
+        self.assertIn("E2", codes(p, [sub(unit="momentum", targets=["momentum-bot"])]))  # mode 없음 = 수정으로 봄
         self.assertIn("E2", codes(p, [sub(unit="momentum", targets=["momentum-bot"], cost_usd=0.1)]))
         self.assertIn("E2", codes(p, [sub(unit="momentum", targets=["momentum-bot"], actions=["merge"], gate="approval")]))
 

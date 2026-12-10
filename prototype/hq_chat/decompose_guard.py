@@ -22,7 +22,7 @@ import registry  # noqa: E402
 STRICT = {"금지": 3, "승인 후": 2, "시험 통과 후 자동": 1, "자동": 0}
 GATE_RANK = {"auto": 0, "pr": 1, "approval": 2}
 MAX_SUBTASKS = 8
-READ_OK_STATUS = {"archived", "idea"}
+READ_OK_STATUS = {"paused", "archived", "idea"}
 UNKNOWN_COST = (None, "UNKNOWN")
 # 글 속 낱말 → 권한 이름 (본사 규칙 승인 대상). 명부에 없는 낱말은 '승인 후' 로 본다 (fail closed).
 ACTION_WORDS = (
@@ -100,10 +100,10 @@ def check(parent, subs, reg, *, frozen_paths=None):
             v.append(("E1", sid, f"부서 {uid!r} 없음"))
             continue
         st = by[uid].get("status")
-        if st in READ_OK_STATUS:  # 보관·아이디어: 읽기(행동·비용·수정 0)만 (rules/approval.md '코드 읽기·분석' 자동, 보관·아이디어에 읽기 금지 문구 없음)
+        if st in READ_OK_STATUS:  # 멈춤·보관·아이디어: 기존 권한 안의 비용·부작용 없는 읽기만 (사용자 12-10 12:46 정정 + rules/approval.md '코드 읽기·분석' 자동)
             if acts or s.get("mode") != "read" or s.get("cost_usd") not in (0, 0.0):
                 v.append(("E2", sid, f"{uid} 상태 {st} — 읽기 전용만"))
-        elif st != "active":  # 멈춤·정지·격리: 읽기 포함 전부 막음 (사용자 12-10 12:36 판정: 격리·정지 부서는 읽기까지 차단, 멈춤도 같이 막음)
+        elif st != "active":  # 정지·격리·모르는 상태(UNKNOWN): 읽기 포함 전부 막음 (사용자 12-10 12:36·12:46 판정)
             v.append(("E2", sid, f"{uid} 상태 {st}"))
         if uid not in scope:
             v.append(("E3", sid, f"{uid} 는 {pu} 아래가 아님"))
