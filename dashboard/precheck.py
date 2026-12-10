@@ -16,7 +16,7 @@ claude.ai 대시보드 저장 칸은 Actions 가 못 읽으므로 예약 작업�
 
 실행:
   python dashboard/precheck.py count            # 세 수 JSON 출력 (Actions)
-  python dashboard/precheck.py write            # 보관함 precheck.json 에 씀, 바뀌었으면 "changed" 출력
+  python dashboard/precheck.py write --ledger OK|FAIL   # 보관함 precheck.json 에 씀(같은 회차 기록판 결과 포함), 바뀌었으면 "changed" 출력
   python dashboard/precheck.py gate             # 예약 작업 첫 단계
   python dashboard/precheck.py kick             # 예약이 안 뜬 공개 엔진 정기 실행을 깨움 (gate 가 매 회차 자동으로 부름)
   python dashboard/precheck.py stale            # 대기 알림: 4일 넘게 기다린 승인 대기 PR (하루 한 번, KST 09시대 회차만)

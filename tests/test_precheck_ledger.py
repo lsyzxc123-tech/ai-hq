@@ -135,7 +135,8 @@ echo "git $*" >> "$LOG"
 case "$*" in
   clone*) mkdir -p "$HQ_INBOX"; exit 0;;
   "diff --cached --quiet") exit "$DIFF_RC";;
-  push*) exit "$PUSH_RC";;
+  push*) n=$(grep -c "^git push" "$LOG"); [ "$n" -le "${PUSH_FAILS:-0}" ] && exit 1; exit "$PUSH_RC";;
+  checkout*) exit "${CHECKOUT_RC:-0}";;
 esac
 exit 0
 """
@@ -143,7 +144,7 @@ exit 0
 
 @unittest.skipUnless(os.name == "posix" and shutil.which("sh") and shutil.which("bash"), "POSIX 셸 필요")
 class WorkflowStates(unittest.TestCase):
-    def run_wf(self, ledger_rc=0, write_rc=0, diff_rc=1, push_rc=0):
+    def run_wf(self, ledger_rc=0, write_rc=0, diff_rc=1, push_rc=0, push_fails=0, checkout_rc=0, seed_ledger=False):
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         bin_ = d / "bin"
@@ -155,8 +156,12 @@ class WorkflowStates(unittest.TestCase):
         log = d / "log"
         env = {"PATH": f"{bin_}:/usr/bin:/bin", "LOG": str(log), "HQ_INBOX": str(d / "inbox"), "GITHUB_WORKSPACE": str(d),
                "HQ_INBOX_TOKEN": "x", "LEDGER_RC": str(ledger_rc), "WRITE_RC": str(write_rc), "DIFF_RC": str(diff_rc),
-               "PUSH_RC": str(push_rc)}
+               "PUSH_RC": str(push_rc), "PUSH_FAILS": str(push_fails), "CHECKOUT_RC": str(checkout_rc)}
+        (d / "inbox").mkdir()
+        if seed_ledger:
+            (d / "inbox" / "ledger.jsonl").write_text("half\n", encoding="utf-8")
         p = subprocess.run(["bash", "-e", "-c", _script()], env=env, capture_output=True, text=True, timeout=30)
+        self.inbox = d / "inbox"
         return p.returncode, p.stdout, log.read_text(encoding="utf-8")
 
     def test_ok(self):
@@ -193,6 +198,24 @@ class WorkflowStates(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("FAIL: 보관함에 못 씀", out)
         self.assertEqual(log.count("git push"), 3)
+
+    def test_ledger_fail_and_push_fail_is_fail(self):
+        rc, out, log = self.run_wf(ledger_rc=1, push_rc=1)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL: 보관함에 못 씀", out)
+        self.assertNotIn("git add ledger.jsonl", log)
+
+    def test_first_push_fails_then_ok(self):
+        rc, out, log = self.run_wf(push_fails=1)
+        self.assertEqual(rc, 0)
+        self.assertIn("OK: 기록함", out)
+        self.assertEqual(log.count("git push"), 2)
+
+    def test_untracked_ledger_removed_on_fail(self):
+        """기록판 파일이 아직 git 에 없을 때(checkout 실패) 실패 회차 파일은 지워 다음 재시도가 실어 나르지 않음."""
+        rc, _, _ = self.run_wf(ledger_rc=1, checkout_rc=1, seed_ledger=True)
+        self.assertEqual(rc, 2)
+        self.assertFalse((self.inbox / "ledger.jsonl").exists())
 
     def test_no_silent_warning_left(self):
         text = WF.read_text(encoding="utf-8")

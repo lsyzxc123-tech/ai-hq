@@ -39,7 +39,7 @@ jobs:
           for i in 1 2 3; do
             git pull -q --rebase origin main >/dev/null 2>&1 || true
             # 작업 기록판: 지시·승인의 새 상태를 ledger.jsonl 에 덧붙임 (dashboard/ledger.py, 원자적 쓰기). 실패하면 기록판 변경은 올리지 않음
-            if python "$GITHUB_WORKSPACE/ai-hq/dashboard/ledger.py" sync >/dev/null 2>&1; then LEDGER=OK; else LEDGER=FAIL; git checkout -q -- ledger.jsonl >/dev/null 2>&1 || true; fi
+            if python "$GITHUB_WORKSPACE/ai-hq/dashboard/ledger.py" sync >/dev/null 2>&1; then LEDGER=OK; else LEDGER=FAIL; git checkout -q -- ledger.jsonl >/dev/null 2>&1 || rm -f ledger.jsonl; fi
             CH=$(python "$GITHUB_WORKSPACE/ai-hq/dashboard/precheck.py" write --ledger "$LEDGER" 2>/dev/null) || { echo "FAIL: 세기 실패"; exit 1; }
             git add precheck.json; [ "$LEDGER" != OK ] || [ ! -f ledger.jsonl ] || git add ledger.jsonl
             if git diff --cached --quiet; then
