@@ -47,6 +47,17 @@ td{padding:8px 4px;border-bottom:1px solid var(--ds-line);vertical-align:top}td.
 .chatin{display:flex;gap:8px;margin-top:10px}input{flex:1;min-width:0;font:inherit;background:var(--ds-bg);color:var(--ds-fg);border:1px solid var(--ds-line-2);border-radius:6px;padding:6px 10px;min-height:36px}
 .ro{color:var(--ds-fg-2)}
 :focus-visible{outline:2px solid var(--ds-accent);outline-offset:2px}
+/* 폰: 손가락 크기 44px 이상, 입력 16px(iOS 확대 방지), 명령줄은 아래에 고정 */
+@media(max-width:700px){
+button,input{min-height:44px}button{min-width:44px;padding:8px 14px}input{font-size:16px}
+summary{min-height:44px;display:flex;align-items:center}
+.acts button{flex:1}
+body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+.chatin{position:fixed;left:0;right:0;bottom:0;z-index:5;margin:0;padding:8px 12px calc(8px + env(safe-area-inset-bottom));background:var(--ds-surface);border-top:1px solid var(--ds-line-2)}
+.sheet{position:fixed;left:8px;right:8px;bottom:calc(70px + env(safe-area-inset-bottom));z-index:6}
+.quick button{flex:1}}
+.sheet{margin:10px 0;padding:12px;background:var(--ds-surface-2);border:1px solid var(--ds-line-2);border-left:3px solid var(--ds-accent);border-radius:8px}
+.sheet[hidden]{display:none}.sheet h3{margin:0 0 4px}.quick{display:flex;gap:8px;margin-top:10px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head>
 <body><div class="wrap">
@@ -65,8 +76,10 @@ td{padding:8px 4px;border-bottom:1px solid var(--ds-line);vertical-align:top}td.
  </div>
  <div class="col">
   <section class="card"><div class="hd"><h2>본사 운영 현황</h2><span class="small">부서·업무·지시·진행률·차단·예정·검증·자료 시각</span></div><div id="ops"></div><div class="src" id="opssrc"></div></section>
-  <section class="card"><div class="hd"><h2>비서실장 채팅</h2><span class="small ro">읽기 전용</span></div>
+  <section class="card"><div class="hd"><h2>비서실장 채팅</h2><span class="small ro">읽기 전용 · 의도 카드만</span></div>
    <div class="chat" id="chat" role="log" tabindex="0"></div>
+   <div class="sheet" id="sheet" role="status" aria-live="polite" hidden></div>
+   <div class="quick" id="quick"><button type="button" data-q="상태">상태</button><button type="button" data-q="대기">대기</button><button type="button" data-q="중단">중단</button></div>
    <form class="chatin" id="chatform"><input id="chatinput" aria-label="비서실장에게 말하기" placeholder="예: 상태 / 대기 / 목표 …"><button class="pri">보내기</button></form>
    <div class="src"><span class="chip syn">합성</span> 보내도 아무 데도 안 간다 · 실제 연결은 설계서 3절</div></section>
   <section class="card"><div class="hd"><h2>업무 지시</h2><span class="small">지시 큐 초안</span></div><div id="orders"></div><div class="src" id="ordsrc"></div></section>
@@ -76,6 +89,247 @@ td{padding:8px 4px;border-bottom:1px solid var(--ds-line);vertical-align:top}td.
  </div>
 </div>
 </div>
+<script type="application/json" id="intent-table">
+{
+ "goal": {
+  "intent": "goal",
+  "text": "X",
+  "viewer": "hq-human"
+ },
+ "intents": {
+  "approve": {
+   "intent": "unknown"
+  },
+  "approve 12": {
+   "intent": "approve",
+   "job": 12,
+   "sign": {
+    "args": {
+     "digest": "synthetic-digest",
+     "expires": 4600000,
+     "job": 12,
+     "policy_version": 1
+    },
+    "op": "approve"
+   },
+   "snapshot": "synthetic0000000"
+  },
+  "approve 7": {
+   "intent": "not_approvable",
+   "job": 7
+  },
+  "approve 999": {
+   "intent": "not_visible",
+   "job": 999
+  },
+  "approve abc": {
+   "intent": "unknown"
+  },
+  "pending": {
+   "intent": "pending",
+   "jobs": [
+    12
+   ]
+  },
+  "pending 12": {
+   "intent": "pending",
+   "jobs": [
+    12
+   ]
+  },
+  "pending 7": {
+   "intent": "pending",
+   "jobs": [
+    12
+   ]
+  },
+  "pending 999": {
+   "intent": "pending",
+   "jobs": [
+    12
+   ]
+  },
+  "pending abc": {
+   "intent": "pending",
+   "jobs": [
+    12
+   ]
+  },
+  "status": {
+   "intent": "unknown"
+  },
+  "status 12": {
+   "intent": "status",
+   "job": {
+    "authorization": "pending",
+    "digest": "synthetic-digest",
+    "job": 12,
+    "state": "waiting"
+   }
+  },
+  "status 7": {
+   "intent": "status",
+   "job": {
+    "authorization": "approved",
+    "digest": "synthetic-digest",
+    "job": 7,
+    "state": "done"
+   }
+  },
+  "status 999": {
+   "intent": "not_visible",
+   "job": 999
+  },
+  "status abc": {
+   "intent": "unknown"
+  },
+  "stop": {
+   "intent": "stop",
+   "reason": "chat"
+  },
+  "stop 12": {
+   "intent": "stop",
+   "reason": "12"
+  },
+  "stop 7": {
+   "intent": "stop",
+   "reason": "7"
+  },
+  "stop 999": {
+   "intent": "stop",
+   "reason": "999"
+  },
+  "stop abc": {
+   "intent": "stop",
+   "reason": "abc"
+  },
+  "대기": {
+   "intent": "pending",
+   "jobs": [
+    12
+   ]
+  },
+  "대기 12": {
+   "intent": "pending",
+   "jobs": [
+    12
+   ]
+  },
+  "대기 7": {
+   "intent": "pending",
+   "jobs": [
+    12
+   ]
+  },
+  "대기 999": {
+   "intent": "pending",
+   "jobs": [
+    12
+   ]
+  },
+  "대기 abc": {
+   "intent": "pending",
+   "jobs": [
+    12
+   ]
+  },
+  "상태": {
+   "intent": "unknown"
+  },
+  "상태 12": {
+   "intent": "status",
+   "job": {
+    "authorization": "pending",
+    "digest": "synthetic-digest",
+    "job": 12,
+    "state": "waiting"
+   }
+  },
+  "상태 7": {
+   "intent": "status",
+   "job": {
+    "authorization": "approved",
+    "digest": "synthetic-digest",
+    "job": 7,
+    "state": "done"
+   }
+  },
+  "상태 999": {
+   "intent": "not_visible",
+   "job": 999
+  },
+  "상태 abc": {
+   "intent": "unknown"
+  },
+  "승인": {
+   "intent": "unknown"
+  },
+  "승인 12": {
+   "intent": "approve",
+   "job": 12,
+   "sign": {
+    "args": {
+     "digest": "synthetic-digest",
+     "expires": 4600000,
+     "job": 12,
+     "policy_version": 1
+    },
+    "op": "approve"
+   },
+   "snapshot": "synthetic0000000"
+  },
+  "승인 7": {
+   "intent": "not_approvable",
+   "job": 7
+  },
+  "승인 999": {
+   "intent": "not_visible",
+   "job": 999
+  },
+  "승인 abc": {
+   "intent": "unknown"
+  },
+  "중단": {
+   "intent": "stop",
+   "reason": "chat"
+  },
+  "중단 12": {
+   "intent": "stop",
+   "reason": "12"
+  },
+  "중단 7": {
+   "intent": "stop",
+   "reason": "7"
+  },
+  "중단 999": {
+   "intent": "stop",
+   "reason": "999"
+  },
+  "중단 abc": {
+   "intent": "stop",
+   "reason": "abc"
+  }
+ },
+ "snapshot": "synthetic0000000",
+ "unknown": {
+  "intent": "unknown"
+ },
+ "verbs": [
+  "승인",
+  "approve",
+  "상태",
+  "status",
+  "대기",
+  "pending",
+  "중단",
+  "stop"
+ ],
+ "visible_jobs": [
+  12,
+  7
+ ]
+}
+</script>
 <script type="application/json" id="brief-sample">{
  "version": 1,
  "generated_at": "2026-12-09T23:00:00Z",
@@ -673,8 +927,34 @@ document.addEventListener("click",e=>{const b=e.target.closest("button[data-a]")
  const cmd={approve:d.job?`승인 #${d.job}`:"(이 건은 승인 대상 작업이 아님 — 채팅으로 답)",reject:null,hold:null}[b.dataset.a];
  box.hidden=false;if(!cmd){box.innerHTML=`<span class="chip syn">시제품</span> 거절·보류는 현재 Console 에 명령이 없다. 넣으려면 코드 변경이라 별도 승인 대상.`;return;}box.innerHTML=`<span class="chip syn">시제품</span> 보내지 않음. 실제 연결 뒤에는 이 글이 채팅 명령 <code>${esc(cmd)}</code> 의 의도 카드가 되고, 사람이 밖에서 서명해야 효력이 생긴다.`;});
 function say(x,me){const m=document.createElement("div");m.className="msg"+(me?" me":"");m.textContent=x;$("chat").appendChild(m);$("chat").scrollTop=1e9;}
-say("안녕. 상태·대기·목표 … 중 하나로 말해줘. (시제품이라 어디로도 안 감)");
-$("chatform").addEventListener("submit",e=>{e.preventDefault();const t=$("chatinput").value.trim();if(!t)return;$("chatinput").value="";say(t,true);
- say(/^(대기|pending)$/.test(t)?`결정할 것 ${D.decisions.length}건 (합성)`:/^(상태|status)$/.test(t)?D.status.text+" (합성)":/^(목표|goal)\s+\S/.test(t)?"목표로 읽었다. 시제품이라 실제 루프에는 안 넘어감.":"시제품은 정해진 말만 알아듣는다.");});
+say("상태 #번호 · 대기 · 승인 #번호 · 중단 · 목표 … 로 말해줘. (시제품이라 어디로도 안 감)");
+/* 입력 칸: Console.parse 가 미리 돌려준 결과 표(intent-table, tests 가 Console.parse 와 맞는지 확인)에서 찾기만 한다.
+   새 명령은 없다. 서명·전송·저장 없음. */
+const IT=JSON.parse($("intent-table").textContent);
+const CMD=/^\s*(승인|approve|상태|status|대기|pending|중단|stop)(?:\s+#?([A-Za-z0-9_-]{1,64}))?\s*$/,GOALRE=/^\s*(목표|goal)\s+([\s\S]{1,200})$/;
+function parseIntent(t){
+ if(typeof t==="string"&&t.length<=210){const g=GOALRE.exec(t);if(g)return{...IT.goal,text:g[2].trim()};}
+ const m=(typeof t==="string"&&t.length<=200)?CMD.exec(t):null;if(!m)return{...IT.unknown};
+ const v=m[1],a=m[2]===undefined?null:m[2],X=IT.intents;
+ if(v==="대기"||v==="pending")return{...X[v]};
+ if(v==="중단"||v==="stop")return{...X[v],reason:a||"chat"};
+ if(a===null||!/^\d+$/.test(a))return{...X[v]};
+ const n=Number(a),vis=IT.visible_jobs.includes(n);
+ return{...X[v+" "+(vis?n:"999")],...(vis?{}:{job:n})};}
+const CARD={
+ goal:x=>["목표로 읽음",`“${x.text}” 는 자율 루프로 넘길 글이다. 시제품은 넘기지 않는다.`],
+ pending:x=>["승인 대기 목록",x.jobs.length?`대기 ${x.jobs.map(j=>"#"+j).join(", ")}`:"대기 없음"],
+ stop:x=>["중단 요청",`이유 “${x.reason}”. 실제로는 사람이 확인해야 효력이 생긴다. 시제품은 멈추지 않는다.`],
+ status:x=>["상태 조회",`#${x.job.job} 상태 ${x.job.state} · 승인 ${x.job.authorization}`],
+ not_visible:x=>["볼 수 없는 번호",`#${x.job} 는 없거나 이 계정 범위 밖이다.`],
+ not_approvable:x=>["승인할 수 없음",`#${x.job} 는 승인 대기가 아니다.`],
+ approve:x=>["승인 의도",`#${x.job} 승인 글이 만들어졌다 (스냅샷 ${x.snapshot}). 효력은 사람이 밖에서 서명해야 생긴다. 시제품은 서명하지 않는다.`],
+ unknown:()=>["알아듣지 못함","정해진 명령만 읽는다: 상태 #번호 · 대기 · 승인 #번호 · 중단 · 목표 …"]};
+function ask(t){say(t,true);const x=parseIntent(t),c=(CARD[x.intent]||CARD.unknown)(x);
+ const sh=$("sheet");sh.hidden=false;sh.innerHTML=`<h3>${esc(c[0])}</h3><div>${esc(c[1])}</div><div class="small" style="margin-top:6px"><span class="chip syn">시제품</span> 의도 <code>${esc(x.intent)}</code> · 눌러서 닫기 · Console.parse 결과 · 어디로도 안 감</div>`;
+ say(c[0]+" — "+c[1]);}
+$("chatform").addEventListener("submit",e=>{e.preventDefault();const t=$("chatinput").value.trim();if(!t)return;$("chatinput").value="";ask(t);});
+$("sheet").addEventListener("click",()=>{$("sheet").hidden=true;});
+$("quick").addEventListener("click",e=>{const b=e.target.closest("button[data-q]");if(b)ask(b.dataset.q);});
 render();
 </script></body></html>
