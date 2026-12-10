@@ -267,7 +267,7 @@ def _isolated(label, fn):
 def _kick_engine(repo, wf, hm, days, now):
     runs = _gh(f"repos/{OWNER}/{repo}/actions/workflows/{wf}/runs?per_page=1")
     if runs is None:
-        return f"깨우기 확인 못 함: {repo}"
+        return f"깨우기 확인 못 함(UNKNOWN, 조회 실패): {repo}/{wf} — 이번 회차 안 깨움"
     wr = runs["workflow_runs"] if isinstance(runs, dict) and "workflow_runs" in runs else None
     if wr is not None and not isinstance(wr, list):
         raise TypeError("workflow_runs 가 목록이 아님")
@@ -277,16 +277,25 @@ def _kick_engine(repo, wf, hm, days, now):
         return f"깨우기 건너뜀: 실행 기록 0건 — {repo}/{wf} (사람이 확인)"
     if not isinstance(wr[0], dict):
         raise TypeError("실행 기록이 객체가 아님")
-    last = _parse(wr[0].get("created_at"))
+    last = _created(wr[0])
     if kick_due(now, last, hm, days):
         return f"깨우기 {repo}/{wf}: " + _kick_once(repo, wf)
     return None
 
 
+def _created(r):
+    """실행 기록 시각. 누락·null·빈 값·형식 오류 = 시각 불명 → 예외(그 저장소 UNKNOWN, 깨우지 않음).
+    '예약이 안 돎(실행 없음)' 과 '실행은 있는데 시각을 모름' 을 섞지 않는다 (12-10 검토)."""
+    ts = r.get("created_at")
+    if not isinstance(ts, str) or not ts.strip():
+        raise ValueError("실행 기록 시각(created_at) 불명")
+    return _parse(ts)
+
+
 def _kick_self(now):
     runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?per_page=1")
     if runs is None:
-        return None
+        return f"깨우기 확인 못 함(UNKNOWN, 조회 실패): {HQ_REPO}/{WORKFLOW} — 이번 회차 안 깨움"
     if not isinstance(runs, dict) or not isinstance(runs.get("workflow_runs", []), list):
         raise TypeError("응답 모양이 다름")
     wr = runs.get("workflow_runs")
@@ -294,8 +303,8 @@ def _kick_self(now):
         return f"깨우기 건너뜀: 실행 기록 0건 — {HQ_REPO}/{WORKFLOW} (사람이 확인)"
     if not isinstance(wr[0], dict):
         raise TypeError("실행 기록이 객체가 아님")
-    last = _parse(wr[0].get("created_at"))
-    if not last or now - last > timedelta(minutes=PRECHECK_KICK_MIN):
+    last = _created(wr[0])
+    if now - last > timedelta(minutes=PRECHECK_KICK_MIN):
         return "깨우기 사전 점검: " + _kick_once(HQ_REPO, WORKFLOW, via=False)
     return None
 

@@ -241,6 +241,49 @@ class HQSideBadInput(unittest.TestCase):
         self.assertNotIn(first, {r for r, _ in sent})  # 그 저장소는 안 깨움
         self.assertIn(f"UNKNOWN): {first}/", buf.getvalue())
 
+    def test_missing_created_at_is_unknown_not_dispatched(self):
+        """created_at 누락·null·빈 값 = 시각 불명 UNKNOWN (예약 미실행으로 보고 깨우지 않음). 나머지 저장소는 계속."""
+        first = precheck.KICKS[0][0]
+        today = datetime(2026, 12, 9, 23, 59, tzinfo=timezone.utc)  # 수요일, 모든 엔진 예약+유예 지남
+        old = {"workflow_runs": [{"created_at": "2026-12-08T00:00:00Z"}]}  # 어제 실행만 → 깨울 대상
+        import io
+        from contextlib import redirect_stdout
+        for label, row in (("누락", {}), ("null", {"created_at": None}), ("빈 값", {"created_at": ""}), ("공백", {"created_at": "  "})):
+            with self.subTest(label):
+                asked, sent = [], []
+
+                def gh(p, raw=False, row=row):
+                    asked.append(p)
+                    return {"workflow_runs": [row]} if f"/{first}/" in p or "/ai-hq/" in p else old
+                buf = io.StringIO()
+                with mock.patch.object(precheck, "_gh", gh), redirect_stdout(buf), \
+                        mock.patch.object(precheck, "_dispatch", lambda r, w, via=True: sent.append(r) or True):
+                    precheck.kick(today)
+                out = buf.getvalue()
+                self.assertNotIn(first, sent)  # 그 저장소 dispatch 0
+                self.assertNotIn("ai-hq", sent)  # 본사 사전 점검도 시각 불명이면 안 깨움
+                self.assertIn(f"UNKNOWN): {first}/", out)
+                self.assertIn("UNKNOWN): ai-hq/", out)
+                self.assertEqual(len(asked), len(precheck.KICKS) + 1)  # 나머지 저장소 점검 지속
+                self.assertIn("chart-ai-engine", sent)  # 정상 저장소는 그대로 깨움
+
+    def test_unreadable_vs_zero_runs_vs_garbage_are_distinct(self):
+        import io
+        from contextlib import redirect_stdout
+        lines = {}
+        for label, gh in (("조회 실패", lambda p, raw=False: None), ("0건", lambda p, raw=False: {"workflow_runs": []}),
+                          ("비정상", lambda p, raw=False: ["x"])):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                sent, err = self.run_kick(gh)
+            self.assertEqual((sent, err), ([], None))
+            lines[label] = buf.getvalue()
+        self.assertIn("UNKNOWN, 조회 실패", lines["조회 실패"])
+        self.assertIn("실행 기록 0건", lines["0건"])
+        self.assertNotIn("UNKNOWN", lines["0건"])
+        self.assertIn("UNKNOWN): ", lines["비정상"])
+        self.assertNotIn("조회 실패", lines["비정상"])
+
     def test_heal_round_isolates_bad_repo(self):
         """(12-10 수정, 옛 KNOWN_GAP) heal.run_round: 한 저장소가 예외·비정상 타입이면 그 저장소만 UNKNOWN, 나머지는 판정 계속."""
         posts, asked = [], []
