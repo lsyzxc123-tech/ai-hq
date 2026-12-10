@@ -252,7 +252,7 @@ class Crash(Base):
     def test_8_orphan_becomes_pending_never_released(self):                                    # 미확정 자동 해제 금지
         for sent in (True, False):
             with self.subTest(sent=sent):
-                os.remove(self.path) if os.path.exists(self.path) else None
+                self.path = os.path.join(self.dir.name, f"orphan-{sent}.sqlite")   # own file: Windows cannot delete an open one
                 self.clock.t = DEC1 + 10 * DAY
                 self._crash(sent=sent)
                 g = self.gate()
