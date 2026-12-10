@@ -1,0 +1,61 @@
+<section class='hq-card' id='orders'>
+  <div class='hq-h'><h2>비서실장과 대화</h2><p class='hq-small' id='chatMode'>명령은 정해진 말만 알아듣고, 결과는 의도 카드로 보여 준다</p></div>
+  <div class='hqc-log' id='chatLog' role='log' aria-live='polite' tabindex='0'></div>
+  <div class='hqc-card' id='chatCard' role='status' hidden></div>
+  <form class='hq-ask' id='chatForm' autocomplete='off'>
+    <div class='hq-pills hqc-quick' role='group' aria-label='자주 쓰는 명령'>
+      <button type='button' class='hq-btn ghost' data-q='대기'>대기</button>
+      <button type='button' class='hq-btn ghost' data-q='상태 #12'>상태 #12</button>
+      <button type='button' class='hq-btn ghost' data-q='중단'>중단</button>
+    </div>
+    <div class='row'><input id='chatInput' maxlength='200' placeholder='예: 대기 / 승인 #12 / 목표 …' aria-label='비서실장에게 말하기'><button class='hq-btn' type='submit'>보내기</button></div>
+    <p class='hq-small' id='chatMsg'>돈 쓰는 일·실전 매매·삭제·공개 전환·비밀값은 바로 하지 않고 승인 요청으로 돌린다.</p>
+  </form>
+  <ul class='hq-olist' data-draw='orderList' data-source='orders'></ul>
+</section>
+<style>
+.hqc-log{display:grid;gap:8px;max-height:46vh;overflow:auto}
+.hqc-m{padding:8px 12px;border-radius:12px;background:var(--color-bg);border:1px solid var(--color-border-line);white-space:pre-wrap}
+.hqc-m.me{justify-self:end;max-width:88%;background:var(--color-fg);color:var(--color-bg);border-color:var(--color-fg)}
+.hqc-card{padding:12px;border:1px solid var(--color-border-line);border-left:3px solid var(--color-fg);border-radius:8px;display:grid;gap:6px}
+.hqc-card[hidden]{display:none}
+.hqc-card .acts{display:flex;gap:8px;flex-wrap:wrap}
+.hqc-quick{display:flex;gap:8px;flex-wrap:wrap}
+#chatForm .row{display:flex;gap:8px}#chatInput{flex:1;min-width:0;font:inherit;font-size:16px;min-height:44px;padding:6px 12px;border-radius:8px;border:1px solid var(--color-border-line);background:var(--color-bg);color:var(--color-fg)}
+#orders .hq-btn{min-height:44px}
+#orders[data-mode=public] #chatForm,#orders[data-mode=public] #chatCard{display:none}
+</style>
+<script>
+/* 비서실장 채팅 조각 (격리 시제품). 합칠 때 page.html 의 #orders 카드를 이 조각으로 바꾸고 mount() 를 한 번 부른다.
+   밖에서 주입받는 것: mode(public=읽기 전용 · private=입력·승인), send(text,intent), submitApproval(intent).
+   조각은 어디에도 직접 보내지 않는다. */
+window.HQChat=(function(){
+const $=(id)=>document.getElementById(id);
+/*@@PARSE@@*/
+const esc=(s)=>String(s).replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const CARDS={
+ goal:(x)=>["지시로 읽음","“"+x.text+"” 는 비서실장이 받는 지시다."],
+ pending:(x)=>["승인 대기 목록",x.jobs.length?"대기 "+x.jobs.map((j)=>"#"+j).join(", "):"대기 없음"],
+ stop:(x)=>["중단 요청","이유 “"+x.reason+"”. 사람이 확인해야 효력이 생긴다."],
+ status:(x)=>["상태 조회","#"+x.job.job+" 상태 "+x.job.state+" · 승인 "+x.job.authorization],
+ not_visible:(x)=>["볼 수 없는 번호","#"+x.job+" 는 없거나 이 계정 범위 밖이다."],
+ not_approvable:(x)=>["처리할 수 없음","#"+x.job+" 는 승인 대기가 아니다."],
+ approve:(x)=>["승인 의도","#"+x.job+" 승인 글이 만들어졌다. 효력은 사람이 서명해야 생긴다."],
+ reject:(x)=>["거절 의도","#"+x.job+" 거절 글 (합성 전용 명령)."],
+ hold:(x)=>["보류 의도","#"+x.job+" 보류 글 (합성 전용 명령)."],
+ unknown:()=>["정해진 명령이 아님","상태 #번호 · 대기 · 승인·거절·보류 #번호 · 중단 · 목표 … 로 말해줘."]};
+function mount(deps){
+ const root=$("orders"),mode=deps.mode==="private"?"private":"public";root.dataset.mode=mode;
+ if(mode==="public"){$("chatMode").textContent="이 사이트는 보기 전용 — 명령·승인은 사설 인증 대시보드에서";return;}
+ const say=(t,me)=>{const m=document.createElement("div");m.className="hqc-m"+(me?" me":"");m.textContent=t;$("chatLog").appendChild(m);$("chatLog").scrollTop=1e9;};
+ const ask=(t)=>{say(t,true);const x=parseIntent(t),c=(CARDS[x.intent]||CARDS.unknown)(x),box=$("chatCard");
+  const act=(x.intent==="approve"||x.intent==="reject"||x.intent==="hold")&&x.sign!==undefined?"<button type='button' class='hq-btn' data-send>이 의도 제출</button>":"";
+  box.hidden=false;box.innerHTML="<strong>"+esc(c[0])+"</strong><div>"+esc(c[1])+"</div><div class='hq-small'>의도 "+esc(x.intent)+"</div>"+(act?"<div class='acts'>"+act+"</div>":"");
+  const b=box.querySelector("[data-send]");if(b)b.onclick=()=>{Promise.resolve(deps.submitApproval(x)).then((r)=>{$("chatMsg").textContent=r;});};
+  if(x.intent==="goal"){Promise.resolve(deps.send(t,x)).then((r)=>{$("chatMsg").textContent=r;});}
+  say(c[0]+" — "+c[1]);};
+ $("chatForm").addEventListener("submit",(e)=>{e.preventDefault();const t=$("chatInput").value.trim();if(t){$("chatInput").value="";ask(t);}});
+ root.querySelector(".hqc-quick").addEventListener("click",(e)=>{const b=e.target.closest("button[data-q]");if(b)ask(b.dataset.q);});
+ say("상태 #번호 · 대기 · 승인 #번호 · 중단 · 목표 … 로 말해줘.");}
+return{mount,parseIntent};})();
+</script>
