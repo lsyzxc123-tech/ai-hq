@@ -13,12 +13,13 @@ import precheck  # noqa: E402
 
 HEAD = "at,repo,number,decision,status,note,source\n"
 NOW = datetime(2026, 12, 3, 3, 13, tzinfo=timezone.utc)
-ZERO = {"orders": 0, "reports": 0, "decisions": 0, "unreadable": []}
+ZERO = {"orders": 0, "reports": 0, "decisions": 0, "unreadable": [], "ledger": "OK"}
 
 
 def run(minutes_ago):
     t = NOW.timestamp() - minutes_ago * 60
-    return {"updated_at": datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    return {"status": "completed", "conclusion": "success",
+            "updated_at": datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
 def pr(repo, n, title, created, draft=False):
