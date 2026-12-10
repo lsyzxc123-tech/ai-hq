@@ -139,6 +139,20 @@ class GateNoRuns(unittest.TestCase):
             self.assertEqual(precheck.gate(), 10)
         self.assertIsInstance(sent, list)  # 보낸 것은 전부 가짜 기록(실제 발송 0)
 
+    def test_kick_skips_when_zero_runs(self):
+        """읽기 성공 + 실행 0건이면 dispatch 안 함. 실행이 정말 늦었을 때는 여전히 깨움."""
+        sent = []
+        now = datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc)  # 수요일
+        with patch.object(precheck, "_dispatch", lambda repo, wf, via=True: sent.append((repo, wf)) or True), \
+                patch.object(precheck, "_gh", lambda path, raw=False: {"workflow_runs": []}):
+            precheck.kick(now)
+        self.assertEqual(sent, [])
+        old = {"workflow_runs": [{"created_at": "2026-12-08T12:37:14Z"}]}  # 어제 실행만 있음 → 오늘 몫 없음
+        with patch.object(precheck, "_dispatch", lambda repo, wf, via=True: sent.append((repo, wf)) or True), \
+                patch.object(precheck, "_gh", lambda path, raw=False: old):
+            precheck.kick(now)
+        self.assertIn(("earnings-ai-engine", "daily.yml"), sent)
+
     def test_real_write_paths_are_only_in_precheck(self):
         """진짜 쓰기(POST·dispatch)는 precheck.py 두 함수에만 있다. 새 곳이 생기면 이 시험이 깨져 시험 격리를 다시 확인하게 한다."""
         import re
