@@ -30,12 +30,13 @@ import os
 import re
 import sqlite3
 import time
+import weakref
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 
 MICRO = 1_000_000
 MONTH_CEILING_MICRO = 50 * MICRO     # hard ceiling in code: configuration may lower the cap, never raise it
 MAX_CALL_MICRO = 1 * MICRO           # one call above this needs a human decision (cost rule: $1 per run)
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DEFAULT_MAX_INFLIGHT = 1                   # first runs: one paid call at a time (user 12-11); raise only by a recorded decision
 MAX_APPROVAL_TTL_MS = 30 * 24 * 3600 * 1000  # an approval can be granted for at most 30 days
 DEFAULT_LEASE_MS = 30 * 60 * 1000          # a reservation with no heartbeat for this long is orphaned
@@ -56,7 +57,8 @@ _SCHEMA = (
         approval_id TEXT)""",
     """CREATE TABLE approvals (approval_id TEXT PRIMARY KEY, project TEXT NOT NULL, max_micro INTEGER NOT NULL CHECK(max_micro > 0),
         max_calls INTEGER NOT NULL CHECK(max_calls > 0), expires_ms INTEGER NOT NULL, granted_ms INTEGER NOT NULL,
-        actor TEXT NOT NULL, evidence TEXT NOT NULL, revoked_ms INTEGER)""",
+        actor TEXT NOT NULL, evidence TEXT NOT NULL, revoked_ms INTEGER, sig TEXT NOT NULL)""",
+    """CREATE TABLE freezes (project TEXT PRIMARY KEY, since_ms INTEGER NOT NULL, call_id TEXT NOT NULL, reason TEXT NOT NULL)""",
     """CREATE INDEX calls_period ON calls(period, state)""",
     """CREATE TABLE project_caps (project TEXT NOT NULL, period TEXT NOT NULL, cap_micro INTEGER NOT NULL CHECK(cap_micro >= 0),
         PRIMARY KEY(project, period))""",
@@ -112,6 +114,81 @@ def attempt_id(base: str, n: int) -> str:
     return f"{base}#a{n}"
 
 
+def approval_message(kind: str, *fields) -> bytes:
+    """Canonical bytes a human signs for one money-moving action. Every field is bound, so a signature for one grant
+    cannot be replayed as another amount, project, count or expiry."""
+    parts = [str(kind)] + [str(f) for f in fields]
+    if any("|" in x or "\n" in x for x in parts):
+        raise CostBlocked("field contains a forbidden character")
+    return ("hq-cost|v1|" + "|".join(parts)).encode("utf-8")
+
+
+def ed25519_verifier(pub_raw: bytes, pin_fp: str):
+    """Verifier for Gate(grant_verifier=...): Ed25519 key from registry/approver.pub, accepted only if its fingerprint equals the
+    user's pin (HQ_APPROVER_FP, same rule as dashboard/gates.py). Needs the `cryptography` package; without it nothing verifies."""
+    import base64
+    import hashlib
+    if not isinstance(pub_raw, (bytes, bytearray)) or len(pub_raw) != 32 or hashlib.sha256(pub_raw).hexdigest()[:16] != str(pin_fp).strip():
+        raise CostBlocked("approver key is not pinned or differs from the pin")
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    pub = Ed25519PublicKey.from_public_bytes(bytes(pub_raw))
+
+    def verify(message: bytes, signature_b64: str) -> bool:
+        try:
+            pub.verify(base64.b64decode(signature_b64, validate=True), message)
+            return True
+        except (InvalidSignature, ValueError, TypeError):
+            return False
+    return verify
+
+
+# Price table: micro-USD per million tokens (input, output). Source: first-party list prices cached 2026-11-03 (claude-api
+# skill). RE-VERIFY before connecting any path. A model that is not here cannot be reserved (unknown price = refuse).
+PRICES_MICRO = {
+    "claude-fable-5-2": (8 * MICRO, 40 * MICRO), "claude-fable-5-1": (10 * MICRO, 50 * MICRO), "claude-fable-5": (10 * MICRO, 50 * MICRO),
+    "claude-opus-5-5": (4 * MICRO, 20 * MICRO), "claude-opus-5": (5 * MICRO, 25 * MICRO), "claude-opus-4-8": (5 * MICRO, 25 * MICRO),
+    "claude-opus-4-7": (5 * MICRO, 25 * MICRO), "claude-opus-4-6": (5 * MICRO, 25 * MICRO),
+    "claude-sonnet-5-5": (2 * MICRO, 10 * MICRO), "claude-sonnet-5": (2 * MICRO, 10 * MICRO), "claude-sonnet-4-6": (3 * MICRO, 15 * MICRO),
+    "claude-haiku-5-5": (MICRO // 10, MICRO // 2), "claude-haiku-4-5": (1 * MICRO, 5 * MICRO),
+}
+LONG_PROMPT_TOKENS = 100_000                         # Haiku 5.5 is dearer above this prompt size
+HAIKU_55_LONG = (MICRO // 2, 5 * MICRO // 2)
+INPUT_WORST_FACTOR = 2                               # covers the dearest cache write (1-hour, 2x input); nothing cheaper is assumed
+
+
+def worst_case_micro(model: str, input_tokens: int, max_output_tokens: int) -> int:
+    """Highest possible cost of one call from its own limits, always at the standard (not batch) price. Unknown model = refuse."""
+    if model not in PRICES_MICRO:
+        raise CostBlocked("model has no verified price: refusing to reserve")
+    for v, n in ((input_tokens, "input_tokens"), (max_output_tokens, "max_output_tokens")):
+        if type(v) is not int or v < 0:
+            raise CostBlocked(f"{n}: must be a non-negative integer")
+    pin, pout = PRICES_MICRO[model]
+    if model == "claude-haiku-5-5" and input_tokens > LONG_PROMPT_TOKENS:
+        pin, pout = HAIKU_55_LONG
+    total = input_tokens * pin * INPUT_WORST_FACTOR + max_output_tokens * pout          # micro-USD * tokens / 1e6
+    return max(1, -(-total // MICRO))
+
+
+_BLESSED = weakref.WeakSet()
+
+
+def gated_anthropic_client(timeout_s: float = 600.0, **kw):
+    """The only client `guarded_call` accepts: built here with max_retries=0 and a hard timeout well inside the lease, so
+    the SDK can neither retry unseen nor keep a call alive past its reservation (review C-03, C-07). Duck-typed look-alikes
+    are refused."""
+    if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not 0 < timeout_s <= DEFAULT_LEASE_MS / 2000:
+        raise CostBlocked("timeout_s must be positive and at most half the reservation lease")
+    for banned in ("max_retries", "timeout"):
+        if banned in kw:
+            raise CostBlocked(f"{banned} is fixed by the gate")
+    import anthropic
+    c = anthropic.Anthropic(max_retries=0, timeout=float(timeout_s), **kw)
+    _BLESSED.add(c)
+    return c
+
+
 def retries_of(client) -> int:
     """SDK-level hidden retries of a client. Unknown = refuse: a retry the gate cannot see is a charge nobody reserved."""
     n = getattr(client, "max_retries", None)
@@ -133,16 +210,20 @@ def worst_case_usd(input_tokens: int, max_output_tokens: int, in_per_mtok, out_p
 class Gate:
     """One connection to the central cost ledger. Safe across threads and processes (SQLite file, same host)."""
 
+    # There is deliberately no constructor switch for this: configuration cannot turn the approval rule off (review C-04).
+    # Tests that need an unapproved gate subclass and override it in test code only.
+    require_approval = True
+
     def __init__(self, path, *, create: bool = False, clock=None, cap_micro: int | None = None,
                  max_inflight: int = DEFAULT_MAX_INFLIGHT, lease_ms: int = DEFAULT_LEASE_MS,
                  stale_ms: int = DEFAULT_STALE_MS, busy_ms: int = 5000,
-                 require_approval: bool = True):
+                 grant_verifier=None):
         self.clock = clock or (lambda: time.time_ns() // 1_000_000)
         self.path = str(path)
         self._busy_ms = busy_ms
-        if type(require_approval) is not bool:
-            raise CostBlocked("require_approval must be a bool")
-        self.require_approval = require_approval
+        if grant_verifier is not None and not callable(grant_verifier):
+            raise CostBlocked("grant_verifier must be callable")
+        self.grant_verifier = grant_verifier
         for v, n in ((max_inflight, "max_inflight"), (lease_ms, "lease_ms"), (stale_ms, "stale_ms")):
             if type(v) is not int or v <= 0:
                 raise CostBlocked(f"{n}: must be a positive integer")
@@ -239,6 +320,19 @@ class Gate:
                 return False
         return _T()
 
+    def _signed(self, kind: str, fields: tuple, signature) -> None:
+        """A human action that moves money needs a signature by the pinned approver key over exactly these fields (review C-05)."""
+        if self.grant_verifier is None:
+            raise CostBlocked("no approver verification is configured: this action cannot be accepted")
+        if not isinstance(signature, str) or not signature.strip() or len(signature) > 400:
+            raise CostBlocked("a signature by the approver key is required")
+        try:
+            ok = self.grant_verifier(approval_message(kind, *fields), signature)
+        except Exception:
+            ok = False
+        if ok is not True:
+            raise CostBlocked("signature does not verify against the pinned approver key")
+
     def _check_clock(self, now):
         floor = int(self.db.execute("SELECT value FROM meta WHERE key='clock_floor'").fetchone()[0])
         if now + CLOCK_TOLERANCE_MS < floor:
@@ -294,7 +388,11 @@ class Gate:
                 raise CostBlocked(f"project has unreconciled PENDING cost older than the stale limit ({stale[0]})")
             if approval is not None:
                 self._check_approval(t.now, approval, project, est)
-            inflight = self.db.execute("SELECT COUNT(*) FROM calls WHERE state='RESERVED'").fetchone()[0]
+            fz = self.db.execute("SELECT call_id FROM freezes WHERE project=?", (project,)).fetchone()
+            if fz:
+                raise CostBlocked(f"project is frozen after a cost overrun ({fz[0]}); a signed acknowledgement is needed")
+            # an orphaned call may still be running and billing: it keeps its concurrency slot until a human settles it (C-03)
+            inflight = self.db.execute("SELECT COUNT(*) FROM calls WHERE state='RESERVED' OR (state='PENDING' AND reason LIKE 'orphan%')").fetchone()[0]
             if inflight >= self.max_inflight:
                 raise Busy(f"{inflight} paid calls in flight (limit {self.max_inflight})")
             month = self.db.execute(self._held(), (period,)).fetchone()[0]
@@ -310,6 +408,13 @@ class Gate:
                 (call_id, project, model, period, est, t.now, t.now, approval))
             self._audit(t.now, call_id, "reserve", {"project": project, "est": est, "approval": approval})
         return call_id
+
+    def reserve_call(self, call_id: str, project: str, model: str, input_tokens: int, max_output_tokens: int,
+                     approval: str | None = None) -> str:
+        """Reserve from the request's own limits instead of a hand-typed number (review C-06): worst case at the verified price
+        table, unknown models refused. This is the path every connected caller should use."""
+        est = worst_case_micro(model, input_tokens, max_output_tokens)
+        return self.reserve(call_id, project, model, Decimal(est) / Decimal(MICRO), approval)
 
     # ---- approvals (granted by a named human; the gate only enforces them) -------------------------------------------
     def _check_approval(self, now, approval, project, est):
@@ -330,7 +435,8 @@ class Gate:
         if held + est > a["max_micro"]:
             raise CostBlocked("approval amount would be exceeded")
 
-    def grant(self, approval_id: str, project: str, max_usd, max_calls: int, expires_ms: int, *, actor: str, evidence: str) -> None:
+    def grant(self, approval_id: str, project: str, max_usd, max_calls: int, expires_ms: int, *, actor: str, evidence: str,
+              signature: str) -> None:
         """Record an approval a named human gave (evidence = where the user wrote it). It is a fixed budget:
         amount, call count and expiry. It can never be extended in place; grant a new id instead."""
         _ident(approval_id, "approval_id"); _ident(project, "project"); _ident(actor, "actor")
@@ -347,10 +453,11 @@ class Gate:
             self._check_clock(t.now)
             if not t.now < expires_ms <= t.now + MAX_APPROVAL_TTL_MS:
                 raise CostBlocked("expiry must be in the future and at most 30 days away")
+            self._signed("grant", (approval_id, project, amt, max_calls, expires_ms), signature)
             if self.db.execute("SELECT 1 FROM approvals WHERE approval_id=?", (approval_id,)).fetchone():
                 raise CostBlocked("approval id already exists (grant a new one instead of changing it)")
-            self.db.execute("INSERT INTO approvals VALUES(?,?,?,?,?,?,?,?,NULL)",
-                            (approval_id, project, amt, max_calls, expires_ms, t.now, actor, evidence))
+            self.db.execute("INSERT INTO approvals VALUES(?,?,?,?,?,?,?,?,NULL,?)",
+                            (approval_id, project, amt, max_calls, expires_ms, t.now, actor, evidence, signature))
             self._audit(t.now, None, "grant", {"approval": approval_id, "project": project, "max": amt, "calls": max_calls,
                                                "expires": expires_ms, "actor": actor})
 
@@ -369,9 +476,15 @@ class Gate:
         _ident(call_id, "call_id")
         with self._tx() as t:
             self._check_clock(t.now)
-            n = self.db.execute("UPDATE calls SET sent=1, beat_ms=? WHERE call_id=? AND state='RESERVED'", (t.now, call_id)).rowcount
-            if n != 1:
-                raise CostBlocked("reservation is not active (expired, released or unknown); do not send")
+            r = self.db.execute("SELECT approval_id FROM calls WHERE call_id=? AND state='RESERVED' AND sent=0 AND beat_ms >= ?",
+                (call_id, t.now - self.lease_ms)).fetchone()
+            if r is None:
+                raise CostBlocked("reservation is not active, expired, or was already marked sent; do not send")     # C-02
+            if r["approval_id"] is not None:                                                              # C-01
+                a = self.db.execute("SELECT revoked_ms, expires_ms FROM approvals WHERE approval_id=?", (r["approval_id"],)).fetchone()
+                if a is None or a["revoked_ms"] is not None or t.now >= a["expires_ms"]:
+                    raise CostBlocked("approval was revoked or has expired; do not send")
+            self.db.execute("UPDATE calls SET sent=1, beat_ms=? WHERE call_id=?", (t.now, call_id))
 
     def heartbeat(self, call_id: str) -> None:
         _ident(call_id, "call_id")
@@ -400,6 +513,8 @@ class Gate:
             overrun = 1 if actual > r["est_micro"] else 0
             self.db.execute("UPDATE calls SET state='COMMITTED', actual_micro=?, overrun=?, closed_ms=?, sent=1 WHERE call_id=?",
                             (actual, overrun, t.now, call_id))
+            if overrun:       # the estimate was wrong: nothing more from this project until a human looks (C-06)
+                self.db.execute("INSERT OR IGNORE INTO freezes VALUES(?,?,?,?)", (r["project"], t.now, call_id, "actual above estimate"))
             self._audit(t.now, call_id, "commit", {"actual": actual, "est": r["est_micro"], "overrun": overrun, "late": late})
             return actual
 
@@ -424,19 +539,55 @@ class Gate:
                 raise CostBlocked("only a RESERVED call that was never marked sent can be released")
             self._audit(t.now, call_id, "release", {})
 
-    def reconcile(self, call_id: str, actual_usd, *, actor: str, evidence: str) -> int:
+    def reconcile(self, call_id: str, actual_usd, *, actor: str, evidence: str, signature: str) -> int:
         """A named human settles a PENDING call with the confirmed cost (0 = confirmed not charged)."""
         _ident(call_id, "call_id"); _ident(actor, "actor")
         if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 200 or not evidence.isprintable():
             raise CostBlocked("evidence is required (printable text, up to 200 characters)")
         actual = to_micro(actual_usd, name="actual", allow_zero=True)
         with self._tx() as t:
+            self._signed("reconcile", (call_id, actual), signature)
             n = self.db.execute("UPDATE calls SET state='COMMITTED', actual_micro=?, closed_ms=?, reason=reason||' | reconciled' "
                                 "WHERE call_id=? AND state='PENDING'", (actual, t.now, call_id)).rowcount
             if n != 1:
                 raise CostBlocked("no PENDING call with this id")
             self._audit(t.now, call_id, "reconcile", {"actual": actual, "actor": actor, "evidence": evidence})
         return actual
+
+    def ack_overrun(self, project: str, *, actor: str, evidence: str, signature: str) -> None:
+        """A signed human acknowledgement lifts the freeze a cost overrun put on a project."""
+        _ident(project, "project"); _ident(actor, "actor")
+        if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 200 or not evidence.isprintable():
+            raise CostBlocked("evidence is required (printable text, up to 200 characters)")
+        with self._tx() as t:
+            self._signed("ack_overrun", (project,), signature)
+            if self.db.execute("DELETE FROM freezes WHERE project=?", (project,)).rowcount != 1:
+                raise CostBlocked("project is not frozen")
+            self._audit(t.now, None, "ack_overrun", {"project": project, "actor": actor, "evidence": evidence})
+
+    def seed_opening(self, project: str, period: str, usd, *, actor: str, evidence: str, signature: str) -> int:
+        """Book money already spent this month before the gate existed (ledger rows, the unexplained Console residual as its
+        own project name) so the $50 cap counts it (review C-08). One row per project and month; never edited."""
+        _ident(project, "project"); _ident(actor, "actor")
+        if not isinstance(period, str) or not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", period):
+            raise CostBlocked("period must be YYYY-MM")
+        if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 200 or not evidence.isprintable():
+            raise CostBlocked("evidence is required (printable text, up to 200 characters)")
+        amt = to_micro(usd, name="opening amount")
+        if amt > MONTH_CEILING_MICRO:
+            raise CostBlocked("opening amount above the monthly ceiling")
+        cid = f"opening:{period}:{project}"
+        _ident(cid, "call_id")
+        with self._tx() as t:
+            self._check_clock(t.now)
+            self._signed("seed_opening", (project, period, amt), signature)
+            if self.db.execute("SELECT 1 FROM calls WHERE call_id=?", (cid,)).fetchone():
+                raise DuplicateCall(f"opening balance already booked: {cid}")
+            self.db.execute("INSERT INTO calls(call_id,project,model,period,est_micro,actual_micro,state,sent,reserved_ms,beat_ms,closed_ms,reason) "
+                            "VALUES(?,?,?,?,?,?, 'COMMITTED',1,?,?,?, 'opening balance')",
+                            (cid, project, "opening", period, amt, amt, t.now, t.now, t.now))
+            self._audit(t.now, cid, "seed_opening", {"amount": amt, "actor": actor, "evidence": evidence})
+        return amt
 
     def set_project_cap(self, project: str, period: str, cap_usd) -> None:
         _ident(project, "project")
@@ -480,8 +631,7 @@ class Gate:
                 approvals.append({"id": a["approval_id"], "project": a["project"], "max_micro": a["max_micro"], "used_micro": used,
                                   "max_calls": a["max_calls"], "used_calls": n, "expires_ms": a["expires_ms"],
                                   "state": "revoked" if a["revoked_ms"] is not None else ("expired" if now >= a["expires_ms"] else "active")})
-            rejected = self.db.execute("SELECT COUNT(*) FROM calls WHERE period=? AND reason='rejected before processing'", (period,)).fetchone()[0]
-            return {"period": period, "approvals": approvals, "released_as_rejected": rejected, "cap_micro": self._cap(), "held_micro": held, "headroom_micro": self._cap() - held,
+            return {"period": period, "approvals": approvals, "cap_micro": self._cap(), "held_micro": held, "headroom_micro": self._cap() - held,
                     "by_state": by_state, "projects": projects, "stale_pending": stale, "unresolved_from_earlier_months": carry,
                     "overruns": self.db.execute("SELECT COUNT(*) FROM calls WHERE period=? AND overrun=1", (period,)).fetchone()[0],
                     "basis": "ledger; the Console may differ (unexplained gap is tracked separately)"}
@@ -502,16 +652,21 @@ def open_gate(env=None, **kw) -> "Gate":
 
 
 def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd, send, cost_of, client=None,
-                 unbilled=None, approval=None):
+                 approval=None):
     """Run one paid call under the protocol. `send()` is the only thing that touches the network; it is never
     invoked unless the reservation and the durable 'sent' mark both succeeded.
     `cost_of(result)` returns the real dollars from the reply's usage; if it cannot, the call stays PENDING.
-    `unbilled(exc)` may say a failure is known to be unbilled (e.g. refused before processing): then and only then the
-    reservation is released. Default: no failure is assumed unbilled."""
+    No failure is ever assumed unbilled: a sent call that did not return usage stays PENDING until a signed human
+    reconcile with Console evidence (review C-07)."""
     if not isinstance(gate, Gate):
         raise CostBlocked("no cost gate connected: a paid call without a gate is refused")
-    if client is not None and retries_of(client) != 0:
-        raise CostBlocked("client has hidden SDK retries; build it with max_retries=0 and retry through attempt_id()")
+    if client is not None:
+        try:
+            blessed = client in _BLESSED
+        except TypeError:
+            blessed = False
+        if not blessed or retries_of(client) != 0:
+            raise CostBlocked("client was not built by gated_anthropic_client(): hidden retries and timeouts cannot be ruled out")
     gate.reserve(call_id, project, model, est_usd, approval)
     try:
         gate.mark_sent(call_id)
@@ -524,10 +679,7 @@ def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd,
     try:
         result = send()
     except BaseException as e:
-        if unbilled is not None and unbilled(e):
-            _force_release(gate, call_id)
-        else:
-            gate.hold(call_id, type(e).__name__)
+        gate.hold(call_id, type(e).__name__)
         raise
     try:
         usd = cost_of(result)
@@ -541,17 +693,8 @@ def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd,
     return result
 
 
-def _force_release(gate: Gate, call_id: str):
-    """Release a call that was marked sent but is known to have been rejected before processing (opt-in via `unbilled`)."""
-    with gate._tx() as t:
-        n = gate.db.execute("UPDATE calls SET state='RELEASED', closed_ms=?, reason='rejected before processing' WHERE call_id=? AND state='RESERVED'",
-                            (t.now, call_id)).rowcount
-        if n:
-            gate._audit(t.now, call_id, "release_rejected", {})
-
-
 def run_with_retries(gate: Gate, *, base_id: str, project: str, model: str, est_usd, send, cost_of, client=None,
-                     max_attempts: int = 3, retryable=lambda e: False, unbilled=None, sleep=time.sleep, backoff_s: float = 1.0,
+                     max_attempts: int = 3, retryable=lambda e: False, sleep=time.sleep, backoff_s: float = 1.0,
                      approval=None):
     """Bounded retries where every attempt is a separate reservation (nothing hidden in the SDK)."""
     if type(max_attempts) is not int or not 1 <= max_attempts <= MAX_ATTEMPTS:
@@ -560,7 +703,7 @@ def run_with_retries(gate: Gate, *, base_id: str, project: str, model: str, est_
     for n in range(1, max_attempts + 1):
         try:
             return guarded_call(gate, call_id=attempt_id(base_id, n), project=project, model=model, est_usd=est_usd,
-                                send=send, cost_of=cost_of, client=client, unbilled=unbilled, approval=approval)
+                                send=send, cost_of=cost_of, client=client, approval=approval)
         except CostBlocked:
             raise                      # a gate refusal is final for this request
         except BaseException as e:
@@ -571,30 +714,64 @@ def run_with_retries(gate: Gate, *, base_id: str, project: str, model: str, est_
     raise last  # pragma: no cover
 
 
+def _verifier_from_files(pub_path: str):
+    """Pinned-key verifier from registry/approver.pub (same file format as dashboard/gates.py) and HQ_APPROVER_FP."""
+    import base64
+    lines = open(pub_path, encoding="ascii").read().split()
+    if len(lines) != 3 or lines[1] != "ref":
+        raise CostBlocked("approver.pub: <base64 key> ref <cmsg_...>")
+    return ed25519_verifier(base64.b64decode(lines[0], validate=True), os.environ.get("HQ_APPROVER_FP", ""))
+
+
 def _main(argv=None):
     import argparse
-    ap = argparse.ArgumentParser(prog="costgate", description="read the cost gate ledger; reconcile PENDING calls (human only)")
+    ap = argparse.ArgumentParser(prog="costgate", description="read the cost gate ledger; signed human actions need the approver signature")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("report"); r.add_argument("db"); r.add_argument("--period")
-    c = sub.add_parser("reconcile"); c.add_argument("db"); c.add_argument("call_id"); c.add_argument("actual_usd", type=float)
-    c.add_argument("--actor", required=True); c.add_argument("--evidence", required=True)
-    g_ = sub.add_parser("grant"); g_.add_argument("db"); g_.add_argument("approval_id"); g_.add_argument("project")
-    g_.add_argument("max_usd", type=float); g_.add_argument("max_calls", type=int); g_.add_argument("expires_ms", type=int)
-    g_.add_argument("--actor", required=True); g_.add_argument("--evidence", required=True)
+
+    def human(name, *pos):
+        x = sub.add_parser(name); x.add_argument("db")
+        for a_ in pos:
+            x.add_argument(a_)
+        x.add_argument("--actor", required=True); x.add_argument("--evidence", required=True)
+        x.add_argument("--sig", required=True); x.add_argument("--pub", required=True)
+        return x
+    human("reconcile", "call_id", "actual_usd")
+    human("grant", "approval_id", "project", "max_usd", "max_calls", "expires_ms")
+    human("ack-overrun", "project")
+    human("seed", "project", "period", "usd")
     v = sub.add_parser("revoke"); v.add_argument("db"); v.add_argument("approval_id")
     v.add_argument("--actor", required=True); v.add_argument("--evidence", required=True)
+    m = sub.add_parser("message", help="print the exact text the approver signs for one action")
+    m.add_argument("kind", choices=["grant", "reconcile", "ack_overrun", "seed_opening"]); m.add_argument("fields", nargs="+")
     a = ap.parse_args(argv)
-    g = Gate(a.db)
-    if a.cmd == "grant":
-        g.grant(a.approval_id, a.project, a.max_usd, a.max_calls, a.expires_ms, actor=a.actor, evidence=a.evidence)
-        print("granted", a.approval_id)
-    elif a.cmd == "revoke":
-        g.revoke(a.approval_id, actor=a.actor, evidence=a.evidence)
-        print("revoked", a.approval_id)
-    elif a.cmd == "report":
+    if a.cmd == "message":
+        f = list(a.fields)
+        if a.kind == "grant" and len(f) == 5:                 # id project usd calls expires_ms
+            f[2] = str(to_micro(float(f[2]), name="amount"))
+        elif a.kind == "reconcile" and len(f) == 2:           # call_id usd
+            f[1] = str(to_micro(float(f[1]), name="actual", allow_zero=True))
+        elif a.kind == "seed_opening" and len(f) == 3:        # project period usd
+            f[2] = str(to_micro(float(f[2]), name="amount"))
+        print(approval_message(a.kind, *f).decode("utf-8"))
+        return
+    g = Gate(a.db, grant_verifier=_verifier_from_files(a.pub) if getattr(a, "pub", None) else None)
+    kw = dict(actor=getattr(a, "actor", None), evidence=getattr(a, "evidence", None), signature=getattr(a, "sig", None))
+    if a.cmd == "report":
         print(json.dumps(g.report(a.period), ensure_ascii=False, sort_keys=True, indent=1))
+    elif a.cmd == "revoke":
+        g.revoke(a.approval_id, actor=a.actor, evidence=a.evidence)      # stopping spending needs no signature
+        print("revoked", a.approval_id)
+    elif a.cmd == "reconcile":
+        print(g.reconcile(a.call_id, float(a.actual_usd), **kw))
+    elif a.cmd == "grant":
+        g.grant(a.approval_id, a.project, float(a.max_usd), int(a.max_calls), int(a.expires_ms), **kw)
+        print("granted", a.approval_id)
+    elif a.cmd == "ack-overrun":
+        g.ack_overrun(a.project, **kw)
+        print("acknowledged", a.project)
     else:
-        print(g.reconcile(a.call_id, a.actual_usd, actor=a.actor, evidence=a.evidence))
+        print(g.seed_opening(a.project, a.period, float(a.usd), **kw))
 
 
 if __name__ == "__main__":

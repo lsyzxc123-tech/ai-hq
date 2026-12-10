@@ -10,7 +10,8 @@ import threading
 import unittest
 
 from hq_cost import costgate as cg
-from hq_cost.costgate import Busy, CostBlocked, Gate, guarded_call, open_gate, run_with_retries
+from hq_cost.costgate import Busy, CostBlocked, guarded_call, open_gate, run_with_retries
+from tests.costgate_helpers import TGate as Gate
 from tests.test_costgate import DAY, Base, Clock
 
 DEC31 = calendar.timegm((2026, 12, 31, 23, 59, 0)) * 1000
@@ -205,11 +206,15 @@ class C_FailClosed(Base):
         with self.assertRaises(CostBlocked):
             open_gate({"HQ_COST_DB": "cost.sqlite"})
 
-    def test_open_gate_works_when_connected(self):
-        self.gate().close()
-        g = open_gate({"HQ_COST_DB": self.path}, clock=self.clock, require_approval=False)
+    def test_open_gate_works_when_connected_and_still_needs_an_approval(self):
+        a = self.gate(require_approval=True)
+        a.grant("ap", "pta", 1.0, 2, self.clock() + DAY, actor="user", evidence="card")
+        a.close()
+        g = open_gate({"HQ_COST_DB": self.path}, clock=self.clock)
         self.addCleanup(g.close)
-        self._call(g)
+        with self.assertRaises(CostBlocked):
+            self._call(g)                                   # real Gate: no approval id, no call
+        self._call(g, approval="ap")
         self.assertEqual(self.sent, [1])
 
     def test_gate_without_approval_blocks_and_sends_nothing(self):

@@ -13,8 +13,9 @@ from decimal import Decimal
 
 from hq_cost import costgate as cg
 from hq_cost.adapter import UnitGate
-from hq_cost.costgate import (Busy, CostBlocked, DuplicateCall, Gate, attempt_id, guarded_call, retries_of,
+from hq_cost.costgate import (Busy, CostBlocked, DuplicateCall, attempt_id, guarded_call, retries_of,
                               run_with_retries, to_micro)
+from tests.costgate_helpers import TGate as Gate
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEC1 = calendar.timegm((2026, 12, 1, 0, 0, 0)) * 1000
@@ -236,7 +237,7 @@ class Concurrency(Base):
 
 
 class Crash(Base):
-    CHILD = ("import sys,os; sys.path.insert(0,%r); from hq_cost.costgate import Gate;"
+    CHILD = ("import sys,os; sys.path.insert(0,%r); from tests.costgate_helpers import TGate as Gate;"
              "g=Gate(sys.argv[1], clock=lambda:int(sys.argv[2]), require_approval=False);"
              "g.reserve('dead','pta','opus',0.4); %s; os._exit(9)")
 
@@ -430,7 +431,7 @@ class Protocol(Base):
             guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.4, send=lambda: "r", cost_of=lambda r: float("nan"))
         self.assertEqual(self.row(g, "a")["state"], "PENDING")
 
-    def test_unbilled_hook_is_opt_in(self):
+    def test_a_rejected_looking_failure_is_never_released_by_the_caller(self):                  # review C-07
         g = self.gate()
 
         class Rejected(Exception):
@@ -440,11 +441,11 @@ class Protocol(Base):
             raise Rejected()
         with self.assertRaises(Rejected):
             guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.4, send=boom, cost_of=lambda r: 0)
-        self.assertEqual(self.row(g, "a")["state"], "PENDING")               # default: nothing is assumed free
-        with self.assertRaises(Rejected):
+        self.assertEqual(self.row(g, "a")["state"], "PENDING")               # nothing is assumed free
+        with self.assertRaises(TypeError):                                   # the caller-supplied 'unbilled' hook no longer exists
             guarded_call(g, call_id="b", project="pta", model="opus", est_usd=0.4, send=boom, cost_of=lambda r: 0,
-                         unbilled=lambda e: getattr(e, "status_code", None) == 429)
-        self.assertEqual(self.row(g, "b")["state"], "RELEASED")
+                         unbilled=lambda e: True)
+        self.assertEqual(g.report()["by_state"]["RELEASED"]["n"], 0)
 
     def test_audit_trail_records_every_step(self):
         g = self.gate()
@@ -455,8 +456,10 @@ class Protocol(Base):
 
 class Retries(Base):
     class Client:
-        def __init__(self, n):
+        def __init__(self, n, blessed=True):
             self.max_retries = n
+            if blessed:
+                cg._BLESSED.add(self)        # stands for gated_anthropic_client(); its own tests are in test_costgate_review
 
     def test_6_hidden_sdk_retries_are_refused(self):                                           # SDK 재시도 비용 추적
         g = self.gate()
@@ -470,6 +473,10 @@ class Retries(Base):
             with self.assertRaises(CostBlocked):
                 retries_of(bad)
         self.assertEqual(retries_of(self.Client(0)), 0)
+        with self.assertRaises(CostBlocked):          # a look-alike with max_retries=0 that the gate did not build is refused too
+            guarded_call(g, call_id="look", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1),
+                         cost_of=lambda r: 0, client=self.Client(0, blessed=False))
+        self.assertEqual(sent, [])
 
     def test_every_attempt_is_its_own_reservation_and_charge(self):
         g = self.gate()
@@ -714,14 +721,32 @@ class Approvals(Base):
         ops = [r[0] for r in g.db.execute("SELECT op FROM audit ORDER BY id")]
         self.assertIn("grant", ops); self.assertIn("reserve", ops)
 
-    def test_cli_grant_and_report(self):
-        Gate(self.path, create=True).close()      # real clock: the CLI uses it too
+    def test_cli_signed_grant_and_report(self):
+        import base64
+        import hashlib
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives import serialization as ser
+        key = Ed25519PrivateKey.generate()
+        raw = key.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+        pub = os.path.join(self.dir.name, "approver.pub")
+        with open(pub, "w", encoding="ascii") as f:
+            f.write(base64.b64encode(raw).decode() + "\nref cmsg_TEST\n")
+        env = dict(os.environ, HQ_APPROVER_FP=hashlib.sha256(raw).hexdigest()[:16])
+        cg.Gate(self.path, create=True).close()                 # real clock: the CLI uses it too
         exp = str(int(__import__("time").time() * 1000) + 3600_000)
-        out = subprocess.run([sys.executable, "-m", "hq_cost.costgate", "grant", self.path, "ap9", "pta", "0.5", "2", exp,
-                              "--actor", "user", "--evidence", "card"], cwd=ROOT, capture_output=True)
+        fields = ["ap9", "pta", "0.5", "2", exp]
+        msg = subprocess.run([sys.executable, "-m", "hq_cost.costgate", "message", "grant", *fields], cwd=ROOT, capture_output=True, check=True).stdout.strip()
+        sig = base64.b64encode(key.sign(msg)).decode()
+        base = [sys.executable, "-m", "hq_cost.costgate", "grant", self.path, *fields, "--actor", "user", "--evidence", "card", "--pub", pub]
+        bad = subprocess.run(base + ["--sig", base64.b64encode(key.sign(b"other")).decode()], cwd=ROOT, capture_output=True, env=env)
+        self.assertNotEqual(bad.returncode, 0)                  # a signature over something else is refused
+        out = subprocess.run(base + ["--sig", sig], cwd=ROOT, capture_output=True, env=env)
         self.assertEqual(out.returncode, 0, out.stderr)
         rep = subprocess.run([sys.executable, "-m", "hq_cost.costgate", "report", self.path], cwd=ROOT, capture_output=True)
         self.assertIn(b'"ap9"', rep.stdout)
+        unpinned = subprocess.run(base[:4] + ["ap10"] + fields[1:] + base[9:] + ["--sig", sig], cwd=ROOT, capture_output=True,
+                                  env=dict(os.environ, HQ_APPROVER_FP="0000000000000000"))
+        self.assertNotEqual(unpinned.returncode, 0)             # key not pinned by the user: nothing verifies
 
     def test_worst_case_helper(self):
         self.assertEqual(cg.to_micro(cg.worst_case_usd(1000, 16000, 4, 20)), 324_000)
