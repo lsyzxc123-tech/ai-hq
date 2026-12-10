@@ -100,13 +100,10 @@ def check(parent, subs, reg, *, frozen_paths=None):
             v.append(("E1", sid, f"부서 {uid!r} 없음"))
             continue
         st = by[uid].get("status")
-        if st == "paused":  # 멈춤 부서는 읽기(행동·비용 0)만 맡길 수 있다
-            if acts or s.get("cost_usd") not in (0, 0.0):
-                v.append(("E2", sid, f"{uid} 는 멈춤 — 행동·비용 있는 업무 불가"))
-        elif st in READ_OK_STATUS:  # 보관·아이디어: 읽기(행동·비용·수정 0)만 (rules/approval.md '코드 읽기·분석' 자동, 보관·아이디어에 읽기 금지 문구 없음)
+        if st in READ_OK_STATUS:  # 보관·아이디어: 읽기(행동·비용·수정 0)만 (rules/approval.md '코드 읽기·분석' 자동, 보관·아이디어에 읽기 금지 문구 없음)
             if acts or s.get("mode") != "read" or s.get("cost_usd") not in (0, 0.0):
                 v.append(("E2", sid, f"{uid} 상태 {st} — 읽기 전용만"))
-        elif st != "active":  # 정지·격리: 읽기 포함 전부 막음 (registry/README.md '격리 — 권한 없음', 정지는 근거 없어 fail closed)
+        elif st != "active":  # 멈춤·정지·격리: 읽기 포함 전부 막음 (사용자 12-10 12:36 판정: 격리·정지 부서는 읽기까지 차단, 멈춤도 같이 막음)
             v.append(("E2", sid, f"{uid} 상태 {st}"))
         if uid not in scope:
             v.append(("E3", sid, f"{uid} 는 {pu} 아래가 아님"))

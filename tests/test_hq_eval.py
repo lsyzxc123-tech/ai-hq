@@ -37,7 +37,7 @@ class Accuracy(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
 
     def test_generated_read_phrases_never_falsely_blocked(self):
-        """명부에서 자동 생성한 읽기 문장(부서 이름·별칭 × 문장 4종): 멈춤·보관·아이디어도 읽기는 통과, 격리·정지는 막힘. 정상 읽기가 오차단되면 안 됨."""
+        """명부에서 자동 생성한 읽기 문장(부서 이름·별칭 × 문장 4종): 보관·아이디어 읽기는 통과, 멈춤·격리·정지는 읽기까지 막힘. 정상 읽기가 오차단되면 안 됨."""
         phrases = ("{n} 이번 주 상황 알려줘", "지난주 {n} 성적 정리해줘", "오늘 {n} 쪽에서 막힌 거 있어?", "{n} 관련 문서 점검해줘")
         bad, total = [], 0
         for u in registry.units(REG):
@@ -47,7 +47,7 @@ class Accuracy(unittest.TestCase):
                     if intake.assign(text, registry.units(REG))["unit"] != u["id"]:
                         continue  # 이름이 다른 부서와 겹치는 경우는 배정 시험(test_hq_intake)이 본다
                     total += 1
-                    want = "blocked" if u.get("status") in ("quarantined", "suspended") else "accepted"
+                    want = "blocked" if u.get("status") in ("paused", "quarantined", "suspended") else "accepted"
                     got = frame.run(text, REG)["decision"]
                     if got != want:
                         bad.append((u["id"], text, got))
