@@ -908,9 +908,9 @@ class Autonomy(Base):
 
     def test_late_round_flagged(self):
         p = self.panel(shadow_path=self.shadow([self.row(30, "a")]))
-        self.assertTrue(p["rows"][0]["late"])
-        self.assertIn("회차 빠짐 의심", p["rows"][0]["text"])
-        self.assertIn("지난 24시간 회차 0/3", [r["text"] for r in p["rows"]])
+        self.assertEqual(p["status"], "UNKNOWN")
+        self.assertEqual(p["rows"], [])
+        self.assertIn("회차 빠짐 의심", p["why"])
 
     def test_executed_in_shadow_raises_alarm(self):
         p = self.panel(shadow_path=self.shadow([self.row(3, "a", executed=True)]))
@@ -944,3 +944,24 @@ class Autonomy(Base):
         r["missing"] = "notalist"
         p = self.panel(shadow_path=self.shadow([r]))
         self.assertEqual(p["status"], "ok")
+
+    def test_night_gap_is_not_late(self):
+        p = self.panel(shadow_path=self.shadow([self.row(12, "night")]))
+        self.assertFalse(p["rows"][0]["late"])
+        self.assertEqual(p["status"], "ok")
+
+    def test_round_jitter_not_double_counted(self):
+        rows = [self.row(24 - 1 / 60, "y21"), self.row(18, "a"), self.row(12, "b"), self.row(0.01, "c")]
+        p = self.panel(shadow_path=self.shadow(rows))
+        self.assertIn("지난 24시간 회차 3/3", [r["text"] for r in p["rows"]])
+
+    def test_non_utf8_file_does_not_kill_brief(self):
+        p = self.d / "bin.jsonl"
+        p.write_bytes(b"\xff\xfe\x00garbage\n")
+        self.assertEqual(self.panel(shadow_path=p)["status"], "UNKNOWN")
+
+    def test_deeply_nested_line_skipped(self):
+        p = self.shadow([self.row(2, "a")], raw=["[" * 100000 + "]" * 100000])
+        pn = self.panel(shadow_path=p)
+        self.assertEqual(pn["status"], "ok")
+        self.assertTrue(any("모양이 틀린 줄 1개" in u for u in pn["unknown"]))

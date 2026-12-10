@@ -744,7 +744,8 @@ def panel_verify(gst, stg):
     return _panel(rows, ["stages.json"], None, ["실제 운영 관측 결과(운영 관측 기록 입력 없음 — 합성과 섞지 않음)", "스레드 독립 검토 결과의 상세"], limit=8)
 
 
-SHADOW_ROUND_H = 8  # 자율 루프 회차 간격 최대 12시간(21:13→09:13) 중 낮 간격 6시간 + 여유. 마지막 회차가 이보다 오래면 '회차 빠짐 의심'
+SHADOW_ROUND_H = 13  # 자율 루프 회차 간격 최대 12시간(21:13→09:13) + 여유 1시간 (RECONCILE_STALE_H 와 같은 근거). 넘으면 '회차 빠짐 의심'
+SHADOW_WINDOW = timedelta(hours=23, minutes=30)  # '지난 24시간' 창. 회차 시각이 몇 분 흔들려도 어제 같은 회차를 두 번 세지 않게(4/3 방지)
 SHADOW_PER_DAY = 3  # 하루 3회차(KST 09·15·21:13) — 예약 표(trig_01KB2Eef…)와 같게. 다르면 표시만 틀리고 아무것도 실행하지 않는다
 
 
@@ -759,15 +760,15 @@ def read_shadow(path, now):
                 continue
             try:
                 d = json.loads(line)
-            except ValueError:
+                t = _parse(d.get("at")) if isinstance(d, dict) else None
+            except (ValueError, TypeError, RecursionError):
                 bad += 1
                 continue
-            t = _parse(d.get("at")) if isinstance(d, dict) else None
             if not t or t > now + timedelta(minutes=5):
                 bad += 1
                 continue
             rows.append((t, d))
-    except OSError as e:
+    except (OSError, ValueError) as e:  # ValueError 에 UnicodeDecodeError 포함 — 이 칸 하나 때문에 브리핑 전체가 죽지 않게
         return {"name": "agenda_shadow", "status": "unreadable", "asof": None, "error": type(e).__name__}, None
     rows.sort(key=lambda x: x[0])
     return {"name": "agenda_shadow", "status": "ok", "asof": _iso(now), "bad_lines": bad}, rows
@@ -798,7 +799,7 @@ def panel_autonomy(sst, rows, now, attempt=None):
     out.append({"kind": "state", "text": f"모드 {mode}" + (" (그림자: 후보를 고르기만 하고 실행 안 함)" if mode == "shadow" else "")
                 + f" · 마지막 회차 {_s(last.get('round'))} {_iso(t)} ({age:.0f}시간 전)" + (f" — {SHADOW_ROUND_H}시간 넘음, 회차 빠짐 의심" if late else ""),
                 "late": late, "evidence": ev})
-    day = [d for tt, d in mine if tt >= now - timedelta(hours=24)]
+    day = [d for tt, d in mine if tt >= now - SHADOW_WINDOW]
     out.append({"kind": "rounds", "text": f"지난 24시간 회차 {len(day)}/{SHADOW_PER_DAY}", "n": len(day), "expected": SHADOW_PER_DAY,
                 "evidence": [f"agenda_shadow#{_s(d.get('round'))}" for d in day] or ev})
     ran_exec = [d for tt, d in mine if d.get("executed") is not False]
@@ -818,6 +819,8 @@ def panel_autonomy(sst, rows, now, attempt=None):
     if missing:
         out.append({"kind": "missing", "text": "못 돈·연결 안 된 감지기: " + ", ".join(_s(m) for m in missing[:6]) + " — 이 원천의 문제는 후보로 안 보임",
                     "evidence": ev})
+    if late:  # 자료가 낡았으면 '근거 있음(ok)'로 두지 않는다 — 내용은 보여 주되 상태는 '모름'으로
+        return _unknown(src, f"자율 루프 회차 기록이 낡음 — {out[0]['text']}", unk + ["지금 자율 운영 상태(마지막 회차 뒤로 기록 없음)"])
     return _panel(out, src, _iso(t), unk, limit=len(out))
 
 
