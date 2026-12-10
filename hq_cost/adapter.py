@@ -11,11 +11,12 @@ import itertools
 import os
 import time
 
-from .costgate import CostBlocked, Gate
+from .costgate import CostBlocked, Gate, _require_gated_client
 
 
 class UnitGate:
-    def __init__(self, gate: Gate, approval: str, *, project: str | None = None):
+    def __init__(self, gate: Gate, approval: str, *, client, project: str | None = None):
+        _require_gated_client(client)          # the caller's SDK client must be the gate's own (no hidden retries)
         self.gate, self.approval, self.project = gate, approval, project
         self._seq = itertools.count(1)
         self._boot = f"{os.getpid()}-{time.time_ns() // 1_000_000}"

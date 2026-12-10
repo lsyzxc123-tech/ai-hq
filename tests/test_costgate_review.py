@@ -22,8 +22,8 @@ def _verify(message, signature):
     return signature == "sig:" + hashlib.sha256(message).hexdigest()
 
 
-def _sig(kind, *fields):
-    return "sig:" + hashlib.sha256(cg.approval_message(kind, *fields)).hexdigest()
+def _sig(g, kind, *fields):
+    return "sig:" + hashlib.sha256(cg.approval_message(kind, g.ledger_id, *fields)).hexdigest()
 
 
 class _C:
@@ -31,7 +31,16 @@ class _C:
         self.__dict__.update(kw)
 
 
+BLESSED = _C(max_retries=0)
+if hasattr(cg, "_BLESSED"):
+    cg._BLESSED.add(BLESSED)
+
+
 class Base(unittest.TestCase):
+    def freeze(self, g):
+        r = g.db.execute("SELECT call_id, since_ms FROM freezes").fetchone()
+        return (r[0], r[1])
+
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
@@ -50,7 +59,7 @@ class Base(unittest.TestCase):
         exp = self.t + ttl
         if NEW:
             g.grant(aid, project, usd, calls, exp, actor="user", evidence="card",
-                    signature=_sig("grant", aid, project, cg.to_micro(usd), calls, exp))
+                    signature=_sig(g, "grant", aid, project, cg.to_micro(usd), calls, exp))
         else:
             g.grant(aid, project, usd, calls, exp, actor="user", evidence="card")
 
@@ -79,7 +88,7 @@ class C01_ApprovalRecheckAtSend(Base):
         g.reserve = reserve_then_expire
         with self.assertRaises(CostBlocked):
             cg.guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1) or {},
-                            cost_of=lambda r: 0, approval="ap")
+                            cost_of=lambda r: 0, client=BLESSED, approval="ap")
         self.assertEqual(sent, [])
 
 
@@ -106,12 +115,17 @@ class C03_LeaseExpiryWhileCallMayLive(Base):
         with self.assertRaises(Busy):
             g.reserve("b", "pta", "opus", 0.1, "ap")           # a second paid call must not start next to it
 
-    def test_a_late_result_of_the_orphan_is_still_booked_and_frees_the_slot(self):
+    def test_a_late_result_of_the_orphan_is_settled_only_by_a_signed_reconcile_which_frees_the_slot(self):
         g = self.gate(max_inflight=1); self.grant(g)
         g.reserve("a", "pta", "opus", 0.1, "ap"); g.mark_sent("a")
         self.t += cg.DEFAULT_LEASE_MS + 1
         g.sweep()
-        g.commit("a", 0.05)
+        if NEW:
+            with self.assertRaises(CostBlocked):
+                g.commit("a", 0.05)                              # review B1
+            g.reconcile("a", 0.05, actor="user", evidence="Console", signature=_sig(g, "reconcile", "a", cg.to_micro(0.05)))
+        else:
+            g.commit("a", 0.05)
         g.reserve("b", "pta", "opus", 0.1, "ap")
 
     def test_the_only_client_the_gate_accepts_cannot_outlive_its_lease(self):
@@ -161,7 +175,7 @@ class C05_HumanActionsAreSigned(Base):
     def test_a_signature_cannot_be_replayed_for_another_amount_count_project_or_expiry(self):
         g = self.gate()
         exp = self.t + DAY
-        good = _sig("grant", "ap", "pta", cg.to_micro(1.0), 2, exp) if NEW else None
+        good = _sig(g, "grant", "ap", "pta", cg.to_micro(1.0), 2, exp) if NEW else None
         for args in (("ap", "pta", 50.0, 2, exp), ("ap", "pta", 1.0, 200, exp), ("ap", "chart", 1.0, 2, exp), ("ap", "pta", 1.0, 2, exp + 1)):
             with self.assertRaises((CostBlocked, TypeError)):
                 g.grant(*args, actor="user", evidence="card", signature=good)
@@ -174,7 +188,7 @@ class C05_HumanActionsAreSigned(Base):
             g.reconcile("a", 0, actor="user", evidence="Console shows nothing", **extra)   # old head: frees the budget unsigned
         if NEW:
             with self.assertRaises(CostBlocked):                                           # a signature for a different amount
-                g.reconcile("a", 0, actor="user", evidence="Console", signature=_sig("reconcile", "a", cg.to_micro(0.2, allow_zero=True)))
+                g.reconcile("a", 0, actor="user", evidence="Console", signature=_sig(g, "reconcile", "a", cg.to_micro(0.2, allow_zero=True)))
         self.assertEqual(g.report()["by_state"]["PENDING"]["micro"], 500_000)
 
     def test_forged_actor_name_is_not_authority(self):
@@ -192,7 +206,7 @@ class C06_ActualAboveEstimate(Base):
         if NEW:
             with self.assertRaises(CostBlocked):
                 g.ack_overrun("pta", actor="user", evidence="card", signature="")
-            g.ack_overrun("pta", actor="user", evidence="card", signature=_sig("ack_overrun", "pta"))
+            g.ack_overrun("pta", actor="user", evidence="card", signature=_sig(g, "ack_overrun", "pta", *self.freeze(g)))
             g.reserve("b", "pta", "opus", 0.1, "ap")
 
     def test_other_projects_are_not_frozen_by_an_overrun(self):
@@ -267,7 +281,7 @@ class C07_TrustBoundary(Base):
 class C08_SpendBeforeTheGate(Base):
     def seed(self, g, project, usd, period="2026-12", **kw):
         return g.seed_opening(project, period, usd, actor="user", evidence="rollup 12-10",
-                              signature=_sig("seed_opening", project, period, cg.to_micro(usd)), **kw)
+                              signature=_sig(g, "seed_opening", project, period, cg.to_micro(usd)), **kw)
 
     def test_opening_balance_counts_against_the_month_cap(self):
         g = self.gate(max_inflight=3); self.grant(g, usd=10)
@@ -283,19 +297,117 @@ class C08_SpendBeforeTheGate(Base):
         self.seed(g, "pta", 1.0)
         with self.assertRaises(DuplicateCall):
             self.seed(g, "pta", 2.0)
-        for sig in ("", "sig:x", _sig("seed_opening", "pta", "2026-12", cg.to_micro(9.0))):
+        for sig in ("", "sig:x", _sig(g, "seed_opening", "pta", "2026-12", cg.to_micro(9.0))):
             with self.assertRaises(CostBlocked):
                 g.seed_opening("chart", "2026-12", 1.0, actor="user", evidence="rollup", signature=sig)
 
     def test_opening_balance_is_per_month_and_rejects_bad_numbers(self):
         g = self.gate(max_inflight=3)
         self.seed(g, "pta", 1.0)
-        g.seed_opening("pta", "2027-01", 2.0, actor="user", evidence="rollup", signature=_sig("seed_opening", "pta", "2027-01", cg.to_micro(2.0)))
+        g.seed_opening("pta", "2027-01", 2.0, actor="user", evidence="rollup", signature=_sig(g, "seed_opening", "pta", "2027-01", cg.to_micro(2.0)))
         self.assertEqual(g.report("2027-01")["held_micro"], 2_000_000)
         for usd in (0, -1, float("nan"), float("inf"), True, "1", 51):
             with self.assertRaises(CostBlocked, msg=repr(usd)):
                 g.seed_opening("x", "2026-12", usd, actor="user", evidence="rollup", signature="sig:y")
 
+
+
+class D_SecondReview(Base):
+    """Findings B1..B7 of the independent (no-context) review of 80ad2f4, plus the carry rule for earlier-month PENDING."""
+    def pending(self, g, cid="a", est=1.0):
+        g.reserve(cid, "pta", "claude-sonnet-5-5", est, "ap"); g.mark_sent(cid); g.hold(cid, "Timeout")
+
+    def test_B1_commit_can_never_erase_an_unknown_reservation(self):
+        g = self.gate(max_inflight=3); self.grant(g)
+        self.pending(g)
+        with self.assertRaises(CostBlocked):
+            g.commit("a", 0)
+        self.assertEqual(g.report()["held_micro"], 1_000_000)
+        self.assertEqual(g.report()["by_state"]["PENDING"]["n"], 1)
+
+    def test_B2_an_overrun_acknowledgement_cannot_be_replayed_for_the_next_freeze(self):
+        g = self.gate(max_inflight=3); self.grant(g, usd=20)
+        g.reserve("o1", "pta", "opus", 0.1, "ap"); g.mark_sent("o1"); g.commit("o1", 0.5)
+        first = _sig(g, "ack_overrun", "pta", *self.freeze(g))
+        g.ack_overrun("pta", actor="user", evidence="card", signature=first)
+        self.t += 5
+        g.reserve("o2", "pta", "opus", 0.1, "ap"); g.mark_sent("o2"); g.commit("o2", 0.5)
+        with self.assertRaises(CostBlocked):
+            g.ack_overrun("pta", actor="user", evidence="card", signature=first)       # old signature, new freeze
+        with self.assertRaises(CostBlocked):
+            g.reserve("o3", "pta", "opus", 0.1, "ap")
+
+    def test_B3_a_connection_cannot_raise_the_ledgers_limits(self):
+        g = self.gate(max_inflight=1); self.grant(g)
+        g.reserve("a", "pta", "opus", 0.1, "ap")
+        wide = cg.Gate(self.path, clock=self.clock, max_inflight=50, lease_ms=10 ** 12, stale_ms=10 ** 12, grant_verifier=_verify)
+        self.addCleanup(wide.close)
+        self.assertEqual(wide.max_inflight, 1)
+        self.assertLessEqual(wide.lease_ms, cg.DEFAULT_LEASE_MS)
+        self.assertLessEqual(wide.stale_ms, cg.DEFAULT_STALE_MS)
+        with self.assertRaises(Busy):
+            wide.reserve("b", "pta", "opus", 0.1, "ap")
+
+    def test_B3_code_ceiling_on_concurrency(self):
+        g = cg.Gate(os.path.join(self.dir.name, "big.sqlite"), create=True, clock=self.clock, max_inflight=500)
+        self.addCleanup(g.close)
+        self.assertEqual(g.max_inflight, cg.MAX_INFLIGHT_CEILING)
+
+    def test_B4_a_call_without_a_gated_client_is_refused(self):
+        g = self.gate(max_inflight=3); self.grant(g)
+        sent = []
+        with self.assertRaises((CostBlocked, TypeError)):
+            cg.guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1), cost_of=lambda r: 0,
+                            approval="ap")
+        with self.assertRaises(CostBlocked):
+            cg.guarded_call(g, call_id="b", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1), cost_of=lambda r: 0,
+                            client=None, approval="ap")
+        self.assertEqual(sent, [])
+
+    def test_B4_the_venture_adapter_needs_a_gated_client_too(self):
+        from hq_cost.adapter import UnitGate
+        g = self.gate(max_inflight=3); self.grant(g, project="venture")
+        with self.assertRaises((CostBlocked, TypeError)):
+            UnitGate(g, "ap", project="venture")
+        UnitGate(g, "ap", client=BLESSED, project="venture")
+
+    def test_B5_a_bad_clock_does_not_leave_the_write_lock_held(self):
+        g = self.gate(max_inflight=3); self.grant(g)
+        good = g.clock
+        g.clock = lambda: -1
+        with self.assertRaises(CostBlocked):
+            g.reserve("a", "pta", "opus", 0.1, "ap")
+        self.assertFalse(g.db.in_transaction)
+        g.clock = good
+        g.reserve("a", "pta", "opus", 0.1, "ap")                   # the same connection works again
+
+    def test_B6_raising_a_project_cap_needs_a_signature_lowering_does_not(self):
+        g = self.gate(max_inflight=3)
+        g.set_project_cap("pta", "2026-12", 5)
+        g.set_project_cap("pta", "2026-12", 1)
+        with self.assertRaises(CostBlocked):
+            g.set_project_cap("pta", "2026-12", 4)
+        g.set_project_cap("pta", "2026-12", 4, signature=_sig(g, "raise_project_cap", "pta", "2026-12", cg.to_micro(4)))
+
+    def test_B7_a_signature_is_bound_to_one_ledger(self):
+        a = self.gate()
+        sig = _sig(a, "grant", "apX", "pta", cg.to_micro(1.0), 2, self.t + DAY)
+        other = cg.Gate(os.path.join(self.dir.name, "other.sqlite"), create=True, clock=self.clock, grant_verifier=_verify)
+        self.addCleanup(other.close)
+        self.assertNotEqual(a.ledger_id, other.ledger_id)
+        with self.assertRaises(CostBlocked):
+            other.grant("apX", "pta", 1.0, 2, self.t + DAY, actor="user", evidence="card", signature=sig)
+        a.grant("apX", "pta", 1.0, 2, self.t + DAY, actor="user", evidence="card", signature=sig)
+
+    def test_carry_unresolved_earlier_month_pending_counts_against_the_new_months_cap(self):
+        self.t = calendar.timegm((2026, 12, 31, 23, 59, 0)) * 1000
+        g = self.gate(max_inflight=3, cap_micro=1_500_000); self.grant(g, usd=10, ttl=20 * DAY)
+        self.pending(g, "dec", 1.0)
+        self.t += 2 * 60_000                                      # January
+        self.assertEqual(g.report("2027-01")["carry_pending_micro"], 1_000_000)
+        with self.assertRaises(CostBlocked):
+            g.reserve("jan", "pta", "claude-sonnet-5-5", 0.6, "ap")
+        g.reserve("jan", "pta", "claude-sonnet-5-5", 0.5, "ap")
 
 if __name__ == "__main__":
     unittest.main()

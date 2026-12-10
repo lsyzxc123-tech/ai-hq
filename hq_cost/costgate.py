@@ -36,8 +36,9 @@ from decimal import ROUND_CEILING, Decimal, InvalidOperation
 MICRO = 1_000_000
 MONTH_CEILING_MICRO = 50 * MICRO     # hard ceiling in code: configuration may lower the cap, never raise it
 MAX_CALL_MICRO = 1 * MICRO           # one call above this needs a human decision (cost rule: $1 per run)
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DEFAULT_MAX_INFLIGHT = 1                   # first runs: one paid call at a time (user 12-11); raise only by a recorded decision
+MAX_INFLIGHT_CEILING = 8                    # code ceiling; a ledger may store a lower value, a connection may never raise it
 MAX_APPROVAL_TTL_MS = 30 * 24 * 3600 * 1000  # an approval can be granted for at most 30 days
 DEFAULT_LEASE_MS = 30 * 60 * 1000          # a reservation with no heartbeat for this long is orphaned
 DEFAULT_STALE_MS = 7 * 24 * 3600 * 1000    # PENDING this old blocks its project until a human reconciles
@@ -268,6 +269,9 @@ class Gate:
                 self.db.execute("INSERT INTO meta VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
                 self.db.execute("INSERT INTO meta VALUES('cap_micro',?)", (str(self._cap_cfg),))
                 self.db.execute("INSERT INTO meta VALUES('clock_floor',?)", (str(self.clock()),))
+                self.db.execute("INSERT INTO meta VALUES('ledger_id',?)", (os.urandom(12).hex(),))
+                for k, v in (("max_inflight", self.max_inflight), ("lease_ms", self.lease_ms), ("stale_ms", self.stale_ms)):
+                    self.db.execute("INSERT INTO meta VALUES(?,?)", (k, str(v)))
                 self.db.execute("COMMIT")
             except BaseException:
                 self.db.execute("ROLLBACK")
@@ -277,6 +281,16 @@ class Gate:
         ver = self.db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
         if ver is None or ver[0] != str(SCHEMA_VERSION):
             raise CostBlocked("cost ledger schema version is not the expected one")
+        # Limits live in the ledger: a connection may lower them (more cautious) but never raise them (review B3).
+        try:
+            stored = {k: int(self.db.execute("SELECT value FROM meta WHERE key=?", (k,)).fetchone()[0])
+                      for k in ("max_inflight", "lease_ms", "stale_ms")}
+            self.ledger_id = self.db.execute("SELECT value FROM meta WHERE key='ledger_id'").fetchone()[0]
+        except (TypeError, ValueError):
+            raise CostBlocked("cost ledger has no stored limits") from None
+        self.max_inflight = min(stored["max_inflight"], self.max_inflight, MAX_INFLIGHT_CEILING)
+        self.lease_ms = min(stored["lease_ms"], self.lease_ms, DEFAULT_LEASE_MS)
+        self.stale_ms = min(stored["stale_ms"], self.stale_ms, DEFAULT_STALE_MS)
 
     def close(self):
         try:
@@ -303,7 +317,11 @@ class Gate:
                     outer.db.execute("BEGIN IMMEDIATE")
                 except sqlite3.Error as e:
                     raise CostBlocked(f"cost ledger unavailable: {type(e).__name__}") from None
-                s.now = outer._now()
+                try:
+                    s.now = outer._now()
+                except BaseException:
+                    outer.db.execute("ROLLBACK")          # never leave the write lock held (review B5)
+                    raise
                 return s
 
             def __exit__(s, et, ev, tb):
@@ -327,7 +345,7 @@ class Gate:
         if not isinstance(signature, str) or not signature.strip() or len(signature) > 400:
             raise CostBlocked("a signature by the approver key is required")
         try:
-            ok = self.grant_verifier(approval_message(kind, *fields), signature)
+            ok = self.grant_verifier(approval_message(kind, self.ledger_id, *fields), signature)
         except Exception:
             ok = False
         if ok is not True:
@@ -353,6 +371,11 @@ class Gate:
         # COMMITTED counts its real cost; RESERVED and PENDING count the whole reservation; RELEASED counts nothing
         return (f"SELECT COALESCE(SUM(CASE state WHEN 'COMMITTED' THEN actual_micro WHEN 'RELEASED' THEN 0 ELSE est_micro END),0) "
                 f"FROM calls WHERE {period_filter}")
+
+    def _carry(self, period) -> int:
+        """Unresolved (RESERVED/PENDING) reservations of earlier months still count against this month's cap: the provider may
+        bill them now. They stop counting only when a human settles them."""
+        return self.db.execute("SELECT COALESCE(SUM(est_micro),0) FROM calls WHERE state IN ('RESERVED','PENDING') AND period<?", (period,)).fetchone()[0]
 
     def _sweep(self, now):
         """Orphaned reservations (no heartbeat within the lease) become PENDING. Never RELEASED: money may be spent."""
@@ -395,7 +418,7 @@ class Gate:
             inflight = self.db.execute("SELECT COUNT(*) FROM calls WHERE state='RESERVED' OR (state='PENDING' AND reason LIKE 'orphan%')").fetchone()[0]
             if inflight >= self.max_inflight:
                 raise Busy(f"{inflight} paid calls in flight (limit {self.max_inflight})")
-            month = self.db.execute(self._held(), (period,)).fetchone()[0]
+            month = self.db.execute(self._held(), (period,)).fetchone()[0] + self._carry(period)
             if month + est > self._cap():
                 raise CostBlocked("monthly cap would be exceeded")
             pc = self.db.execute("SELECT cap_micro FROM project_caps WHERE project=? AND period=?", (project, period)).fetchone()
@@ -495,7 +518,7 @@ class Gate:
 
     def commit(self, call_id: str, actual_usd) -> int:
         """Book the real cost and give the unused part of the reservation back. Returns the booked micro-USD.
-        A late commit of an orphaned (PENDING) call is accepted: the caller holds the real usage."""
+        Only a RESERVED call can be committed; once PENDING, only a signed `reconcile` settles it."""
         _ident(call_id, "call_id")
         actual = to_micro(actual_usd, name="actual", allow_zero=True)
         with self._tx() as t:
@@ -509,7 +532,9 @@ class Gate:
                 raise CostBlocked("call already committed with a different cost")
             if r["state"] == RELEASED:
                 raise CostBlocked("call was released")
-            late = r["state"] == PENDING
+            if r["state"] == PENDING:
+                raise CostBlocked("call is PENDING (unknown outcome); only a signed reconcile can settle it")      # review B1
+            late = False
             overrun = 1 if actual > r["est_micro"] else 0
             self.db.execute("UPDATE calls SET state='COMMITTED', actual_micro=?, overrun=?, closed_ms=?, sent=1 WHERE call_id=?",
                             (actual, overrun, t.now, call_id))
@@ -560,9 +585,11 @@ class Gate:
         if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 200 or not evidence.isprintable():
             raise CostBlocked("evidence is required (printable text, up to 200 characters)")
         with self._tx() as t:
-            self._signed("ack_overrun", (project,), signature)
-            if self.db.execute("DELETE FROM freezes WHERE project=?", (project,)).rowcount != 1:
+            fz = self.db.execute("SELECT call_id, since_ms FROM freezes WHERE project=?", (project,)).fetchone()
+            if fz is None:
                 raise CostBlocked("project is not frozen")
+            self._signed("ack_overrun", (project, fz["call_id"], fz["since_ms"]), signature)      # one signature = one freeze (B2)
+            self.db.execute("DELETE FROM freezes WHERE project=?", (project,))
             self._audit(t.now, None, "ack_overrun", {"project": project, "actor": actor, "evidence": evidence})
 
     def seed_opening(self, project: str, period: str, usd, *, actor: str, evidence: str, signature: str) -> int:
@@ -589,7 +616,7 @@ class Gate:
             self._audit(t.now, cid, "seed_opening", {"amount": amt, "actor": actor, "evidence": evidence})
         return amt
 
-    def set_project_cap(self, project: str, period: str, cap_usd) -> None:
+    def set_project_cap(self, project: str, period: str, cap_usd, signature: str | None = None) -> None:
         _ident(project, "project")
         if not isinstance(period, str) or not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", period):
             raise CostBlocked("period must be YYYY-MM")
@@ -597,6 +624,9 @@ class Gate:
         if cap > MONTH_CEILING_MICRO:
             raise CostBlocked("project cap above the monthly ceiling")
         with self._tx():
+            old = self.db.execute("SELECT cap_micro FROM project_caps WHERE project=? AND period=?", (project, period)).fetchone()
+            if old is not None and cap > old[0]:        # raising a limit is a loosening: signed like any money action (B6)
+                self._signed("raise_project_cap", (project, period, cap), signature)
             self.db.execute("INSERT INTO project_caps VALUES(?,?,?) ON CONFLICT(project,period) DO UPDATE SET cap_micro=excluded.cap_micro",
                             (project, period, cap))
 
@@ -631,7 +661,8 @@ class Gate:
                 approvals.append({"id": a["approval_id"], "project": a["project"], "max_micro": a["max_micro"], "used_micro": used,
                                   "max_calls": a["max_calls"], "used_calls": n, "expires_ms": a["expires_ms"],
                                   "state": "revoked" if a["revoked_ms"] is not None else ("expired" if now >= a["expires_ms"] else "active")})
-            return {"period": period, "approvals": approvals, "cap_micro": self._cap(), "held_micro": held, "headroom_micro": self._cap() - held,
+            freezes = [dict(r) for r in self.db.execute("SELECT project, call_id, since_ms FROM freezes ORDER BY project")]
+            return {"period": period, "approvals": approvals, "freezes": freezes, "cap_micro": self._cap(), "held_micro": held, "carry_pending_micro": self._carry(period), "headroom_micro": self._cap() - held - self._carry(period),
                     "by_state": by_state, "projects": projects, "stale_pending": stale, "unresolved_from_earlier_months": carry,
                     "overruns": self.db.execute("SELECT COUNT(*) FROM calls WHERE period=? AND overrun=1", (period,)).fetchone()[0],
                     "basis": "ledger; the Console may differ (unexplained gap is tracked separately)"}
@@ -651,7 +682,17 @@ def open_gate(env=None, **kw) -> "Gate":
     return Gate(path, create=False, **kw)
 
 
-def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd, send, cost_of, client=None,
+def _require_gated_client(client) -> None:
+    """A call may only go through a client the gate built (no hidden retries, bounded timeout). `None` is not 'no client' (B4)."""
+    try:
+        blessed = client is not None and client in _BLESSED
+    except TypeError:
+        blessed = False
+    if not blessed or retries_of(client) != 0:
+        raise CostBlocked("client was not built by gated_anthropic_client(): hidden retries and timeouts cannot be ruled out")
+
+
+def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd, send, cost_of, client,
                  approval=None):
     """Run one paid call under the protocol. `send()` is the only thing that touches the network; it is never
     invoked unless the reservation and the durable 'sent' mark both succeeded.
@@ -660,13 +701,7 @@ def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd,
     reconcile with Console evidence (review C-07)."""
     if not isinstance(gate, Gate):
         raise CostBlocked("no cost gate connected: a paid call without a gate is refused")
-    if client is not None:
-        try:
-            blessed = client in _BLESSED
-        except TypeError:
-            blessed = False
-        if not blessed or retries_of(client) != 0:
-            raise CostBlocked("client was not built by gated_anthropic_client(): hidden retries and timeouts cannot be ruled out")
+    _require_gated_client(client)
     gate.reserve(call_id, project, model, est_usd, approval)
     try:
         gate.mark_sent(call_id)
@@ -693,7 +728,7 @@ def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd,
     return result
 
 
-def run_with_retries(gate: Gate, *, base_id: str, project: str, model: str, est_usd, send, cost_of, client=None,
+def run_with_retries(gate: Gate, *, base_id: str, project: str, model: str, est_usd, send, cost_of, client,
                      max_attempts: int = 3, retryable=lambda e: False, sleep=time.sleep, backoff_s: float = 1.0,
                      approval=None):
     """Bounded retries where every attempt is a separate reservation (nothing hidden in the SDK)."""
@@ -743,6 +778,7 @@ def _main(argv=None):
     v = sub.add_parser("revoke"); v.add_argument("db"); v.add_argument("approval_id")
     v.add_argument("--actor", required=True); v.add_argument("--evidence", required=True)
     m = sub.add_parser("message", help="print the exact text the approver signs for one action")
+    m.add_argument("--db", required=True)      # the message is bound to this ledger's id (no replay on another ledger)
     m.add_argument("kind", choices=["grant", "reconcile", "ack_overrun", "seed_opening"]); m.add_argument("fields", nargs="+")
     a = ap.parse_args(argv)
     if a.cmd == "message":
@@ -751,9 +787,11 @@ def _main(argv=None):
             f[2] = str(to_micro(float(f[2]), name="amount"))
         elif a.kind == "reconcile" and len(f) == 2:           # call_id usd
             f[1] = str(to_micro(float(f[1]), name="actual", allow_zero=True))
+        elif a.kind == "ack_overrun" and len(f) != 3:
+            raise CostBlocked("ack_overrun fields: project freeze_call_id freeze_since_ms (see report)")
         elif a.kind == "seed_opening" and len(f) == 3:        # project period usd
             f[2] = str(to_micro(float(f[2]), name="amount"))
-        print(approval_message(a.kind, *f).decode("utf-8"))
+        print(approval_message(a.kind, Gate(a.db).ledger_id, *f).decode("utf-8"))
         return
     g = Gate(a.db, grant_verifier=_verifier_from_files(a.pub) if getattr(a, "pub", None) else None)
     kw = dict(actor=getattr(a, "actor", None), evidence=getattr(a, "evidence", None), signature=getattr(a, "sig", None))

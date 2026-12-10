@@ -13,9 +13,8 @@ from decimal import Decimal
 
 from hq_cost import costgate as cg
 from hq_cost.adapter import UnitGate
-from hq_cost.costgate import (Busy, CostBlocked, DuplicateCall, attempt_id, guarded_call, retries_of,
-                              run_with_retries, to_micro)
-from tests.costgate_helpers import TGate as Gate
+from hq_cost.costgate import Busy, CostBlocked, DuplicateCall, attempt_id, retries_of, to_micro
+from tests.costgate_helpers import TEST_CLIENT, TGate as Gate, guarded_call, run_with_retries
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEC1 = calendar.timegm((2026, 12, 1, 0, 0, 0)) * 1000
@@ -186,12 +185,12 @@ class Concurrency(Base):
         g.reserve("c", "chart", "haiku", 0.1)                # a slot is free again
 
     def test_3_parallel_callers_cannot_pass_the_cap_together(self):                            # 원자성
-        Gate(self.path, create=True, clock=self.clock, cap_micro=1_000_000).close()
+        Gate(self.path, create=True, clock=self.clock, cap_micro=1_000_000, max_inflight=8).close()
         ok, blocked, errors = [], [], []
 
         def worker(i):
             try:
-                g = Gate(self.path, clock=self.clock, max_inflight=100, busy_ms=20000, require_approval=False)
+                g = Gate(self.path, clock=self.clock, max_inflight=8, busy_ms=20000, require_approval=False)
                 try:
                     g.reserve(f"c{i}", f"p{i % 3}", "opus", 0.3)
                     ok.append(i)
@@ -279,12 +278,15 @@ class Crash(Base):
         with self.assertRaises(CostBlocked):
             g.mark_sent("slow")                              # the paid call must not start after the lease ended
 
-    def test_late_commit_of_an_orphan_is_accepted_with_a_real_usage(self):
+    def test_a_late_result_of_an_orphan_is_settled_by_a_signed_reconcile_not_by_commit(self):
         g = self.gate()
         g.reserve("slow", "pta", "opus", 0.4); g.mark_sent("slow")
         self.clock.t += cg.DEFAULT_LEASE_MS + 1
         g.sweep()
-        self.assertEqual(g.commit("slow", 0.2), 200_000)
+        with self.assertRaises(CostBlocked):                       # review B1: commit can never settle a PENDING call
+            g.commit("slow", 0)
+        self.assertEqual(g.report()["held_micro"], 400_000)
+        self.assertEqual(g.reconcile("slow", 0.2, actor="owner", evidence="Console row shows $0.20"), 200_000)
         self.assertEqual(g.report()["held_micro"], 200_000)
 
     def test_heartbeat_keeps_a_long_call_alive(self):
@@ -324,9 +326,9 @@ class FailClosed(Base):
             Gate(self.path, clock=self.clock)
 
     def test_truncated_database_blocks(self):
-        g = self.gate(max_inflight=100)
+        g = self.gate()
         for i in range(30):
-            g.reserve(f"c{i}", "pta", "opus", 0.01)
+            g.reserve(f"c{i}", "pta", "opus", 0.01); g.mark_sent(f"c{i}"); g.commit(f"c{i}", 0.01)
         g.close()
         with open(self.path, "rb") as fh:
             data = fh.read()
@@ -735,7 +737,7 @@ class Approvals(Base):
         cg.Gate(self.path, create=True).close()                 # real clock: the CLI uses it too
         exp = str(int(__import__("time").time() * 1000) + 3600_000)
         fields = ["ap9", "pta", "0.5", "2", exp]
-        msg = subprocess.run([sys.executable, "-m", "hq_cost.costgate", "message", "grant", *fields], cwd=ROOT, capture_output=True, check=True).stdout.strip()
+        msg = subprocess.run([sys.executable, "-m", "hq_cost.costgate", "message", "--db", self.path, "grant", *fields], cwd=ROOT, capture_output=True, check=True).stdout.strip()
         sig = base64.b64encode(key.sign(msg)).decode()
         base = [sys.executable, "-m", "hq_cost.costgate", "grant", self.path, *fields, "--actor", "user", "--evidence", "card", "--pub", pub]
         bad = subprocess.run(base + ["--sig", base64.b64encode(key.sign(b"other")).decode()], cwd=ROOT, capture_output=True, env=env)
@@ -762,7 +764,7 @@ class UnitAdapter(Base):
         self.g = Gate(self.path, create=True, clock=self.clock)
         self.addCleanup(self.g.close)
         self.g.grant("v1", "venture", 1.0, 2, self.clock() + DAY, actor="user", evidence="card")
-        self.u = UnitGate(self.g, "v1", project="venture")
+        self.u = UnitGate(self.g, "v1", client=TEST_CLIENT, project="venture")
 
     def test_reserve_commit_roundtrip(self):
         t = self.u.reserve(unit="daily", model="opus", max_usd=0.4)

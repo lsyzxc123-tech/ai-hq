@@ -10,8 +10,8 @@ import threading
 import unittest
 
 from hq_cost import costgate as cg
-from hq_cost.costgate import Busy, CostBlocked, guarded_call, open_gate, run_with_retries
-from tests.costgate_helpers import TGate as Gate
+from hq_cost.costgate import Busy, CostBlocked, open_gate
+from tests.costgate_helpers import TGate as Gate, guarded_call, run_with_retries
 from tests.test_costgate import DAY, Base, Clock
 
 DEC31 = calendar.timegm((2026, 12, 31, 23, 59, 0)) * 1000
