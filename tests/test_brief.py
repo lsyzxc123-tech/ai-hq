@@ -56,6 +56,7 @@ class Base(unittest.TestCase):
         kw.setdefault("units_path", self.d / "nounits.yaml")
         kw.setdefault("roadmap_path", self.d / "noroadmap.md")
         kw.setdefault("schedules_path", self.d / "nosched.json")
+        kw.setdefault("shadow_path", self.d / "noshadow.jsonl")
         return brief.build(now=NOW, **kw)
 
     def texts(self, b, kind):
@@ -866,3 +867,101 @@ class ReconcileStatus(Base):
                     "unrecovered": 0, "skipped": 0, "last_success_at": iso(NOW + timedelta(days=3))})
         b = self.build()
         self.assertTrue(any("13시간 넘게" in x for x in self.texts(b, "estimate")))
+
+
+class Autonomy(Base):
+    """자율 운영 칸 (12-11): 그림자 회차 기록을 읽기만. 없음·낡음은 UNKNOWN·의심 표시, 0 이나 정상으로 적지 않음."""
+
+    def shadow(self, rows, raw=()):
+        p = self.d / "shadow.jsonl"
+        p.write_text("".join(json.dumps(r) + "\n" for r in rows) + "".join(x + "\n" for x in raw), encoding="utf-8")
+        return p
+
+    def row(self, h_ago, rnd, attempt=2, executed=False, picked=None, missing=("security(연결 안 됨)",)):
+        return {"at": iso(NOW - timedelta(hours=h_ago)), "attempt": attempt, "round": rnd, "mode": "shadow",
+                "executed": executed, "picked": picked if picked is not None else [], "missing": list(missing)}
+
+    def panel(self, **kw):
+        b = self.build(**kw)
+        self.assertEqual(brief.check_brief(b), [])
+        return b["panels"]["autonomy"]
+
+    def test_missing_file_is_unknown(self):
+        p = self.panel()
+        self.assertEqual(p["status"], "UNKNOWN")
+        self.assertEqual(p["rows"], [])
+
+    def test_empty_file_is_unknown_not_zero(self):
+        p = self.panel(shadow_path=self.shadow([]))
+        self.assertEqual(p["status"], "UNKNOWN")
+
+    def test_normal_rounds_and_picked_reason(self):
+        pk = [{"id": "lamps:repo-x", "layer": 2, "score": 300, "gate": "auto", "starving": True}]
+        p = self.panel(shadow_path=self.shadow([self.row(20, "a"), self.row(14, "b"), self.row(2, "c", picked=pk)]))
+        texts = [r["text"] for r in p["rows"]]
+        self.assertEqual(p["status"], "ok")
+        self.assertIn("지난 24시간 회차 3/3", texts)
+        self.assertTrue(any("lamps:repo-x" in t and "감지기 'lamps'" in t and "기아 방지" in t for t in texts))
+        self.assertTrue(any("security" in t for t in texts))
+        self.assertFalse(p["rows"][0]["late"])
+        self.assertFalse(any(r["kind"] == "alarm" for r in p["rows"]))
+
+    def test_late_round_flagged(self):
+        p = self.panel(shadow_path=self.shadow([self.row(30, "a")]))
+        self.assertEqual(p["status"], "UNKNOWN")
+        self.assertEqual(p["rows"], [])
+        self.assertIn("회차 빠짐 의심", p["why"])
+
+    def test_executed_in_shadow_raises_alarm(self):
+        p = self.panel(shadow_path=self.shadow([self.row(3, "a", executed=True)]))
+        self.assertTrue(any(r["kind"] == "alarm" for r in p["rows"]))
+
+    def test_missing_executed_field_is_alarm_not_ok(self):
+        r = self.row(3, "a")
+        del r["executed"]
+        p = self.panel(shadow_path=self.shadow([r]))
+        self.assertTrue(any(x["kind"] == "alarm" for x in p["rows"]))
+
+    def test_other_attempt_not_counted(self):
+        p = self.panel(shadow_path=self.shadow([self.row(2, "old", attempt=1)]))
+        self.assertEqual(p["status"], "UNKNOWN")
+
+    def test_bad_and_future_lines_skipped_and_counted(self):
+        fut = self.row(0, "f")
+        fut["at"] = iso(NOW + timedelta(hours=3))
+        p = self.panel(shadow_path=self.shadow([self.row(2, "a"), fut], raw=["{not json"]))
+        self.assertEqual(p["status"], "ok")
+        self.assertTrue(any("모양이 틀린 줄 2개" in u for u in p["unknown"]))
+        self.assertIn("지난 24시간 회차 1/3", [r["text"] for r in p["rows"]])
+
+    def test_no_picked_says_zero_not_invented(self):
+        p = self.panel(shadow_path=self.shadow([self.row(2, "a", picked=[])]))
+        self.assertTrue(any("0건" in r["text"] and "억지로" in r["text"] for r in p["rows"]))
+
+    def test_odd_shapes_never_crash(self):
+        r = self.row(2, "a", picked=["x", {"id": 5}, None])
+        r["mode"] = 7
+        r["missing"] = "notalist"
+        p = self.panel(shadow_path=self.shadow([r]))
+        self.assertEqual(p["status"], "ok")
+
+    def test_night_gap_is_not_late(self):
+        p = self.panel(shadow_path=self.shadow([self.row(12, "night")]))
+        self.assertFalse(p["rows"][0]["late"])
+        self.assertEqual(p["status"], "ok")
+
+    def test_round_jitter_not_double_counted(self):
+        rows = [self.row(24 - 1 / 60, "y21"), self.row(18, "a"), self.row(12, "b"), self.row(0.01, "c")]
+        p = self.panel(shadow_path=self.shadow(rows))
+        self.assertIn("지난 24시간 회차 3/3", [r["text"] for r in p["rows"]])
+
+    def test_non_utf8_file_does_not_kill_brief(self):
+        p = self.d / "bin.jsonl"
+        p.write_bytes(b"\xff\xfe\x00garbage\n")
+        self.assertEqual(self.panel(shadow_path=p)["status"], "UNKNOWN")
+
+    def test_deeply_nested_line_skipped(self):
+        p = self.shadow([self.row(2, "a")], raw=["[" * 100000 + "]" * 100000])
+        pn = self.panel(shadow_path=p)
+        self.assertEqual(pn["status"], "ok")
+        self.assertTrue(any("모양이 틀린 줄 1개" in u for u in pn["unknown"]))

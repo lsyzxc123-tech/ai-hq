@@ -356,7 +356,7 @@ def _guard(it, area, name, fn, *args):
 
 
 # --- 칸(panels): 결정·프로젝트·완료·비용·위험. 항목 목록(items)과 달리 화면 칸 하나에 쓰는 구조 자료 ---
-PANELS = ("decisions", "projects", "done", "cost", "risk", "units", "now", "orders", "progress", "blocked", "next", "verify", "freshness", "metrics")
+PANELS = ("decisions", "projects", "done", "cost", "risk", "units", "now", "orders", "progress", "blocked", "next", "verify", "autonomy", "freshness", "metrics")
 PANEL_ROWS = 5
 RISK_GRADES = ("상", "중", "하")
 RISK_STATES = ("PROTECTED", "NOT_VERIFIED", "PARTIAL", "UNPROTECTED", "NOT_APPLICABLE")
@@ -744,6 +744,86 @@ def panel_verify(gst, stg):
     return _panel(rows, ["stages.json"], None, ["실제 운영 관측 결과(운영 관측 기록 입력 없음 — 합성과 섞지 않음)", "스레드 독립 검토 결과의 상세"], limit=8)
 
 
+SHADOW_ROUND_H = 13  # 자율 루프 회차 간격 최대 12시간(21:13→09:13) + 여유 1시간 (RECONCILE_STALE_H 와 같은 근거). 넘으면 '회차 빠짐 의심'
+SHADOW_WINDOW = timedelta(hours=23, minutes=30)  # '지난 24시간' 창. 회차 시각이 몇 분 흔들려도 어제 같은 회차를 두 번 세지 않게(4/3 방지)
+SHADOW_PER_DAY = 3  # 하루 3회차(KST 09·15·21:13) — 예약 표(trig_01KB2Eef…)와 같게. 다르면 표시만 틀리고 아무것도 실행하지 않는다
+
+
+def read_shadow(path, now):
+    """자율 루프 회차 기록(보관함 agenda_shadow.jsonl, 덧붙이기 전용)을 읽기만. 모양이 틀린 줄은 세기만 하고 버린다."""
+    if not Path(path).exists():
+        return {"name": "agenda_shadow", "status": "missing", "asof": None}, None
+    rows, bad = [], 0
+    try:
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                d = json.loads(line)
+                t = _parse(d.get("at")) if isinstance(d, dict) else None
+            except (ValueError, TypeError, RecursionError):
+                bad += 1
+                continue
+            if not t or t > now + timedelta(minutes=5):
+                bad += 1
+                continue
+            rows.append((t, d))
+    except (OSError, ValueError) as e:  # ValueError 에 UnicodeDecodeError 포함 — 이 칸 하나 때문에 브리핑 전체가 죽지 않게
+        return {"name": "agenda_shadow", "status": "unreadable", "asof": None, "error": type(e).__name__}, None
+    rows.sort(key=lambda x: x[0])
+    return {"name": "agenda_shadow", "status": "ok", "asof": _iso(now), "bad_lines": bad}, rows
+
+
+def panel_autonomy(sst, rows, now, attempt=None):
+    """자율 운영 상태 한 칸: 모드(그림자=실행 안 함)·마지막 회차·지난 24시간 회차 수·스스로 고른 업무와 이유·못 돈 감지기.
+    읽기만 한다. '실행됨'은 기록의 executed 칸 그대로(그림자 모드는 항상 거짓이어야 함 — 참이면 경보 줄)."""
+    src = ["agenda_shadow.jsonl"]
+    if sst["status"] != "ok" or rows is None:
+        return _unknown(src, f"자율 루프 회차 기록을 못 읽음({sst['status']})", ["자율 운영 상태"])
+    if not rows:
+        return _unknown(src, "회차 기록 0줄 — 루프가 한 번도 안 돌았거나 기록이 비어 있음", ["자율 운영 상태"])
+    if attempt is not None:
+        mine = [(t, d) for t, d in rows if d.get("attempt") == attempt]
+    else:
+        mine = rows
+    out, unk = [], []
+    if sst.get("bad_lines"):
+        unk.append(f"모양이 틀린 줄 {sst['bad_lines']}개(세지 않음)")
+    if not mine:
+        return _unknown(src, f"이번 시도({attempt}) 회차 기록 없음", unk + ["자율 운영 상태"])
+    t, last = mine[-1]
+    ev = [f"agenda_shadow#{_s(last.get('round'))}"]
+    mode = last.get("mode") if isinstance(last.get("mode"), str) else "?"
+    age = (now - t).total_seconds() / 3600
+    late = age > SHADOW_ROUND_H
+    out.append({"kind": "state", "text": f"모드 {mode}" + (" (그림자: 후보를 고르기만 하고 실행 안 함)" if mode == "shadow" else "")
+                + f" · 마지막 회차 {_s(last.get('round'))} {_iso(t)} ({age:.0f}시간 전)" + (f" — {SHADOW_ROUND_H}시간 넘음, 회차 빠짐 의심" if late else ""),
+                "late": late, "evidence": ev})
+    day = [d for tt, d in mine if tt >= now - SHADOW_WINDOW]
+    out.append({"kind": "rounds", "text": f"지난 24시간 회차 {len(day)}/{SHADOW_PER_DAY}", "n": len(day), "expected": SHADOW_PER_DAY,
+                "evidence": [f"agenda_shadow#{_s(d.get('round'))}" for d in day] or ev})
+    ran_exec = [d for tt, d in mine if d.get("executed") is not False]
+    if mode == "shadow" and ran_exec:
+        out.append({"kind": "alarm", "text": f"그림자 모드인데 executed 가 거짓이 아닌 회차 {len(ran_exec)}개 — 실행 여부 확인 필요",
+                    "evidence": [f"agenda_shadow#{_s(d.get('round'))}" for d in ran_exec[:3]]})
+    picked = last.get("picked") if isinstance(last.get("picked"), list) else []
+    for p in picked[:MAX_LIST]:
+        if not isinstance(p, dict) or not isinstance(p.get("id"), str):
+            continue
+        det = p["id"].split(":", 1)[0]
+        out.append({"kind": "picked", "text": f"스스로 고른 업무: {p['id']} — 생성 이유 = 감지기 '{det}' · 층 {p.get('layer')} · 점수 {p.get('score')} · 승인 종류 {p.get('gate')}"
+                    + (" · 오래 기다림(기아 방지)" if p.get("starving") else ""), "evidence": ev})
+    if not picked:
+        out.append({"kind": "picked", "text": "이번 회차에 고른 업무 0건 (할 일이 없으면 억지로 만들지 않음)", "evidence": ev})
+    missing = last.get("missing") if isinstance(last.get("missing"), list) else []
+    if missing:
+        out.append({"kind": "missing", "text": "못 돈·연결 안 된 감지기: " + ", ".join(_s(m) for m in missing[:6]) + " — 이 원천의 문제는 후보로 안 보임",
+                    "evidence": ev})
+    if late:  # 자료가 낡았으면 '근거 있음(ok)'로 두지 않는다 — 내용은 보여 주되 상태는 '모름'으로
+        return _unknown(src, f"자율 루프 회차 기록이 낡음 — {out[0]['text']}", unk + ["지금 자율 운영 상태(마지막 회차 뒤로 기록 없음)"])
+    return _panel(out, src, _iso(t), unk, limit=len(out))
+
+
 def panel_freshness(now, inputs, rows_by):
     """입력마다 '자료 안의 마지막 시각'. 읽은 시각(inputs.asof)이 아니라 자료 시각이다. rows_by = {입력: (시각 또는 None, 설명)}."""
     out = []
@@ -878,7 +958,7 @@ def os_ok(ords):
 
 
 def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=None, table_path=None, usage_path=None, det_hash=default_det_hash,
-          stages_path=None, risk_path=None, orders_path=None, units_path=None, roadmap_path=None, schedules_path=None):
+          stages_path=None, risk_path=None, orders_path=None, units_path=None, roadmap_path=None, schedules_path=None, shadow_path=None):
     """브리핑 dict. 모든 입력은 읽기만. watch_runner=None 이면 예약 감시를 건너뜀."""
     import orders
     now = now or _now()
@@ -915,12 +995,15 @@ def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=No
     inputs.append(rms)
     ss, sch = read_json("schedules", schedules_path or HERE / "schedules.json", now)
     inputs.append(ss)
+    shs, shr = read_shadow(shadow_path or (orders.INBOX / "agenda_shadow.jsonl"), now)
+    inputs.append(shs)
     panels = {}
     for name, fn, args in (("decisions", panel_decisions, (st, rows or [], now)), ("projects", panel_projects, (gs, stg)),
                            ("done", panel_done, (st, rows or [], now)), ("cost", panel_cost, (cs, cu, now)), ("risk", panel_risk, (rs, rc, now)),
                            ("units", panel_units, (us_, reg)), ("now", panel_now, (os_, ords, st, rows, now)), ("orders", panel_orders, (os_, ords, now)),
                            ("progress", panel_progress, (us_, reg, rms, rm, now, roadmap_path or HQ / "roadmap.md")), ("blocked", panel_blocked, (st, rows, now, os_, ords, gs, stg)),
                            ("next", panel_next, (ss, sch, ts, tb, now)), ("verify", panel_verify, (gs, stg)),
+                           ("autonomy", panel_autonomy, (shs, shr, now, fz.get("attempt") if isinstance(fz, dict) else None)),
                            ("freshness", panel_freshness, (now, inputs, safe_fresh(now, st, rows, ords, cs, cu, rms, rs, gs, stg, ts, tb, roadmap_path or HQ / "roadmap.md")))):
         try:
             panels[name] = fn(*args)

@@ -807,6 +807,26 @@ body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
    ],
    "why": ""
   },
+  "autonomy": {
+   "status": "ok",
+   "asof": "2026-12-10T00:15:00Z",
+   "source": [
+    "agenda_shadow.jsonl"
+   ],
+   "rows": [
+    {
+     "kind": "state",
+     "text": "모드 shadow (그림자: 후보를 고르기만 하고 실행 안 함) · 마지막 회차 sample (표본)",
+     "late": false,
+     "evidence": [
+      "agenda_shadow#sample"
+     ]
+    }
+   ],
+   "total": 1,
+   "unknown": [],
+   "why": ""
+  },
   "freshness": {
    "status": "ok",
    "asof": "2026-12-09T23:00:00Z",
@@ -957,7 +977,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"
 const B=JSON.parse($("brief-sample").textContent); /* brief.py 가 쓰는 brief.json 과 같은 모양 (tests 가 check_brief 로 확인) */
 const TAG={fact:"fact",estimate:"est",unverified:"unv",recommendation:"ai"};
 const hoursOld=(a,n)=>(Date.parse(n)-Date.parse(a))/36e5;
-const OPS=[["metrics","완성도 지표 6종 (서로 더하지 않음)"],["units","전체 프로젝트·부서 상태"],["now","지금 수행 중인 업무"],["orders","사용자 지시·처리 상태"],["progress","단계별 진행률과 산정 근거"],["blocked","승인 대기·차단 사유"],["next","다음 실행 예정"],["verify","검증 결과"],["freshness","마지막 자료 갱신 시각"]];
+const OPS=[["metrics","완성도 지표 6종 (서로 더하지 않음)"],["autonomy","자율 운영 상태 (그림자 회차·스스로 고른 업무와 이유)"],["units","전체 프로젝트·부서 상태"],["now","지금 수행 중인 업무"],["orders","사용자 지시·처리 상태"],["progress","단계별 진행률과 산정 근거"],["blocked","승인 대기·차단 사유"],["next","다음 실행 예정"],["verify","검증 결과"],["freshness","마지막 자료 갱신 시각"]];
 function opsRender(){
  $("ops").innerHTML=OPS.map(([k,t])=>{const p=B.panels[k];
   const st=p.status==="ok"?'<span class="chip fact">근거 있음</span>':p.status==="empty"?'<span class="chip">0건</span>':'<span class="chip unv">UNKNOWN</span>';
