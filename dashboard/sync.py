@@ -8,7 +8,7 @@
    경로 자리에 `PR` 이라고 쓰면 (`<!-- 자동 시작: <저장소> PR -->`) 문서 대신 그 저장소의 PR 목록으로 단계 하나를 만든다
    (열림 → 진행 중, 머지 → 완료, 머지 없이 닫힘 → 뺌). 로드맵 문서를 둘 수 없는 공개 실행 저장소용 — ai-securities-engine·chart-ai-engine·earnings-ai-engine·swing-lab-engine·price-tag-atlas-pipeline.
    GitHub 을 못 읽으면 그대로 둔다.
-3. 일정 정리 — `## 일정` 표에서 `@저장소#번호` 의 PR 이 끝났거나 날짜가 지난 Claude·자동 줄을 뺀다 (prune_dates). 사용자(너) 줄은 날짜가 7일 넘게 지나면 알림만.
+3. 일정 정리 — `## 일정` 표에서 `@저장소#번호` 의 PR 이 끝난 줄은 `## 일정 이력` 으로 옮긴다 (지우지 않음). 날짜가 지난 줄은 그대로 두고 화면에 `기한 초과` 로 보이게 하고 알림만 (날짜가 지났다고 완료로 보지 않음) (prune_dates).
 2. PR 연결 — 항목 끝의 `@저장소#번호` 표시를 GitHub 상태로 맞춘다 (모든 저장소).
    전부 머지됨 → [x] · 하나라도 열림 → [~] ('(너)' 결정 항목은 그대로) · 머지 없이 닫힘 → 그대로 두고 알림. gh 가 없으면 건너뜀.
 
@@ -18,9 +18,11 @@
 
 실행: python dashboard/sync.py   (ai-hq 폴더에서. 끝에 roadmap.py 의 진행률 다시 쓰기까지 함)
 """
+import difflib
 import json
 import re
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -257,48 +259,53 @@ def link_prs(text, log):
         out.append(line)
     return "\n".join(out) + "\n"
 
-DATE_TOK = re.compile(r"(?:(\d{4})-)?(\d\d)-(\d\d)")
+last_date = roadmap_md.last_date  # 일정 날짜 읽기는 roadmap.py 한 곳 (시험이 sync.last_date 로도 부름)
 
 
-def last_date(cell, today):
-    """일정 표 날짜 칸 → 가장 늦은 날짜. '지금'·날짜 없음이면 None. 연도가 없으면 올해 (오늘보다 6달 넘게 앞이면 내년)."""
-    out = []
-    for y, m, d in DATE_TOK.findall(cell):
-        try:
-            dt = datetime(int(y) if y else today.year, int(m), int(d)).date()
-        except ValueError:
-            continue
-        if not y and (today - dt).days > 183:
-            dt = dt.replace(year=dt.year + 1)
-        out.append(dt)
-    return max(out) if out else None
+def to_history(text, rows):
+    """끝난 일정 줄을 '## 일정 이력' 표 끝에 옮겨 적는다 (없으면 '## 지표' 앞에 새로 만듦). 지우지 않고 근거와 함께 남긴다."""
+    if not rows:
+        return text
+    lines = text.split("\n")
+    head = next((i for i, l in enumerate(lines) if l.strip() == f"## {roadmap_md.HISTORY}"), None)
+    new = ["| " + " | ".join(x.replace("|", "/") for x in r) + " |" for r in rows]
+    if head is None:
+        at = next((i for i, l in enumerate(lines) if l.strip() == f"## {roadmap_md.METRICS}"), len(lines))
+        lines[at:at] = [f"## {roadmap_md.HISTORY}", "끝나거나 접은 일정을 지우지 않고 옮겨 둔 기록. 상태는 완료(근거 있음) · 닫힘(머지 없이 닫힘) · 보류.", "",
+                        "| 날짜 | 프로젝트 | 일 | 상태 | 근거 |", "|---|---|---|---|---|"] + new + [""]
+    else:
+        end = next((i for i in range(head + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        while end > head + 1 and not lines[end - 1].strip():
+            end -= 1
+        lines[end:end] = new
+    return "\n".join(lines)
 
 
 def prune_dates(text, log, today=None):
-    """'## 일정' 표 자동 정리 — 낡은 줄이 사용자 화면(너가 할 일)에 남지 않게 한다.
-    ① 줄 끝 `@저장소#번호` 의 PR 이 열려 있지 않으면(머지·닫힘) 줄을 뺀다 (사용자 할 일은 PR 이 끝나면 같이 끝남).
-    ② 날짜가 오늘보다 지난 줄 중 누가=Claude·자동 이면 뺀다 ('지난 줄은 지운다' 규칙을 코드로). 누가=너 는 지운 일을 사용자만 아니까 남기고 7일 넘으면 알림만.
+    """'## 일정' 표 자동 정리.
+    ① 줄 끝 `@저장소#번호` 의 PR 이 열려 있지 않으면(머지·닫힘) 줄을 '## 일정 이력' 으로 옮긴다 (머지 = 완료 근거, 닫힘 = 머지 없이 닫힘).
+    ② 날짜가 지난 줄은 지우지 않는다. 날짜가 지났다고 끝난 게 아니다 — 화면에는 `기한 초과` 로 보이고 알림만 낸다 (끝났다는 근거를 아는 쪽이 완료·보류로 옮김).
     GitHub 을 못 읽으면(상태 None) 그 줄은 그대로 둔다."""
     today = today or datetime.now(timezone(timedelta(hours=9))).date()
-    cache, out, on = {}, [], False
+    cache, out, on, moved = {}, [], False, []
     for line in text.splitlines():
         if line.startswith("## "):
             on = line[3:].strip() == roadmap_md.DATES
         if on and line.startswith("|"):
             c = [x.strip() for x in line.strip().strip("|").split("|")]
             if len(c) >= 4 and c[0] not in ("날짜", "") and not set("".join(c)) <= set("-: "):
-                states = [pr_state(r, n, cache) for r, n in TAG.findall(line)]
+                tags = TAG.findall(line)
+                states = [pr_state(r, n, cache) for r, n in tags]
                 d = last_date(c[0], today)
                 if states and all(st in ("merged", "closed") for st in states):
-                    log.append(f"일정 정리 (PR 끝남): {c[1]} {c[2][:50]}")
+                    log.append(f"일정 이력으로 옮김 (PR 끝남): {c[1]} {c[2][:50]}")
+                    ok = all(st == "merged" for st in states)
+                    moved.append([c[0], c[1], TAG.sub("", c[2]).strip(), "완료" if ok else "닫힘", ("PR 머지 " if ok else "PR 머지 없이 닫힘 ") + " ".join(f"{r}#{n}" for r, n in tags)])
                     continue
-                if d and d < today and c[3] != "너":
-                    log.append(f"일정 정리 (날짜 지남): {c[0]} {c[1]} {c[2][:50]}")
-                    continue
-                if d and (today - d).days > 7 and c[3] == "너":
-                    log.append(f"확인 필요 (사용자 일정 7일 넘게 지남): {c[0]} {c[2][:50]}")
+                if d and d < today and not (len(c) > 4 and c[4] in ("완료", "보류")):
+                    log.append(f"기한 초과 (끝났는지 확인 필요, 줄은 그대로 둠): {c[0]} {c[1]} {c[2][:50]} [{c[3]}]")
         out.append(line)
-    return "\n".join(out) + "\n"
+    return to_history("\n".join(out) + "\n", moved)
 
 
 def ensure_sections(text, reg, log):
@@ -338,6 +345,7 @@ def ensure_sections(text, reg, log):
 
 
 def main():
+    check = "--check" in sys.argv[1:]
     log = []
     old = roadmap_md.PATH.read_text(encoding="utf-8")
     try:
@@ -350,6 +358,11 @@ def main():
         text = old
         log.append(f"명부를 못 읽어 명부 연결 건너뜀 ({type(e).__name__})")
     new = roadmap_md.rewrite(prune_dates(link_prs(link_docs(text, log), log), log))
+    if check:  # 쓰지 않고 main 의 roadmap.md 가 자동 연결 결과와 얼마나 다른지만 본다 (게시 때 sync 결과는 커밋되지 않아 낡아지기 쉬움)
+        diff = sum(1 for l in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0) if l[:1] in "+-" and l[:3] not in ("+++", "---"))
+        print("\n".join(log) or "연결할 것 없음")
+        print(f"커밋된 roadmap.md 와 자동 연결 결과가 다른 줄 약 {diff}개 (쓰지 않음)" if diff else "커밋된 roadmap.md 가 자동 연결 결과와 같음")
+        return
     roadmap_md.PATH.write_text(new, encoding="utf-8")
     print("\n".join(log) or "연결할 것 없음")
     print("바뀜" if new != old else "그대로")
