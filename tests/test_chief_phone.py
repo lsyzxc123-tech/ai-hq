@@ -17,7 +17,7 @@ import intent_table  # noqa: E402
 CORPUS = ["상태 #12", "상태 12", "status #7", "승인 #12", "approve 12", "승인 #7", "승인 #999", "승인", "상태", "승인 abc",
           "대기", "pending", "대기 #3", "중단", "stop", "중단 점검 필요", "stop #5", "목표 비용 줄이기", "goal  x ",
           "목표", "목표 " + "가" * 200, "목표 " + "가" * 201, "아무 말", "", "  상태   #12  ", "승인 #007", "STATUS 12",
-          "상태 #" + "9" * 12, "승인 12 13"]  # 15자리 넘는 번호는 JS 숫자 정밀도 밖(표시용이라 허용)
+          "상태 #" + "9" * 12, "승인 12 13", "거절 #12", "reject 12", "보류 #12", "hold #7", "거절 #999", "보류", "거절 abc", "HOLD 12"]  # 15자리 넘는 번호는 JS 숫자 정밀도 밖(표시용이라 허용)
 
 
 class ChiefPhone(unittest.TestCase):
@@ -32,7 +32,19 @@ class ChiefPhone(unittest.TestCase):
     def test_commands_come_from_console(self):
         from hq_core.console import Console
         verbs = set(Console.COMMANDS.pattern.split("(")[1].split(")")[0].split("|"))
-        self.assertEqual(verbs, set(intent_table.VERBS))
+        from synthetic_cmds import EXTRA
+        self.assertEqual(verbs | set(EXTRA), set(intent_table.VERBS))
+        self.assertFalse(verbs & set(EXTRA))
+
+    def test_reject_hold_stay_synthetic(self):
+        from hq_core.console import Console
+        c = Console(tempfile.gettempdir(), keys={"hq-human": b"x" * 16})
+        snap = intent_table.SNAP
+        for t in ("거절 #12", "보류 #12", "reject 12", "hold 12"):
+            self.assertEqual(c.parse(t, snap, snap["as_of"]), {"intent": "unknown"}, t)  # 운영 Console 은 모른다
+        got = intent_table._console().parse("거절 #12", snap, snap["as_of"])
+        self.assertEqual((got["intent"], got["synthetic"]), ("reject", True))
+        self.assertNotIn("sign", got)  # 서명할 내용 없음 = 효력 없음
 
     @unittest.skipUnless(shutil.which("node"), "node 없음")
     def test_js_matches_console_parse(self):
