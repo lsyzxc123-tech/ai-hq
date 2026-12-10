@@ -306,6 +306,18 @@ class Alerts(unittest.TestCase):
         out = self._round(T("2026-12-10T06:20"), self._outage_data(cm))
         self.assertFalse(any("감시 공백" in l or "12-09 07:07 회차" in l for l in out), out)
 
+    def test_failure_decided_after_morning_round_is_still_reported(self):
+        # 야간 장애 시뮬 S9 재현: 08:47 KST 회차가 09:02 에 실패하면 09:13 아침 요약 때는 판정 보류(재시도 대기 30분),
+        # 15:13 회차는 '아침 요약 뒤'만 보는데 실패 시각(09:02)으로 세서 빠지고, 다음 날 요약은 24시간 창 밖 → 영영 안 나왔다.
+        task = {**ENGINE, "cron": "47 23 * * 1-5"}
+        r = run("2026-12-08T23:52", "failure", dur_min=10)
+        r["run_attempt"] = 2
+        seen = []
+        for now, summary in ((T("2026-12-09T00:16"), True), (T("2026-12-09T06:16"), False), (T("2026-12-09T12:16"), False),
+                             (T("2026-12-10T00:16"), True)):
+            seen += sw.pick(sw.evaluate(task, now, runs=[r], jobs={}, out_commits=[]), now, summary=summary)
+        self.assertTrue(any("FAILED" in f["states"] and f["slot"] == T("2026-12-08T23:47") for f in seen), seen)
+
     def test_heal_retry_failure_left_to_heal(self):
         r = run("2026-12-09T05:50", "failure")
         r["run_attempt"] = 1

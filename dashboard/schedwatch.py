@@ -233,8 +233,10 @@ def evaluate(task, now, runs=None, jobs=None, commits=None, out_commits=None, ho
                     continue
                 last = mine[-1]
                 at = _t(last.get("updated_at") or last["created_at"])
-                if now < min(deadline, at + timedelta(minutes=RETRY_GRACE_MIN)):
+                decided = min(deadline, at + timedelta(minutes=RETRY_GRACE_MIN))
+                if now < decided:
                     continue  # 실패·건너뜀 직후: 재실행·다음 실행이 올 수 있어 기한(또는 30분)까지 판정 보류
+                at = decided  # 경보 창은 판정이 난 시각으로 센다: 실패 시각으로 세면 보류 중에 지나간 회차(아침 요약) 뒤 창에서 빠져 영영 안 나옴
                 if "failed" in ks:
                     states.append("FAILED")
                     note = "일한 실행 없이 실패"
