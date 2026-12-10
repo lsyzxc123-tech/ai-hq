@@ -162,7 +162,7 @@ def sync(path=PATH, order_rows=None, decision_rows=None, now=None, heads=None):
 LOCK_WAIT_S = 20
 ORPHAN_H = 6  # RUNNING 이 이보다 오래면 고아 의심 (탐지·차단만, 자동 해제 안 함)
 REAP_GRACE = timedelta(minutes=30)  # claim 뒤 이 시간 안에는 실행자 자신의 결과 기록을 기다린다 (ended 가 대신 쓰지 않음)
-MAX_TRIES = 3  # 사람 승인 1건으로 claim 할 수 있는 시도 수 (실패 재시도 포함). 넘으면 재승인
+MAX_TRIES = 3  # 사람 승인 1건으로 claim 할 수 있는 시도 수 (실패 재시도 포함). 넘으면 재승인. 승인 금액은 시도 누적 상한
 RUN_RE = re.compile(r"^https://github\.com/lsyzxc123-tech/[A-Za-z0-9_.\-]+/actions/runs/[0-9]+\Z")
 MAX_APPROVAL_H = 72  # 승인 기본 만료 (승인처리 72시간과 같음). 더 긴 만료는 기록하지 않음
 CMSG_RE = re.compile(r"^cmsg_[A-Za-z0-9]{8,80}\Z")  # \Z: 끝 줄바꿈("…\n")도 거부
@@ -489,6 +489,11 @@ def _check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
                 and r.get("approval_seq") == last["seq"])
     if tries >= MAX_TRIES:
         return False, f"승인 {last['seq']}번째 줄로 이미 {tries}번 시도함 (승인 1건당 {MAX_TRIES}번) — 재승인 필요"
+    if ap != "UNKNOWN":  # 승인 금액 = 그 승인으로 나갈 수 있는 최대 금액 (시도 누적, 실패한 시도도 셈 — 실제 청구 여부를 모름)
+        used = sum(r.get("cost_usd") for r in rows if r.get("kind") == "실행" and r.get("via") == "claim" and r.get("state") == "RUNNING"
+                   and r.get("approval_seq") == last["seq"] and isinstance(r.get("cost_usd"), (int, float)) and not isinstance(r.get("cost_usd"), bool))
+        if used + c > ap + 1e-9:
+            return False, f"승인 금액 누적 초과 (승인 {ap}, 앞선 시도 합 {round(used, 6)}, 이번 {c}) — 재승인 필요"
     open_ = {o["attempt"]: o for o in _open_runs(runs, now)}
     if set(open_) - {attempt}:
         old = sorted(a for a, o in open_.items() if o["orphan"] and a != attempt)

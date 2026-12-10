@@ -58,7 +58,7 @@ class Base(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
-    def claim(self, attempt, now=NOW, run=None, target=TARGET, sha=SHA, cost=1):
+    def claim(self, attempt, now=NOW, run=None, target=TARGET, sha=SHA, cost=0.2):
         return ledger.claim_at("t1", target, sha, attempt, cost, now, path=self.path, run=run)
 
     def states(self):
@@ -302,16 +302,34 @@ class ApprovalReuse(Base):
             self.assertEqual(len(ledger.reap(self.path, now=t, probe=p)), 1)
         self.assertFalse(self.claim("x9", now=t)[0])  # 죽고 풀리고를 반복해도 승인 한 건으로 무한 재시도 못 함
 
-    def test_worst_case_spend_per_approval_is_bounded(self):
+    def test_approved_amount_is_cumulative_across_attempts(self):
         ledger.record(appr(cost=1), self.path)
-        self.assertFalse(self.claim("x0", cost=1.01)[0])  # 시도당 승인 금액 초과
-        spent = 0.0
-        i = 0
-        while self.claim(f"x{i}", cost=1)[0]:
-            spent += 1
+        self.assertFalse(self.claim("x0", cost=1.01)[0])  # 한 번에 승인 금액 초과
+        self.assertTrue(self.claim("x0", cost=0.4)[0])
+        self.fail("x0")
+        self.assertTrue(self.claim("x1", cost=0.4)[0])
+        self.fail("x1")
+        ok, why = self.claim("x2", cost=0.4)  # 0.8 + 0.4 > 1 — 실패한 시도도 청구됐을 수 있으니 셈
+        self.assertFalse(ok)
+        self.assertIn("누적 초과", why)
+        self.assertTrue(self.claim("x2", cost=0.2)[0])  # 합 1.0 = 승인 금액까지는 됨
+        self.fail("x2")
+        self.assertFalse(self.claim("x3", cost=0)[0])  # 그 뒤엔 횟수 상한
+
+    def test_worst_case_spend_per_approval_is_the_approved_amount(self):
+        ledger.record(appr(cost=1), self.path)
+        spent, i = 0.0, 0
+        while self.claim(f"x{i}", cost=0.3)[0]:
+            spent += 0.3
             self.fail(f"x{i}")
             i += 1
-        self.assertEqual(spent, ledger.MAX_TRIES * 1)  # 승인 1건 최대 노출 = 시도당 금액 × MAX_TRIES (누적 금액 규칙은 사용자 결정)
+        self.assertLessEqual(spent, 1.0)  # 승인 1건 최대 노출 = 승인 금액 (시도·실패 재시도를 다 합쳐도)
+        self.assertEqual(i, 3)
+
+    def test_unknown_approved_amount_allows_only_free_attempts(self):
+        ledger.record(appr(cost="UNKNOWN"), self.path)
+        self.assertFalse(self.claim("x0", cost=0.01)[0])
+        self.assertTrue(self.claim("x0", cost=0)[0])
 
     def test_reuse_across_target_sha_message(self):
         ledger.record(appr(), self.path)

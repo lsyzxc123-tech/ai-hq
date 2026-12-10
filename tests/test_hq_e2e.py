@@ -109,7 +109,8 @@ class Flow:
         t = self.t
         self.n += 1
         msg = msg or "cmsg_E2EAPPR%016d" % self.n
-        cost = (self.estimate(run) / CENT) if scope_cost is None else scope_cost
+        # 승인 금액 = 그 승인으로 나갈 수 있는 최대 금액(시도 누적). 기본은 예상 × 승인당 시도 수 → 재시도까지 한 승인으로 덮음
+        cost = (self.estimate(run) * ledger.MAX_TRIES / CENT) if scope_cost is None else scope_cost
         ledger.record(ledger.approval_entry(run.task, msg, "req-%d" % self.n, decision, "user", run.target, run.sha,
                                             "합성 시험 범위", cost, self.iso(ttl_ms), at=self.iso()), t.path)
         if not hub:
