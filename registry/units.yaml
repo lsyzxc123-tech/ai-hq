@@ -60,6 +60,7 @@ units:
       - {name: HQ_DASHBOARD_TOKEN, gh_name: HQ_DASHBOARD_TOKEN, secret_in: ai-hq, use: ai-hq-dashboard 에 사이트 올리기, expires: "2027-02-27"}
       - {name: HQ_DECISION_TOKEN, gh_name: HQ_DECISION_TOKEN, secret_in: ai-hq, use: 사이트 승인·보류 버튼, expires: "2027-02-27"}
       - {name: HQ_INBOX_TOKEN, gh_name: HQ_INBOX_TOKEN, secret_in: ai-hq, use: 사이트 지시 칸 — ai-hq-inbox 읽고 쓰기, expires: "2027-03-16"}
+      - {name: cron-dispatch, gh_name: cron-dispatch, secret_in: ai-hq, use: "외부 예약 서비스(이름 UNKNOWN)가 PTA 파이프라인·증권사 엔진 4개 워크플로를 정시에 실행 — Metadata 읽기·Actions 읽기/쓰기 (실제 보관 위치는 외부 서비스, ai-hq Secrets 아님. 12-10 사용자 확인: 생성 12-03·마지막 사용일 UNKNOWN)", expires: "2027-03-03"}
 
   - id: securities
     name: AI 증권사

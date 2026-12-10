@@ -10,6 +10,8 @@
 - 2026-12-06 점검 (사용자 토큰 목록 캡처, 이름만): 목록의 "Never used" 는 **API 호출만** 센다. git clone·push 로만 쓰는 토큰은 계속 Never used 로 보이니 그 표시만 보고 지우지 않는다. 워크플로에서 실제로 쓰는 것 확인: `ais-engine-read`(STATE_READ_TOKEN)·`HQ_INBOX_TOKEN`·`chart-ai-core`·`earnings-ai-core`·`swing-lab-core`(CORE_REPO_TOKEN)·`ais-engine-dashboard`(DASHBOARD_TOKEN)·`pta-pipeline-ops`(OPS_TOKEN)·`HQ_DASHBOARD_TOKEN` → **유지**. `ai-securities-dashboard-trigger` 는 A2 승인으로 폐기 (엔진 #20 뒤 쓰는 곳 없음). 명부 밖 토큰: `ai-securities-dashboard`(Never used, 분리 전 비공개 저장소 게시용으로 보임 — 공개 엔진은 `ais-engine-dashboard` 를 씀) = **폐기 후보**, `ai-securities-read`(최근 2주 사용, 쓰는 곳 미확인) = 2주 뒤 사용 표시가 사라지면 폐기 후보, `dept-read` = DEPT_READ_TOKEN 으로 보임(명부의 `ais-engine-usage-read` 는 목록에 없음 → 명부 이름 확인 필요).
 - **만료일 나누기 (`rules/repos.md` 3)**: 지금은 9개가 02-27 ~ 03-02 에 몰려 있다. 다시 만들 때 한꺼번에 하지 말고 2주 넘게 떨어지게 나눈다 (예: 본사 3개는 02-13, 증권사·부서는 02-27, 유튜브는 03-13 만료가 되게 날짜를 다르게).
 
+- 2026-12-10 점검 (사용자 토큰 설정 화면 확인, 이름·날짜만): `cron-dispatch` 생성 2026-12-03 · 만료 2027-03-03 · 접근 저장소 = price-tag-atlas-pipeline + 증권사 엔진 4개 · 권한 Metadata 읽기 + Actions 읽기/쓰기 · 사용자 계정 권한 없음 · 마지막 사용일 UNKNOWN. 값은 외부 예약 서비스(이름 UNKNOWN)에 있어 ai-hq Secrets 가 아님 — 아래 표의 "새로 만든 뒤 할 일" 칸은 이 토큰에는 해당 없음(새로 만들면 그 서비스 쪽 값을 바꾸고 접근 저장소·권한을 그대로 맞춘다). 만료 알림 30일·7일·1일 전 = 2027-02-01 · 02-24 · 03-02. 삭제·재발급·권한 변경 없음.
+
 <!-- 명부 표 시작 (registry/units.yaml 에서 만듦, 손으로 고치지 않음) -->
 | 이름 | GitHub 토큰 이름 | 부서 | 쓰는 곳 | 만료일 | 새로 만든 뒤 할 일 |
 |---|---|---|---|---|---|
@@ -17,6 +19,7 @@
 | HQ_DASHBOARD_TOKEN | HQ_DASHBOARD_TOKEN | AI 본사 | ai-hq-dashboard 에 사이트 올리기 | 2027-02-27 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | HQ_DECISION_TOKEN | HQ_DECISION_TOKEN | AI 본사 | 사이트 승인·보류 버튼 | 2027-02-27 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | HQ_INBOX_TOKEN | HQ_INBOX_TOKEN | AI 본사 | 사이트 지시 칸 — ai-hq-inbox 읽고 쓰기 | 2027-03-16 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| cron-dispatch | cron-dispatch | AI 본사 | 외부 예약 서비스(이름 UNKNOWN)가 PTA 파이프라인·증권사 엔진 4개 워크플로를 정시에 실행 — Metadata 읽기·Actions 읽기/쓰기 (실제 보관 위치는 외부 서비스, ai-hq Secrets 아님. 12-10 사용자 확인: 생성 12-03·마지막 사용일 UNKNOWN) | 2027-03-03 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | STATE_REPO_TOKEN | ais-engine-state | AI 증권사 | ai-securities-engine 이 ai-securities(비공개)를 읽고 씀 | 2027-03-02 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | DASHBOARD_TOKEN | ais-engine-dashboard | AI 증권사 | ai-securities-engine 이 증권사 사이트(ai-securities-dashboard)를 올림 | 2027-01-01 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | STATE_READ_TOKEN | ais-engine-read | AI 증권사 | 엔진 PR 시험이 ai-securities(비공개)를 읽기만 함 — Contents 읽기 전용 | 2027-02-13 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
