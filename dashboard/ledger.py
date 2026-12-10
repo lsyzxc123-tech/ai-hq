@@ -30,8 +30,9 @@
   python dashboard/ledger.py attempt --task T --attempt ID --state RUNNING|COMPLETED|FAILED --target repo#N --sha <40자> [--result …] [--evidence https://…]
   python dashboard/ledger.py correct --seq N --why "정정 사유"
   python dashboard/ledger.py check   --task T --target repo#N --sha <40자> --cost X [--attempt ID]   # 읽기만. 통과 0, 막힘 1
-  python dashboard/ledger.py claim   --task T --target repo#N --sha <40자> --cost X --attempt ID      # 확인 + RUNNING 을 잠금 안에서 한 번에
-  python dashboard/ledger.py verify   # 사슬 확인 (깨졌으면 종료 코드 1)
+  python dashboard/ledger.py claim   --task T --target repo#N --sha <40자> --cost X --attempt ID [--run <Actions 실행 주소>]  # 확인 + RUNNING 을 잠금 안에서 한 번에 (승인 1건당 MAX_TRIES 번)
+  python dashboard/ledger.py ended   [--write]  # 열린 시도 판정: 임대 만료 ≠ 종료. --write 는 증거 있는 것(PR 머지 확인·실행 종료+미머지)만 끝 줄 기록, 재실행 안 함
+  python dashboard/ledger.py verify  [--against 이전 사본]   # 사슬 확인 (+ 이전 사본 줄이 그대로 앞에 있는지 = 끝 줄 잘림 탐지). 깨졌으면 종료 코드 1
   python dashboard/ledger.py show     # 최근 줄 (JSON)
 """
 import argparse
@@ -160,6 +161,9 @@ def sync(path=PATH, order_rows=None, decision_rows=None, now=None, heads=None):
 
 LOCK_WAIT_S = 20
 ORPHAN_H = 6  # RUNNING 이 이보다 오래면 고아 의심 (탐지·차단만, 자동 해제 안 함)
+REAP_GRACE = timedelta(minutes=30)  # claim 뒤 이 시간 안에는 실행자 자신의 결과 기록을 기다린다 (ended 가 대신 쓰지 않음)
+MAX_TRIES = 3  # 사람 승인 1건으로 claim 할 수 있는 시도 수 (실패 재시도 포함). 넘으면 재승인
+RUN_RE = re.compile(r"^https://github\.com/lsyzxc123-tech/[A-Za-z0-9_.\-]+/actions/runs/[0-9]+\Z")
 MAX_APPROVAL_H = 72  # 승인 기본 만료 (승인처리 72시간과 같음). 더 긴 만료는 기록하지 않음
 CMSG_RE = re.compile(r"^cmsg_[A-Za-z0-9]{8,80}\Z")  # \Z: 끝 줄바꿈("…\n")도 거부
 SHA_RE = re.compile(r"^[0-9a-f]{40}\Z")
@@ -481,6 +485,10 @@ def _check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
     runs = [r for r in rows if r.get("kind") == "실행" and r.get("task") == task and r.get("sha") == sha]  # 정정해도 중복 실행 막음은 그대로
     if any(r.get("state") == "COMPLETED" for r in runs):
         return False, "같은 업무·SHA 가 이미 완료됨 — 중복 실행 막음"
+    tries = sum(1 for r in rows if r.get("kind") == "실행" and r.get("via") == "claim" and r.get("state") == "RUNNING"
+                and r.get("approval_seq") == last["seq"])
+    if tries >= MAX_TRIES:
+        return False, f"승인 {last['seq']}번째 줄로 이미 {tries}번 시도함 (승인 1건당 {MAX_TRIES}번) — 재승인 필요"
     open_ = {o["attempt"]: o for o in _open_runs(runs, now)}
     if set(open_) - {attempt}:
         old = sorted(a for a, o in open_.items() if o["orphan"] and a != attempt)
@@ -532,18 +540,21 @@ def check_at(task, target, sha, now, path=PATH, cost=None, attempt=None):
     return check_rows(read(path), task, target, sha, now, cost, attempt)
 
 
-def claim(task, target, sha, attempt, cost, path=PATH):
+def claim(task, target, sha, attempt, cost, path=PATH, run=None):
     """확인 + RUNNING 기록을 잠금 안에서 한 번에 → (통과, 이유). 통과해도 보관함 push 가 성공한 뒤에만 실행한다
     (다른 기계와 겹치면 push 가 거절되고, 되돌린 뒤 다시 claim 하면 앞 실행의 RUNNING 이 보여 막힌다).
     시계는 시스템 시계만 쓴다: 과거 시각을 넘겨 만료를 피할 수 없다."""
-    return claim_at(task, target, sha, attempt, cost, datetime.now(timezone.utc), path=path)
+    return claim_at(task, target, sha, attempt, cost, datetime.now(timezone.utc), path=path, run=run)
 
 
-def claim_at(task, target, sha, attempt, cost, now, path=PATH):
-    """시험 전용: 시각을 넘겨 claim. 운영 경로는 claim() 만 쓴다."""
+def claim_at(task, target, sha, attempt, cost, now, path=PATH, run=None):
+    """시험 전용: 시각을 넘겨 claim. 운영 경로는 claim() 만 쓴다.
+    run: 이 시도를 실행하는 GitHub Actions 실행 주소(선택). 있으면 `ended` 가 실행 종료를 확인할 수 있다."""
     res = {}
     try:
-        entry = attempt_entry(task, attempt, "RUNNING", target, sha, at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        entry = attempt_entry(task, attempt, "RUNNING", target, sha, at=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                              extra={"run": run} if run else None)
+        _need(not run or RUN_RE.match(run), "run 은 https://github.com/lsyzxc123-tech/<저장소>/actions/runs/<번호>")
     except LedgerError as e:
         return False, f"{e} — 막음"
 
@@ -568,11 +579,11 @@ def claim_at(task, target, sha, attempt, cost, now, path=PATH):
     return res["r"]
 
 
-def finish(task, attempt, state, target, sha, result="", evidence="", path=PATH, at=None):
+def finish(task, attempt, state, target, sha, result="", evidence="", path=PATH, at=None, extra=None):
     """실행 끝 기록 (COMPLETED·FAILED 만). 같은 task·attempt·target·sha 의 claim 줄이 있고 아직 안 끝났을 때만 쓴다.
     RUNNING 은 claim 만 기록한다 → claim 을 안 거친 실행 줄을 이 명령으로 만들 수 없다."""
     _need(state in ("COMPLETED", "FAILED"), "attempt 명령은 COMPLETED·FAILED 만 기록 — RUNNING 은 claim 만 쓴다")
-    entry = attempt_entry(task, attempt, state, target, sha, result, evidence, at=at)
+    entry = attempt_entry(task, attempt, state, target, sha, result, evidence, at=at, extra=extra)
 
     def guard(rows):
         mine = [r for r in rows if r.get("source") == "chat" and r.get("kind") == "실행" and r.get("task") == task and r.get("attempt") == attempt]
@@ -580,6 +591,114 @@ def finish(task, attempt, state, target, sha, result="", evidence="", path=PATH,
                   for r in mine), "이 업무·시도·대상·SHA 의 claim 줄이 없음 — 끝 기록 거부")
         _need(not any(r.get("state") in ("COMPLETED", "FAILED") for r in mine), "이미 끝난 시도 — 새 시도 id 로 claim")
     return _append(path, [entry], guard=guard)
+
+
+class GhProbe:
+    """ended 가 쓰는 조회 (읽기만). 못 읽으면 None → 판정 UNKNOWN, 아무것도 안 씀."""
+
+    @staticmethod
+    def pr(repo, number):
+        d = expiry._gh_json(f"repos/{OWNER}/{repo}/pulls/{number}") if re.fullmatch(r"[A-Za-z0-9._-]+", repo or "") else None
+        if not isinstance(d, dict) or not isinstance(d.get("head"), dict):
+            return None
+        return {"head": str(d["head"].get("sha") or "").lower(), "state": d.get("state"), "merged": bool(d.get("merged")),
+                "url": d.get("html_url") or ""}
+
+    @staticmethod
+    def run(url):
+        m = RUN_RE.match(url or "") and re.search(r"github\.com/([^/]+)/([^/]+)/actions/runs/([0-9]+)", url)
+        d = expiry._gh_json(f"repos/{m.group(1)}/{m.group(2)}/actions/runs/{m.group(3)}") if m else None
+        return {"status": d.get("status"), "conclusion": d.get("conclusion")} if isinstance(d, dict) else None
+
+
+# ended 판정 (RUNNING 시도마다). 임대(ORPHAN_H) 만료는 '실행 종료'가 아니다 — 종료는 증거로만 본다.
+#   LIVE           claim 뒤 ORPHAN_H 안 (실행 중으로 본다)
+#   LEASE_EXPIRED  ORPHAN_H 넘음, 종료 증거 없음 → 막힌 채 사람 확인 (자동 해제 없음)
+#   ENDED_DONE     대상 PR 이 그 SHA 로 머지됨 → COMPLETED 기록 가능 (재실행을 더 단단히 막는 쪽)
+#   ENDED_NOT_DONE 실행(run) 종료 확인 + 대상 PR 미머지 → FAILED 기록 가능 (잠금만 풀림, 재실행은 새 claim·승인 범위 확인 뒤)
+#   ENDED_UNVERIFIED 실행 종료는 확인했지만 결과를 확인할 방법이 없음 (PR 이 아닌 대상) → 사람 확인
+#   CONFLICT       PR 이 다른 SHA 로 머지됐거나 닫힘 → 사람 확인
+#   UNKNOWN        조회 실패 → 아무것도 안 함
+WRITABLE_ENDED = {"ENDED_DONE": "COMPLETED", "ENDED_NOT_DONE": "FAILED"}
+
+
+def ended(path=PATH, now=None, probe=GhProbe):
+    """읽기만: 열린 시도마다 판정 → [{task, attempt, target, sha, at, run, verdict, why, evidence}]."""
+    now = now or datetime.now(timezone.utc)
+    rows = [r for r in read(path) if r.get("source") == "chat" and r.get("kind") == "실행"]
+    out = []
+    for o in _open_runs(rows, now):
+        claim_row = next((r for r in rows if r["seq"] == o["seq"]), {})
+        run = claim_row.get("run") if RUN_RE.match(str(claim_row.get("run") or "")) else None
+        try:
+            age = now - _iso(o["at"], "at")
+        except LedgerError:
+            age = timedelta(hours=ORPHAN_H + 1)
+        item = {**{k: o[k] for k in ("task", "attempt", "target", "sha", "at")}, "run": run, "evidence": ""}
+        out.append(item)
+        if age < REAP_GRACE:
+            item.update(verdict="LIVE", why="claim 직후 — 실행자 결과 기록을 기다림")
+            continue
+        m = PR_TARGET_RE.match(o["target"] or "")
+        pr = probe.pr(m.group(1), int(m.group(2))) if m else None
+        if m and pr is None:
+            item.update(verdict="UNKNOWN", why="PR 조회 실패 — 판정 안 함")
+            continue
+        if pr and pr["merged"]:
+            if pr["head"] == o["sha"]:
+                item.update(verdict="ENDED_DONE", why="대상 PR 이 승인 SHA 로 머지됨", evidence=pr.get("url") or "")
+            else:
+                item.update(verdict="CONFLICT", why=f"대상 PR 이 다른 SHA({pr['head'][:12]})로 머지됨 — 사람 확인")
+            continue
+        if pr and pr["state"] != "open":
+            item.update(verdict="CONFLICT", why="대상 PR 이 머지 없이 닫힘 — 사람 확인")
+            continue
+        r = probe.run(run) if run else None
+        done = bool(r) and r.get("status") == "completed"
+        if done and pr:
+            item.update(verdict="ENDED_NOT_DONE", why=f"실행 종료({r.get('conclusion')}) 확인 · 대상 PR 미머지", evidence=run)
+        elif done:
+            item.update(verdict="ENDED_UNVERIFIED", why="실행 종료는 확인, 결과 확인 방법 없음 — 사람 확인", evidence=run)
+        elif run and r is None:
+            item.update(verdict="UNKNOWN", why="실행 조회 실패 — 판정 안 함")
+        elif age > timedelta(hours=ORPHAN_H):
+            item.update(verdict="LEASE_EXPIRED", why=f"{ORPHAN_H}시간 넘게 RUNNING, 종료 증거 없음 — 실행 중일 수도 있음, 사람 확인")
+        else:
+            item.update(verdict="LIVE", why="실행 중으로 봄")
+    return out
+
+
+def reap(path=PATH, now=None, probe=GhProbe):
+    """ended 판정 중 증거가 있는 것(ENDED_DONE·ENDED_NOT_DONE)만 끝 줄로 기록 → 기록한 판정 목록.
+    새 claim·재실행은 하지 않는다. LEASE_EXPIRED·UNKNOWN·CONFLICT·ENDED_UNVERIFIED 는 그대로 막힌 채 둔다."""
+    now = now or datetime.now(timezone.utc)
+    done = []
+    for it in ended(path, now, probe):
+        state = WRITABLE_ENDED.get(it["verdict"])
+        if not state:
+            continue
+        try:
+            n = finish(it["task"], it["attempt"], state, it["target"], it["sha"], result=f"ended: {it['why']}",
+                       evidence=it["evidence"], path=path, at=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                       extra={"via": "ended", "verdict": it["verdict"]})
+        except LedgerError:
+            continue  # 실행자가 그새 기록했으면 건너뜀
+        if n:
+            done.append(it)
+    return done
+
+
+def extends(older_text, path=PATH):
+    """앞서 받아 둔 사본(older_text)의 모든 줄이 지금 원장 앞부분에 그대로 있는지 → (참/거짓, 이유).
+    사슬 검사는 끝 줄 몇 개가 통째로 잘린 것을 못 잡는다 (남은 줄끼리는 맞음). 이전 사본(예: 보관함 이전 커밋)과 비교해 잡는다."""
+    old = [x for x in older_text.split("\n") if x.strip()]
+    cur = [x for x in (Path(path).read_text(encoding="utf-8") if Path(path).exists() else "").split("\n") if x.strip()]
+    if len(cur) < len(old):
+        return False, f"줄 수가 줄었음 ({len(old)} → {len(cur)}) — 끝 줄 잘림 의심"
+    for i, (a, b) in enumerate(zip(old, cur), 1):
+        if a != b:
+            return False, f"{i}번째 줄이 이전 사본과 다름"
+    return True, f"이전 사본 {len(old)}줄이 그대로 앞에 있음"
 
 
 def audit(path=PATH):
@@ -787,14 +906,16 @@ def write_reconcile_state(path, result, since=None, now=None, error=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim", "orphans", "audit", "intake", "reconcile"])
+    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim", "orphans", "ended", "audit",
+                                   "intake", "reconcile"])
     for k in ("task", "msg", "note", "req", "decision", "actor", "target", "sha", "scope", "cost", "expires", "attempt",
-              "state", "result", "evidence", "why"):
+              "state", "result", "evidence", "why", "run", "against"):
         ap.add_argument(f"--{k}")
     ap.add_argument("--provenance", default="chat_cited")
     ap.add_argument("--file")
     ap.add_argument("--since")
     ap.add_argument("--seq", type=int)
+    ap.add_argument("--write", action="store_true")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "reconcile":
@@ -837,7 +958,7 @@ def main(argv=None):
             print(f"덧붙임 {record(correction_entry(a.seq, a.why))}")
             return
         if a.cmd == "claim":
-            ok, why = claim(a.task, a.target, a.sha, a.attempt, a.cost)
+            ok, why = claim(a.task, a.target, a.sha, a.attempt, a.cost, run=a.run)
             print(why)
             sys.exit(0 if ok else 1)
         if a.cmd == "check":
@@ -852,6 +973,18 @@ def main(argv=None):
         bad_n = len(r["violations"]) + len(r["unclaimed"])
         print(f"claim {r['claims']}건(다시 확인 {r['replayed']}) · 위반 {len(r['violations'])} · claim 안 거친 실행 줄 {len(r['unclaimed'])}")
         sys.exit(1 if bad_n else 0)
+    if a.cmd == "ended":
+        try:
+            found = ended()
+            wrote = {(w["task"], w["attempt"]) for w in reap()} if a.write else set()
+        except (LedgerError, OSError) as e:
+            sys.exit(f"판정 실패: {e}")
+        for it in found:
+            tag = " → 기록함" if (it["task"], it["attempt"]) in wrote else ""
+            print(f"{it['verdict']}: {it['task']} · 시도 {it['attempt']} · {it['target']} · {it['sha'][:12]} · {it['why']}{tag}")
+        left = [it for it in found if (it["task"], it["attempt"]) not in wrote and it["verdict"] != "LIVE"]
+        print(f"열린 시도 {len(found)} · 기록 {len(wrote)} · 사람 확인 필요 {len(left)} (새 실행·재시도 안 함)")
+        sys.exit(1 if left else 0)
     if a.cmd == "orphans":
         found = orphans()
         for o in found:
@@ -875,6 +1008,10 @@ def main(argv=None):
     elif a.cmd == "verify":
         ok, n, last, bad = verify()
         print(f"{'정상' if ok else '깨짐'} · {n}줄 · 마지막 해시 {last[:12]}" + (f" · {bad}번째 줄" if bad else ""))
+        if a.against:
+            same, why = extends(Path(a.against).read_text(encoding="utf-8"))
+            print(f"이전 사본 대조: {why}")
+            ok = ok and same
         sys.exit(0 if ok else 1)
     else:
         print(json.dumps(view()[0], ensure_ascii=False, indent=1))
