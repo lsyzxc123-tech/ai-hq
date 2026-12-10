@@ -280,23 +280,47 @@ class Heal(unittest.TestCase):
                 "status": "completed", "conclusion": concl, "run_attempt": attempt, "head_branch": branch,
                 "created_at": iso, "updated_at": iso, "run_started_at": iso}
 
-    def round(self, runs, repo="swing-lab-engine", private=()):
+    def round(self, runs, repo="swing-lab-engine", private=(), now_shift=0):
+        from datetime import timedelta
         calls = []
         log, alerts = __import__("heal").run_round([repo], set(private), lambda p: {"workflow_runs": runs},
-                                                   lambda p: calls.append(p) or True, self.NOW)
+                                                   lambda p: calls.append(p) or True, self.NOW - timedelta(minutes=now_shift))
         return log, alerts, calls
 
-    def test_allowed_failure_is_rerun_once_no_alert(self):
-        log, alerts, calls = self.round([self.r(1, "screener.yml", "failure", 20, rid=77)])
-        self.assertEqual(calls, ["repos/lsyzxc123-tech/swing-lab-engine/actions/runs/77/rerun-failed-jobs"])
-        self.assertEqual(alerts, [])
-        self.assertIn("재실행", log[0])
+    def test_engine_failure_is_alert_only_never_rerun(self):
+        """12-10: rerun-failed-jobs 는 성공한 gate 판정을 재사용해 run 만 다시 돎 → 같은 회차 중복·비용 위험. 알림만."""
+        for repo, wf in (("swing-lab-engine", "screener.yml"), ("chart-ai-engine", "chart-ai.yml"),
+                         ("earnings-ai-engine", "daily.yml")):
+            log, alerts, calls = self.round([self.r(1, wf, "failure", 20, rid=77)], repo=repo)
+            self.assertEqual(calls, [], repo)
+            self.assertEqual(log, [])
+            self.assertEqual(len(alerts), 1)
+            self.assertIn("자동 재실행 안 함", alerts[0])
+
+    def test_no_rerun_path_left_in_heal(self):
+        import heal
+        src = Path(heal.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("/rerun", src)  # rerun-failed-jobs·rerun 어느 쪽 주소도 만들지 않음
+        for kind in ("failed",):
+            for attempt in (1, 2):
+                for event in ("schedule", "workflow_dispatch"):
+                    p = {"kind": kind, "private": False, "repo": "chart-ai-engine", "file": "chart-ai.yml",
+                         "attempt": attempt, "event": event, "age_min": 5, "new": True}
+                    self.assertEqual(heal.decide(p), "alert")
+
+    def test_failure_streak_alerts_once(self):
+        """연속 실패는 첫 번째만 알림 (매시 실패해도 폭주 안 함 — 계속되는 건 아침 요약)."""
+        runs = [self.r(1, "hq-precheck.yml", "failure", 10, rid=3), self.r(1, "hq-precheck.yml", "failure", 70, rid=2),
+                self.r(1, "hq-precheck.yml", "success", 130, rid=1)]
+        self.assertEqual(self.round(runs, repo="ai-hq")[1:], ([], []))
+        log, alerts, calls = self.round(runs[1:], repo="ai-hq", now_shift=60)
+        self.assertEqual((len(alerts), calls), (1, []))
 
     def test_rerun_failed_again_alerts_without_third_try(self):
         log, alerts, calls = self.round([self.r(1, "screener.yml", "failure", 10, attempt=2)])
         self.assertEqual(calls, [])
         self.assertEqual(len(alerts), 1)
-        self.assertIn("재실행도 실패", alerts[0])
+        self.assertIn("재실행도 실패", alerts[0])  # 사람이 돌린 재실행(attempt 2)도 알림만
 
     def test_old_alert_is_quiet_dedup(self):  # 창(65분) 밖의 오래된 실패는 아침 요약이 맡음
         _, alerts, calls = self.round([self.r(1, "screener.yml", "failure", 300, attempt=2)])
@@ -323,7 +347,7 @@ class Heal(unittest.TestCase):
     def test_late_schedule_dispatch_or_alert(self):
         def sched(wf, p, start_h_ago):
             return [self.r(wf, p, "success", (start_h_ago + 24 * i) * 60, rid=10 + i) for i in range(4)]
-        # hq-dashboard: 허용·깨우기 대상 아님 → 처음 늦어진 회차에 깨움
+        # hq-dashboard: DISPATCH_OK(엔진 아님·비용 0) → 처음 늦어진 회차에 깨움
         log, alerts, calls = self.round(sched(5, "hq-dashboard.yml", 61), repo="ai-hq")
         self.assertEqual(calls, ["repos/lsyzxc123-tech/ai-hq/actions/workflows/hq-dashboard.yml/dispatches?ref=main"])
         self.assertEqual(alerts, [])
@@ -341,3 +365,28 @@ class Heal(unittest.TestCase):
         self.assertTrue(repos <= {"swing-lab-engine", "chart-ai-engine", "earnings-ai-engine", "ai-hq"})
         self.assertNotIn("ai-securities-engine", repos)
         self.assertNotIn("price-tag-atlas-pipeline", repos)
+        self.assertEqual(heal.DISPATCH_OK, {("ai-hq", "hq-dashboard.yml")})  # 엔진은 heal 이 깨우지 않음 (kick 담당)
+        self.assertFalse({r for r, _ in heal.DISPATCH_OK} & {r for r, _ in heal.ENGINES})
+
+
+class KickUnknown(unittest.TestCase):
+    def test_timeout_is_unknown_no_retry_and_others_continue(self):
+        import subprocess
+        sent = []
+
+        def slow(repo, wf, via=True):
+            sent.append(repo)
+            if repo == "swing-lab-engine":
+                raise subprocess.TimeoutExpired("gh", 60)
+            return True
+        now = datetime(2026, 12, 9, 23, 30, tzinfo=timezone.utc)  # 수요일, swing·chart 예약 + 유예 지남
+        old = {"workflow_runs": [{"created_at": "2026-12-08T22:40:00Z"}]}
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with patch.object(precheck, "_dispatch", slow), patch.object(precheck, "_gh", lambda path, raw=False: old), \
+                redirect_stdout(buf):
+            precheck.kick(now)
+        self.assertEqual(sent.count("swing-lab-engine"), 1)  # 결과 불명 → 같은 회차 재호출 없음
+        self.assertIn("chart-ai-engine", sent)  # 나머지는 계속
+        self.assertIn("결과 불명", buf.getvalue())
