@@ -47,6 +47,7 @@
 
 ## 단계·관문 (`registry/stages.json`)
 - `stages`: 단계 id·트랙·상태(`states`)·근거 PR·검증 기록. 완료는 근거 필요. 성장 트랙(P9~14)은 계획만.
+- `completion`·`flags` (단계마다, 12-10 사용자 결정): 완료 수준 `PLANNED < DESIGNED < IMPLEMENTED < SYNTHETIC_PASS < OPERATIONAL_PASS < STABLE` 과 별도 표시 `BLOCKED·FAIL·NOT_RUN·UNKNOWN·FROZEN`. `state`(옛 완료 기록)는 지우지 않고 그대로. 코드 구현·CI 통과·합성 시험·배포 성공은 운영 완료가 아님 — `OPERATIONAL_PASS`·`STABLE` 은 그 단계 관문 전부에 실제 PASS 가 있어야 쓸 수 있고(`tests/test_stages.py` Completion), 해당 없음이면 `na_note` 에 근거를 적는다. BLOCKED 는 열린 차단 관문이 있으면 반드시, NOT_RUN 은 실제 PASS 가 없으면 반드시.
 - `gates`: 운영 관문. `kind`(approval 승인 / blocker 운영 차단 / verify 운영 전 검증)·`status`·`required_for`(필요한 시점/수준 목록: `C2.entry/synthetic`·`C2.first_run/real`·`C3.exit/real`·`A3/signed` 등, docs/PHASE_8_VERIFY.md 8절)·`checks`(Phase 8 검증 항목)·`evidence`(증거 기록).
 - 증거 기록 = `level`(synthetic/real/approval)·`result`(PASS/FAIL/NOT_RUN)·`commit`(합성은 HEAD, 실제는 40자 SHA)·`env`·`method`(합성은 시험만, 실제는 시험·도구·절차 문서)·`basis`·`verifier`(승인은 user)·`recheck`(저장소 파일과 맞는 경로 패턴)·`covers`(증명하는 검증 항목)·`replaces`(대체하는 앞선 FAIL 순번 또는 null). 실제 기록은 env `이름@지문`(environments 에 등록)·basis `ai-hq-inbox:<경로>#<sha256>`, 승인 기록은 method `chat:cmsg_…` 또는 `audit:<번호>`. 실제 기록은 `python tools/c2_host.py record` 로 만든다.
 - 관문을 `closed` 로 바꾸려면 approval 은 승인 기록, blocker·verify 는 실제 PASS 기록이 먼저 있어야 한다. 합성 PASS 만으로는 못 닫는다.

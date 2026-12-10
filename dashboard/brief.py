@@ -783,6 +783,17 @@ def fresh_times(now, st, rows, ords, cs, cu, rms, rs, gs, stg, ts, tb, rpath):
     return out
 
 
+def _levels_text(stg):
+    """단계 완료 수준(PLANNED~STABLE) 개수. 합성 완료와 운영 완료를 한 줄에 같이 보이되 합치지 않는다. 칸이 없으면 UNKNOWN."""
+    order = list(stg.get("completions") or []) if isinstance(stg, dict) else []
+    rows = [x for x in stg.get("stages", []) if isinstance(x, dict)]
+    if not order:
+        return " · 완료 수준(completion): UNKNOWN"
+    cnt = {k: sum(1 for x in rows if x.get("completion") == k) for k in order}
+    unset = sum(1 for x in rows if x.get("completion") not in order)
+    return " · 완료 수준 " + " ".join(f"{k} {v}" for k, v in cnt.items() if v) + (f" · 미기재 {unset}(UNKNOWN)" if unset else "")
+
+
 def panel_metrics(now, pn, stg, gst, ords, ost, lst, lrows, rc, fresh, counts):
     """완성도 지표 6종을 따로 낸다 (12-10 사용자 판정 5절). 서로 더하거나 평균 내지 않는다.
     체크리스트 완료율은 '항목 수 비율'일 뿐 프로젝트 완성도·작업량이 아니다 → 작업량 기반 진행률은 입력이 없어 UNKNOWN."""
@@ -804,7 +815,7 @@ def panel_metrics(now, pn, stg, gst, ords, ost, lst, lrows, rc, fresh, counts):
         syn_done = sum(1 for x in stg["stages"] if isinstance(x, dict) and x.get("state") == "done" and x.get("synthetic") is True)
         nosyn = sum(1 for x in stg["stages"] if isinstance(x, dict) and x.get("state") == "done" and "synthetic" not in x)
         rows.append({"kind": "indicator", "id": "stage_state", "value": None, "evidence": ["stages.json"],
-                     "text": "② 개발 단계 상태: " + " · ".join(f"{k} {v}" for k, v in sorted(sc.items(), key=lambda kv: str(kv[0]))) + f" (done 중 합성 단계 {syn_done}" + (f" · 합성 여부 미기재 {nosyn}" if nosyn else "") + ")"})
+                     "text": "② 개발 단계 상태: " + " · ".join(f"{k} {v}" for k, v in sorted(sc.items(), key=lambda kv: str(kv[0]))) + f" (done 중 합성 단계 {syn_done}" + (f" · 합성 여부 미기재 {nosyn}" if nosyn else "") + ")" + _levels_text(stg)})
         gates = [g for g in stg["gates"] if isinstance(g, dict)]
         bad_ev = sum(1 for g in gates if not isinstance(g.get("evidence", []), list) or any(not isinstance(e, dict) for e in g.get("evidence", [])))
         ev = lambda g: [e for e in (g.get("evidence") or []) if isinstance(e, dict)] if isinstance(g.get("evidence", []), list) else []

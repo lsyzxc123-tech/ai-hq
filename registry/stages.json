@@ -26,7 +26,10 @@
    ],
    "verify": {
     "ci": "n/a"
-   }
+   },
+   "completion": "IMPLEMENTED",
+   "flags": [],
+   "na_note": "문서·절차 단계라 합성·운영 검증 해당 없음 (verify.ci n/a, 근거 ai-hq#90)"
   },
   {
    "id": "P1",
@@ -43,7 +46,12 @@
     "tests": 251,
     "independent": 2,
     "ci": "linux,windows"
-   }
+   },
+   "completion": "SYNTHETIC_PASS",
+   "flags": [
+    "BLOCKED",
+    "NOT_RUN"
+   ]
   },
   {
    "id": "P2",
@@ -58,7 +66,12 @@
     "tests": 315,
     "independent": 3,
     "ci": "linux,windows"
-   }
+   },
+   "completion": "SYNTHETIC_PASS",
+   "flags": [
+    "BLOCKED",
+    "NOT_RUN"
+   ]
   },
   {
    "id": "P3",
@@ -73,7 +86,11 @@
     "tests": 360,
     "independent": 2,
     "ci": "linux,windows"
-   }
+   },
+   "completion": "SYNTHETIC_PASS",
+   "flags": [
+    "NOT_RUN"
+   ]
   },
   {
    "id": "P4",
@@ -88,7 +105,12 @@
     "tests": 460,
     "independent": 2,
     "ci": "linux,windows"
-   }
+   },
+   "completion": "SYNTHETIC_PASS",
+   "flags": [
+    "BLOCKED",
+    "NOT_RUN"
+   ]
   },
   {
    "id": "P5",
@@ -104,7 +126,12 @@
     "tests": 547,
     "independent": 2,
     "ci": "linux,windows"
-   }
+   },
+   "completion": "SYNTHETIC_PASS",
+   "flags": [
+    "BLOCKED",
+    "NOT_RUN"
+   ]
   },
   {
    "id": "P6",
@@ -119,7 +146,12 @@
     "tests": 595,
     "independent": 2,
     "ci": "linux,windows"
-   }
+   },
+   "completion": "SYNTHETIC_PASS",
+   "flags": [
+    "BLOCKED",
+    "NOT_RUN"
+   ]
   },
   {
    "id": "P7",
@@ -134,7 +166,12 @@
     "tests": 630,
     "independent": 2,
     "ci": "linux,windows"
-   }
+   },
+   "completion": "SYNTHETIC_PASS",
+   "flags": [
+    "BLOCKED",
+    "NOT_RUN"
+   ]
   },
   {
    "id": "P8",
@@ -150,7 +187,12 @@
     "tests": 733,
     "independent": 2,
     "ci": "linux,windows"
-   }
+   },
+   "completion": "IMPLEMENTED",
+   "flags": [
+    "BLOCKED",
+    "NOT_RUN"
+   ]
   },
   {
    "id": "A1",
@@ -165,7 +207,11 @@
     "tests": 59,
     "independent": 3,
     "review": "CONDITIONAL PASS"
-   }
+   },
+   "completion": "SYNTHETIC_PASS",
+   "flags": [
+    "NOT_RUN"
+   ]
   },
   {
    "id": "A2",
@@ -181,7 +227,12 @@
     "independent": 4,
     "ci": "linux,windows"
    },
-   "note": "1차 시도 FAIL 확정(12-08, #128 고정 파일 변경, 기록 보존). 2차 시도 12-09 09:13 KST 부터(사용자 재시작 승인), 이르면 12-21 judge + 표본 확인. 시도·고정 registry/a2_freeze.json, 기준 docs/AUTONOMY_A2_BASELINE.md"
+   "note": "1차 시도 FAIL 확정(12-08, #128 고정 파일 변경, 기록 보존). 2차 시도 12-09 09:13 KST 부터(사용자 재시작 승인), 이르면 12-21 judge + 표본 확인. 시도·고정 registry/a2_freeze.json, 기준 docs/AUTONOMY_A2_BASELINE.md",
+   "completion": "IMPLEMENTED",
+   "flags": [
+    "FROZEN",
+    "NOT_RUN"
+   ]
   },
   {
    "id": "A3",
@@ -190,7 +241,11 @@
    "state": "todo",
    "synthetic": false,
    "evidence": [],
-   "verify": {}
+   "verify": {},
+   "completion": "PLANNED",
+   "flags": [
+    "BLOCKED"
+   ]
   },
   {
    "id": "A4",
@@ -199,7 +254,11 @@
    "state": "todo",
    "synthetic": false,
    "evidence": [],
-   "verify": {}
+   "verify": {},
+   "completion": "DESIGNED",
+   "flags": [
+    "BLOCKED"
+   ]
   },
   {
    "id": "P9",
@@ -208,7 +267,9 @@
    "state": "planned",
    "synthetic": false,
    "evidence": [],
-   "verify": {}
+   "verify": {},
+   "completion": "PLANNED",
+   "flags": []
   },
   {
    "id": "P10",
@@ -217,7 +278,9 @@
    "state": "planned",
    "synthetic": false,
    "evidence": [],
-   "verify": {}
+   "verify": {},
+   "completion": "PLANNED",
+   "flags": []
   },
   {
    "id": "P11",
@@ -226,7 +289,9 @@
    "state": "planned",
    "synthetic": false,
    "evidence": [],
-   "verify": {}
+   "verify": {},
+   "completion": "PLANNED",
+   "flags": []
   },
   {
    "id": "P12",
@@ -235,7 +300,9 @@
    "state": "planned",
    "synthetic": false,
    "evidence": [],
-   "verify": {}
+   "verify": {},
+   "completion": "PLANNED",
+   "flags": []
   },
   {
    "id": "P13",
@@ -244,7 +311,9 @@
    "state": "planned",
    "synthetic": false,
    "evidence": [],
-   "verify": {}
+   "verify": {},
+   "completion": "PLANNED",
+   "flags": []
   },
   {
    "id": "P14",
@@ -253,7 +322,9 @@
    "state": "planned",
    "synthetic": false,
    "evidence": [],
-   "verify": {}
+   "verify": {},
+   "completion": "PLANNED",
+   "flags": []
   }
  ],
  "gates": [
@@ -1315,5 +1386,21 @@
    "after": []
   }
  ],
- "environments": {}
+ "environments": {},
+ "completions": {
+  "PLANNED": "계획 완료",
+  "DESIGNED": "설계 완료",
+  "IMPLEMENTED": "구현 완료",
+  "SYNTHETIC_PASS": "합성 검증 완료",
+  "OPERATIONAL_PASS": "실제 운영 검증 완료 (관문마다 실제 PASS 기록 필요)",
+  "STABLE": "정해진 관측 기간의 안정 운영 확인"
+ },
+ "completion_flags": {
+  "BLOCKED": "열린 차단 관문 있음",
+  "FAIL": "검증 실패 기록 있음",
+  "NOT_RUN": "실제 운영 검증을 안 돌림 (PASS 아님)",
+  "UNKNOWN": "근거를 못 읽음·모름",
+  "FROZEN": "동결 중 (registry/freezes.json)"
+ },
+ "completion_about": "단계의 completion(개발 단계 6수준, 위로 갈수록 강함)과 flags(막힘·실패·미실행·모름·동결)는 별도 칸. state 는 옛 기록 그대로 두고 지우지 않음. 코드 구현·CI 통과·합성 시험 통과·배포 성공은 OPERATIONAL_PASS 가 아님. OPERATIONAL_PASS·STABLE 은 그 단계 관문 전부에 실제 PASS 가 있어야 하고, 없으면 못 씀 (tests/test_stages.py). BLOCKED 는 열린 차단 관문이 있으면 반드시, NOT_RUN 은 실제 PASS 가 없으면 반드시 적는다. 사용자 결정 12-10 (inbox decisions D-20261210-17)."
 }
