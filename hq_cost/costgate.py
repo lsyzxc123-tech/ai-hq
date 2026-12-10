@@ -35,8 +35,9 @@ from decimal import ROUND_CEILING, Decimal, InvalidOperation
 MICRO = 1_000_000
 MONTH_CEILING_MICRO = 50 * MICRO     # hard ceiling in code: configuration may lower the cap, never raise it
 MAX_CALL_MICRO = 1 * MICRO           # one call above this needs a human decision (cost rule: $1 per run)
-SCHEMA_VERSION = 1
-DEFAULT_MAX_INFLIGHT = 3
+SCHEMA_VERSION = 2
+DEFAULT_MAX_INFLIGHT = 1                   # first runs: one paid call at a time (user 12-11); raise only by a recorded decision
+MAX_APPROVAL_TTL_MS = 30 * 24 * 3600 * 1000  # an approval can be granted for at most 30 days
 DEFAULT_LEASE_MS = 30 * 60 * 1000          # a reservation with no heartbeat for this long is orphaned
 DEFAULT_STALE_MS = 7 * 24 * 3600 * 1000    # PENDING this old blocks its project until a human reconciles
 CLOCK_TOLERANCE_MS = 5 * 60 * 1000
@@ -51,7 +52,11 @@ _SCHEMA = (
         est_micro INTEGER NOT NULL CHECK(est_micro > 0), actual_micro INTEGER CHECK(actual_micro IS NULL OR actual_micro >= 0),
         state TEXT NOT NULL CHECK(state IN ('RESERVED','COMMITTED','PENDING','RELEASED')),
         sent INTEGER NOT NULL DEFAULT 0 CHECK(sent IN (0,1)), overrun INTEGER NOT NULL DEFAULT 0,
-        reserved_ms INTEGER NOT NULL, beat_ms INTEGER NOT NULL, closed_ms INTEGER, reason TEXT NOT NULL DEFAULT '')""",
+        reserved_ms INTEGER NOT NULL, beat_ms INTEGER NOT NULL, closed_ms INTEGER, reason TEXT NOT NULL DEFAULT '',
+        approval_id TEXT)""",
+    """CREATE TABLE approvals (approval_id TEXT PRIMARY KEY, project TEXT NOT NULL, max_micro INTEGER NOT NULL CHECK(max_micro > 0),
+        max_calls INTEGER NOT NULL CHECK(max_calls > 0), expires_ms INTEGER NOT NULL, granted_ms INTEGER NOT NULL,
+        actor TEXT NOT NULL, evidence TEXT NOT NULL, revoked_ms INTEGER)""",
     """CREATE INDEX calls_period ON calls(period, state)""",
     """CREATE TABLE project_caps (project TEXT NOT NULL, period TEXT NOT NULL, cap_micro INTEGER NOT NULL CHECK(cap_micro >= 0),
         PRIMARY KEY(project, period))""",
@@ -115,15 +120,29 @@ def retries_of(client) -> int:
     return n
 
 
+def worst_case_usd(input_tokens: int, max_output_tokens: int, in_per_mtok, out_per_mtok):
+    """Upper bound of one call from its own limits: input tokens + the full output allowance, nothing cached.
+    Use this instead of a hand-typed estimate. Prices come from the caller (see the price table in the design doc)."""
+    for v, n in ((input_tokens, "input_tokens"), (max_output_tokens, "max_output_tokens")):
+        if type(v) is not int or v < 0:
+            raise CostBlocked(f"{n}: must be a non-negative integer")
+    i, o = to_micro(in_per_mtok, name="in price"), to_micro(out_per_mtok, name="out price")
+    return Decimal(input_tokens * i + max_output_tokens * o) / Decimal(MICRO) / Decimal(MICRO)
+
+
 class Gate:
     """One connection to the central cost ledger. Safe across threads and processes (SQLite file, same host)."""
 
     def __init__(self, path, *, create: bool = False, clock=None, cap_micro: int | None = None,
                  max_inflight: int = DEFAULT_MAX_INFLIGHT, lease_ms: int = DEFAULT_LEASE_MS,
-                 stale_ms: int = DEFAULT_STALE_MS, busy_ms: int = 5000):
+                 stale_ms: int = DEFAULT_STALE_MS, busy_ms: int = 5000,
+                 require_approval: bool = True):
         self.clock = clock or (lambda: time.time_ns() // 1_000_000)
         self.path = str(path)
         self._busy_ms = busy_ms
+        if type(require_approval) is not bool:
+            raise CostBlocked("require_approval must be a bool")
+        self.require_approval = require_approval
         for v, n in ((max_inflight, "max_inflight"), (lease_ms, "lease_ms"), (stale_ms, "stale_ms")):
             if type(v) is not int or v <= 0:
                 raise CostBlocked(f"{n}: must be a positive integer")
@@ -143,6 +162,11 @@ class Gate:
             if self.path != ":memory:" and self.db.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() != "wal":
                 raise CostBlocked("this filesystem does not support WAL; the ledger must be on local disk")
             self._init_or_check(create)
+            if create and self.path != ":memory:":
+                try:
+                    os.chmod(self.path, 0o600)
+                except OSError:
+                    pass
         except CostBlocked:
             self.close()
             raise
@@ -247,10 +271,14 @@ class Gate:
         return len(rows)
 
     # ---- protocol ----------------------------------------------------------------------------------------------
-    def reserve(self, call_id: str, project: str, model: str, est_usd) -> str:
+    def reserve(self, call_id: str, project: str, model: str, est_usd, approval: str | None = None) -> str:
         """Hold the worst-case cost of one call. Returns the call id on success; anything else means do not send."""
         _ident(call_id, "call_id"); _ident(project, "project"); _ident(model, "model")
         est = to_micro(est_usd, name="estimate")
+        if approval is not None:
+            _ident(approval, "approval")
+        if approval is None and self.require_approval:
+            raise CostBlocked("no approval id: every paid call needs a granted, unexpired approval (silence is not approval)")
         if est > MAX_CALL_MICRO:
             raise CostBlocked("estimate above the per-call limit; a human decision is needed")
         with self._tx() as t:
@@ -264,6 +292,8 @@ class Gate:
                 (project, t.now - self.stale_ms)).fetchone()
             if stale:
                 raise CostBlocked(f"project has unreconciled PENDING cost older than the stale limit ({stale[0]})")
+            if approval is not None:
+                self._check_approval(t.now, approval, project, est)
             inflight = self.db.execute("SELECT COUNT(*) FROM calls WHERE state='RESERVED'").fetchone()[0]
             if inflight >= self.max_inflight:
                 raise Busy(f"{inflight} paid calls in flight (limit {self.max_inflight})")
@@ -276,10 +306,63 @@ class Gate:
                 if used + est > pc[0]:
                     raise CostBlocked("project cap would be exceeded")
             self.db.execute(
-                "INSERT INTO calls(call_id,project,model,period,est_micro,state,reserved_ms,beat_ms) VALUES(?,?,?,?,?, 'RESERVED',?,?)",
-                (call_id, project, model, period, est, t.now, t.now))
-            self._audit(t.now, call_id, "reserve", {"project": project, "est": est})
+                "INSERT INTO calls(call_id,project,model,period,est_micro,state,reserved_ms,beat_ms,approval_id) VALUES(?,?,?,?,?, 'RESERVED',?,?,?)",
+                (call_id, project, model, period, est, t.now, t.now, approval))
+            self._audit(t.now, call_id, "reserve", {"project": project, "est": est, "approval": approval})
         return call_id
+
+    # ---- approvals (granted by a named human; the gate only enforces them) -------------------------------------------
+    def _check_approval(self, now, approval, project, est):
+        a = self.db.execute("SELECT * FROM approvals WHERE approval_id=?", (approval,)).fetchone()
+        if a is None:
+            raise CostBlocked("unknown approval id")
+        if a["revoked_ms"] is not None:
+            raise CostBlocked("approval was revoked")
+        if a["project"] != project:
+            raise CostBlocked("approval belongs to another project")
+        if now >= a["expires_ms"]:
+            raise CostBlocked("approval has expired (no automatic renewal)")
+        n, held = self.db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(CASE state WHEN 'COMMITTED' THEN actual_micro ELSE est_micro END),0) "
+            "FROM calls WHERE approval_id=? AND state!='RELEASED'", (approval,)).fetchone()
+        if n + 1 > a["max_calls"]:
+            raise CostBlocked("approval call count used up")
+        if held + est > a["max_micro"]:
+            raise CostBlocked("approval amount would be exceeded")
+
+    def grant(self, approval_id: str, project: str, max_usd, max_calls: int, expires_ms: int, *, actor: str, evidence: str) -> None:
+        """Record an approval a named human gave (evidence = where the user wrote it). It is a fixed budget:
+        amount, call count and expiry. It can never be extended in place; grant a new id instead."""
+        _ident(approval_id, "approval_id"); _ident(project, "project"); _ident(actor, "actor")
+        if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 200 or not evidence.isprintable():
+            raise CostBlocked("evidence is required (printable text, up to 200 characters)")
+        amt = to_micro(max_usd, name="approval amount")
+        if amt > MONTH_CEILING_MICRO:
+            raise CostBlocked("approval amount above the monthly ceiling")
+        if type(max_calls) is not int or not 0 < max_calls <= 10_000:
+            raise CostBlocked("max_calls must be a positive integer")
+        if type(expires_ms) is not int:
+            raise CostBlocked("expires_ms must be an integer (epoch milliseconds)")
+        with self._tx() as t:
+            self._check_clock(t.now)
+            if not t.now < expires_ms <= t.now + MAX_APPROVAL_TTL_MS:
+                raise CostBlocked("expiry must be in the future and at most 30 days away")
+            if self.db.execute("SELECT 1 FROM approvals WHERE approval_id=?", (approval_id,)).fetchone():
+                raise CostBlocked("approval id already exists (grant a new one instead of changing it)")
+            self.db.execute("INSERT INTO approvals VALUES(?,?,?,?,?,?,?,?,NULL)",
+                            (approval_id, project, amt, max_calls, expires_ms, t.now, actor, evidence))
+            self._audit(t.now, None, "grant", {"approval": approval_id, "project": project, "max": amt, "calls": max_calls,
+                                               "expires": expires_ms, "actor": actor})
+
+    def revoke(self, approval_id: str, *, actor: str, evidence: str) -> None:
+        _ident(approval_id, "approval_id"); _ident(actor, "actor")
+        if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 200 or not evidence.isprintable():
+            raise CostBlocked("evidence is required (printable text, up to 200 characters)")
+        with self._tx() as t:
+            n = self.db.execute("UPDATE approvals SET revoked_ms=? WHERE approval_id=? AND revoked_ms IS NULL", (t.now, approval_id)).rowcount
+            if n != 1:
+                raise CostBlocked("no active approval with this id")
+            self._audit(t.now, None, "revoke", {"approval": approval_id, "actor": actor})
 
     def mark_sent(self, call_id: str) -> None:
         """Durably record that the request is about to leave. Fails if the reservation is no longer RESERVED."""
@@ -389,7 +472,16 @@ class Gate:
                                                            (now - self.stale_ms,))]
             carry = [r["call_id"] for r in self.db.execute("SELECT call_id FROM calls WHERE state IN ('PENDING','RESERVED') AND period<? ORDER BY call_id", (period,))]
             held = self.db.execute(self._held(), (period,)).fetchone()[0]
-            return {"period": period, "cap_micro": self._cap(), "held_micro": held, "headroom_micro": self._cap() - held,
+            approvals = []
+            for a in self.db.execute("SELECT * FROM approvals ORDER BY granted_ms, approval_id").fetchall():
+                n, held = self.db.execute(
+                    "SELECT COUNT(*), COALESCE(SUM(CASE state WHEN 'COMMITTED' THEN actual_micro ELSE est_micro END),0) "
+                    "FROM calls WHERE approval_id=? AND state!='RELEASED'", (a["approval_id"],)).fetchone()
+                approvals.append({"id": a["approval_id"], "project": a["project"], "max_micro": a["max_micro"], "used_micro": held,
+                                  "max_calls": a["max_calls"], "used_calls": n, "expires_ms": a["expires_ms"],
+                                  "state": "revoked" if a["revoked_ms"] is not None else ("expired" if now >= a["expires_ms"] else "active")})
+            rejected = self.db.execute("SELECT COUNT(*) FROM calls WHERE period=? AND reason='rejected before processing'", (period,)).fetchone()[0]
+            return {"period": period, "approvals": approvals, "released_as_rejected": rejected, "cap_micro": self._cap(), "held_micro": held, "headroom_micro": self._cap() - held,
                     "by_state": by_state, "projects": projects, "stale_pending": stale, "unresolved_from_earlier_months": carry,
                     "overruns": self.db.execute("SELECT COUNT(*) FROM calls WHERE period=? AND overrun=1", (period,)).fetchone()[0],
                     "basis": "ledger; the Console may differ (unexplained gap is tracked separately)"}
@@ -398,7 +490,7 @@ class Gate:
 
 
 def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd, send, cost_of, client=None,
-                 unbilled=None):
+                 unbilled=None, approval=None):
     """Run one paid call under the protocol. `send()` is the only thing that touches the network; it is never
     invoked unless the reservation and the durable 'sent' mark both succeeded.
     `cost_of(result)` returns the real dollars from the reply's usage; if it cannot, the call stays PENDING.
@@ -406,7 +498,7 @@ def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd,
     reservation is released. Default: no failure is assumed unbilled."""
     if client is not None and retries_of(client) != 0:
         raise CostBlocked("client has hidden SDK retries; build it with max_retries=0 and retry through attempt_id()")
-    gate.reserve(call_id, project, model, est_usd)
+    gate.reserve(call_id, project, model, est_usd, approval)
     try:
         gate.mark_sent(call_id)
     except BaseException:
@@ -445,7 +537,8 @@ def _force_release(gate: Gate, call_id: str):
 
 
 def run_with_retries(gate: Gate, *, base_id: str, project: str, model: str, est_usd, send, cost_of, client=None,
-                     max_attempts: int = 3, retryable=lambda e: False, unbilled=None, sleep=time.sleep, backoff_s: float = 1.0):
+                     max_attempts: int = 3, retryable=lambda e: False, unbilled=None, sleep=time.sleep, backoff_s: float = 1.0,
+                     approval=None):
     """Bounded retries where every attempt is a separate reservation (nothing hidden in the SDK)."""
     if type(max_attempts) is not int or not 1 <= max_attempts <= MAX_ATTEMPTS:
         raise CostBlocked("max_attempts out of range")
@@ -453,7 +546,7 @@ def run_with_retries(gate: Gate, *, base_id: str, project: str, model: str, est_
     for n in range(1, max_attempts + 1):
         try:
             return guarded_call(gate, call_id=attempt_id(base_id, n), project=project, model=model, est_usd=est_usd,
-                                send=send, cost_of=cost_of, client=client, unbilled=unbilled)
+                                send=send, cost_of=cost_of, client=client, unbilled=unbilled, approval=approval)
         except CostBlocked:
             raise                      # a gate refusal is final for this request
         except BaseException as e:
@@ -471,9 +564,20 @@ def _main(argv=None):
     r = sub.add_parser("report"); r.add_argument("db"); r.add_argument("--period")
     c = sub.add_parser("reconcile"); c.add_argument("db"); c.add_argument("call_id"); c.add_argument("actual_usd", type=float)
     c.add_argument("--actor", required=True); c.add_argument("--evidence", required=True)
+    g_ = sub.add_parser("grant"); g_.add_argument("db"); g_.add_argument("approval_id"); g_.add_argument("project")
+    g_.add_argument("max_usd", type=float); g_.add_argument("max_calls", type=int); g_.add_argument("expires_ms", type=int)
+    g_.add_argument("--actor", required=True); g_.add_argument("--evidence", required=True)
+    v = sub.add_parser("revoke"); v.add_argument("db"); v.add_argument("approval_id")
+    v.add_argument("--actor", required=True); v.add_argument("--evidence", required=True)
     a = ap.parse_args(argv)
     g = Gate(a.db)
-    if a.cmd == "report":
+    if a.cmd == "grant":
+        g.grant(a.approval_id, a.project, a.max_usd, a.max_calls, a.expires_ms, actor=a.actor, evidence=a.evidence)
+        print("granted", a.approval_id)
+    elif a.cmd == "revoke":
+        g.revoke(a.approval_id, actor=a.actor, evidence=a.evidence)
+        print("revoked", a.approval_id)
+    elif a.cmd == "report":
         print(json.dumps(g.report(a.period), ensure_ascii=False, sort_keys=True, indent=1))
     else:
         print(g.reconcile(a.call_id, a.actual_usd, actor=a.actor, evidence=a.evidence))

@@ -12,6 +12,7 @@ import unittest
 from decimal import Decimal
 
 from hq_cost import costgate as cg
+from hq_cost.adapter import UnitGate
 from hq_cost.costgate import (Busy, CostBlocked, DuplicateCall, Gate, attempt_id, guarded_call, retries_of,
                               run_with_retries, to_micro)
 
@@ -38,6 +39,8 @@ class Base(unittest.TestCase):
 
     def gate(self, **kw):
         kw.setdefault("clock", self.clock)
+        kw.setdefault("max_inflight", 3)           # old tests were written for 3; the shipped default (1) has its own test
+        kw.setdefault("require_approval", False)   # approval rules have their own test class (Approvals) with it ON
         g = Gate(self.path, create=not os.path.exists(self.path), **kw)
         self.gates.append(g)
         self.addCleanup(g.close)
@@ -167,7 +170,7 @@ class Caps(Base):
         g.reserve("a", "pta", "opus", 1.0)
         with self.assertRaises(CostBlocked):
             g.reserve("b", "pta", "opus", 0.000001)
-        g2 = Gate(os.path.join(self.dir.name, "x.sqlite"), create=True, clock=self.clock, cap_micro=1_000_000)
+        g2 = Gate(os.path.join(self.dir.name, "x.sqlite"), create=True, clock=self.clock, cap_micro=1_000_000, max_inflight=3, require_approval=False)
         self.addCleanup(g2.close)
         g2.reserve("a", "pta", "opus", 0.999999); g2.reserve("b", "pta", "opus", 0.000001)
 
@@ -187,7 +190,7 @@ class Concurrency(Base):
 
         def worker(i):
             try:
-                g = Gate(self.path, clock=self.clock, max_inflight=100, busy_ms=20000)
+                g = Gate(self.path, clock=self.clock, max_inflight=100, busy_ms=20000, require_approval=False)
                 try:
                     g.reserve(f"c{i}", f"p{i % 3}", "opus", 0.3)
                     ok.append(i)
@@ -209,7 +212,7 @@ class Concurrency(Base):
         sent, wins = [], []
 
         def worker():
-            g = Gate(self.path, clock=self.clock, busy_ms=20000)
+            g = Gate(self.path, clock=self.clock, busy_ms=20000, max_inflight=3, require_approval=False)
             try:
                 guarded_call(g, call_id="same", project="pta", model="opus", est_usd=0.1,
                              send=lambda: sent.append(1) or "r", cost_of=lambda r: 0.05)
@@ -234,7 +237,7 @@ class Concurrency(Base):
 
 class Crash(Base):
     CHILD = ("import sys,os; sys.path.insert(0,%r); from hq_cost.costgate import Gate;"
-             "g=Gate(sys.argv[1], clock=lambda:int(sys.argv[2]));"
+             "g=Gate(sys.argv[1], clock=lambda:int(sys.argv[2]), require_approval=False);"
              "g.reserve('dead','pta','opus',0.4); %s; os._exit(9)")
 
     def _crash(self, sent):
@@ -589,6 +592,176 @@ class Cli(Base):
         self.assertIn('"held_micro": 100000', p.stdout)
         self.assertTrue(math.isfinite(before))
 
+
+
+class Approvals(Base):
+    """Per-approval amount, call count and expiry; default concurrency 1. Gate runs with require_approval ON (the shipped default)."""
+    def ag(self, **kw):
+        kw.update(require_approval=True, max_inflight=kw.get("max_inflight", 3))
+        g = Gate(self.path, create=not os.path.exists(self.path), clock=self.clock, **kw)
+        self.addCleanup(g.close)
+        return g
+
+    def grant(self, g, aid="ap1", project="pta", usd=1.0, calls=3, ttl=DAY):
+        g.grant(aid, project, usd, calls, self.clock() + ttl, actor="user", evidence="decision card 12-11")
+
+    def test_shipped_default_is_one_in_flight_and_approval_required(self):
+        g = Gate(self.path, create=True, clock=self.clock)
+        self.addCleanup(g.close)
+        self.assertEqual(g.max_inflight, 1)
+        self.assertTrue(g.require_approval)
+
+    def test_second_concurrent_call_is_busy_by_default(self):
+        g = Gate(self.path, create=True, clock=self.clock)
+        self.addCleanup(g.close)
+        self.grant(g)
+        g.reserve("a", "pta", "opus", 0.1, "ap1")
+        with self.assertRaises(Busy):
+            g.reserve("b", "pta", "opus", 0.1, "ap1")
+
+    def test_no_approval_no_call(self):
+        g = self.ag()
+        with self.assertRaises(CostBlocked):
+            g.reserve("a", "pta", "opus", 0.1)
+        with self.assertRaises(CostBlocked):
+            g.reserve("a", "pta", "opus", 0.1, "nope")
+        self.assertEqual(g.report()["by_state"]["RESERVED"]["n"], 0)
+
+    def test_amount_is_enforced_exactly(self):
+        g = self.ag(); self.grant(g, usd=0.5, calls=9)
+        g.reserve("a", "pta", "opus", 0.3, "ap1"); g.mark_sent("a"); g.commit("a", 0.3)
+        with self.assertRaises(CostBlocked):
+            g.reserve("b", "pta", "opus", 0.200001, "ap1")
+        g.reserve("b", "pta", "opus", 0.2, "ap1")
+
+    def test_commit_returns_unused_amount_to_the_approval(self):
+        g = self.ag(); self.grant(g, usd=0.5, calls=9)
+        g.reserve("a", "pta", "opus", 0.5, "ap1"); g.mark_sent("a"); g.commit("a", 0.1)
+        g.reserve("b", "pta", "opus", 0.4, "ap1")
+
+    def test_count_is_enforced_and_released_calls_do_not_count(self):
+        g = self.ag(); self.grant(g, usd=1.0, calls=2)
+        g.reserve("a", "pta", "opus", 0.1, "ap1"); g.release_unsent("a")
+        for c in ("b", "c"):
+            g.reserve(c, "pta", "opus", 0.1, "ap1"); g.mark_sent(c); g.commit(c, 0.05)
+        with self.assertRaises(CostBlocked):
+            g.reserve("d", "pta", "opus", 0.1, "ap1")
+
+    def test_pending_counts_against_the_approval(self):
+        g = self.ag(); self.grant(g, usd=0.3, calls=9)
+        g.reserve("a", "pta", "opus", 0.3, "ap1"); g.mark_sent("a"); g.hold("a", "boom")
+        with self.assertRaises(CostBlocked):
+            g.reserve("b", "pta", "opus", 0.01, "ap1")
+
+    def test_expiry_is_enforced_without_renewal(self):
+        g = self.ag(); self.grant(g, ttl=1000)
+        self.clock.t += 999
+        g.reserve("a", "pta", "opus", 0.1, "ap1"); g.release_unsent("a")
+        self.clock.t += 1
+        with self.assertRaises(CostBlocked):
+            g.reserve("b", "pta", "opus", 0.1, "ap1")
+        self.assertEqual(g.report()["approvals"][0]["state"], "expired")
+
+    def test_other_project_cannot_use_it(self):
+        g = self.ag(); self.grant(g, project="pta")
+        with self.assertRaises(CostBlocked):
+            g.reserve("a", "chart", "opus", 0.1, "ap1")
+
+    def test_revoked_approval_stops_new_calls(self):
+        g = self.ag(); self.grant(g)
+        g.revoke("ap1", actor="user", evidence="decision card")
+        with self.assertRaises(CostBlocked):
+            g.reserve("a", "pta", "opus", 0.1, "ap1")
+
+    def test_grant_validation(self):
+        g = self.ag(); now = self.clock()
+        bad = [("x1", "pta", 0, 1, now + 10), ("x2", "pta", float("nan"), 1, now + 10), ("x3", "pta", 1, 0, now + 10),
+               ("x4", "pta", 1, True, now + 10), ("x5", "pta", 1, 1, now), ("x6", "pta", 1, 1, now - 5),
+               ("x7", "pta", 1, 1, now + 31 * DAY), ("x8", "pta", 51, 1, now + 10), ("x9", "pta", "1", 1, now + 10)]
+        for a in bad:
+            with self.assertRaises(CostBlocked, msg=a):
+                g.grant(*a, actor="user", evidence="e")
+        with self.assertRaises(CostBlocked):
+            g.grant("ok", "pta", 1, 1, now + 10, actor="user", evidence="")
+        self.grant(g, aid="ok2")
+        with self.assertRaises(CostBlocked):       # an approval can't be changed in place
+            self.grant(g, aid="ok2", usd=9)
+
+    def test_per_call_ceiling_still_applies_under_a_big_approval(self):
+        g = self.ag(); self.grant(g, usd=50, calls=9)
+        with self.assertRaises(CostBlocked):
+            g.reserve("a", "pta", "opus", 1.01, "ap1")
+
+    def test_month_cap_still_applies_under_an_approval(self):
+        g = self.ag(cap_micro=1_000_000); self.grant(g, usd=50, calls=9)
+        g.reserve("a", "pta", "opus", 0.9, "ap1"); g.mark_sent("a"); g.commit("a", 0.9)
+        with self.assertRaises(CostBlocked):
+            g.reserve("b", "pta", "opus", 0.2, "ap1")
+
+    def test_retries_each_use_the_approval(self):
+        g = self.ag(); self.grant(g, usd=1, calls=2)
+        sent = []
+        def send():
+            sent.append(1); raise TimeoutError()
+        with self.assertRaises(CostBlocked):    # third attempt refused: only 2 calls approved
+            run_with_retries(g, base_id="r", project="pta", model="opus", est_usd=0.1, send=send, cost_of=lambda r: 0.1,
+                             max_attempts=3, retryable=lambda e: True, sleep=lambda s: None, approval="ap1")
+        self.assertEqual(len(sent), 2)
+
+    def test_audit_records_grant_and_approval_on_reserve(self):
+        g = self.ag(); self.grant(g)
+        g.reserve("a", "pta", "opus", 0.1, "ap1")
+        ops = [r[0] for r in g.db.execute("SELECT op FROM audit ORDER BY id")]
+        self.assertIn("grant", ops); self.assertIn("reserve", ops)
+
+    def test_cli_grant_and_report(self):
+        Gate(self.path, create=True).close()      # real clock: the CLI uses it too
+        exp = str(int(__import__("time").time() * 1000) + 3600_000)
+        out = subprocess.run([sys.executable, "-m", "hq_cost.costgate", "grant", self.path, "ap9", "pta", "0.5", "2", exp,
+                              "--actor", "user", "--evidence", "card"], cwd=ROOT, capture_output=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        rep = subprocess.run([sys.executable, "-m", "hq_cost.costgate", "report", self.path], cwd=ROOT, capture_output=True)
+        self.assertIn(b'"ap9"', rep.stdout)
+
+    def test_worst_case_helper(self):
+        self.assertEqual(cg.to_micro(cg.worst_case_usd(1000, 16000, 4, 20)), 324_000)
+        for bad in ((-1, 1), (1, -1), (True, 1), (1.5, 1)):
+            with self.assertRaises(CostBlocked):
+                cg.worst_case_usd(bad[0], bad[1], 4, 20)
+
+
+class UnitAdapter(Base):
+    """Venture-style contract: reserve(unit, model, max_usd) -> token ; commit(token, actual_usd|None)."""
+    def setUp(self):
+        super().setUp()
+        self.g = Gate(self.path, create=True, clock=self.clock)
+        self.addCleanup(self.g.close)
+        self.g.grant("v1", "venture", 1.0, 2, self.clock() + DAY, actor="user", evidence="card")
+        self.u = UnitGate(self.g, "v1", project="venture")
+
+    def test_reserve_commit_roundtrip(self):
+        t = self.u.reserve(unit="daily", model="opus", max_usd=0.4)
+        self.u.commit(t, actual_usd=0.024)
+        self.assertEqual(self.g.report()["held_micro"], 24_000)
+
+    def test_none_means_unknown_and_stays_held(self):
+        t = self.u.reserve(unit="daily", model="opus", max_usd=0.4)
+        self.u.commit(t, actual_usd=None)
+        r = self.g.report()
+        self.assertEqual(r["by_state"]["PENDING"]["micro"], 400_000)
+        self.assertEqual(r["by_state"]["RELEASED"]["n"], 0)
+
+    def test_refusals_propagate_and_nothing_is_reserved(self):
+        with self.assertRaises(CostBlocked):
+            self.u.reserve(unit="daily", model="opus", max_usd=float("nan"))
+        t = self.u.reserve(unit="daily", model="opus", max_usd=0.4)
+        with self.assertRaises(Busy):                      # default concurrency 1
+            self.u.reserve(unit="daily", model="opus", max_usd=0.1)
+        self.u.commit(t, actual_usd=0.1)
+        t2 = self.u.reserve(unit="daily", model="opus", max_usd=0.1)
+        self.u.commit(t2, actual_usd=0.05)
+        with self.assertRaises(CostBlocked):               # only 2 calls were approved
+            self.u.reserve(unit="daily", model="opus", max_usd=0.1)
 
 if __name__ == "__main__":
     unittest.main()
