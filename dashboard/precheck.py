@@ -10,7 +10,7 @@ PARTIAL(숫자는 썼고 기록판 실패) 또는 FAIL(숫자·보관함 쓰기 
 claude.ai 대시보드 저장 칸은 Actions 가 못 읽으므로 예약 작업이 직접 본다.
 
 예약 작업(Claude)은 첫 단계에서 `python dashboard/precheck.py gate` 하나만 돌린다.
-- 최근 100분 안에 성공한 사전 점검 실행이 있고 세 수가 모두 0 이면 "처리할 것 없음" (종료 코드 0)
+- 사전 점검의 가장 최근 실행이 성공으로 끝났고(진행 중·실패·PARTIAL·조회 불가면 전체 확인) 100분 안이며, 기록판 OK, 세 수가 모두 0 이면 "처리할 것 없음" (종료 코드 0)
 - 아니면 "할 일 있음 …" 또는 "사전 점검 없음/오래됨 → 전체 확인" (종료 코드 10) — 원래 순서대로 전부 본다
 - 사전 점검이 못 읽은 저장소(보관함 포함)가 있으면 전체 확인 (놓치지 않는 쪽)
 
@@ -126,11 +126,23 @@ def _gh(path, raw=False):
 
 
 def decide(flag, run, now=None):
-    """→ (끝내도 되는지, 한 줄). run = 최근 성공한 사전 점검 실행 {updated_at}."""
+    """→ (끝내도 되는지, 한 줄). run = 사전 점검의 **가장 최근 실행**(상태 무관) {status, conclusion, updated_at}.
+    최근 '성공' 실행만 보면, 최신 실행이 실패(PARTIAL·FAIL)했는데 이전 회차의 OK 파일이 남아 조용히 끝날 수 있다 (12-10 검토).
+    그래서 최신 실행이 완료·성공이 아니면(진행 중·실패·취소·모름) 파일 내용과 상관없이 전체 확인."""
     now = now or datetime.now(timezone.utc)
+    if run is None:
+        return False, "사전 점검 실행 조회 불가 → 전체 확인"
     if not run:
         return False, "사전 점검 없음 → 전체 확인"
-    at = datetime.strptime(run["updated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    if run.get("status") != "completed":
+        return False, f"최신 사전 점검 실행이 끝나지 않음({run.get('status') or '모름'}) → 전체 확인"
+    if run.get("conclusion") != "success":
+        return False, (f"최신 사전 점검 실행 {run.get('conclusion') or '결과 모름'} (PARTIAL·FAIL 포함) "
+                       "→ 이전 결과 파일은 안 믿고 전체 확인")
+    try:
+        at = datetime.strptime(run["updated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (KeyError, TypeError, ValueError):
+        return False, "사전 점검 실행 시각 모름 → 전체 확인"
     if now - at > timedelta(minutes=MAX_AGE_MIN):
         return False, f"사전 점검 오래됨 ({int((now - at).total_seconds() // 60)}분 전) → 전체 확인"
     if not isinstance(flag, dict) or not all(isinstance(flag.get(k), int) for k in ("orders", "reports", "decisions")):
@@ -173,8 +185,10 @@ def gate():
         kick()
     except Exception:
         pass
-    runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?status=success&per_page=1")
-    run = ((runs or {}).get("workflow_runs") or [None])[0]
+    # 최신 실행 1건(상태 무관, main). 조회 실패 = None → 전체 확인. 실행 0건 = {} → '사전 점검 없음'
+    runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?branch=main&per_page=1")
+    wr = runs.get("workflow_runs") if isinstance(runs, dict) else None
+    run = None if not isinstance(wr, list) else (wr[0] if wr and isinstance(wr[0], dict) else {})
     flag = None
     raw = _gh(f"repos/{OWNER}/{reports.INBOX_REPO}/contents/{FLAG}", raw=True)
     if raw:

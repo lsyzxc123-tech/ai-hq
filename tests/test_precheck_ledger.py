@@ -22,7 +22,7 @@ sys.path.insert(0, str(HQ / "dashboard"))
 import precheck  # noqa: E402
 
 NOW = datetime(2026, 12, 10, 3, 13, tzinfo=timezone.utc)
-FRESH = {"updated_at": "2026-12-10T02:50:00Z"}
+FRESH = {"status": "completed", "conclusion": "success", "updated_at": "2026-12-10T02:50:00Z"}
 BASE = {"orders": 0, "reports": 0, "decisions": 0, "unreadable": []}
 WF = HQ / ".github/workflows/hq-precheck.yml"
 
@@ -46,6 +46,61 @@ class GateLedger(unittest.TestCase):
         ok, line = precheck.decide({**BASE, "unreadable": ["chart-ai"], "ledger": "OK"}, FRESH, NOW)
         self.assertFalse(ok)
         self.assertIn("chart-ai", line)
+
+
+class GateLatestRun(unittest.TestCase):
+    """12-10 검토: 최근 '성공' 실행만 보면 최신 실패 뒤 이전 OK 파일로 조용히 끝날 수 있음 → 최신 실행 기준."""
+    OK_FLAG = {**BASE, "ledger": "OK"}  # 이전 회차가 남긴 OK 파일
+
+    def assert_full_check(self, run, flag=None, word=None):
+        ok, line = precheck.decide(self.OK_FLAG if flag is None else flag, run, NOW)
+        self.assertFalse(ok, (run, line))
+        self.assertIn("전체 확인", line)
+        if word:
+            self.assertIn(word, line)
+
+    def test_latest_failed_after_earlier_success_with_old_ok_file(self):
+        self.assert_full_check({**FRESH, "conclusion": "failure"}, word="failure")
+
+    def test_latest_save_failed(self):  # FAIL(종료 1)·PARTIAL(종료 2) 둘 다 conclusion=failure
+        for c in ("failure", "timed_out", "cancelled", "startup_failure", None):
+            self.assert_full_check({**FRESH, "conclusion": c})
+
+    def test_latest_in_progress(self):
+        for st in ("in_progress", "queued", "waiting", None):
+            self.assert_full_check({**FRESH, "status": st, "conclusion": None}, word="끝나지 않음")
+
+    def test_latest_unreadable(self):
+        self.assert_full_check(None, word="조회 불가")
+        self.assert_full_check({**FRESH, "updated_at": None}, word="시각 모름")
+
+    def test_old_ok_file_kept_while_latest_not_ok(self):
+        for run in ({**FRESH, "conclusion": "failure"}, {**FRESH, "status": "in_progress", "conclusion": None}, None):
+            self.assert_full_check(run)
+
+    def test_file_disagrees_with_latest_success(self):
+        """최신 실행은 성공인데 파일이 PARTIAL·모름이면 파일이 그 실행 것이 아님 → 전체 확인."""
+        self.assert_full_check(FRESH, {**BASE, "ledger": "FAIL"}, "PARTIAL")
+        self.assert_full_check(FRESH, dict(BASE), "모름")
+
+    def test_gate_reads_latest_any_status_not_success_only(self):
+        seen = []
+
+        def gh(path, raw=False):
+            seen.append(path)
+            if raw:
+                return json.dumps(self.OK_FLAG)
+            return {"workflow_runs": [{**FRESH, "updated_at": (NOW.strftime("%Y-%m-%dT%H:%M:%SZ")), "conclusion": "failure"}]}
+        with patch.object(precheck, "_gh", gh), patch.object(precheck, "heal_round", lambda: None), \
+                patch.object(precheck, "watch_round", lambda: None), patch.object(precheck, "stale", lambda: 0), \
+                patch.object(precheck, "numleak_round", lambda: None), patch.object(precheck, "kick", lambda: None):
+            self.assertEqual(precheck.gate(), 10)
+        q = [p for p in seen if "/runs?" in p]
+        self.assertTrue(q and all("status=success" not in p for p in q), q)
+        with patch.object(precheck, "_gh", lambda path, raw=False: None), patch.object(precheck, "heal_round", lambda: None), \
+                patch.object(precheck, "watch_round", lambda: None), patch.object(precheck, "stale", lambda: 0), \
+                patch.object(precheck, "numleak_round", lambda: None), patch.object(precheck, "kick", lambda: None):
+            self.assertEqual(precheck.gate(), 10)  # 조회 불가
 
 
 class WriteLedger(unittest.TestCase):
