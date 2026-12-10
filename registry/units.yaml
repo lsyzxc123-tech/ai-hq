@@ -33,7 +33,7 @@ units:
     type: hq
     parent: null
     aliases: [본사, ai-hq, HQ]
-    role: 모든 AI 프로젝트의 공통 규칙·명단·로드맵·대시보드·승인 관리
+    role: 최상위 본사. 모든 하위 조직(증권사 포함)의 승인·예산·보안·감사·업무 배정·실행 통제·성과 평가·자원 배분과 공통 규칙·명단·로드맵·대시보드 관리
     capabilities: [규칙 관리, 명단, 로드맵, 대시보드, 승인 처리, 지시 처리, 보고서 수집, 공개 저장소 점검, Actions 사용량 감시]
     status: active
     claude_project: hq-main
@@ -67,7 +67,7 @@ units:
     type: company
     parent: hq
     aliases: [증권사, ai-securities]
-    role: 섀도 매매로 수익률을 검증하고 페이퍼를 거쳐 실전으로 (낙폭이 SPY 의 2.5배를 넘으면 중지)
+    role: 본사 산하 금융 전문 조직(개인 자산운용). 투자 연구·종목 분석·전략 개발·포트폴리오 관리·투자 위험관리·성과 검증을 전문적으로 맡고 투자 판단은 자율, 본사 통제 정책·사용자 승인 권한은 우회·변경 불가. 섀도 매매로 수익률을 검증하고 페이퍼를 거쳐 실전으로 (낙폭이 SPY 의 2.5배를 넘으면 중지)
     capabilities: [섀도 매매, 게이트 점검, 장부, 부서 점수, 증권사 대시보드]
     status: active
     claude_project: securities-main
