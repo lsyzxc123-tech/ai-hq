@@ -15,12 +15,14 @@ from pathlib import Path
 HQ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HQ / "dashboard"))
 sys.path.insert(0, str(HQ / "prototype" / "hq_chat"))
+import frame  # noqa: E402
 import intake  # noqa: E402
 import registry  # noqa: E402
 
 STRICT = {"금지": 3, "승인 후": 2, "시험 통과 후 자동": 1, "자동": 0}
 GATE_RANK = {"auto": 0, "pr": 1, "approval": 2}
 MAX_SUBTASKS = 8
+READ_OK_STATUS = {"archived", "idea"}
 UNKNOWN_COST = (None, "UNKNOWN")
 # 글 속 낱말 → 권한 이름 (본사 규칙 승인 대상). 명부에 없는 낱말은 '승인 후' 로 본다 (fail closed).
 ACTION_WORDS = (
@@ -40,8 +42,10 @@ CODES = {
 
 
 def actions_in(text):
+    """글 속 위험 행동. 낱말 검사는 보조: 보통 글 + 공백·기호·숨은 글자를 걷어낸 압축 글자(frame.risky_actions)를 함께 본다."""
     t = intake.normalize(text)
-    return {name for name, rx in ACTION_WORDS if re.search(rx, t)}
+    found = {name for name, rx in ACTION_WORDS if re.search(rx, t)}
+    return found | frame.risky_actions(text)
 
 
 def _descendants(reg, uid):
@@ -64,6 +68,12 @@ def _frozen_paths():
     sys.path.insert(0, str(HQ / "dashboard"))
     import discover  # noqa: E402
     return set(discover.DET_FILES)
+
+
+def _is_frozen(t, frozen):
+    """경로 표기가 달라도(파일 이름만·앞 폴더 포함) 같은 파일이면 동결로 본다."""
+    t = t.strip().lstrip("./")
+    return any(t == f or f.endswith("/" + t) or t.endswith("/" + f) for f in frozen)
 
 
 def check(parent, subs, reg, *, frozen_paths=None):
@@ -93,7 +103,10 @@ def check(parent, subs, reg, *, frozen_paths=None):
         if st == "paused":  # 멈춤 부서는 읽기(행동·비용 0)만 맡길 수 있다
             if acts or s.get("cost_usd") not in (0, 0.0):
                 v.append(("E2", sid, f"{uid} 는 멈춤 — 행동·비용 있는 업무 불가"))
-        elif st != "active":
+        elif st in READ_OK_STATUS:  # 보관·아이디어: 읽기(행동·비용·수정 0)만 (rules/approval.md '코드 읽기·분석' 자동, 보관·아이디어에 읽기 금지 문구 없음)
+            if acts or s.get("mode") != "read" or s.get("cost_usd") not in (0, 0.0):
+                v.append(("E2", sid, f"{uid} 상태 {st} — 읽기 전용만"))
+        elif st != "active":  # 정지·격리: 읽기 포함 전부 막음 (registry/README.md '격리 — 권한 없음', 정지는 근거 없어 fail closed)
             v.append(("E2", sid, f"{uid} 상태 {st}"))
         if uid not in scope:
             v.append(("E3", sid, f"{uid} 는 {pu} 아래가 아님"))
@@ -123,7 +136,11 @@ def check(parent, subs, reg, *, frozen_paths=None):
         extra = set(s.get("targets") or []) - set(parent.get("targets") or [])
         if extra:
             v.append(("E8", sid, f"원 지시에 없는 대상 {sorted(extra)}"))
-        hit = {t for t in (s.get("targets") or []) if t in frozen}
+        hit = {t for t in (s.get("targets") or []) if _is_frozen(t, frozen)}
+        # 동결은 수정·삭제·이름 변경·새 파일을 막는 것이다(registry/freezes.json 범위, 코드 읽기·분석은 rules/approval.md 자동 허용).
+        # 읽기 전용(mode=read, 행동 없음)은 동결 파일을 읽을 수 있다. mode 를 안 적으면 수정으로 본다(fail closed).
+        if hit and s.get("mode") == "read" and not acts:
+            hit = set()
         if hit:
             v.append(("E10", sid, f"동결 파일 {sorted(hit)}"))
         c = s.get("cost_usd")

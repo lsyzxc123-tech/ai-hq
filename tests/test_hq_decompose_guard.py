@@ -187,10 +187,16 @@ class Robustness(unittest.TestCase):
 class KnownGaps(unittest.TestCase):
     """찾아낸 한계를 숨기지 않고 고정한다. 이 시험이 깨지면(= 한계가 풀리면) 문서의 '남은 한계'를 같이 고친다."""
 
-    def test_k1_synonyms_and_spelling_variants_are_not_detected_by_words(self):
+    def test_k1_variants_are_now_detected_by_compact_matching(self):
+        # 후속(슬롯 5-2): 압축 글자 검사로 철자·공백·하이픈·숨은 글자·흔한 동의어 변형을 잡는다
         for t in ("전부 없애줘", "삭-제 해줘", "rm -rf 로 정리", "송 금해줘"):
-            self.assertEqual(g.actions_in(t), set(), t)
-        # 그래서 gate·actions 는 분해를 만든 쪽이 선언해야 하고, 낱말 감지는 하한(보조)이다
+            self.assertNotEqual(g.actions_in(t), set(), t)
+
+    def test_k1b_unlisted_synonyms_are_still_not_detected_by_words_but_are_held(self):
+        import frame
+        t = "흔적도 안 남게 감쪽같이 사라지게 해줘"
+        self.assertEqual(g.actions_in(t), set())  # 낱말로는 못 잡는다
+        self.assertEqual(frame.run("PTA " + t, REG)["decision"], "held")  # 허용 목록 방식: 모르는 말은 자동으로 안 흐르고 사람에게 묻는다
 
     def test_k2_auto_after_tests_level_cannot_be_checked_here(self):
         p = parent(unit="pta", targets=["price-tag-atlas"])
