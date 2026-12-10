@@ -474,10 +474,10 @@ class Gate:
             held = self.db.execute(self._held(), (period,)).fetchone()[0]
             approvals = []
             for a in self.db.execute("SELECT * FROM approvals ORDER BY granted_ms, approval_id").fetchall():
-                n, held = self.db.execute(
+                n, used = self.db.execute(
                     "SELECT COUNT(*), COALESCE(SUM(CASE state WHEN 'COMMITTED' THEN actual_micro ELSE est_micro END),0) "
                     "FROM calls WHERE approval_id=? AND state!='RELEASED'", (a["approval_id"],)).fetchone()
-                approvals.append({"id": a["approval_id"], "project": a["project"], "max_micro": a["max_micro"], "used_micro": held,
+                approvals.append({"id": a["approval_id"], "project": a["project"], "max_micro": a["max_micro"], "used_micro": used,
                                   "max_calls": a["max_calls"], "used_calls": n, "expires_ms": a["expires_ms"],
                                   "state": "revoked" if a["revoked_ms"] is not None else ("expired" if now >= a["expires_ms"] else "active")})
             rejected = self.db.execute("SELECT COUNT(*) FROM calls WHERE period=? AND reason='rejected before processing'", (period,)).fetchone()[0]
@@ -489,6 +489,18 @@ class Gate:
             raise CostBlocked(f"cost ledger unavailable: {type(e).__name__}") from None
 
 
+def open_gate(env=None, **kw) -> "Gate":
+    """The only way a caller should get a gate: the ledger path comes from HQ_COST_DB. Not set, empty, relative or missing
+    means 'not connected' and the caller must not send (fail closed). It never creates a ledger."""
+    env = os.environ if env is None else env
+    path = env.get("HQ_COST_DB", "")
+    if not isinstance(path, str) or not path.strip():
+        raise CostBlocked("HQ_COST_DB is not set: the cost gate is not connected")
+    if not os.path.isabs(path):
+        raise CostBlocked("HQ_COST_DB must be an absolute path")
+    return Gate(path, create=False, **kw)
+
+
 def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd, send, cost_of, client=None,
                  unbilled=None, approval=None):
     """Run one paid call under the protocol. `send()` is the only thing that touches the network; it is never
@@ -496,6 +508,8 @@ def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd,
     `cost_of(result)` returns the real dollars from the reply's usage; if it cannot, the call stays PENDING.
     `unbilled(exc)` may say a failure is known to be unbilled (e.g. refused before processing): then and only then the
     reservation is released. Default: no failure is assumed unbilled."""
+    if not isinstance(gate, Gate):
+        raise CostBlocked("no cost gate connected: a paid call without a gate is refused")
     if client is not None and retries_of(client) != 0:
         raise CostBlocked("client has hidden SDK retries; build it with max_retries=0 and retry through attempt_id()")
     gate.reserve(call_id, project, model, est_usd, approval)
