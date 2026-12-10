@@ -285,6 +285,27 @@ class Alerts(unittest.TestCase):
         self.assertTrue(any("12-09 09:07 회차" in l and "예약 미실행" in l for l in out))
         self.assertTrue(any("예약 작업" in l and "12-09 09:13 회차" in l for l in out))
 
+    def _outage_data(self, routine):
+        r = run("2026-12-08T22:10", "failure")
+        r["run_attempt"] = 2  # heal 재실행 몫이 아님
+        return {"ai-hq-inbox/commits": routine,
+                "hq-dashboard.yml/runs": {"workflow_runs": [run("2026-12-09T00:20"), run("2026-12-09T09:20"), run("2026-12-10T00:20")]},
+                "ai-hq-dashboard/commits": [commit("2026-12-09T00:24"), commit("2026-12-09T09:24"), commit("2026-12-10T00:24")],
+                "chart-ai.yml/runs": {"workflow_runs": [r, run("2026-12-09T22:08")]},
+                "chart-ai/commits": [commit("2026-12-09T22:12")]}
+
+    def test_problem_during_routine_outage_is_recovered_by_next_round(self):
+        # 야간 장애 시뮬 S5 재현: 예약 작업이 하루 통째로 빠지면 그 직전 생긴 실패(차트 12-09 07:07 KST 회차)가
+        # 다음 아침 요약의 24시간 창 밖이라 아무 경보에도 안 나왔다 → 마지막으로 돈 회차 뒤부터 회수.
+        out = self._round(T("2026-12-10T00:16"), self._outage_data([commit("2026-12-08T12:15", "agenda: 그림자 회차")]))
+        self.assertTrue(any("12-09 07:07 회차" in l and "실행 실패" in l for l in out), out)
+        self.assertTrue(any("감시 공백" in l for l in out), out)
+
+    def test_recovered_outage_is_not_repeated_next_round(self):
+        cm = [commit("2026-12-08T12:15", "agenda: 그림자 회차"), commit("2026-12-10T00:16", "agenda: 그림자 회차")]
+        out = self._round(T("2026-12-10T06:20"), self._outage_data(cm))
+        self.assertFalse(any("감시 공백" in l or "12-09 07:07 회차" in l for l in out), out)
+
     def test_heal_retry_failure_left_to_heal(self):
         r = run("2026-12-09T05:50", "failure")
         r["run_attempt"] = 1
