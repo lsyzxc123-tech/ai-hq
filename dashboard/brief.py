@@ -616,6 +616,9 @@ def panel_progress(st, reg, rst, rm, now, rpath):
             continue
         seen.add(sec)
         p = byname.get(sec)
+        if not p and u.get("status") == "archived":  # 종료(보관) 프로젝트: 활성 목록에서 빠짐 — '모름'이 아니라 '종료'. 기록은 roadmap.md 에 그대로 있음
+            rows.append({"kind": "progress", "project": sec, "pct": None, "closed": True, "text": f"{sec} — 종료(보관), 진행률 계산에서 제외 (기록은 roadmap.md 에 보존)", "evidence": ["registry/units.yaml", f"roadmap.md#{sec}"]})
+            continue
         if not p or not p["total"]:
             rows.append({"kind": "progress", "project": sec, "pct": None, "text": f"{sec} — 진행률 UNKNOWN (로드맵에 체크 항목 없음)", "evidence": ["registry/units.yaml"]})
             unk.append(f"{sec} 진행률(근거 항목 없음)")
@@ -624,7 +627,8 @@ def panel_progress(st, reg, rst, rm, now, rpath):
         ph_ = [ph for ph in p["phases"] if ph["total"]]
         avg = round(sum(ph["pct"] for ph in ph_) / len(ph_)) if ph_ else None  # 항목 없는 단계는 평균에서 뺀다
         flat = round(p["done"] / p["total"] * 100)
-        step = f" · 현재 단계 {cur['order']} {cur['name']} ({cur['done']}/{cur['total']})" if cur else ""
+        nxt = next(iter((cur["now_items"] + cur["remaining"]) if cur else []), "")
+        step = (f" · 현재 단계 {cur['order']} {cur['name']} ({cur['done']}/{cur['total']})" if cur else "") + (f" · 다음 {_one(nxt)}" if nxt else "") + (f" · 다음 고비 {_one(p['milestone'])}" if p.get("milestone") else "")
         rows.append({"kind": "progress", "project": sec, "pct": avg, "flat_pct": flat, "done": p["done"], "total": p["total"],
                      "basis": f"roadmap.md '## {sec}' 체크 {p['done']}/{p['total']} = 전체 {flat}%, 항목 있는 단계 {len(ph_)}개의 단계별 % 평균 {avg}% — 항목 수 비율, 작업량·기간 비율 아님",
                      "text": f"{sec} — 체크리스트 완료율 {flat}% ({p['done']}/{p['total']}) · 단계 평균 {avg if avg is not None else 'UNKNOWN'}% (작업량·완성도 아님){step}", "evidence": [f"roadmap.md#{sec}"]})
@@ -786,9 +790,10 @@ def panel_metrics(now, pn, stg, gst, ords, ost, lst, lrows, rc, fresh, counts):
     pr = pn.get("progress", {})
     if pr.get("status") == "ok":
         items = [r for r in pr["rows"] if isinstance(r.get("done"), int) and isinstance(r.get("total"), int) and r["total"]]
-        none = [r for r in pr["rows"] if r not in items]
+        none = [r for r in pr["rows"] if r not in items and not r.get("closed")]
+        shut = [r["project"] for r in pr["rows"] if r.get("closed")]
         rows.append({"kind": "indicator", "id": "checklist", "value": None, "evidence": ["roadmap.md"],
-                     "text": "① 체크리스트 완료율(완성도·작업량 아님): " + " · ".join(f"{r['project']} {r['done']}/{r['total']}" for r in items) + (f" · 항목 없음 {len(none)}곳" if none else "")})
+                     "text": "① 체크리스트 완료율(완성도·작업량 아님): " + " · ".join(f"{r['project']} {r['done']}/{r['total']}" for r in items) + (f" · 항목 없음 {len(none)}곳" if none else "") + (f" · 종료 제외 {', '.join(shut)}" if shut else "")})
     else:
         rows.append({"kind": "indicator", "id": "checklist", "value": None, "evidence": ["roadmap.md"], "text": "① 체크리스트 완료율: UNKNOWN (로드맵 또는 조직 명부를 못 읽음)"})
     if gst["status"] == "ok" and isinstance(stg, dict) and isinstance(stg.get("stages"), list) and isinstance(stg.get("gates"), list):
