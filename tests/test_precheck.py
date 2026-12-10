@@ -125,12 +125,31 @@ class Gate(unittest.TestCase):
 
 class GateNoRuns(unittest.TestCase):
     def test_no_success_run_yet(self):
-        orig = precheck._gh
-        precheck._gh = lambda path, raw=False: None if raw else {"total_count": 0, "workflow_runs": []}
-        try:
+        # 12-09 사고: _gh 만 가짜로 두면 kick() 이 "실행 0건"으로 보고 진짜 dispatch 를 쏜다(토큰 있는 세션에서).
+        # 쓰기 경로(_dispatch·_post)와 subprocess 를 모두 막고, 쓰기 시도는 기록만 한다.
+        sent = []
+        fake_gh = lambda path, raw=False: None if raw else {"total_count": 0, "workflow_runs": []}  # noqa: E731
+
+        def no_subprocess(cmd, *a, **k):
+            raise AssertionError(f"시험이 실제 외부 호출을 시도함: {cmd[:4]}")
+        with patch.object(precheck, "_gh", fake_gh), \
+                patch.object(precheck, "_dispatch", lambda repo, wf, via=True: sent.append((repo, wf)) or True), \
+                patch.object(precheck, "_post", lambda path: sent.append(path) or True), \
+                patch.object(precheck.subprocess, "run", no_subprocess):
             self.assertEqual(precheck.gate(), 10)
-        finally:
-            precheck._gh = orig
+        self.assertIsInstance(sent, list)  # 보낸 것은 전부 가짜 기록(실제 발송 0)
+
+    def test_real_write_paths_are_only_in_precheck(self):
+        """진짜 쓰기(POST·dispatch)는 precheck.py 두 함수에만 있다. 새 곳이 생기면 이 시험이 깨져 시험 격리를 다시 확인하게 한다."""
+        import re
+        hits = set()
+        for f in (Path(__file__).resolve().parent.parent / "dashboard").glob("*.py"):
+            src = f.read_text(encoding="utf-8")
+            if re.search(r'"-X",\s*"(POST|PUT|PATCH|DELETE)"|/dispatches', src):
+                hits.add(f.name)
+        self.assertEqual(hits, {"precheck.py", "heal.py"})  # heal.py 는 경로 문자열만, 전송은 주입된 precheck._post
+        src = (Path(__file__).resolve().parent.parent / "dashboard" / "precheck.py").read_text(encoding="utf-8")
+        self.assertEqual(src.count('"-X", "POST"'), 2)  # _dispatch · _post 만
 
 
 class Workflow(unittest.TestCase):
