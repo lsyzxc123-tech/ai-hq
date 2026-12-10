@@ -14,7 +14,8 @@ from pathlib import Path
 
 HQ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HQ))
-from hq_core.console import Console  # noqa: E402
+sys.path.insert(0, str(HQ / "prototype" / "chief"))
+from synthetic_cmds import SyntheticConsole as Console  # noqa: E402  (운영 Console + 합성 거절·보류)
 
 HTML = HQ / "prototype" / "chief" / "index.html"
 MARK = re.compile(r'(<script type="application/json" id="intent-table">)(.*?)(</script>)', re.S)
@@ -23,7 +24,7 @@ SNAP = {"as_of": 1_000_000, "viewer": "hq-human", "policy_version": 1, "snapshot
         "pending": [12],
         "jobs": [{"job": 12, "authorization": "pending", "digest": "synthetic-digest", "state": "waiting"},
                  {"job": 7, "authorization": "approved", "digest": "synthetic-digest", "state": "done"}]}
-VERBS = ("승인", "approve", "상태", "status", "대기", "pending", "중단", "stop")
+VERBS = ("승인", "approve", "상태", "status", "대기", "pending", "중단", "stop", "거절", "reject", "보류", "hold")
 
 
 def _console():
