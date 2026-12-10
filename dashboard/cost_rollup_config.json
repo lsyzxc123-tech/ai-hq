@@ -1,0 +1,5 @@
+{
+ "trailing_days": 7,
+ "residual_stable_usd": 0.25,
+ "_note": "정책 값(잔액 아님). trailing_days = 월말 예상의 '최근 N일 평균'. residual_stable_usd = Console 잔차가 직전 값과 이만큼 이내로 변하면 '안정' (사용자 '잔차 안정적' 기준이 숫자로 정해지기 전 임시값, 12-10)."
+}
