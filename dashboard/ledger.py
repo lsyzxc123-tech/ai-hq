@@ -33,6 +33,7 @@
   python dashboard/ledger.py claim   --task T --target repo#N --sha <40자> --cost X --attempt ID [--run <…/actions/runs/ID/attempts/N> --workflow .github/workflows/X.yml]  # 확인 + RUNNING 을 잠금 안에서 한 번에 (승인 1건당 MAX_TRIES 번)
   python dashboard/ledger.py ended   [--write]  # 열린 시도 판정: 임대 만료 ≠ 종료. --write 는 증거 있는 것(PR 머지 확인·실행 종료+미머지)만 끝 줄 기록, 재실행 안 함
   python dashboard/ledger.py anchor  [--ref origin/main] [--init-n N --init-hash H]  # push 확인 뒤: 원격 판본으로 기준점 전진 (HQ_LEDGER_ANCHOR). 뒤로 안 감·자동 재생성 없음. 설정되면 모든 쓰기가 기준점 대조
+  python dashboard/ledger.py restored  # 백업에서 복원한 직후 한 번: 원장 옆 restore.json 을 '복원' 줄로. 그 앞 승인 무효, 표시만 있고 줄 없으면 claim·check 막힘
   python dashboard/ledger.py verify  [--against 이전 사본]   # 사슬 확인 (+ 이전 사본 줄이 그대로 앞에 있는지 = 끝 줄 잘림 탐지). 깨졌으면 종료 코드 1
   python dashboard/ledger.py show     # 최근 줄 (JSON)
 """
@@ -565,6 +566,9 @@ def _check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
         ai = any(r.get("kind") == "승인" and r.get("task") == task and r.get("actor") == "ai" for r in rows)
         return False, "사람 승인 기록 없음" + (" (AI 권고만 있음 — 승인 아님)" if ai else "") + " — 막음"
     last = max(live, key=lambda r: r["seq"])
+    epochs = [r["seq"] for r in rows if r.get("kind") == "복원"]
+    if epochs and last["seq"] < max(epochs):  # 재난 복구 R1: 복원 앞 승인은 이미 쓰였을 수 있음 (백업 뒤 기록이 사라졌을 수 있다)
+        return False, f"근거 승인 {last['seq']}번째 줄이 복원 줄({max(epochs)}) 앞 — 복원 전 승인은 다시 쓰지 않음, 새 사람 원문 필요"
     if any(r["seq"] in voided and r["seq"] > last["seq"] for r in mine):
         return False, "마지막 사람 결정이 정정됨 — 새 사람 승인 필요"
     if uses[last["msg"]] > 1:
@@ -650,7 +654,48 @@ def check_at(task, target, sha, now, path=PATH, cost=None, attempt=None):
         return False, f"기록판 사슬 깨짐({bad}번째 줄) — 막음"
     if not path.exists():
         return False, "기록판 없음 — 막음"
-    return check_rows(read(path), task, target, sha, now, cost, attempt)
+    rows = read(path)
+    try:  # 재난 복구 R2: 읽기 전용 확인도 쓰기와 같은 기준점·복원 표시 대조 (check 만 '통과'로 보이는 오판 제거)
+        _check_anchor(rows)
+        _check_restore(path, rows)
+    except LedgerError as e:
+        return False, f"{e} — 막음"
+    return check_rows(rows, task, target, sha, now, cost, attempt)
+
+
+RESTORE_NAME = "restore.json"  # 복원 절차가 원장 옆에 두는 표시 {manifest_sha256, backup_created_at}
+
+
+def _restore_marker(path):
+    f = Path(path).with_name(RESTORE_NAME)
+    if not f.exists():
+        return None
+    try:
+        m = json.loads(f.read_text(encoding="utf-8"))
+        _need(isinstance(m, dict) and re.fullmatch(r"[0-9a-f]{64}", str(m.get("manifest_sha256") or "")), "형식")
+        _iso(m.get("backup_created_at"), "backup_created_at")
+    except (OSError, ValueError, LedgerError):
+        raise LedgerError("복원 표시(restore.json)를 못 읽음 — 사람 확인 전까지 막음")
+    return m
+
+
+def _check_restore(path, rows):
+    """재난 복구 R1: 복원 표시가 있으면 원장에 같은 manifest 의 '복원' 줄이 있어야 한다. 없으면 막음."""
+    m = _restore_marker(path)
+    if m and not any(r.get("kind") == "복원" and r.get("manifest_sha256") == m["manifest_sha256"] for r in rows):
+        raise LedgerError("복원 표시는 있는데 원장에 복원 줄 없음 — `ledger.py restored` 로 복원 줄을 먼저 기록")
+
+
+def restored(path=PATH, at=None):
+    """복원 직후 사람이 한 번: restore.json 의 백업 정보를 '복원' 줄로 남긴다. 이 줄 앞의 승인은 다시 쓰지 않는다 → 덧붙인 수."""
+    m = _restore_marker(path)
+    _need(m is not None, "복원 표시(restore.json) 없음 — 복원 줄 안 씀")
+    at = _at(at)
+    entry = {"at": at, "kind": "복원", "ref": "restore", "state": "BLOCKED", "label": "복원 표시",
+             "note": _clip(f"백업 {m['backup_created_at']} 에서 복원 — 이 줄 앞 승인은 무효"), "evidence": "", "source": "chat",
+             "manifest_sha256": m["manifest_sha256"], "backup_created_at": m["backup_created_at"],
+             "key": _key("r", m["manifest_sha256"], m["backup_created_at"])}
+    return _append(path, [entry])
 
 
 def claim(task, target, sha, attempt, cost, path=PATH, run=None, workflow=None):
@@ -674,6 +719,11 @@ def claim_at(task, target, sha, attempt, cost, now, path=PATH, run=None, workflo
         return False, f"{e} — 막음"
 
     def guard(rows):
+        try:
+            _check_restore(path, rows)
+        except LedgerError as e:
+            res["r"] = (False, str(e))
+            raise
         if any(r.get("kind") == "실행" and r.get("task") == task and r.get("attempt") == attempt for r in rows):
             res["r"] = (False, f"시도 id {attempt} 는 이미 쓰임 — 새 시도 id 로")
             raise LedgerError(res["r"][1])
@@ -1065,7 +1115,7 @@ def write_reconcile_state(path, result, since=None, now=None, error=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim", "orphans", "ended", "anchor", "audit",
+    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim", "orphans", "ended", "anchor", "restored", "audit",
                                    "intake", "reconcile"])
     for k in ("task", "msg", "note", "req", "decision", "actor", "target", "sha", "scope", "cost", "expires", "attempt",
               "state", "result", "evidence", "why", "run", "against"):
@@ -1136,6 +1186,12 @@ def main(argv=None):
         bad_n = len(r["violations"]) + len(r["unclaimed"])
         print(f"claim {r['claims']}건(다시 확인 {r['replayed']}) · 위반 {len(r['violations'])} · claim 안 거친 실행 줄 {len(r['unclaimed'])}")
         sys.exit(1 if bad_n else 0)
+    if a.cmd == "restored":
+        try:
+            print(f"덧붙임 {restored()} (복원 줄 — 그 앞 승인은 다시 안 씀)")
+        except (LedgerError, OSError) as e:
+            sys.exit(f"복원 줄 실패: {e}")
+        return
     if a.cmd == "anchor":
         try:
             init = (a.init_n, a.init_hash) if a.init_n is not None or a.init_hash else None

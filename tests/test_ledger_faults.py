@@ -482,6 +482,71 @@ class Anchor(Base):
         self.assertTrue(self.claim("x1")[0])
 
 
+class DisasterRestore(Base):
+    """재난 복구 스레드 제안 R1·R2 (plan/재난복구_설계_2026-12-11.md 5절): 옛 백업 복원 뒤 이미 쓴 승인 재사용 차단."""
+    MAN = "c" * 64
+
+    def _old_backup_restored(self):
+        ledger.record(appr(), self.path)
+        backup = self.path.read_text(encoding="utf-8")  # 백업 시점: 승인만 있음
+        self.assertTrue(self.claim("x1")[0])
+        ledger.finish("t1", "x1", "COMPLETED", TARGET, SHA, path=self.path, at="2026-12-09T12:05:00Z")
+        self.path.write_text(backup, encoding="utf-8")  # 옛 백업으로 복원 (완료 기록 사라짐)
+
+    def mark(self, **kw):
+        self.path.with_name("restore.json").write_text(json.dumps({"manifest_sha256": self.MAN, "backup_created_at": AT, **kw}))
+
+    def test_without_marker_the_hole_remains(self):
+        self._old_backup_restored()
+        self.assertTrue(self.claim("x2")[0])  # 표시도 기준점도 없으면 막을 근거가 없음 (절차 의존 — 알려진 한계)
+
+    def test_marker_blocks_until_restore_row_and_old_approval_is_void(self):
+        self._old_backup_restored()
+        self.mark()
+        for fn in (lambda: self.claim("x2"), lambda: ledger.check_at("t1", TARGET, SHA, NOW, path=self.path, cost=0.2)):
+            ok, why = fn()
+            self.assertFalse(ok)
+            self.assertIn("복원 줄 없음", why)
+        self.assertEqual(ledger.restored(self.path, at="2026-12-09T12:20:00Z"), 1)
+        self.assertEqual(ledger.restored(self.path, at="2026-12-09T12:21:00Z"), 0)  # 같은 복원은 한 줄
+        ok, why = self.claim("x2")
+        self.assertFalse(ok)
+        self.assertIn("복원 줄", why)  # 복원 앞 승인은 무효
+        ledger.record(appr(msg=MSG2, req="cmsg_card0000002"), self.path)  # 새 사람 원문
+        self.assertTrue(self.claim("x2")[0])  # 복구 경로는 안 막힘
+        a = ledger.audit(self.path)
+        self.assertEqual((a["violations"], a["unclaimed"]), ([], []))
+
+    def test_bad_marker_fails_closed(self):
+        self._old_backup_restored()
+        for bad in ("{", json.dumps({"manifest_sha256": "x"}), json.dumps({"manifest_sha256": self.MAN, "backup_created_at": "어제"})):
+            with self.subTest(bad=bad):
+                self.path.with_name("restore.json").write_text(bad)
+                self.assertFalse(self.claim("x2")[0])
+                self.assertFalse(ledger.check_at("t1", TARGET, SHA, NOW, path=self.path, cost=0.2)[0])
+                with self.assertRaises(ledger.LedgerError):
+                    ledger.restored(self.path)
+
+    def test_restored_needs_marker(self):
+        ledger.record(appr(), self.path)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.restored(self.path)
+
+    def test_readonly_check_sees_anchor(self):
+        anc = Path(self.dir.name) / "anc"
+        with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: str(anc)}):
+            ledger.anchor("", init_expect=(0, ledger.GENESIS))
+            ledger.record(appr(), self.path)
+            backup = self.path.read_text(encoding="utf-8")
+            self.assertTrue(self.claim("x1")[0])
+            ledger.finish("t1", "x1", "COMPLETED", TARGET, SHA, path=self.path, at="2026-12-09T12:05:00Z")
+            ledger.anchor(self.path.read_text(encoding="utf-8"))
+            self.path.write_text(backup, encoding="utf-8")
+            ok, why = ledger.check_at("t1", TARGET, SHA, NOW, path=self.path, cost=0.2)
+            self.assertFalse(ok)  # 예전엔 check 만 '통과'로 보였음
+            self.assertIn("짧음", why)
+
+
 class TailDamage(Base):
     def setUp(self):
         super().setUp()
