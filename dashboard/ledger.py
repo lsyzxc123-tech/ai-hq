@@ -30,9 +30,9 @@
   python dashboard/ledger.py attempt --task T --attempt ID --state RUNNING|COMPLETED|FAILED --target repo#N --sha <40자> [--result …] [--evidence https://…]
   python dashboard/ledger.py correct --seq N --why "정정 사유"
   python dashboard/ledger.py check   --task T --target repo#N --sha <40자> --cost X [--attempt ID]   # 읽기만. 통과 0, 막힘 1
-  python dashboard/ledger.py claim   --task T --target repo#N --sha <40자> --cost X --attempt ID [--run <Actions 실행 주소>]  # 확인 + RUNNING 을 잠금 안에서 한 번에 (승인 1건당 MAX_TRIES 번)
+  python dashboard/ledger.py claim   --task T --target repo#N --sha <40자> --cost X --attempt ID [--run <…/actions/runs/ID/attempts/N> --workflow .github/workflows/X.yml]  # 확인 + RUNNING 을 잠금 안에서 한 번에 (승인 1건당 MAX_TRIES 번)
   python dashboard/ledger.py ended   [--write]  # 열린 시도 판정: 임대 만료 ≠ 종료. --write 는 증거 있는 것(PR 머지 확인·실행 종료+미머지)만 끝 줄 기록, 재실행 안 함
-  python dashboard/ledger.py anchor  [--init]  # push 확인 뒤: 지금 원장을 기준점으로 (HQ_LEDGER_ANCHOR 파일). 설정되면 모든 쓰기가 기준점 대조 (끝 줄 잘림·고쳐 쓰기 → 막음)
+  python dashboard/ledger.py anchor  [--ref origin/main] [--init-n N --init-hash H]  # push 확인 뒤: 원격 판본으로 기준점 전진 (HQ_LEDGER_ANCHOR). 뒤로 안 감·자동 재생성 없음. 설정되면 모든 쓰기가 기준점 대조
   python dashboard/ledger.py verify  [--against 이전 사본]   # 사슬 확인 (+ 이전 사본 줄이 그대로 앞에 있는지 = 끝 줄 잘림 탐지). 깨졌으면 종료 코드 1
   python dashboard/ledger.py show     # 최근 줄 (JSON)
 """
@@ -41,6 +41,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -72,22 +73,29 @@ def _digest(prev, row):
     return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def read(path=PATH):
+def _parse(text):
     rows = []
-    if path.exists():
-        for n, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):  # splitlines 는 U+2028 등에서도 끊음
-            if line.strip():
-                try:
-                    rows.append(json.loads(line))
-                except json.JSONDecodeError:
-                    rows.append({"_bad": n})
+    for n, line in enumerate(text.split("\n"), 1):  # splitlines 는 U+2028 등에서도 끊음
+        if line.strip():
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                rows.append({"_bad": n})
     return rows
+
+
+def read(path=PATH):
+    return _parse(path.read_text(encoding="utf-8")) if path.exists() else []
 
 
 def verify(path=PATH):
     """→ (정상 여부, 줄 수, 마지막 해시, 깨진 줄 번호 또는 0)"""
+    return _verify_rows(read(path))
+
+
+def _verify_rows(rows):
     prev, n = GENESIS, 0
-    for i, r in enumerate(read(path), 1):
+    for i, r in enumerate(rows, 1):
         n = i
         if "_bad" in r or r.get("seq") != i or r.get("prev") != prev or r.get("hash") != _digest(prev, r):
             return False, n, prev, i
@@ -164,7 +172,13 @@ LOCK_WAIT_S = 20
 ORPHAN_H = 6  # RUNNING 이 이보다 오래면 고아 의심 (탐지·차단만, 자동 해제 안 함)
 REAP_GRACE = timedelta(minutes=30)  # claim 뒤 이 시간 안에는 실행자 자신의 결과 기록을 기다린다 (ended 가 대신 쓰지 않음)
 MAX_TRIES = 3  # 사람 승인 1건으로 claim 할 수 있는 시도 수 (실패 재시도 포함). 넘으면 재승인. 승인 금액은 시도 누적 상한
-RUN_RE = re.compile(r"^https://github\.com/lsyzxc123-tech/[A-Za-z0-9_.\-]+/actions/runs/[0-9]+\Z")
+RUN_RE = re.compile(r"^https://github\.com/lsyzxc123-tech/([A-Za-z0-9_.\-]+)/actions/runs/([0-9]+)/attempts/([0-9]+)\Z")
+WORKFLOW_RE = re.compile(r"^\.github/workflows/[A-Za-z0-9_.\-]+\.ya?ml\Z")
+
+
+def run_title(task, attempt, target, sha):
+    """실행 워크플로의 run-name 계약: `run-name: ledger <task> <attempt> <target> <sha>` (입력값으로). ended 가 이 글자로 시도·PR·SHA 를 맞춘다."""
+    return f"ledger {task} {attempt} {target} {sha}"
 MAX_APPROVAL_H = 72  # 승인 기본 만료 (승인처리 72시간과 같음). 더 긴 만료는 기록하지 않음
 CMSG_RE = re.compile(r"^cmsg_[A-Za-z0-9]{8,80}\Z")  # \Z: 끝 줄바꿈("…\n")도 거부
 SHA_RE = re.compile(r"^[0-9a-f]{40}\Z")
@@ -236,25 +250,54 @@ def _check_anchor(rows):
         n, h = a["n"], a["hash"]
         _need(isinstance(n, int) and not isinstance(n, bool) and n >= 0 and isinstance(h, str), "형식")
     except (OSError, ValueError, KeyError, TypeError, LedgerError):
-        raise LedgerError(f"기준점({ANCHOR_ENV}) 파일이 없거나 못 읽음 — 사람이 확인할 때까지 쓰지 않음 (처음이면 ledger.py anchor --init)")
+        raise LedgerError(f"기준점({ANCHOR_ENV}) 파일이 없거나 못 읽음 — 사람이 확인할 때까지 쓰지 않음 (처음이면 ledger.py anchor --init-n N --init-hash H)")
     if len(rows) < n:
         raise LedgerError(f"원장이 기준점보다 짧음 ({n} → {len(rows)}줄) — 끝 줄 잘림 의심, 쓰지 않음")
     if n and rows[n - 1].get("hash") != h:
         raise LedgerError(f"원장 {n}번째 줄이 기준점과 다름 — 고쳐 쓰기 의심, 쓰지 않음")
 
 
-def anchor(path=PATH, init=False):
-    """원격 push 가 확인된 뒤 부른다: 지금 원장(사슬 정상)을 기준점으로. 기준점은 앞으로만 간다 (줄이면 거부). → 줄 수"""
+def anchor(remote_text, init_expect=None):
+    """원격에서 받은 원장 내용(remote_text = push 가 확인된 원격 판본)으로 기준점을 옮긴다 → 줄 수.
+    - 로컬 파일이 아니라 원격 판본만 쓴다 (push 거절된 로컬 줄은 기준점에 안 들어감)
+    - 사슬이 정상이고 지금 기준점을 앞부분에 그대로 가진 판본만 (뒤로 안 감 — 짧아짐·고쳐 쓰기면 거부)
+    - 기준점 파일 잠금 안에서 읽고 비교하고 교체 (동시 갱신)
+    - 자동 재생성 없음: 기준점 파일이 없으면 거부. 처음 만들기는 init_expect=(n, hash) — 사람이 원장 밖 기록에서 옮긴 값이
+      원격 판본과 정확히 같을 때만."""
     f = _anchor_file()
     _need(f is not None, f"{ANCHOR_ENV} 미설정")
-    ok, n, last, bad = verify(path)
-    _need(ok, f"사슬 깨짐({bad}번째 줄) — 기준점 안 옮김")
-    if not (init and not f.exists()):
-        _check_anchor(read(path))
-    tmp = f.with_name(f".{f.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps({"n": n, "hash": last if n else GENESIS}), encoding="utf-8")
-    os.replace(tmp, f)
-    return n
+    rows = _parse(remote_text)
+    ok, n, last, bad = _verify_rows(rows)
+    _need(ok, f"원격 판본 사슬 깨짐({bad}번째 줄) — 기준점 안 옮김")
+    head = last if n else GENESIS
+    lock, fd = _lock(f)
+    try:
+        if init_expect is not None:
+            _need(not f.exists(), "기준점이 이미 있음 — init 은 처음 한 번만 (지우고 다시 만들지 않음)")
+            _need(tuple(init_expect) == (n, head), f"init 값이 원격 판본과 다름 (원격 {n}줄·{head[:12]}) — 안 만듦")
+        else:
+            _need(f.exists(), "기준점 파일 없음 — 자동으로 다시 만들지 않음. 사람이 원장 밖 기록과 대조한 뒤 init")
+            _check_anchor(rows)
+        tmp = f.with_name(f".{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"n": n, "hash": head}))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, f)
+        return n
+    finally:
+        _unlock(fd)
+
+
+def remote_text(path=PATH, ref="origin/main"):
+    """보관함 git 에서 원격 판본을 받는다 (fetch 뒤 ref 의 원장 파일). 실패하면 LedgerError."""
+    path = Path(path)
+    try:
+        subprocess.run(["git", "-C", str(path.parent), "fetch", "-q", "origin"], check=True, capture_output=True, timeout=120)
+        out = subprocess.run(["git", "-C", str(path.parent), "show", f"{ref}:./{path.name}"], check=True, capture_output=True, timeout=60)
+    except (subprocess.SubprocessError, OSError) as e:
+        raise LedgerError(f"원격 판본을 못 받음 ({type(e).__name__}) — 기준점 안 옮김")
+    return out.stdout.decode("utf-8")
 
 
 def _append(path, entries, guard=None, unique_msg=False):
@@ -595,21 +638,23 @@ def check_at(task, target, sha, now, path=PATH, cost=None, attempt=None):
     return check_rows(read(path), task, target, sha, now, cost, attempt)
 
 
-def claim(task, target, sha, attempt, cost, path=PATH, run=None):
+def claim(task, target, sha, attempt, cost, path=PATH, run=None, workflow=None):
     """확인 + RUNNING 기록을 잠금 안에서 한 번에 → (통과, 이유). 통과해도 보관함 push 가 성공한 뒤에만 실행한다
     (다른 기계와 겹치면 push 가 거절되고, 되돌린 뒤 다시 claim 하면 앞 실행의 RUNNING 이 보여 막힌다).
     시계는 시스템 시계만 쓴다: 과거 시각을 넘겨 만료를 피할 수 없다."""
-    return claim_at(task, target, sha, attempt, cost, datetime.now(timezone.utc), path=path, run=run)
+    return claim_at(task, target, sha, attempt, cost, datetime.now(timezone.utc), path=path, run=run, workflow=workflow)
 
 
-def claim_at(task, target, sha, attempt, cost, now, path=PATH, run=None):
+def claim_at(task, target, sha, attempt, cost, now, path=PATH, run=None, workflow=None):
     """시험 전용: 시각을 넘겨 claim. 운영 경로는 claim() 만 쓴다.
     run: 이 시도를 실행하는 GitHub Actions 실행 주소(선택). 있으면 `ended` 가 실행 종료를 확인할 수 있다."""
     res = {}
     try:
         entry = attempt_entry(task, attempt, "RUNNING", target, sha, at=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                              extra={"run": run} if run else None)
-        _need(not run or RUN_RE.match(run), "run 은 https://github.com/lsyzxc123-tech/<저장소>/actions/runs/<번호>")
+                              extra={"run": run, "workflow": workflow} if run else None)
+        _need(not run or RUN_RE.match(run), "run 은 https://github.com/lsyzxc123-tech/<저장소>/actions/runs/<번호>/attempts/<회차>")
+        _need(bool(run) == bool(workflow), "run 과 workflow 는 같이 적음")
+        _need(not workflow or WORKFLOW_RE.match(workflow), "workflow 는 .github/workflows/<파일>.yml")
     except LedgerError as e:
         return False, f"{e} — 막음"
 
@@ -662,11 +707,34 @@ class GhProbe:
 
     @staticmethod
     def run(url):
-        m = RUN_RE.match(url or "") and re.search(r"github\.com/([^/]+)/([^/]+)/actions/runs/([0-9]+)", url)
-        d = expiry._gh_json(f"repos/{m.group(1)}/{m.group(2)}/actions/runs/{m.group(3)}") if m else None
+        m = RUN_RE.match(url or "")
+        d = expiry._gh_json(f"repos/{OWNER}/{m.group(1)}/actions/runs/{m.group(2)}/attempts/{m.group(3)}") if m else None
         if not isinstance(d, dict):
             return None
-        return {"status": d.get("status"), "conclusion": d.get("conclusion"), "repo": m.group(2), "created_at": d.get("created_at")}
+        return {"id": d.get("id"), "run_attempt": d.get("run_attempt"), "path": str(d.get("path") or "").split("@")[0],
+                "repo": (d.get("repository") or {}).get("name"), "display_title": d.get("display_title"),
+                "started_at": d.get("run_started_at"), "status": d.get("status"), "conclusion": d.get("conclusion")}
+
+
+def _run_mismatch(r, claim_row, o, url_m, target_m):
+    """실행 증거가 이 시도의 것인지 → 안 맞는 칸 목록 (빈 목록 = 연결됨). 하나라도 모르면 안 맞음으로 셈."""
+    bad = []
+    if not target_m or r.get("repo") != target_m.group(1) or url_m.group(1) != target_m.group(1):
+        bad.append("저장소")
+    if str(r.get("id")) != url_m.group(2):
+        bad.append("run ID")
+    if str(r.get("run_attempt")) != url_m.group(3):
+        bad.append("run_attempt")
+    if r.get("path") != claim_row.get("workflow"):
+        bad.append("workflow")
+    if r.get("display_title") != run_title(o["task"], o["attempt"], o["target"], o["sha"]):
+        bad.append("시도·PR·SHA(run-name)")
+    try:
+        if _iso(r.get("started_at"), "started_at") < _iso(o["at"], "at") - SKEW:
+            bad.append("시작 시각")
+    except LedgerError:
+        bad.append("시작 시각")
+    return bad
 
 
 # ended 판정 (RUNNING 시도마다). 임대(ORPHAN_H) 만료는 '실행 종료'가 아니다 — 종료는 증거로만 본다.
@@ -712,17 +780,14 @@ def ended(path=PATH, now=None, probe=GhProbe):
             item.update(verdict="CONFLICT", why="대상 PR 이 머지 없이 닫힘 — 사람 확인")
             continue
         r = probe.run(run) if run else None
-        if r is not None:  # 주소는 claim 쪽이 적는 값 → 이 시도의 실행인지 확인 (대상 저장소의 실행 · claim 뒤 시작). 아니면 증거로 안 씀
-            try:
-                mine = (not m or r.get("repo") == m.group(1)) and _iso(r.get("created_at"), "created_at") >= _iso(o["at"], "at") - SKEW
-            except LedgerError:
-                mine = False
-            if not mine:
-                item.update(verdict="UNKNOWN", why="run 주소가 이 시도의 실행인지 확인 못 함(저장소·시작 시각) — 판정 안 함")
+        if r is not None:  # 주소는 claim 쪽이 적는 값 → 시도·실행 ID·회차·workflow·PR·SHA 가 모두 맞아야 증거. 아니면 기록 안 함
+            bad = _run_mismatch(r, claim_row, o, RUN_RE.match(run), m)
+            if bad:
+                item.update(verdict="ENDED_UNVERIFIED", why=f"실행이 이 시도와 연결 안 됨({', '.join(bad)}) — 사람 확인", evidence=run)
                 continue
         done = bool(r) and r.get("status") == "completed"
         if done and pr:
-            item.update(verdict="ENDED_NOT_DONE", why=f"실행 종료({r.get('conclusion')}) 확인 · 대상 PR 미머지", evidence=run)
+            item.update(verdict="ENDED_NOT_DONE", why=f"이 시도의 실행 종료({r.get('conclusion')}) 확인 · 대상 PR 미머지", evidence=run)
         elif done:
             item.update(verdict="ENDED_UNVERIFIED", why="실행 종료는 확인, 결과 확인 방법 없음 — 사람 확인", evidence=run)
         elif run and r is None:
@@ -985,7 +1050,10 @@ def main(argv=None):
     ap.add_argument("--since")
     ap.add_argument("--seq", type=int)
     ap.add_argument("--write", action="store_true")
-    ap.add_argument("--init", action="store_true")
+    ap.add_argument("--init-n", type=int)
+    ap.add_argument("--init-hash")
+    ap.add_argument("--ref", default="origin/main")
+    ap.add_argument("--workflow")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "reconcile":
@@ -1028,7 +1096,7 @@ def main(argv=None):
             print(f"덧붙임 {record(correction_entry(a.seq, a.why))}")
             return
         if a.cmd == "claim":
-            ok, why = claim(a.task, a.target, a.sha, a.attempt, a.cost, run=a.run)
+            ok, why = claim(a.task, a.target, a.sha, a.attempt, a.cost, run=a.run, workflow=a.workflow)
             print(why)
             sys.exit(0 if ok else 1)
         if a.cmd == "check":
@@ -1045,7 +1113,8 @@ def main(argv=None):
         sys.exit(1 if bad_n else 0)
     if a.cmd == "anchor":
         try:
-            print(f"기준점 {anchor(init=a.init)}줄")
+            init = (a.init_n, a.init_hash) if a.init_n is not None or a.init_hash else None
+            print(f"기준점 {anchor(remote_text(ref=a.ref), init_expect=init)}줄 (원격 {a.ref} 판본)")
         except (LedgerError, OSError) as e:
             sys.exit(f"기준점 실패: {e}")
         return

@@ -5,9 +5,13 @@
 4 승인 재사용·반복 재시도 (승인 1건당 MAX_TRIES)
 전부 임시 폴더·가짜 조회. 네트워크·유료 호출 없음."""
 import errno
+import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -25,7 +29,8 @@ MSG2 = "cmsg_TESTUSER0000000000000002"
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 AT = "2026-12-09T11:00:00Z"
 EXP = "2026-12-10T11:00:00Z"
-RUN = "https://github.com/lsyzxc123-tech/ai-hq/actions/runs/123"
+RUN = "https://github.com/lsyzxc123-tech/ai-hq/actions/runs/123/attempts/1"
+WF = ".github/workflows/ledger-exec.yml"
 TARGET = "ai-hq#152"
 
 
@@ -36,7 +41,8 @@ def appr(msg=MSG, target=TARGET, sha=SHA, cost=1, req="cmsg_card0000001"):
 class Probe:
     """가짜 조회: pr = {head, state, merged} 또는 None(조회 실패), run = {status, conclusion} 또는 None."""
 
-    def __init__(self, pr=None, run=None, pr_fail=False, run_fail=False):
+    def __init__(self, pr=None, run=None, pr_fail=False, run_fail=False, attempt="x1", target=TARGET):
+        self.attempt, self.target = attempt, target
         self._pr = pr or {"head": SHA, "state": "open", "merged": False, "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/152"}
         self._run, self.pr_fail, self.run_fail = run, pr_fail, run_fail
         self.calls = []
@@ -49,7 +55,8 @@ class Probe:
         self.calls.append(("run", url))
         if self.run_fail:
             return None
-        base = {"status": "in_progress", "conclusion": None, "repo": "ai-hq", "created_at": "2026-12-09T12:00:30Z"}
+        base = {"status": "in_progress", "conclusion": None, "repo": "ai-hq", "started_at": "2026-12-09T12:00:30Z", "id": 123,
+                "run_attempt": 1, "path": WF, "display_title": ledger.run_title("t1", self.attempt, self.target, SHA)}
         return {**base, **(self._run or {})}
 
 
@@ -62,7 +69,7 @@ class Base(unittest.TestCase):
         self.dir.cleanup()
 
     def claim(self, attempt, now=NOW, run=None, target=TARGET, sha=SHA, cost=0.2):
-        return ledger.claim_at("t1", target, sha, attempt, cost, now, path=self.path, run=run)
+        return ledger.claim_at("t1", target, sha, attempt, cost, now, path=self.path, run=run, workflow=WF if run else None)
 
     def states(self):
         return [(r["attempt"], r["state"]) for r in ledger.read(self.path) if r.get("kind") == "실행"]
@@ -150,7 +157,7 @@ class DeadAttempt(Base):
         ledger.record(appr(target="ai-hq:registry/units.yaml"), self.path)
         self.assertTrue(self.claim("x1", run=RUN, target="ai-hq:registry/units.yaml")[0])
         later = NOW + timedelta(hours=1)
-        p = Probe(run={"status": "completed", "conclusion": "success"})
+        p = Probe(run={"status": "completed", "conclusion": "success"}, target="ai-hq:registry/units.yaml")
         self.assertEqual(self.verdicts(later, p), [("x1", "ENDED_UNVERIFIED")])  # 끝났지만 결과를 확인할 방법 없음
         self.assertEqual(ledger.reap(self.path, now=later, probe=p), [])
 
@@ -164,28 +171,48 @@ class DeadAttempt(Base):
 
     def test_run_address_is_checked(self):
         ledger.record(appr(), self.path)
-        for bad in ("https://example.com/actions/runs/1", "https://github.com/other/ai-hq/actions/runs/1", RUN + " x"):
+        for bad in ("https://example.com/actions/runs/1/attempts/1", "https://github.com/other/ai-hq/actions/runs/1/attempts/1",
+                    RUN + " x", "https://github.com/lsyzxc123-tech/ai-hq/actions/runs/123"):  # 회차 없는 주소도 거부
             ok, why = self.claim("x1", run=bad)
             self.assertFalse(ok, bad)
+        self.assertFalse(ledger.claim_at("t1", TARGET, SHA, "x1", 0.2, NOW, path=self.path, run=RUN)[0])  # workflow 없이
+        self.assertFalse(ledger.claim_at("t1", TARGET, SHA, "x1", 0.2, NOW, path=self.path, workflow=WF)[0])  # run 없이
+        self.assertFalse(ledger.claim_at("t1", TARGET, SHA, "x1", 0.2, NOW, path=self.path, run=RUN, workflow="../x.yml")[0])
         self.assertEqual(self.states(), [])
 
 
 class ReviewFixes(Base):
     """독립 검토(12-11) 지적: run 주소 바인딩·끝 줄 추가 칸 제한·손으로 쓴 claim 금액."""
 
-    def test_run_from_other_repo_or_before_claim_is_not_evidence(self):
-        for bad in ({"status": "completed", "repo": "chart-ai"}, {"status": "completed", "created_at": "2026-12-08T00:00:00Z"},
-                    {"status": "completed", "created_at": None}):
-            with self.subTest(bad=bad):
+    def test_unrelated_run_end_never_unlocks(self):
+        """GPT 재검토(12-11): 실행 종료 증거는 attempt·run ID·run_attempt·workflow·대상 PR·승인 SHA 가 다 맞아야. 하나라도 다르면 ENDED_UNVERIFIED."""
+        title = ledger.run_title
+        cases = {
+            "다른 저장소": {"repo": "chart-ai"},
+            "다른 run ID": {"id": 999},
+            "다른 회차": {"run_attempt": 2},
+            "다른 workflow": {"path": ".github/workflows/other.yml"},
+            "다른 시도": {"display_title": title("t1", "x0", TARGET, SHA)},
+            "다른 PR": {"display_title": title("t1", "x1", "ai-hq#153", SHA)},
+            "다른 SHA": {"display_title": title("t1", "x1", TARGET, SHA2)},
+            "다른 업무": {"display_title": title("t2", "x1", TARGET, SHA)},
+            "제목 없음": {"display_title": None},
+            "claim 전 시작": {"started_at": "2026-12-08T00:00:00Z"},
+            "시작 시각 없음": {"started_at": None},
+            "회차 글자": {"run_attempt": "1 "},
+        }
+        for name, bad in cases.items():
+            with self.subTest(name):
                 self.tearDown()
                 self.setUp()
                 ledger.record(appr(), self.path)
                 self.assertTrue(self.claim("x1", run=RUN)[0])
                 later = NOW + timedelta(hours=1)
-                p = Probe(run=bad)
-                self.assertEqual(self.verdicts(later, p), [("x1", "UNKNOWN")])
+                p = Probe(run={"status": "completed", "conclusion": "failure", **bad})
+                self.assertEqual(self.verdicts(later, p), [("x1", "ENDED_UNVERIFIED")])
                 self.assertEqual(ledger.reap(self.path, now=later, probe=p), [])
                 self.assertEqual(self.states(), [("x1", "RUNNING")])
+                self.assertFalse(self.claim("x2", now=later)[0])  # 잠금 유지
 
     def test_finish_extra_cannot_override_fields(self):
         ledger.record(appr(), self.path)
@@ -211,8 +238,12 @@ class ReviewFixes(Base):
                 self.assertTrue(any("금액" in v["why"] for v in ledger.audit(self.path)["violations"]))
 
 
+def _git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout
+
+
 class Anchor(Base):
-    """끝 줄 통째 잘림 자동 탐지: 원장 밖 기준점(HQ_LEDGER_ANCHOR). push 확인 뒤 anchor 로 옮기고, 모든 쓰기 전에 대조."""
+    """끝 줄 통째 잘림 탐지: 원장 밖 기준점(HQ_LEDGER_ANCHOR). 원격 판본으로만 전진, 뒤로 안 감, 자동 재생성 없음 (GPT 재검토 12-11)."""
 
     def setUp(self):
         super().setUp()
@@ -222,58 +253,185 @@ class Anchor(Base):
         self.env.start()
         self.addCleanup(self.env.stop)
 
-    def test_missing_anchor_fails_closed_until_init(self):
+    def push(self):  # 원격 = 지금 로컬이라고 보고 전진 (git 없이 쓰는 경우)
+        return ledger.anchor(self.path.read_text(encoding="utf-8") if self.path.exists() else "")
+
+    def init(self):
+        return ledger.anchor("", init_expect=(0, ledger.GENESIS))
+
+    def test_missing_anchor_is_never_regenerated(self):
         with self.assertRaises(ledger.LedgerError):
-            ledger.record(appr(), self.path)
-        self.assertEqual(ledger.anchor(self.path, init=True), 0)
+            ledger.record(appr(), self.path)  # 기준점 없음 → 쓰기 막힘
+        with self.assertRaises(ledger.LedgerError):
+            self.push()  # 없으면 전진(=새로 만들기)도 거부
+        self.assertFalse(self.anchor.exists())
+        self.assertEqual(self.init(), 0)  # 사람이 값을 넘겨서만
+        with self.assertRaises(ledger.LedgerError):
+            self.init()  # 있으면 init 거부
         ledger.record(appr(), self.path)
-        self.assertEqual(ledger.anchor(self.path), 1)
+        self.assertEqual(self.push(), 1)
+
+    def test_init_needs_exact_values(self):
+        with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: ""}):
+            ledger.record(appr(), self.path)
+        remote = self.path.read_text(encoding="utf-8")
+        head = ledger.read(self.path)[-1]["hash"]
+        for wrong in ((0, ledger.GENESIS), (1, "0" * 64), (2, head)):
+            with self.assertRaises(ledger.LedgerError):
+                ledger.anchor(remote, init_expect=wrong)
+        self.assertFalse(self.anchor.exists())
+        self.assertEqual(ledger.anchor(remote, init_expect=(1, head)), 1)
 
     def _setup_done_run(self):
-        ledger.anchor(self.path, init=True)
+        self.init()
         ledger.record(appr(), self.path)
         self.assertTrue(self.claim("x1")[0])
         ledger.finish("t1", "x1", "COMPLETED", TARGET, SHA, path=self.path, at="2026-12-09T12:05:00Z")
-        self.assertEqual(ledger.anchor(self.path), 3)  # push 확인됐다고 보고 기준점 이동
+        self.assertEqual(self.push(), 3)
         return self.path.read_text(encoding="utf-8").splitlines(keepends=True)
 
-    def test_tail_cut_is_blocked_on_next_write(self):
+    def test_tail_cut_is_blocked_and_anchor_never_retreats(self):
         lines = self._setup_done_run()
         self.path.write_text("".join(lines[:1]), encoding="utf-8")
-        self.assertTrue(ledger.verify(self.path)[0])  # 사슬은 정상으로 보여도
+        self.assertTrue(ledger.verify(self.path)[0])
         ok, why = self.claim("x2")
-        self.assertFalse(ok)  # 기준점 대조로 막힘 (anchor 없을 땐 통과하던 경우)
+        self.assertFalse(ok)
         self.assertIn("짧음", why)
         with self.assertRaises(ledger.LedgerError):
-            ledger.anchor(self.path)  # 기준점은 뒤로 안 감
+            self.push()  # 짧아진 판본으로 기준점 후퇴 거부
+        self.assertEqual(json.loads(self.anchor.read_text())["n"], 3)
 
     def test_tail_rewritten_same_length_is_blocked(self):
         lines = self._setup_done_run()
         self.path.write_text("".join(lines[:2]), encoding="utf-8")
-        # 같은 줄 수로 다른 끝 줄을 사슬 맞춰 새로 씀 (anchor 를 잠깐 끄고)
         with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: ""}):
             ledger.finish("t1", "x1", "FAILED", TARGET, SHA, path=self.path, at="2026-12-09T12:05:00Z")
         self.assertTrue(ledger.verify(self.path)[0])
         ok, why = self.claim("x2")
         self.assertFalse(ok)
         self.assertIn("다름", why)
+        with self.assertRaises(ledger.LedgerError):
+            self.push()
 
-    def test_push_rejected_rollback_still_works(self):
-        ledger.anchor(self.path, init=True)
-        ledger.record(appr(), self.path)
-        ledger.anchor(self.path)  # 승인 줄 push 확인
-        origin = self.path.read_text(encoding="utf-8")
-        self.assertTrue(self.claim("x1")[0])  # 로컬 claim, push 거절 → 기준점 안 옮김
-        self.path.write_text(origin, encoding="utf-8")  # 원격으로 되돌림
-        self.assertTrue(self.claim("x1")[0])  # 다시 claim 가능 (기준점은 원격 확인분만)
+    def test_broken_remote_chain_does_not_move_anchor(self):
+        lines = self._setup_done_run()
+        bad = "".join(lines) + lines[-1]  # 같은 줄 두 번 → seq 불일치
+        with self.assertRaises(ledger.LedgerError):
+            ledger.anchor(bad)
+        self.assertEqual(json.loads(self.anchor.read_text())["n"], 3)
 
-    def test_bad_anchor_file_fails_closed(self):
-        ledger.anchor(self.path, init=True)
-        ledger.record(appr(), self.path)
-        for junk in ("", "{", '{"n": "1", "hash": "x"}', '{"n": -1, "hash": "x"}', '{"n": true, "hash": "x"}'):
+    def test_tampered_anchor_file_fails_closed(self):
+        self._setup_done_run()
+        good = self.anchor.read_text()
+        for junk in ("", "{", '{"n": "1", "hash": "x"}', '{"n": -1, "hash": "x"}', '{"n": true, "hash": "x"}',
+                     json.dumps({"n": 3, "hash": "f" * 64}), json.dumps({"n": 9, "hash": "f" * 64})):
             with self.subTest(junk=junk):
                 self.anchor.write_text(junk, encoding="utf-8")
-                self.assertFalse(self.claim("x1")[0])
+                self.assertFalse(self.claim("x2")[0])
+                with self.assertRaises(ledger.LedgerError):
+                    self.push()  # 깨진 기준점에서 전진(덮어쓰기)도 거부
+        self.anchor.write_text(good)
+
+    def test_concurrent_anchor_updates_keep_the_longest(self):
+        self.init()
+        ledger.record(appr(), self.path)
+        texts = []
+        for i in range(6):  # 판본 1~7줄
+            texts.append(self.path.read_text(encoding="utf-8"))
+            ledger.record(appr(msg=f"cmsg_TESTUSER00000000000001{i:02d}", req=f"cmsg_card00000{i:02d}"), self.path)
+        texts.append(self.path.read_text(encoding="utf-8"))
+        errs = []
+
+        def go(t):
+            try:
+                ledger.anchor(t)
+            except ledger.LedgerError:
+                errs.append(1)  # 이미 더 긴 판본이 들어간 경우(짧은 쪽) — 정상 거부
+        ths = [threading.Thread(target=go, args=(t,)) for t in texts[::-1] * 3]
+        for th in ths:
+            th.start()
+        for th in ths:
+            th.join()
+        self.assertEqual(json.loads(self.anchor.read_text())["n"], 7)  # 순서와 상관없이 가장 긴 판본, 후퇴 없음
+        self.assertEqual([p.name for p in self.anchor.parent.iterdir() if p.name.endswith(".tmp")], [])
+
+    @unittest.skipUnless(shutil.which("git"), "git 필요")
+    def test_real_git_remote_push_flow(self):
+        """합성 원격(bare repo) + 두 기계. 기준점은 원격에 실제로 올라간 판본만 따른다."""
+        root = Path(self.dir.name)
+        remote = root / "remote.git"
+        _git(root, "init", "-q", "--bare", "-b", "main", str(remote))
+        a, b = root / "a", root / "b"
+        _git(root, "clone", "-q", str(remote), str(a))
+        for d in (a,):
+            _git(d, "config", "user.email", "t@example.invalid")
+            _git(d, "config", "user.name", "t")
+        la, lb = a / "ledger.jsonl", b / "ledger.jsonl"
+        with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: ""}):
+            ledger.record(appr(), la)
+        _git(a, "add", "ledger.jsonl")
+        _git(a, "commit", "-q", "-m", "approve")
+        _git(a, "push", "-q", "origin", "HEAD:main")
+        _git(root, "clone", "-q", str(remote), str(b))
+        _git(b, "config", "user.email", "t@example.invalid")
+        _git(b, "config", "user.name", "t")
+        anc_a, anc_b = root / "anc_a", root / "anc_b"
+        head = ledger.read(la)[-1]["hash"]
+        for anc, d in ((anc_a, a), (anc_b, b)):
+            with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: str(anc)}):
+                self.assertEqual(ledger.anchor(ledger.remote_text(d / "ledger.jsonl"), init_expect=(1, head)), 1)
+
+        def commit_push(d, msg):
+            _git(d, "add", "ledger.jsonl")
+            _git(d, "commit", "-q", "-m", msg)
+            return subprocess.run(["git", "-C", str(d), "push", "-q", "origin", "HEAD:main"], capture_output=True).returncode == 0
+
+        with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: str(anc_a)}):
+            self.assertTrue(ledger.claim_at("t1", TARGET, SHA, "xa", 0.2, NOW, path=la)[0])
+            self.assertTrue(commit_push(a, "claim xa"))
+            self.assertEqual(ledger.anchor(ledger.remote_text(la)), 2)  # 원격 확인 뒤 전진
+        with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: str(anc_b)}):
+            self.assertTrue(ledger.claim_at("t1", TARGET, SHA, "xb", 0.2, NOW, path=lb)[0])  # 로컬로는 통과
+            self.assertFalse(commit_push(b, "claim xb"))  # push 거절 → 실행 금지
+            self.assertEqual(ledger.anchor(ledger.remote_text(lb)), 2)  # 기준점은 원격(xa) 판본: 거절된 xb 줄은 안 들어감
+            _git(b, "reset", "-q", "--hard", "origin/main")
+            ok, why = ledger.claim_at("t1", TARGET, SHA, "xb2", 0.2, NOW, path=lb)
+            self.assertFalse(ok)
+            self.assertIn("실행 중", why)  # A 의 실행을 보고 막힘
+        # 원격 끝 줄 잘림 + 강제 push (보호 규칙 없는 보관함 흉내) → 두 기계 모두 막힘, 기준점 후퇴 없음
+        _git(a, "reset", "-q", "--hard", "HEAD~1")
+        _git(a, "push", "-q", "-f", "origin", "HEAD:main")
+        for anc, d in ((anc_a, a), (anc_b, b)):
+            with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: str(anc)}):
+                _git(d, "fetch", "-q", "origin")
+                _git(d, "reset", "-q", "--hard", "origin/main")
+                with self.assertRaises(ledger.LedgerError):
+                    ledger.anchor(ledger.remote_text(d / "ledger.jsonl"))
+                ok, why = ledger.claim_at("t1", TARGET, SHA, "xc", 0.2, NOW, path=d / "ledger.jsonl")
+                self.assertFalse(ok)
+                self.assertIn("짧음", why)
+                self.assertEqual(json.loads(anc.read_text())["n"], 2)
+
+    def test_restore_from_old_backup_is_blocked(self):
+        lines = self._setup_done_run()
+        backup = "".join(lines[:1])  # 승인만 있던 때의 백업
+        self.path.write_text(backup, encoding="utf-8")  # 복원
+        ok, why = self.claim("x9")
+        self.assertFalse(ok)  # 복원 뒤 기존 승인 재사용 차단
+        self.assertIn("짧음", why)
+        self.anchor.unlink()  # 기준점까지 지우면
+        with self.assertRaises(ledger.LedgerError):
+            self.push()  # 자동으로 다시 만들지 않음
+        self.assertFalse(self.claim("x9")[0])
+
+    def test_push_rejected_rollback_still_works(self):
+        self.init()
+        ledger.record(appr(), self.path)
+        self.push()
+        origin = self.path.read_text(encoding="utf-8")
+        self.assertTrue(self.claim("x1")[0])
+        self.path.write_text(origin, encoding="utf-8")
+        self.assertTrue(self.claim("x1")[0])
 
 
 class TailDamage(Base):
@@ -406,7 +564,8 @@ class ApprovalReuse(Base):
         t = NOW
         for i in range(ledger.MAX_TRIES):
             self.assertTrue(self.claim(f"x{i}", now=t, run=RUN)[0], i)
-            p = Probe(run={"status": "completed", "conclusion": "failure", "created_at": (t + timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")})
+            p = Probe(run={"status": "completed", "conclusion": "failure", "started_at": (t + timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")},
+                      attempt=f"x{i}")
             t += timedelta(hours=1)
             self.assertEqual(len(ledger.reap(self.path, now=t, probe=p)), 1)
         self.assertIn("번 시도함", self.claim("x9", now=t)[1])  # 죽고 풀리고를 반복해도 승인 한 건으로 무한 재시도 못 함
