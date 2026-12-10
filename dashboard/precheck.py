@@ -186,17 +186,20 @@ def gate():
     except Exception:
         pass
     # 최신 실행 1건(상태 무관, main). 조회 실패 = None → 전체 확인. 실행 0건 = {} → '사전 점검 없음'
-    runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?branch=main&per_page=1")
-    wr = runs.get("workflow_runs") if isinstance(runs, dict) else None
-    run = None if not isinstance(wr, list) else (wr[0] if wr and isinstance(wr[0], dict) else {})
-    flag = None
-    raw = _gh(f"repos/{OWNER}/{reports.INBOX_REPO}/contents/{FLAG}", raw=True)
-    if raw:
-        try:
-            flag = json.loads(raw)
-        except json.JSONDecodeError:
-            flag = None
-    ok, line = decide(flag, run)
+    try:  # 최신 실행·상태 파일 조회의 어떤 예외(시간 초과·깨진 JSON·이상한 응답)든 조용히 끝내지 않고 전체 확인 (12-10 검토)
+        runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?branch=main&per_page=1")
+        wr = runs.get("workflow_runs") if isinstance(runs, dict) else None
+        run = None if not isinstance(wr, list) else (wr[0] if wr and isinstance(wr[0], dict) else {})
+        flag = None
+        raw = _gh(f"repos/{OWNER}/{reports.INBOX_REPO}/contents/{FLAG}", raw=True)
+        if raw:
+            try:
+                flag = json.loads(raw)
+            except json.JSONDecodeError:
+                flag = None
+        ok, line = decide(flag, run)
+    except Exception as e:  # noqa: BLE001
+        ok, line = False, f"사전 점검 조회 오류 ({type(e).__name__}) → 전체 확인"
     print(line)
     return 0 if ok else 10
 

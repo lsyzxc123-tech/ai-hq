@@ -103,6 +103,50 @@ class GateLatestRun(unittest.TestCase):
             self.assertEqual(precheck.gate(), 10)  # 조회 불가
 
 
+class GateReadErrors(unittest.TestCase):
+    """최신 실행·상태 파일 조회 예외는 gate() 안에서 전체 확인(10). 공통 _gh 는 그대로(예외를 올림)."""
+    QUIET = dict(heal_round=lambda: None, watch_round=lambda: None, stale=lambda: 0, numleak_round=lambda: None, kick=lambda: None)
+
+    def gate_with(self, gh):
+        with patch.multiple(precheck, _gh=gh, **self.QUIET):
+            return precheck.gate()
+
+    def test_timeout_or_broken_json_is_full_check(self):
+        import subprocess
+        ok_runs = {"workflow_runs": [{**FRESH, "updated_at": NOW.strftime("%Y-%m-%dT%H:%M:%SZ")}]}
+        ok_flag = json.dumps({**BASE, "ledger": "OK"})
+
+        def runs_timeout(path, raw=False):
+            if raw:
+                return ok_flag
+            raise subprocess.TimeoutExpired("gh", 60)
+
+        def runs_bad_json(path, raw=False):
+            if raw:
+                return ok_flag
+            raise json.JSONDecodeError("bad", "x", 0)  # _gh 의 json.loads 실패와 같은 예외
+
+        def flag_timeout(path, raw=False):
+            if raw:
+                raise subprocess.TimeoutExpired("gh", 60)
+            return ok_runs
+
+        def flag_broken(path, raw=False):
+            return "{not json" if raw else ok_runs
+
+        def weird(path, raw=False):
+            return 12345 if raw else ["x"]
+        for gh in (runs_timeout, runs_bad_json, flag_timeout, flag_broken, weird):
+            with self.subTest(gh.__name__):
+                self.assertEqual(self.gate_with(gh), 10)
+
+    def test_gh_itself_not_widened(self):
+        """_gh 는 바꾸지 않음: 실패 코드 = None, 시간 초과·JSON 오류는 그대로 올림 (다른 호출자 동작 유지)."""
+        import inspect
+        src = inspect.getsource(precheck._gh)
+        self.assertNotIn("except", src)
+
+
 class WriteLedger(unittest.TestCase):
     def test_write_records_state_and_rejects_other(self):
         with tempfile.TemporaryDirectory() as d, patch.object(precheck.orders, "INBOX", Path(d)), \
