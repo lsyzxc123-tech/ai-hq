@@ -5,6 +5,8 @@
 - 새 보고서: 명부의 비공개 저장소 + 보관함 reports/ (reports.py 와 같은 기준)
 - 승인 버튼: ai-hq decisions.csv 의 PR 마다 마지막 줄이 `처리 대기` 이거나 처리일이 된 `예약`
 결과는 비공개 보관함의 `precheck.json` 에 숫자만 쓴다 (내용이 바뀔 때만 커밋 → 빈 회차에는 커밋 없음).
+같은 회차의 작업 기록판(ledger.py sync) 결과도 `ledger` 칸에 적는다: OK / FAIL. 하나라도 OK 가 아니면 회차 상태는
+PARTIAL(숫자는 썼고 기록판 실패) 또는 FAIL(숫자·보관함 쓰기 실패)이고, 워크플로는 녹색으로 끝나지 않는다 (12-10 P5).
 claude.ai 대시보드 저장 칸은 Actions 가 못 읽으므로 예약 작업이 직접 본다.
 
 예약 작업(Claude)은 첫 단계에서 `python dashboard/precheck.py gate` 하나만 돌린다.
@@ -95,8 +97,16 @@ def count():
     return {"orders": pend, "reports": len(new), "decisions": decisions_due(), "unreadable": sorted(lost)}
 
 
-def write():
+LEDGER_STATES = ("OK", "FAIL")
+
+
+def write(ledger=None):
+    """ledger = 같은 회차 기록판 동기화 결과(OK/FAIL). 빠지면 기록하지 않음 → gate 가 '모름' 으로 전체 확인."""
     data = count()
+    if ledger is not None:
+        if ledger not in LEDGER_STATES:
+            raise ValueError(f"ledger 는 {'/'.join(LEDGER_STATES)} 중 하나")
+        data["ledger"] = ledger
     p = orders.INBOX / FLAG
     text = json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n"
     old = p.read_text(encoding="utf-8") if p.exists() else ""
@@ -128,6 +138,11 @@ def decide(flag, run, now=None):
     lost = flag.get("unreadable")
     if lost is None or lost:
         return False, f"사전 점검이 못 읽은 저장소 {','.join(lost or ['?'])} → 전체 확인"
+    led = flag.get("ledger")
+    if led == "FAIL":
+        return False, "사전 점검 PARTIAL: 작업 기록판 동기화 실패 → 전체 확인 (ledger.py verify 로 사슬 대조)"
+    if led != "OK":
+        return False, "사전 점검 기록판 상태 모름 → 전체 확인"
     total = flag["orders"] + flag["reports"] + flag["decisions"]
     if total == 0:
         return True, "처리할 것 없음"
@@ -431,11 +446,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["count", "write", "gate", "stale", "kick"])
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--ledger", choices=LEDGER_STATES)
     a = ap.parse_args(argv)
     if a.cmd == "count":
         print(json.dumps(count(), ensure_ascii=False))
     elif a.cmd == "write":
-        write()
+        write(a.ledger)
     elif a.cmd == "kick":
         kick()
     elif a.cmd == "stale":

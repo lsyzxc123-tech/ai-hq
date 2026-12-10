@@ -959,6 +959,7 @@
 - [~] 재무 원장 P0: 12-04 정지 = 작업 기록판 입력 끊김(사슬 정상·수집 실패 증거 없음), 비용 장부는 정상. 소급 복구 불가·UNKNOWN 표기, 코드 재발 방지는 A4 머지 뒤 (docs/LEDGER_STOP_ANALYSIS_2026-12-10.md, 12-10)
 - [~] R2 신뢰 가능한 원문 공급·기록 누락 탐지 설계: 서버 필드(read_project_chat) 대조 `reconcile` 설계, 서버 훅은 이 저장소 밖이라 한계 명시, 구조 원인 미해결 유지 (docs/R2_TRUSTED_INTAKE_DESIGN.md, 12-10)
 - [ ] P0-B 실제 사용자 승인 1건 기록·원문 id·SHA 일치·check 차단 실측 (최초 실운영 검증)
+- [~] 사전 점검 회차 상태 OK/PARTIAL/FAIL (사용자 12-10 'HQ precheck P5'): 작업 기록판(ledger.py sync) 실패를 녹색으로 끝내던 결함 → PARTIAL(종료 2)·FAIL(종료 1) 구분, precheck.json `ledger` 칸이 FAIL·모름이면 gate 전체 확인, 실패 회차의 기록판 변경은 안 올림. 합성 시험 10개. PR 작성까지(머지·운영 적용 별도 승인), 예약 시각·DET_FILES 무수정, $0
 - [ ] P1-A 제한적 자동 복구 (별도 승인)
 - [~] P1-B 비서실장 일일 브리핑(읽기·권고 전용) + 동결·일정 단일 표 — 브리핑 `dashboard/brief.py`(사실·추정·미검증·권고 구분, LLM 없음, 시험 55개, 칸 5개 decisions·projects·done·cost·risk 확장) 개발 완료(PAR-C #160 + 확장, 12-09). **예약·채팅 연결·운영 반영은 P0 실운영 검증(12-10) + A2 판정(12-21) 뒤 별도 승인.** 동결 표는 PAR-D
 - [~] 비서실장 중심 대시보드 시제품·연결 설계 (야간 작업 B, 12-09): 합성 자료 시제품 `prototype/chief/index.html`·설계 `docs/CHIEF_DASHBOARD_DESIGN.md`·시험 7개, 읽기 전용, 실제 연결(L1~L4)은 brief.py·호스팅·인증·A4 뒤 별도 승인 (NOT_RUN)

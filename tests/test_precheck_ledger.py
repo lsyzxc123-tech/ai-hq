@@ -1,0 +1,149 @@
+"""사전 점검 회차 상태 OK / PARTIAL / FAIL 시험 (12-10 P5, 네트워크 없음).
+
+원장(작업 기록판) 동기화 실패를 정상 완료로 표시하지 않는지 본다:
+- gate 판정: precheck.json 의 ledger 칸이 FAIL 이면 PARTIAL, 빠지면 '모름' → 둘 다 전체 확인
+- 워크플로 스크립트: 가짜 python·git 으로 합성 실행해 종료 코드 0(OK) / 2(PARTIAL) / 1(FAIL) 과 기록판 변경을 안 올리는지
+"""
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+HQ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HQ / "dashboard"))
+
+import precheck  # noqa: E402
+
+NOW = datetime(2026, 12, 10, 3, 13, tzinfo=timezone.utc)
+FRESH = {"updated_at": "2026-12-10T02:50:00Z"}
+BASE = {"orders": 0, "reports": 0, "decisions": 0, "unreadable": []}
+WF = HQ / ".github/workflows/hq-precheck.yml"
+
+
+class GateLedger(unittest.TestCase):
+    def test_ok_ends_quietly(self):
+        self.assertEqual(precheck.decide({**BASE, "ledger": "OK"}, FRESH, NOW), (True, "처리할 것 없음"))
+
+    def test_fail_is_partial_not_done(self):
+        ok, line = precheck.decide({**BASE, "ledger": "FAIL"}, FRESH, NOW)
+        self.assertFalse(ok)
+        self.assertIn("PARTIAL", line)
+
+    def test_missing_or_odd_state_is_unknown_not_done(self):
+        for flag in (BASE, {**BASE, "ledger": "ok"}, {**BASE, "ledger": None}, {**BASE, "ledger": "WARN"}):
+            ok, line = precheck.decide(flag, FRESH, NOW)
+            self.assertFalse(ok, flag)
+            self.assertIn("모름", line)
+
+    def test_unreadable_still_wins(self):
+        ok, line = precheck.decide({**BASE, "unreadable": ["chart-ai"], "ledger": "OK"}, FRESH, NOW)
+        self.assertFalse(ok)
+        self.assertIn("chart-ai", line)
+
+
+class WriteLedger(unittest.TestCase):
+    def test_write_records_state_and_rejects_other(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(precheck.orders, "INBOX", Path(d)), \
+                patch.object(precheck, "count", lambda: dict(BASE)):
+            precheck.write("FAIL")
+            self.assertEqual(json.loads((Path(d) / "precheck.json").read_text(encoding="utf-8"))["ledger"], "FAIL")
+            precheck.write("OK")
+            self.assertEqual(json.loads((Path(d) / "precheck.json").read_text(encoding="utf-8"))["ledger"], "OK")
+            with self.assertRaises(ValueError):
+                precheck.write("warning")
+            with self.assertRaises(SystemExit):
+                precheck.main(["write", "--ledger", "PASS"])
+
+
+def _script():
+    text = WF.read_text(encoding="utf-8")
+    body = text.split("        run: |\n", 1)[1]
+    return "\n".join(l[10:] if l.startswith(" " * 10) else l for l in body.splitlines()) + "\n"
+
+
+FAKE_PY = """#!/bin/sh
+case "$1" in
+  *ledger.py) echo ledger >> "$LOG"; [ "$LEDGER_RC" = 0 ] && echo new >> ledger.jsonl; exit "$LEDGER_RC";;
+  *precheck.py) echo "write $*" >> "$LOG"; exit "$WRITE_RC";;
+esac
+exit 0
+"""
+FAKE_GIT = """#!/bin/sh
+echo "git $*" >> "$LOG"
+case "$*" in
+  clone*) mkdir -p "$HQ_INBOX"; exit 0;;
+  "diff --cached --quiet") exit "$DIFF_RC";;
+  push*) exit "$PUSH_RC";;
+esac
+exit 0
+"""
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which("sh") and shutil.which("bash"), "POSIX 셸 필요")
+class WorkflowStates(unittest.TestCase):
+    def run_wf(self, ledger_rc=0, write_rc=0, diff_rc=1, push_rc=0):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        bin_ = d / "bin"
+        bin_.mkdir()
+        for name, src in (("python", FAKE_PY), ("git", FAKE_GIT), ("pip", "#!/bin/sh\nexit 0\n"), ("sleep", "#!/bin/sh\nexit 0\n")):
+            f = bin_ / name
+            f.write_text(src, encoding="utf-8")
+            f.chmod(f.stat().st_mode | stat.S_IEXEC)
+        log = d / "log"
+        env = {"PATH": f"{bin_}:/usr/bin:/bin", "LOG": str(log), "HQ_INBOX": str(d / "inbox"), "GITHUB_WORKSPACE": str(d),
+               "HQ_INBOX_TOKEN": "x", "LEDGER_RC": str(ledger_rc), "WRITE_RC": str(write_rc), "DIFF_RC": str(diff_rc),
+               "PUSH_RC": str(push_rc)}
+        p = subprocess.run(["bash", "-e", "-c", _script()], env=env, capture_output=True, text=True, timeout=30)
+        return p.returncode, p.stdout, log.read_text(encoding="utf-8")
+
+    def test_ok(self):
+        rc, out, log = self.run_wf()
+        self.assertEqual(rc, 0)
+        self.assertIn("OK: 기록함", out)
+        self.assertIn("--ledger OK", log)
+        self.assertIn("git add ledger.jsonl", log)
+
+    def test_ok_nothing_changed(self):
+        rc, out, _ = self.run_wf(diff_rc=0)
+        self.assertEqual((rc, out.strip()), (0, "OK: 바뀐 것 없음"))
+
+    def test_ledger_fail_is_partial_not_green(self):
+        rc, out, log = self.run_wf(ledger_rc=1)
+        self.assertEqual(rc, 2)
+        self.assertIn("PARTIAL", out)
+        self.assertIn("--ledger FAIL", log)
+        self.assertNotIn("git add ledger.jsonl", log)  # 실패한 회차의 기록판 변경은 올리지 않음
+        self.assertIn("git checkout -q -- ledger.jsonl", log)
+
+    def test_ledger_fail_unchanged_is_still_partial(self):
+        rc, out, _ = self.run_wf(ledger_rc=1, diff_rc=0)
+        self.assertEqual(rc, 2)
+        self.assertIn("PARTIAL", out)
+
+    def test_count_fail_is_fail(self):
+        rc, out, _ = self.run_wf(write_rc=1)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL: 세기 실패", out)
+
+    def test_push_fail_three_times_is_fail(self):
+        rc, out, log = self.run_wf(push_rc=1)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL: 보관함에 못 씀", out)
+        self.assertEqual(log.count("git push"), 3)
+
+    def test_no_silent_warning_left(self):
+        text = WF.read_text(encoding="utf-8")
+        self.assertNotIn('|| echo "기록판 쓰기 실패', text)
+        self.assertIn('cron: "47 * * * *"', text)  # 예약 시각 그대로
+
+
+if __name__ == "__main__":
+    unittest.main()

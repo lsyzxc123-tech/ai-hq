@@ -13,7 +13,7 @@ import precheck  # noqa: E402
 
 HEAD = "at,repo,number,decision,status,note,source\n"
 NOW = datetime(2026, 12, 3, 3, 13, tzinfo=timezone.utc)
-ZERO = {"orders": 0, "reports": 0, "decisions": 0, "unreadable": []}
+ZERO = {"orders": 0, "reports": 0, "decisions": 0, "unreadable": [], "ledger": "OK"}
 
 
 def run(minutes_ago):
