@@ -907,7 +907,7 @@
 - [x] 폰 시제품 후속(격리·합성): 거절·보류 명령은 SyntheticConsole 에만(운영 Console 불변), 사용성 점검 스크립트, 실기기 확인용 새 비공개 artifact (docs/PHONE_CHIEF_MVP.md, 12-10)
 - [x] 본사 상황판 "지시" 화면을 비서실장 채팅으로: 격리 조각 + 미리보기 빌더 + 시험, page.html·build.py 수정 0 (docs/HQ_CHAT_FRAGMENT.md, 합치기는 12-21 동결 해제·인증 해결·별도 승인 뒤, 12-10)
 - [x] 명령 입력→send→원장→업무 배정 연결 설계 + Claude 로 명령 넘기는 경로 9개 조사(인증·비용·한계), 설계만 (docs/COMMAND_PATH_DESIGN.md, 5슬롯 시험 슬롯 3, 12-10)
-- [~] E-1 댓글 깨움 실험(기준 사전 고정, 사용자 댓글 1개 대기) + G2 중복 묶기·G3 배정 1차 합성 시험 22개 통과 (docs/E1_COMMENT_WAKE_TEST.md, prototype/hq_chat/intake.py, 12-10)
+- [~] E-1 댓글 깨움 실험: 시도 1 깨움 미수신(댓글이 Claude 에게 "보냄" 상태 아님, sent_by_user=false) → 시도 2 대기. G2 중복 묶기·G3 배정 1차 합성 시험 22개 통과 (docs/E1_COMMENT_WAKE_TEST.md, prototype/hq_chat/intake.py, 12-10)
 - [~] A4 fail-closed 구현 (사용자 12-10 P0, 합성 검증까지·운영 활성화 NOT_RUN): ledger.py — claim 줄에 승인 근거 기록, `attempt` 는 claim 뒤 COMPLETED·FAILED 만, 승인 줄 필드·key 재검증(손조작 거부), 운영 함수에서 시각 주입 제거, `audit`(claim 재확인·UNCLAIMED 집계), 합성 시험 29개·독립 검토 1회 반영 (docs/A4_FAILCLOSED_SPEC.md). A4 P0 = PARTIAL (사용자 12-10): claim 안 부르는 실행 길·actor 무서명은 S4·D3(재심사 대기)·D4 — 운영 안전성 완료 선언 X. D2(assurance 5상태: 입증되는 UNSIGNED·UNKNOWN·INVALID만 사용, 판정 불변, 화면·브리핑 표시)는 12-10 구현·합성 검증, D3 는 설계 검토·검증 계획만(docs/A4_D3_REVIEW_PLAN.md)
 - [ ] C3 진입 전 실제 검증 도구: 외부 단조 기준점 복원·이관·단일 사용자 {관문 G-P2-RESTORE}
 - [ ] Phase 8 실행 파일 지문 불일치 시 시작 거부 (실제 호스트) {관문 G-P8-INTEGRITY}
