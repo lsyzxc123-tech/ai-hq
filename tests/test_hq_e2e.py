@@ -703,8 +703,10 @@ class E2E(HubBase):
         self.assertEqual(self.hub_state(run), "failed")
         self.assertEqual([r["state"] for r in self.rows("실행")], ["RUNNING", "FAILED"] * 3)
         self.assertEqual(self.q.reports("securities"), [])
+        f.decide(run, hub=False)  # 원장 재승인(시도 상한 초기화) 뒤에도 Hub 가 끝난 작업을 다시 집지 않는다
         f.execute(run)
         self.assertNotEqual(run.status, "EXECUTED")  # 끝난 작업은 다시 안 돈다
+        self.assertEqual(run.status, "NOT_STARTED", run.why)  # 막은 쪽이 원장(시도 상한)이 아니라 Hub 여야 함
 
 
 class DefectInjection(unittest.TestCase):

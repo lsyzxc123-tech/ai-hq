@@ -32,6 +32,7 @@
   python dashboard/ledger.py check   --task T --target repo#N --sha <40자> --cost X [--attempt ID]   # 읽기만. 통과 0, 막힘 1
   python dashboard/ledger.py claim   --task T --target repo#N --sha <40자> --cost X --attempt ID [--run <Actions 실행 주소>]  # 확인 + RUNNING 을 잠금 안에서 한 번에 (승인 1건당 MAX_TRIES 번)
   python dashboard/ledger.py ended   [--write]  # 열린 시도 판정: 임대 만료 ≠ 종료. --write 는 증거 있는 것(PR 머지 확인·실행 종료+미머지)만 끝 줄 기록, 재실행 안 함
+  python dashboard/ledger.py anchor  [--init]  # push 확인 뒤: 지금 원장을 기준점으로 (HQ_LEDGER_ANCHOR 파일). 설정되면 모든 쓰기가 기준점 대조 (끝 줄 잘림·고쳐 쓰기 → 막음)
   python dashboard/ledger.py verify  [--against 이전 사본]   # 사슬 확인 (+ 이전 사본 줄이 그대로 앞에 있는지 = 끝 줄 잘림 탐지). 깨졌으면 종료 코드 1
   python dashboard/ledger.py show     # 최근 줄 (JSON)
 """
@@ -217,6 +218,45 @@ def _unlock(fd):
         os.close(fd)
 
 
+ANCHOR_ENV = "HQ_LEDGER_ANCHOR"  # 실행 기계의 원장 밖 파일 (원격 push 가 확인된 줄 수·해시). 설정돼 있으면 모든 쓰기 전에 대조
+
+
+def _anchor_file():
+    v = os.environ.get(ANCHOR_ENV, "").strip()
+    return Path(v) if v else None
+
+
+def _check_anchor(rows):
+    """사슬은 끝 줄 통째 잘림·통째 고쳐 쓰기를 못 잡는다 → 원장 밖에 둔 기준점(n, hash)과 대조. 설정 안 됐으면 건너뜀."""
+    f = _anchor_file()
+    if f is None:
+        return
+    try:
+        a = json.loads(f.read_text(encoding="utf-8"))
+        n, h = a["n"], a["hash"]
+        _need(isinstance(n, int) and not isinstance(n, bool) and n >= 0 and isinstance(h, str), "형식")
+    except (OSError, ValueError, KeyError, TypeError, LedgerError):
+        raise LedgerError(f"기준점({ANCHOR_ENV}) 파일이 없거나 못 읽음 — 사람이 확인할 때까지 쓰지 않음 (처음이면 ledger.py anchor --init)")
+    if len(rows) < n:
+        raise LedgerError(f"원장이 기준점보다 짧음 ({n} → {len(rows)}줄) — 끝 줄 잘림 의심, 쓰지 않음")
+    if n and rows[n - 1].get("hash") != h:
+        raise LedgerError(f"원장 {n}번째 줄이 기준점과 다름 — 고쳐 쓰기 의심, 쓰지 않음")
+
+
+def anchor(path=PATH, init=False):
+    """원격 push 가 확인된 뒤 부른다: 지금 원장(사슬 정상)을 기준점으로. 기준점은 앞으로만 간다 (줄이면 거부). → 줄 수"""
+    f = _anchor_file()
+    _need(f is not None, f"{ANCHOR_ENV} 미설정")
+    ok, n, last, bad = verify(path)
+    _need(ok, f"사슬 깨짐({bad}번째 줄) — 기준점 안 옮김")
+    if not (init and not f.exists()):
+        _check_anchor(read(path))
+    tmp = f.with_name(f".{f.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({"n": n, "hash": last if n else GENESIS}), encoding="utf-8")
+    os.replace(tmp, f)
+    return n
+
+
 def _append(path, entries, guard=None, unique_msg=False):
     """잠금 안에서 사슬을 다시 읽고 확인한 뒤 덧붙인다. 전체를 임시 파일에 쓰고 교체해 반쪽 줄이 안 남는다. → 덧붙인 수.
     같은 key 가 이미 있으면 건너뜀 (같은 명령을 다시 돌려도 안전)."""
@@ -226,6 +266,7 @@ def _append(path, entries, guard=None, unique_msg=False):
         ok, n, prev, bad = verify(path)
         if not ok:
             raise LedgerError(f"기록판 사슬이 {bad}번째 줄에서 깨짐 — 사람이 확인할 때까지 더 쓰지 않음")
+        _check_anchor(read(path))
         if guard is not None:
             guard(read(path))  # 잠금 안에서 확인 (claim: 확인과 RUNNING 기록 사이 틈 없음)
         have = {r.get("key") for r in read(path)}
@@ -301,6 +342,11 @@ def _cost(v):
         raise LedgerError("cost 는 0 이상 숫자 또는 UNKNOWN")
     _need(c >= 0 and c == c and c != float("inf"), "cost 는 0 이상 숫자 또는 UNKNOWN")
     return c
+
+
+def _money_ok(v):
+    """claim 이 쓰는 금액 모양: 0 이상 유한 숫자 (bool·문자열·NaN·무한 아님)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and 0 <= v != float("inf")
 
 
 def _at(at):
@@ -489,6 +535,10 @@ def _check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
                 and r.get("approval_seq") == last["seq"])
     if tries >= MAX_TRIES:
         return False, f"승인 {last['seq']}번째 줄로 이미 {tries}번 시도함 (승인 1건당 {MAX_TRIES}번) — 재승인 필요"
+    mine_runs = [r for r in rows if r.get("kind") == "실행" and r.get("via") == "claim" and r.get("state") == "RUNNING"
+                 and r.get("approval_seq") == last["seq"]]
+    if any(not _money_ok(r.get("cost_usd")) for r in mine_runs):
+        return False, f"승인 {last['seq']}번째 줄을 쓴 claim 줄에 금액 형식 불량 — 손조작 의심, 막음"
     if ap != "UNKNOWN":  # 승인 금액 = 그 승인으로 나갈 수 있는 최대 금액 (시도 누적, 실패한 시도도 셈 — 실제 청구 여부를 모름)
         used = sum(r.get("cost_usd") for r in rows if r.get("kind") == "실행" and r.get("via") == "claim" and r.get("state") == "RUNNING"
                    and r.get("approval_seq") == last["seq"] and isinstance(r.get("cost_usd"), (int, float)) and not isinstance(r.get("cost_usd"), bool))
@@ -588,6 +638,7 @@ def finish(task, attempt, state, target, sha, result="", evidence="", path=PATH,
     """실행 끝 기록 (COMPLETED·FAILED 만). 같은 task·attempt·target·sha 의 claim 줄이 있고 아직 안 끝났을 때만 쓴다.
     RUNNING 은 claim 만 기록한다 → claim 을 안 거친 실행 줄을 이 명령으로 만들 수 없다."""
     _need(state in ("COMPLETED", "FAILED"), "attempt 명령은 COMPLETED·FAILED 만 기록 — RUNNING 은 claim 만 쓴다")
+    _need(set(extra or {}) <= {"via", "verdict"} and (extra or {}).get("via") in (None, "ended"), "끝 줄 추가 칸은 via(ended)·verdict 만")
     entry = attempt_entry(task, attempt, state, target, sha, result, evidence, at=at, extra=extra)
 
     def guard(rows):
@@ -613,7 +664,9 @@ class GhProbe:
     def run(url):
         m = RUN_RE.match(url or "") and re.search(r"github\.com/([^/]+)/([^/]+)/actions/runs/([0-9]+)", url)
         d = expiry._gh_json(f"repos/{m.group(1)}/{m.group(2)}/actions/runs/{m.group(3)}") if m else None
-        return {"status": d.get("status"), "conclusion": d.get("conclusion")} if isinstance(d, dict) else None
+        if not isinstance(d, dict):
+            return None
+        return {"status": d.get("status"), "conclusion": d.get("conclusion"), "repo": m.group(2), "created_at": d.get("created_at")}
 
 
 # ended 판정 (RUNNING 시도마다). 임대(ORPHAN_H) 만료는 '실행 종료'가 아니다 — 종료는 증거로만 본다.
@@ -659,6 +712,14 @@ def ended(path=PATH, now=None, probe=GhProbe):
             item.update(verdict="CONFLICT", why="대상 PR 이 머지 없이 닫힘 — 사람 확인")
             continue
         r = probe.run(run) if run else None
+        if r is not None:  # 주소는 claim 쪽이 적는 값 → 이 시도의 실행인지 확인 (대상 저장소의 실행 · claim 뒤 시작). 아니면 증거로 안 씀
+            try:
+                mine = (not m or r.get("repo") == m.group(1)) and _iso(r.get("created_at"), "created_at") >= _iso(o["at"], "at") - SKEW
+            except LedgerError:
+                mine = False
+            if not mine:
+                item.update(verdict="UNKNOWN", why="run 주소가 이 시도의 실행인지 확인 못 함(저장소·시작 시각) — 판정 안 함")
+                continue
         done = bool(r) and r.get("status") == "completed"
         if done and pr:
             item.update(verdict="ENDED_NOT_DONE", why=f"실행 종료({r.get('conclusion')}) 확인 · 대상 PR 미머지", evidence=run)
@@ -743,6 +804,9 @@ def audit(path=PATH):
             out["claims"] += 1
             if "approval_seq" not in r or "cost_usd" not in r:  # 옛 형식 예외 없음 (운영 기록판에 claim 0건): 근거 없는 claim 줄 = 위반
                 out["violations"].append({"seq": r["seq"], "why": "claim 줄에 승인 근거 칸이 없음"})
+                continue
+            if not _money_ok(r["cost_usd"]):
+                out["violations"].append({"seq": r["seq"], "why": "claim 줄 금액이 0 이상 유한 숫자가 아님"})
                 continue
             good, why, last = _check_core(allrows[:i], r["task"], r["target"], r["sha"], _iso(r["at"], "at"), r["cost_usd"], None)
             out["replayed"] += 1
@@ -911,7 +975,7 @@ def write_reconcile_state(path, result, since=None, now=None, error=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim", "orphans", "ended", "audit",
+    ap.add_argument("cmd", choices=["sync", "verify", "show", "order", "approve", "attempt", "correct", "check", "claim", "orphans", "ended", "anchor", "audit",
                                    "intake", "reconcile"])
     for k in ("task", "msg", "note", "req", "decision", "actor", "target", "sha", "scope", "cost", "expires", "attempt",
               "state", "result", "evidence", "why", "run", "against"):
@@ -921,6 +985,7 @@ def main(argv=None):
     ap.add_argument("--since")
     ap.add_argument("--seq", type=int)
     ap.add_argument("--write", action="store_true")
+    ap.add_argument("--init", action="store_true")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "reconcile":
@@ -978,6 +1043,12 @@ def main(argv=None):
         bad_n = len(r["violations"]) + len(r["unclaimed"])
         print(f"claim {r['claims']}건(다시 확인 {r['replayed']}) · 위반 {len(r['violations'])} · claim 안 거친 실행 줄 {len(r['unclaimed'])}")
         sys.exit(1 if bad_n else 0)
+    if a.cmd == "anchor":
+        try:
+            print(f"기준점 {anchor(init=a.init)}줄")
+        except (LedgerError, OSError) as e:
+            sys.exit(f"기준점 실패: {e}")
+        return
     if a.cmd == "ended":
         try:
             found = ended()

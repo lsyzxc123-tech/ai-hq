@@ -47,7 +47,10 @@ class Probe:
 
     def run(self, url):
         self.calls.append(("run", url))
-        return None if self.run_fail else (dict(self._run) if self._run else {"status": "in_progress", "conclusion": None})
+        if self.run_fail:
+            return None
+        base = {"status": "in_progress", "conclusion": None, "repo": "ai-hq", "created_at": "2026-12-09T12:00:30Z"}
+        return {**base, **(self._run or {})}
 
 
 class Base(unittest.TestCase):
@@ -165,6 +168,112 @@ class DeadAttempt(Base):
             ok, why = self.claim("x1", run=bad)
             self.assertFalse(ok, bad)
         self.assertEqual(self.states(), [])
+
+
+class ReviewFixes(Base):
+    """독립 검토(12-11) 지적: run 주소 바인딩·끝 줄 추가 칸 제한·손으로 쓴 claim 금액."""
+
+    def test_run_from_other_repo_or_before_claim_is_not_evidence(self):
+        for bad in ({"status": "completed", "repo": "chart-ai"}, {"status": "completed", "created_at": "2026-12-08T00:00:00Z"},
+                    {"status": "completed", "created_at": None}):
+            with self.subTest(bad=bad):
+                self.tearDown()
+                self.setUp()
+                ledger.record(appr(), self.path)
+                self.assertTrue(self.claim("x1", run=RUN)[0])
+                later = NOW + timedelta(hours=1)
+                p = Probe(run=bad)
+                self.assertEqual(self.verdicts(later, p), [("x1", "UNKNOWN")])
+                self.assertEqual(ledger.reap(self.path, now=later, probe=p), [])
+                self.assertEqual(self.states(), [("x1", "RUNNING")])
+
+    def test_finish_extra_cannot_override_fields(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(self.claim("x1")[0])
+        for extra in ({"state": "RUNNING"}, {"task": "other"}, {"key": "c:x:dup"}, {"via": "claim"}, {"run": RUN}):
+            with self.assertRaises(ledger.LedgerError, msg=extra):
+                ledger.finish("t1", "x1", "FAILED", TARGET, SHA, path=self.path, at="2026-12-09T12:05:00Z", extra=extra)
+        self.assertEqual(self.states(), [("x1", "RUNNING")])
+
+    def test_hand_written_claim_with_bad_amount_blocks_and_audit_flags(self):
+        for bad in ("0.9", float("nan"), -100, True, "UNKNOWN", float("inf")):
+            with self.subTest(bad=repr(bad)):
+                self.tearDown()
+                self.setUp()
+                ledger.record(appr(cost=1), self.path)
+                forged = ledger.attempt_entry("t1", "f1", "RUNNING", TARGET, SHA, at="2026-12-09T11:30:00Z",
+                                              extra={"via": "claim", "approval_seq": 1, "approval_msg": MSG, "cost_usd": bad})
+                ledger.record(forged, self.path)
+                ledger.record(ledger.attempt_entry("t1", "f1", "FAILED", TARGET, SHA, at="2026-12-09T11:31:00Z"), self.path)
+                ok, why = self.claim("x1", cost=0.9)
+                self.assertFalse(ok)
+                self.assertIn("금액 형식 불량", why)
+                self.assertTrue(any("금액" in v["why"] for v in ledger.audit(self.path)["violations"]))
+
+
+class Anchor(Base):
+    """끝 줄 통째 잘림 자동 탐지: 원장 밖 기준점(HQ_LEDGER_ANCHOR). push 확인 뒤 anchor 로 옮기고, 모든 쓰기 전에 대조."""
+
+    def setUp(self):
+        super().setUp()
+        self.anchor = Path(self.dir.name) / "anchor" / "ledger.anchor"
+        self.anchor.parent.mkdir()
+        self.env = mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: str(self.anchor)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_missing_anchor_fails_closed_until_init(self):
+        with self.assertRaises(ledger.LedgerError):
+            ledger.record(appr(), self.path)
+        self.assertEqual(ledger.anchor(self.path, init=True), 0)
+        ledger.record(appr(), self.path)
+        self.assertEqual(ledger.anchor(self.path), 1)
+
+    def _setup_done_run(self):
+        ledger.anchor(self.path, init=True)
+        ledger.record(appr(), self.path)
+        self.assertTrue(self.claim("x1")[0])
+        ledger.finish("t1", "x1", "COMPLETED", TARGET, SHA, path=self.path, at="2026-12-09T12:05:00Z")
+        self.assertEqual(ledger.anchor(self.path), 3)  # push 확인됐다고 보고 기준점 이동
+        return self.path.read_text(encoding="utf-8").splitlines(keepends=True)
+
+    def test_tail_cut_is_blocked_on_next_write(self):
+        lines = self._setup_done_run()
+        self.path.write_text("".join(lines[:1]), encoding="utf-8")
+        self.assertTrue(ledger.verify(self.path)[0])  # 사슬은 정상으로 보여도
+        ok, why = self.claim("x2")
+        self.assertFalse(ok)  # 기준점 대조로 막힘 (anchor 없을 땐 통과하던 경우)
+        self.assertIn("짧음", why)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.anchor(self.path)  # 기준점은 뒤로 안 감
+
+    def test_tail_rewritten_same_length_is_blocked(self):
+        lines = self._setup_done_run()
+        self.path.write_text("".join(lines[:2]), encoding="utf-8")
+        # 같은 줄 수로 다른 끝 줄을 사슬 맞춰 새로 씀 (anchor 를 잠깐 끄고)
+        with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: ""}):
+            ledger.finish("t1", "x1", "FAILED", TARGET, SHA, path=self.path, at="2026-12-09T12:05:00Z")
+        self.assertTrue(ledger.verify(self.path)[0])
+        ok, why = self.claim("x2")
+        self.assertFalse(ok)
+        self.assertIn("다름", why)
+
+    def test_push_rejected_rollback_still_works(self):
+        ledger.anchor(self.path, init=True)
+        ledger.record(appr(), self.path)
+        ledger.anchor(self.path)  # 승인 줄 push 확인
+        origin = self.path.read_text(encoding="utf-8")
+        self.assertTrue(self.claim("x1")[0])  # 로컬 claim, push 거절 → 기준점 안 옮김
+        self.path.write_text(origin, encoding="utf-8")  # 원격으로 되돌림
+        self.assertTrue(self.claim("x1")[0])  # 다시 claim 가능 (기준점은 원격 확인분만)
+
+    def test_bad_anchor_file_fails_closed(self):
+        ledger.anchor(self.path, init=True)
+        ledger.record(appr(), self.path)
+        for junk in ("", "{", '{"n": "1", "hash": "x"}', '{"n": -1, "hash": "x"}', '{"n": true, "hash": "x"}'):
+            with self.subTest(junk=junk):
+                self.anchor.write_text(junk, encoding="utf-8")
+                self.assertFalse(self.claim("x1")[0])
 
 
 class TailDamage(Base):
@@ -288,19 +397,19 @@ class ApprovalReuse(Base):
             self.fail(f"x{i}")
         ok, why = self.claim("x9")
         self.assertFalse(ok)
-        self.assertIn("재승인", why)
+        self.assertIn("번 시도함", why)
         ledger.record(appr(msg=MSG2, req="cmsg_card0000002"), self.path)  # 사람이 새로 승인하면 다시 셈
         self.assertTrue(self.claim("x9")[0])
 
     def test_reaped_failures_count_as_tries(self):
         ledger.record(appr(), self.path)
-        p = Probe(run={"status": "completed", "conclusion": "failure"})
         t = NOW
         for i in range(ledger.MAX_TRIES):
             self.assertTrue(self.claim(f"x{i}", now=t, run=RUN)[0], i)
+            p = Probe(run={"status": "completed", "conclusion": "failure", "created_at": (t + timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")})
             t += timedelta(hours=1)
             self.assertEqual(len(ledger.reap(self.path, now=t, probe=p)), 1)
-        self.assertFalse(self.claim("x9", now=t)[0])  # 죽고 풀리고를 반복해도 승인 한 건으로 무한 재시도 못 함
+        self.assertIn("번 시도함", self.claim("x9", now=t)[1])  # 죽고 풀리고를 반복해도 승인 한 건으로 무한 재시도 못 함
 
     def test_approved_amount_is_cumulative_across_attempts(self):
         ledger.record(appr(cost=1), self.path)
@@ -314,7 +423,7 @@ class ApprovalReuse(Base):
         self.assertIn("누적 초과", why)
         self.assertTrue(self.claim("x2", cost=0.2)[0])  # 합 1.0 = 승인 금액까지는 됨
         self.fail("x2")
-        self.assertFalse(self.claim("x3", cost=0)[0])  # 그 뒤엔 횟수 상한
+        self.assertIn("번 시도함", self.claim("x3", cost=0)[1])  # 그 뒤엔 횟수 상한
 
     def test_worst_case_spend_per_approval_is_the_approved_amount(self):
         ledger.record(appr(cost=1), self.path)
