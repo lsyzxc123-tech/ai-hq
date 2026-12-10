@@ -10,7 +10,7 @@ import threading
 import unittest
 
 from hq_cost import costgate as cg
-from hq_cost.costgate import Busy, CostBlocked, open_gate
+from hq_cost.costgate import Busy, CostBlocked, approval_message, open_gate, to_micro
 from tests.costgate_helpers import TGate as Gate, guarded_call, run_with_retries
 from tests.test_costgate import DAY, Base, Clock
 
@@ -207,15 +207,28 @@ class C_FailClosed(Base):
             open_gate({"HQ_COST_DB": "cost.sqlite"})
 
     def test_open_gate_works_when_connected_and_still_needs_an_approval(self):
-        a = self.gate(require_approval=True)
-        a.grant("ap", "pta", 1.0, 2, self.clock() + DAY, actor="user", evidence="card")
-        a.close()
-        g = open_gate({"HQ_COST_DB": self.path}, clock=self.clock)
+        import base64
+        import hashlib
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives import serialization as ser
+        key = Ed25519PrivateKey.generate()
+        raw = key.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+        pub = os.path.join(self.dir.name, "approver.pub")
+        with open(pub, "w", encoding="ascii") as f:
+            f.write(base64.b64encode(raw).decode() + "\nref cmsg_TEST\n")
+        self.gate().close()
+        env = {"HQ_COST_DB": self.path, "HQ_APPROVER_PUB": pub, "HQ_APPROVER_FP": hashlib.sha256(raw).hexdigest()[:16]}
+        g = open_gate(env, clock=self.clock)
         self.addCleanup(g.close)
+        exp = self.clock() + DAY
+        sig = base64.b64encode(key.sign(approval_message("grant", g.ledger_id, "ap", "pta", to_micro(1.0), 2, exp))).decode()
         with self.assertRaises(CostBlocked):
             self._call(g)                                   # real Gate: no approval id, no call
+        g.grant("ap", "pta", 1.0, 2, exp, actor="user", evidence="card", signature=sig)
         self._call(g, approval="ap")
         self.assertEqual(self.sent, [1])
+        with self.assertRaises(CostBlocked):                # no pinned key file at all: not connected
+            open_gate({"HQ_COST_DB": self.path})
 
     def test_gate_without_approval_blocks_and_sends_nothing(self):
         g = self.gate(require_approval=True)

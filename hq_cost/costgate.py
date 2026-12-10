@@ -25,6 +25,8 @@ The month cap can be lowered by configuration, never raised above MONTH_CEILING_
 """
 from __future__ import annotations
 
+import contextvars
+import hashlib
 import json
 import os
 import re
@@ -36,7 +38,8 @@ from decimal import ROUND_CEILING, Decimal, InvalidOperation
 MICRO = 1_000_000
 MONTH_CEILING_MICRO = 50 * MICRO     # hard ceiling in code: configuration may lower the cap, never raise it
 MAX_CALL_MICRO = 1 * MICRO           # one call above this needs a human decision (cost rule: $1 per run)
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+LEGACY_SCHEMAS = (2, 3, 4)                   # older ledger layouts migrate() can lift; nothing else is opened
 DEFAULT_MAX_INFLIGHT = 1                   # first runs: one paid call at a time (user 12-11); raise only by a recorded decision
 MAX_INFLIGHT_CEILING = 8                    # code ceiling; a ledger may store a lower value, a connection may never raise it
 MAX_APPROVAL_TTL_MS = 30 * 24 * 3600 * 1000  # an approval can be granted for at most 30 days
@@ -44,6 +47,7 @@ DEFAULT_LEASE_MS = 30 * 60 * 1000          # a reservation with no heartbeat for
 DEFAULT_STALE_MS = 7 * 24 * 3600 * 1000    # PENDING this old blocks its project until a human reconciles
 CLOCK_TOLERANCE_MS = 5 * 60 * 1000
 MAX_ATTEMPTS = 6
+BATCH_LEASE_MS = 26 * 3600 * 1000            # a Message Batch may take up to 24 h; its reservation must outlive that
 
 RESERVED, COMMITTED, PENDING, RELEASED = "RESERVED", "COMMITTED", "PENDING", "RELEASED"
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:#@/+-]{0,119}$")
@@ -55,7 +59,13 @@ _SCHEMA = (
         state TEXT NOT NULL CHECK(state IN ('RESERVED','COMMITTED','PENDING','RELEASED')),
         sent INTEGER NOT NULL DEFAULT 0 CHECK(sent IN (0,1)), overrun INTEGER NOT NULL DEFAULT 0,
         reserved_ms INTEGER NOT NULL, beat_ms INTEGER NOT NULL, closed_ms INTEGER, reason TEXT NOT NULL DEFAULT '',
-        approval_id TEXT)""",
+        approval_id TEXT, provider_ref TEXT, lease_ms INTEGER)""",
+    """CREATE UNIQUE INDEX calls_provider_ref ON calls(provider_ref) WHERE provider_ref IS NOT NULL""",
+    """CREATE TABLE items (provider_ref TEXT PRIMARY KEY, call_id TEXT NOT NULL, actual_micro INTEGER NOT NULL CHECK(actual_micro >= 0),
+        at INTEGER NOT NULL)""",
+    """CREATE INDEX items_call ON items(call_id)""",
+    """CREATE TABLE corrections (id INTEGER PRIMARY KEY, call_id TEXT NOT NULL, period TEXT NOT NULL, delta_micro INTEGER NOT NULL CHECK(delta_micro != 0),
+        evidence TEXT NOT NULL, actor TEXT NOT NULL, sig TEXT NOT NULL, at INTEGER NOT NULL)""",
     """CREATE TABLE approvals (approval_id TEXT PRIMARY KEY, project TEXT NOT NULL, max_micro INTEGER NOT NULL CHECK(max_micro > 0),
         max_calls INTEGER NOT NULL CHECK(max_calls > 0), expires_ms INTEGER NOT NULL, granted_ms INTEGER NOT NULL,
         actor TEXT NOT NULL, evidence TEXT NOT NULL, revoked_ms INTEGER, sig TEXT NOT NULL)""",
@@ -104,6 +114,16 @@ def period_of(at_ms: int) -> str:
 def _ident(value, name):
     if not isinstance(value, str) or not _ID.match(value):
         raise CostBlocked(f"{name}: invalid identifier")
+    return value
+
+
+_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:#@/+=-]{0,159}$")
+
+
+def _ref(value) -> str:
+    """A provider-side reference (message id, batch id, batch result id): the key that makes booking idempotent."""
+    if not isinstance(value, str) or not _REF.match(value):
+        raise CostBlocked("provider_ref: invalid reference")
     return value
 
 
@@ -172,20 +192,97 @@ def worst_case_micro(model: str, input_tokens: int, max_output_tokens: int) -> i
     return max(1, -(-total // MICRO))
 
 
+def usage_cost_micro(model: str, response) -> int:
+    """Cost of one reply computed by the gate from the reply's own `usage` and the verified price table (review C-12): the caller
+    supplies no dollar figure. Cache writes are priced at 2x input (the dearest case), cache reads at 0.1x, and anything the
+    table cannot price (a server tool, another model, odd numbers) raises, which leaves the call PENDING."""
+    if model not in PRICES_MICRO:
+        raise CostBlocked("model has no verified price")
+    if getattr(response, "model", None) != model:
+        raise CostBlocked("reply was served by another model than the one reserved")
+    u = getattr(response, "usage", None)
+    if u is None:
+        raise CostBlocked("reply has no usage")
+
+    def n(name, required=False):
+        v = getattr(u, name, None)
+        if v is None and not required:
+            return 0
+        if type(v) is not int or v < 0:
+            raise CostBlocked(f"usage.{name} is not a non-negative integer")
+        return v
+    inp, out, cw, cr = n("input_tokens", True), n("output_tokens", True), n("cache_creation_input_tokens"), n("cache_read_input_tokens")
+    st = getattr(u, "server_tool_use", None)
+    if st is not None and any(getattr(st, k, 0) for k in ("web_search_requests", "web_fetch_requests")):
+        raise CostBlocked("server tool charges are not priced by this gate")
+    pin, pout = PRICES_MICRO[model]
+    if model == "claude-haiku-5-5" and inp + cw + cr > LONG_PROMPT_TOKENS:
+        pin, pout = HAIKU_55_LONG
+    total = inp * pin + cw * pin * 2 + (cr * pin + 9) // 10 + out * pout
+    return max(1, -(-total // MICRO))
+
+
 _BLESSED = weakref.WeakSet()
+_ACTIVE = contextvars.ContextVar("hq_cost_active", default=None)
+
+
+class _GatedMessages:
+    def __init__(self, owner):
+        self._owner = owner
+
+    def _use(self, kw):
+        ctx = _ACTIVE.get()
+        if ctx is None or ctx["client"] is not self._owner:
+            raise CostBlocked("no active reservation: a paid request may only be sent from inside guarded_call")
+        if ctx["used"]:
+            raise CostBlocked("this reservation already sent its one request")
+        if kw.get("model") != ctx["model"]:
+            raise CostBlocked("request model differs from the reserved model")
+        mt = kw.get("max_tokens")
+        if type(mt) is not int or not 0 < mt <= ctx["max_output"]:
+            raise CostBlocked("request max_tokens is missing or above what was reserved")
+        ctx["used"] = True
+
+    def create(self, **kw):
+        self._use(kw)
+        return self._owner._sdk.messages.create(**kw)
+
+    def stream(self, **kw):
+        self._use(kw)
+        return self._owner._sdk.messages.stream(**kw)
+
+
+class GatedClient:
+    """The only thing that can send a paid request: it refuses outside guarded_call, sends at most one request per
+    reservation, only for the reserved model and never with a larger max_tokens than was reserved (review C-11). It exposes
+    `messages.create` and `messages.stream` only; every other attribute is refused."""
+
+    def __init__(self, sdk):
+        self._sdk = sdk
+        self.messages = _GatedMessages(self)
+
+    @property
+    def max_retries(self):
+        return getattr(self._sdk, "max_retries", None)
+
+    @property
+    def timeout(self):
+        return getattr(self._sdk, "timeout", None)
+
+    def __getattr__(self, name):
+        raise CostBlocked(f"GatedClient does not expose {name!r}")
 
 
 def gated_anthropic_client(timeout_s: float = 600.0, **kw):
     """The only client `guarded_call` accepts: built here with max_retries=0 and a hard timeout well inside the lease, so
-    the SDK can neither retry unseen nor keep a call alive past its reservation (review C-03, C-07). Duck-typed look-alikes
-    are refused."""
+    the SDK can neither retry unseen nor keep a call alive past its reservation (review C-03, C-07)."""
     if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not 0 < timeout_s <= DEFAULT_LEASE_MS / 2000:
         raise CostBlocked("timeout_s must be positive and at most half the reservation lease")
     for banned in ("max_retries", "timeout"):
         if banned in kw:
             raise CostBlocked(f"{banned} is fixed by the gate")
     import anthropic
-    c = anthropic.Anthropic(max_retries=0, timeout=float(timeout_s), **kw)
+    c = GatedClient(anthropic.Anthropic(max_retries=0, timeout=float(timeout_s), **kw))
     _BLESSED.add(c)
     return c
 
@@ -366,11 +463,15 @@ class Gate:
         stored = int(self.db.execute("SELECT value FROM meta WHERE key='cap_micro'").fetchone()[0])
         return min(stored, self._cap_cfg, MONTH_CEILING_MICRO)
 
-    @staticmethod
-    def _held(period_filter="period=?"):
-        # COMMITTED counts its real cost; RESERVED and PENDING count the whole reservation; RELEASED counts nothing
-        return (f"SELECT COALESCE(SUM(CASE state WHEN 'COMMITTED' THEN actual_micro WHEN 'RELEASED' THEN 0 ELSE est_micro END),0) "
-                f"FROM calls WHERE {period_filter}")
+    def _held_micro(self, period, project=None) -> int:
+        """Month total: COMMITTED counts its real cost; RESERVED and PENDING count the whole reservation; RELEASED nothing;
+        signed corrections (evidence-based, never edits) are added. `project` limits it to one project."""
+        pj, pc = ("", "") if project is None else (" AND project=?", " AND call_id IN (SELECT call_id FROM calls WHERE project=?)")
+        a = (period,) if project is None else (period, project)
+        base = self.db.execute("SELECT COALESCE(SUM(CASE state WHEN 'COMMITTED' THEN actual_micro WHEN 'RELEASED' THEN 0 ELSE est_micro END),0) "
+                               "FROM calls WHERE period=?" + pj, a).fetchone()[0]
+        corr = self.db.execute("SELECT COALESCE(SUM(delta_micro),0) FROM corrections WHERE period=?" + pc, a).fetchone()[0]
+        return max(0, base + corr)
 
     def _carry(self, period) -> int:
         """Unresolved (RESERVED/PENDING) reservations of earlier months still count against this month's cap: the provider may
@@ -379,8 +480,8 @@ class Gate:
 
     def _sweep(self, now):
         """Orphaned reservations (no heartbeat within the lease) become PENDING. Never RELEASED: money may be spent."""
-        rows = self.db.execute("SELECT call_id, sent FROM calls WHERE state='RESERVED' AND beat_ms < ?",
-                               (now - self.lease_ms,)).fetchall()
+        rows = self.db.execute("SELECT call_id, sent FROM calls WHERE state='RESERVED' AND beat_ms < ? - COALESCE(lease_ms, ?)",
+                               (now, self.lease_ms)).fetchall()
         for r in rows:
             reason = "orphan_sent" if r["sent"] else "orphan_unsent"
             self.db.execute("UPDATE calls SET state='PENDING', reason=?, closed_ms=NULL WHERE call_id=?", (reason, r["call_id"]))
@@ -388,8 +489,9 @@ class Gate:
         return len(rows)
 
     # ---- protocol ----------------------------------------------------------------------------------------------
-    def reserve(self, call_id: str, project: str, model: str, est_usd, approval: str | None = None) -> str:
-        """Hold the worst-case cost of one call. Returns the call id on success; anything else means do not send."""
+    def _reserve(self, call_id: str, project: str, model: str, est_usd, approval: str | None = None, lease_ms: int | None = None) -> str:
+        """Internal: hold `est_usd` for one call. The public entry points compute the estimate themselves (reserve_call,
+        reserve_batch): a caller-typed estimate is how a paid call under-reserves (review C-09)."""
         _ident(call_id, "call_id"); _ident(project, "project"); _ident(model, "model")
         est = to_micro(est_usd, name="estimate")
         if approval is not None:
@@ -418,17 +520,17 @@ class Gate:
             inflight = self.db.execute("SELECT COUNT(*) FROM calls WHERE state='RESERVED' OR (state='PENDING' AND reason LIKE 'orphan%')").fetchone()[0]
             if inflight >= self.max_inflight:
                 raise Busy(f"{inflight} paid calls in flight (limit {self.max_inflight})")
-            month = self.db.execute(self._held(), (period,)).fetchone()[0] + self._carry(period)
+            month = self._held_micro(period) + self._carry(period)
             if month + est > self._cap():
                 raise CostBlocked("monthly cap would be exceeded")
             pc = self.db.execute("SELECT cap_micro FROM project_caps WHERE project=? AND period=?", (project, period)).fetchone()
             if pc is not None:
-                used = self.db.execute(self._held("period=? AND project=?"), (period, project)).fetchone()[0]
+                used = self._held_micro(period, project)
                 if used + est > pc[0]:
                     raise CostBlocked("project cap would be exceeded")
             self.db.execute(
-                "INSERT INTO calls(call_id,project,model,period,est_micro,state,reserved_ms,beat_ms,approval_id) VALUES(?,?,?,?,?, 'RESERVED',?,?,?)",
-                (call_id, project, model, period, est, t.now, t.now, approval))
+                "INSERT INTO calls(call_id,project,model,period,est_micro,state,reserved_ms,beat_ms,approval_id,lease_ms) VALUES(?,?,?,?,?, 'RESERVED',?,?,?,?)",
+                (call_id, project, model, period, est, t.now, t.now, approval, lease_ms))
             self._audit(t.now, call_id, "reserve", {"project": project, "est": est, "approval": approval})
         return call_id
 
@@ -437,13 +539,19 @@ class Gate:
         """Reserve from the request's own limits instead of a hand-typed number (review C-06): worst case at the verified price
         table, unknown models refused. This is the path every connected caller should use."""
         est = worst_case_micro(model, input_tokens, max_output_tokens)
-        return self.reserve(call_id, project, model, Decimal(est) / Decimal(MICRO), approval)
+        return self._reserve(call_id, project, model, Decimal(est) / Decimal(MICRO), approval)
 
     # ---- approvals (granted by a named human; the gate only enforces them) -------------------------------------------
+    def _verify_approval_row(self, a) -> None:
+        """An approval row counts only while its stored signature still verifies for this ledger. A row written straight into the
+        database (or edited, or copied from another ledger) fails here, so write access to the file does not mint money (C-14)."""
+        self._signed("grant", (a["approval_id"], a["project"], a["max_micro"], a["max_calls"], a["expires_ms"]), a["sig"])
+
     def _check_approval(self, now, approval, project, est):
         a = self.db.execute("SELECT * FROM approvals WHERE approval_id=?", (approval,)).fetchone()
         if a is None:
             raise CostBlocked("unknown approval id")
+        self._verify_approval_row(a)
         if a["revoked_ms"] is not None:
             raise CostBlocked("approval was revoked")
         if a["project"] != project:
@@ -499,12 +607,14 @@ class Gate:
         _ident(call_id, "call_id")
         with self._tx() as t:
             self._check_clock(t.now)
-            r = self.db.execute("SELECT approval_id FROM calls WHERE call_id=? AND state='RESERVED' AND sent=0 AND beat_ms >= ?",
-                (call_id, t.now - self.lease_ms)).fetchone()
+            r = self.db.execute("SELECT approval_id FROM calls WHERE call_id=? AND state='RESERVED' AND sent=0 AND beat_ms >= ? - COALESCE(lease_ms, ?)",
+                (call_id, t.now, self.lease_ms)).fetchone()
             if r is None:
                 raise CostBlocked("reservation is not active, expired, or was already marked sent; do not send")     # C-02
             if r["approval_id"] is not None:                                                              # C-01
-                a = self.db.execute("SELECT revoked_ms, expires_ms FROM approvals WHERE approval_id=?", (r["approval_id"],)).fetchone()
+                a = self.db.execute("SELECT * FROM approvals WHERE approval_id=?", (r["approval_id"],)).fetchone()
+                if a is not None:
+                    self._verify_approval_row(a)
                 if a is None or a["revoked_ms"] is not None or t.now >= a["expires_ms"]:
                     raise CostBlocked("approval was revoked or has expired; do not send")
             self.db.execute("UPDATE calls SET sent=1, beat_ms=? WHERE call_id=?", (t.now, call_id))
@@ -516,18 +626,23 @@ class Gate:
             if n != 1:
                 raise CostBlocked("reservation is not active")
 
-    def commit(self, call_id: str, actual_usd) -> int:
+    def commit(self, call_id: str, actual_usd, provider_ref: str | None = None) -> int:
         """Book the real cost and give the unused part of the reservation back. Returns the booked micro-USD.
         Only a RESERVED call can be committed; once PENDING, only a signed `reconcile` settles it."""
         _ident(call_id, "call_id")
         actual = to_micro(actual_usd, name="actual", allow_zero=True)
+        ref = _ref(provider_ref) if provider_ref is not None else None
         with self._tx() as t:
             self._check_clock(t.now)
             r = self.db.execute("SELECT * FROM calls WHERE call_id=?", (call_id,)).fetchone()
             if r is None:
                 raise CostBlocked("unknown call id")
+            if ref is not None:
+                other = self.db.execute("SELECT call_id FROM calls WHERE provider_ref=? AND call_id!=?", (ref, call_id)).fetchone()
+                if other:
+                    raise DuplicateCall(f"this provider response is already booked under {other[0]}")        # idempotence (GPT item 5)
             if r["state"] == COMMITTED:
-                if r["actual_micro"] == actual:
+                if r["actual_micro"] == actual and (ref is None or r["provider_ref"] in (None, ref)):
                     return actual        # idempotent repeat
                 raise CostBlocked("call already committed with a different cost")
             if r["state"] == RELEASED:
@@ -536,8 +651,8 @@ class Gate:
                 raise CostBlocked("call is PENDING (unknown outcome); only a signed reconcile can settle it")      # review B1
             late = False
             overrun = 1 if actual > r["est_micro"] else 0
-            self.db.execute("UPDATE calls SET state='COMMITTED', actual_micro=?, overrun=?, closed_ms=?, sent=1 WHERE call_id=?",
-                            (actual, overrun, t.now, call_id))
+            self.db.execute("UPDATE calls SET state='COMMITTED', actual_micro=?, overrun=?, closed_ms=?, sent=1, provider_ref=COALESCE(?, provider_ref) WHERE call_id=?",
+                            (actual, overrun, t.now, ref, call_id))
             if overrun:       # the estimate was wrong: nothing more from this project until a human looks (C-06)
                 self.db.execute("INSERT OR IGNORE INTO freezes VALUES(?,?,?,?)", (r["project"], t.now, call_id, "actual above estimate"))
             self._audit(t.now, call_id, "commit", {"actual": actual, "est": r["est_micro"], "overrun": overrun, "late": late})
@@ -572,10 +687,14 @@ class Gate:
         actual = to_micro(actual_usd, name="actual", allow_zero=True)
         with self._tx() as t:
             self._signed("reconcile", (call_id, actual), signature)
-            n = self.db.execute("UPDATE calls SET state='COMMITTED', actual_micro=?, closed_ms=?, reason=reason||' | reconciled' "
-                                "WHERE call_id=? AND state='PENDING'", (actual, t.now, call_id)).rowcount
-            if n != 1:
+            r = self.db.execute("SELECT project, est_micro FROM calls WHERE call_id=? AND state='PENDING'", (call_id,)).fetchone()
+            if r is None:
                 raise CostBlocked("no PENDING call with this id")
+            over = 1 if actual > r["est_micro"] else 0
+            self.db.execute("UPDATE calls SET state='COMMITTED', actual_micro=?, overrun=?, closed_ms=?, reason=reason||' | reconciled' "
+                            "WHERE call_id=?", (actual, over, t.now, call_id))
+            if over:          # a settled cost above what was reserved is the same signal as an overrun on commit (C-13)
+                self.db.execute("INSERT OR IGNORE INTO freezes VALUES(?,?,?,?)", (r["project"], t.now, call_id, "reconciled above estimate"))
             self._audit(t.now, call_id, "reconcile", {"actual": actual, "actor": actor, "evidence": evidence})
         return actual
 
@@ -616,6 +735,104 @@ class Gate:
             self._audit(t.now, cid, "seed_opening", {"amount": amt, "actor": actor, "evidence": evidence})
         return amt
 
+    # ---- batches: one reservation, many provider results, each booked once (idempotent) ------------------------------
+    def reserve_batch(self, call_id: str, project: str, model: str, requests, approval: str | None = None) -> str:
+        """Reserve a Message Batch: the sum of every request's worst case at the STANDARD price (the batch discount is not
+        assumed), with a lease long enough for the batch to finish. `requests` = [(input_tokens, max_output_tokens), ...]."""
+        if not isinstance(requests, (list, tuple)) or not 0 < len(requests) <= 100_000:
+            raise CostBlocked("requests must be a non-empty list of (input_tokens, max_output_tokens)")
+        total = 0
+        for item in requests:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                raise CostBlocked("each request must be (input_tokens, max_output_tokens)")
+            total += worst_case_micro(model, item[0], item[1])
+        return self._reserve(call_id, project, model, Decimal(total) / Decimal(MICRO), approval, lease_ms=BATCH_LEASE_MS)
+
+    def record_items(self, call_id: str, items) -> tuple:
+        """Record per-result costs of a sent batch. Idempotent: a provider reference already recorded with the same amount is
+        skipped; the same reference with another amount, or under another call, is refused. Safe to repeat after a crash, to run
+        from two collectors at once, or after a partial failure. Returns (newly_recorded, total_micro_of_call)."""
+        _ident(call_id, "call_id")
+        if not isinstance(items, (list, tuple)):
+            raise CostBlocked("items must be a list of (provider_ref, usd)")
+        clean = []
+        for it in items:
+            if not isinstance(it, (list, tuple)) or len(it) != 2:
+                raise CostBlocked("each item must be (provider_ref, usd)")
+            clean.append((_ref(it[0]), to_micro(it[1], name="item cost", allow_zero=True)))
+        with self._tx() as t:
+            self._check_clock(t.now)
+            r = self.db.execute("SELECT state, sent FROM calls WHERE call_id=?", (call_id,)).fetchone()
+            if r is None or r["state"] in (RELEASED, COMMITTED) or not r["sent"]:
+                raise CostBlocked("items can only be recorded for a sent, unsettled call")
+            new = 0
+            for ref, amt in clean:
+                old = self.db.execute("SELECT call_id, actual_micro FROM items WHERE provider_ref=?", (ref,)).fetchone()
+                if old is not None:
+                    if old["call_id"] != call_id or old["actual_micro"] != amt:
+                        raise CostBlocked(f"provider reference {ref} already recorded differently")
+                    continue
+                self.db.execute("INSERT INTO items VALUES(?,?,?,?)", (ref, call_id, amt, t.now)); new += 1
+            total = self.db.execute("SELECT COALESCE(SUM(actual_micro),0) FROM items WHERE call_id=?", (call_id,)).fetchone()[0]
+            if new:
+                self._audit(t.now, call_id, "items", {"new": new, "total": total})
+            return new, total
+
+    def finalize_items(self, call_id: str, expected: int) -> int:
+        """Book the sum of the recorded items once every expected item is in. An unsettled PENDING call is not settled here;
+        its total is evidence for a signed `reconcile`."""
+        _ident(call_id, "call_id")
+        if type(expected) is not int or expected <= 0:
+            raise CostBlocked("expected must be a positive integer")
+        with self._tx() as t:
+            self._check_clock(t.now)
+            n, total = self.db.execute("SELECT COUNT(*), COALESCE(SUM(actual_micro),0) FROM items WHERE call_id=?", (call_id,)).fetchone()
+            r = self.db.execute("SELECT state, est_micro, project, sent FROM calls WHERE call_id=?", (call_id,)).fetchone()
+            if r is None or not r["sent"]:
+                raise CostBlocked("unknown or unsent call")
+            if r["state"] == COMMITTED:
+                return self.db.execute("SELECT actual_micro FROM calls WHERE call_id=?", (call_id,)).fetchone()[0]
+            if r["state"] != RESERVED:
+                raise CostBlocked(f"call is {r['state']}; only a RESERVED call can be finalized (PENDING needs a signed reconcile with total {total})")
+            if n != expected:
+                raise CostBlocked(f"{n} of {expected} items recorded: not finished")
+            over = 1 if total > r["est_micro"] else 0
+            self.db.execute("UPDATE calls SET state='COMMITTED', actual_micro=?, overrun=?, closed_ms=? WHERE call_id=?", (total, over, t.now, call_id))
+            if over:
+                self.db.execute("INSERT OR IGNORE INTO freezes VALUES(?,?,?,?)", (r["project"], t.now, call_id, "actual above estimate"))
+            self._audit(t.now, call_id, "finalize", {"actual": total, "items": n})
+            return total
+
+    def items_total(self, call_id: str) -> tuple:
+        _ident(call_id, "call_id")
+        n, total = self.db.execute("SELECT COUNT(*), COALESCE(SUM(actual_micro),0) FROM items WHERE call_id=?", (call_id,)).fetchone()
+        return n, total
+
+    # ---- corrections: the original rows are never edited -------------------------------------------------------------
+    def correct(self, call_id: str, delta_usd, *, actor: str, evidence: str, signature: str) -> int:
+        """Add a signed, evidence-based correction (+ or -) to a booked call, e.g. after comparing with the provider's bill.
+        The original call row stays as it was; the month total adds the correction. A correction can never push a call below 0."""
+        _ident(call_id, "call_id"); _ident(actor, "actor")
+        if not isinstance(evidence, str) or not 8 <= len(evidence.strip()) <= 200 or not evidence.isprintable():
+            raise CostBlocked("evidence is required: the provider bill line or Console row (8-200 printable characters)")
+        if isinstance(delta_usd, bool) or not isinstance(delta_usd, (int, float, Decimal)):
+            raise CostBlocked("delta: not a number")
+        sign = -1 if delta_usd < 0 else 1
+        delta = sign * to_micro(abs(delta_usd), name="delta")
+        with self._tx() as t:
+            self._check_clock(t.now)
+            self._signed("correct", (call_id, delta), signature)
+            r = self.db.execute("SELECT state, actual_micro, period FROM calls WHERE call_id=?", (call_id,)).fetchone()
+            if r is None or r["state"] != COMMITTED:
+                raise CostBlocked("only a COMMITTED call can be corrected")
+            cur = self.db.execute("SELECT COALESCE(SUM(delta_micro),0) FROM corrections WHERE call_id=?", (call_id,)).fetchone()[0]
+            if r["actual_micro"] + cur + delta < 0:
+                raise CostBlocked("a correction cannot take a call below zero")
+            self.db.execute("INSERT INTO corrections(call_id,period,delta_micro,evidence,actor,sig,at) VALUES(?,?,?,?,?,?,?)",
+                            (call_id, r["period"], delta, evidence, actor, signature, t.now))
+            self._audit(t.now, call_id, "correct", {"delta": delta, "actor": actor, "evidence": evidence[:120]})
+        return delta
+
     def set_project_cap(self, project: str, period: str, cap_usd, signature: str | None = None) -> None:
         _ident(project, "project")
         if not isinstance(period, str) or not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", period):
@@ -652,7 +869,7 @@ class Gate:
             stale = [r["call_id"] for r in self.db.execute("SELECT call_id FROM calls WHERE state='PENDING' AND reserved_ms < ? ORDER BY call_id",
                                                            (now - self.stale_ms,))]
             carry = [r["call_id"] for r in self.db.execute("SELECT call_id FROM calls WHERE state IN ('PENDING','RESERVED') AND period<? ORDER BY call_id", (period,))]
-            held = self.db.execute(self._held(), (period,)).fetchone()[0]
+            held = self._held_micro(period)
             approvals = []
             for a in self.db.execute("SELECT * FROM approvals ORDER BY granted_ms, approval_id").fetchall():
                 n, used = self.db.execute(
@@ -671,15 +888,27 @@ class Gate:
 
 
 def open_gate(env=None, **kw) -> "Gate":
-    """The only way a caller should get a gate: the ledger path comes from HQ_COST_DB. Not set, empty, relative or missing
-    means 'not connected' and the caller must not send (fail closed). It never creates a ledger."""
+    """The only way a caller should get a gate. The ledger path comes from HQ_COST_DB and the approver key from HQ_APPROVER_PUB
+    (file) pinned by HQ_APPROVER_FP. Anything missing, relative or unpinned means 'not connected': the caller must not send.
+    It never creates a ledger, and it never accepts a caller-made verifier (C-14)."""
+    if "require_approval" in kw:
+        raise TypeError("open_gate takes no approval switch")
     env = os.environ if env is None else env
     path = env.get("HQ_COST_DB", "")
     if not isinstance(path, str) or not path.strip():
         raise CostBlocked("HQ_COST_DB is not set: the cost gate is not connected")
     if not os.path.isabs(path):
         raise CostBlocked("HQ_COST_DB must be an absolute path")
-    return Gate(path, create=False, **kw)
+    pub = env.get("HQ_APPROVER_PUB", "")
+    if not isinstance(pub, str) or not pub.strip() or not os.path.isabs(pub):
+        raise CostBlocked("HQ_APPROVER_PUB (absolute path) is not set: approvals cannot be verified")
+    if "grant_verifier" in kw:
+        raise CostBlocked("open_gate builds its own verifier")
+    try:
+        verifier = _verifier_from_files(pub, env.get("HQ_APPROVER_FP", ""))
+    except (OSError, ValueError, ImportError) as e:
+        raise CostBlocked(f"approver key unusable: {type(e).__name__}") from None
+    return Gate(path, create=False, grant_verifier=verifier, **kw)
 
 
 def _require_gated_client(client) -> None:
@@ -692,17 +921,12 @@ def _require_gated_client(client) -> None:
         raise CostBlocked("client was not built by gated_anthropic_client(): hidden retries and timeouts cannot be ruled out")
 
 
-def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd, send, cost_of, client,
-                 approval=None):
-    """Run one paid call under the protocol. `send()` is the only thing that touches the network; it is never
-    invoked unless the reservation and the durable 'sent' mark both succeeded.
-    `cost_of(result)` returns the real dollars from the reply's usage; if it cannot, the call stays PENDING.
-    No failure is ever assumed unbilled: a sent call that did not return usage stays PENDING until a signed human
-    reconcile with Console evidence (review C-07)."""
+def _guarded(gate, *, reserve, call_id, model, max_output, send, cost_of, client, provider_ref_of=None):
+    """The protocol, with the reservation step injected. Public entry points compute the reservation from the request's own limits."""
     if not isinstance(gate, Gate):
         raise CostBlocked("no cost gate connected: a paid call without a gate is refused")
     _require_gated_client(client)
-    gate.reserve(call_id, project, model, est_usd, approval)
+    reserve()
     try:
         gate.mark_sent(call_id)
     except BaseException:
@@ -711,14 +935,18 @@ def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd,
         except CostBlocked:
             pass    # stays RESERVED, becomes PENDING when its lease runs out: conservative
         raise
+    token = _ACTIVE.set({"client": client, "model": model, "max_output": max_output, "used": False})
     try:
         result = send()
     except BaseException as e:
         gate.hold(call_id, type(e).__name__)
         raise
+    finally:
+        _ACTIVE.reset(token)
     try:
         usd = cost_of(result)
-        gate.commit(call_id, usd)
+        ref = provider_ref_of(result) if provider_ref_of else None
+        gate.commit(call_id, usd, ref)
     except BaseException as e:
         try:
             gate.hold(call_id, "usage unreadable: " + type(e).__name__)
@@ -728,17 +956,40 @@ def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, est_usd,
     return result
 
 
-def run_with_retries(gate: Gate, *, base_id: str, project: str, model: str, est_usd, send, cost_of, client,
+def _ref_of(result):
+    v = getattr(result, "id", None)
+    return v if isinstance(v, str) and _REF.match(v) else None
+
+
+def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, input_tokens: int, max_output_tokens: int, send, client,
+                 approval=None):
+    """Run one paid call under the protocol. The reservation is computed here from the request's own limits (no caller-typed
+    estimate, C-09), `send(client)` must use the gate's client (C-11), and the booked cost is computed from the reply's own
+    usage (no caller-supplied dollars, C-12). A sent call that returns no readable usage stays PENDING until a signed human
+    reconcile with Console evidence; no failure is ever assumed unbilled (C-07)."""
+    if not callable(send):
+        raise CostBlocked("send must be callable")
+    return _guarded(gate, reserve=lambda: gate.reserve_call(call_id, project, model, input_tokens, max_output_tokens, approval),
+                    call_id=call_id, model=model, max_output=max_output_tokens, send=lambda: send(client),
+                    cost_of=lambda r: Decimal(usage_cost_micro(model, r)) / Decimal(MICRO), client=client, provider_ref_of=_ref_of)
+
+
+def run_with_retries(gate: Gate, *, base_id: str, project: str, model: str, input_tokens: int, max_output_tokens: int, send, client,
                      max_attempts: int = 3, retryable=lambda e: False, sleep=time.sleep, backoff_s: float = 1.0,
                      approval=None):
     """Bounded retries where every attempt is a separate reservation (nothing hidden in the SDK)."""
+    return _retrying(lambda call_id: guarded_call(gate, call_id=call_id, project=project, model=model, input_tokens=input_tokens,
+                                                  max_output_tokens=max_output_tokens, send=send, client=client, approval=approval),
+                     base_id, max_attempts, retryable, sleep, backoff_s)
+
+
+def _retrying(one, base_id, max_attempts, retryable, sleep, backoff_s):
     if type(max_attempts) is not int or not 1 <= max_attempts <= MAX_ATTEMPTS:
         raise CostBlocked("max_attempts out of range")
     last = None
     for n in range(1, max_attempts + 1):
         try:
-            return guarded_call(gate, call_id=attempt_id(base_id, n), project=project, model=model, est_usd=est_usd,
-                                send=send, cost_of=cost_of, client=client, approval=approval)
+            return one(attempt_id(base_id, n))
         except CostBlocked:
             raise                      # a gate refusal is final for this request
         except BaseException as e:
@@ -749,13 +1000,162 @@ def run_with_retries(gate: Gate, *, base_id: str, project: str, model: str, est_
     raise last  # pragma: no cover
 
 
-def _verifier_from_files(pub_path: str):
+# ---- migration, backup, restore (review C-15) ------------------------------------------------------------------------
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _snapshot(src: str, dst: str) -> None:
+    """Consistent copy through SQLite's own backup (safe with WAL). Never overwrites."""
+    if os.path.exists(dst):
+        raise CostBlocked("destination already exists: refusing to overwrite")
+    a = sqlite3.connect(src)
+    try:
+        b = sqlite3.connect(dst)
+        try:
+            a.backup(b)
+        finally:
+            b.close()
+    finally:
+        a.close()
+    try:
+        os.chmod(dst, 0o600)
+    except OSError:
+        pass
+
+
+def _counts(db) -> dict:
+    out = {"calls": db.execute("SELECT COUNT(*) FROM calls").fetchone()[0]}
+    for st in (RESERVED, COMMITTED, PENDING, RELEASED):
+        out[st] = db.execute("SELECT COUNT(*), COALESCE(SUM(est_micro),0), COALESCE(SUM(actual_micro),0) FROM calls WHERE state=?", (st,)).fetchone()
+    return out
+
+
+def migrate(path: str, backup_path: str, *, clock=None) -> dict:
+    """Lift an older ledger (schema 2-4) to the current layout in place, after a verified backup copy.
+    Rules: no call row changes state or amount; every PENDING/RESERVED row survives; old approvals carry no signature that verifies
+    in this layout, so they are marked revoked (a human re-grants with a signature); a ledger id and stored limits are added.
+    The result is checked against the backup (row counts, states, sums) and the migrated file must pass quick_check."""
+    clock = clock or (lambda: int(time.time() * 1000))
+    if not os.path.isabs(path) or not os.path.isabs(backup_path):
+        raise CostBlocked("migrate: absolute paths only")
+    if not os.path.exists(path):
+        raise CostBlocked("migrate: no such ledger")
+    _snapshot(path, backup_path)
+    digest = _sha256_file(backup_path)
+    db = sqlite3.connect(path, isolation_level=None)
+    try:
+        if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise CostBlocked("migrate: ledger failed its integrity check; nothing changed")
+        row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        ver = int(row[0]) if row and row[0].isdigit() else None
+        if ver == SCHEMA_VERSION:
+            return {"migrated": False, "reason": "already current", "backup": backup_path, "backup_sha256": digest}
+        if ver not in LEGACY_SCHEMAS:
+            raise CostBlocked("migrate: unknown schema version; nothing changed")
+        before = _counts(db)
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            def cols(t):
+                return {r[1] for r in db.execute(f"PRAGMA table_info({t})")}
+            for col, ddl in (("provider_ref", "TEXT"), ("lease_ms", "INTEGER"), ("approval_id", "TEXT")):
+                if col not in cols("calls"):
+                    db.execute(f"ALTER TABLE calls ADD COLUMN {col} {ddl}")
+            have = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            by_name = {}
+            for stmt in _SCHEMA:
+                m = re.match(r"CREATE TABLE (\w+)", stmt)
+                if m:
+                    by_name[m.group(1)] = stmt
+            for t in ("items", "corrections", "freezes", "project_caps", "audit"):
+                if t not in have:
+                    db.execute(by_name[t])
+            if "approvals" not in have:
+                db.execute(by_name["approvals"])
+            elif "sig" not in cols("approvals"):
+                db.execute("ALTER TABLE approvals ADD COLUMN sig TEXT NOT NULL DEFAULT 'legacy-unsigned'")
+            db.execute("UPDATE approvals SET revoked_ms=COALESCE(revoked_ms,?) WHERE 1=1", (clock(),))   # every old approval: re-grant, signed
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS calls_provider_ref ON calls(provider_ref) WHERE provider_ref IS NOT NULL")
+            db.execute("CREATE INDEX IF NOT EXISTS items_call ON items(call_id)")
+            db.execute("INSERT OR IGNORE INTO meta VALUES('ledger_id',?)", (os.urandom(12).hex(),))
+            for k, v in (("max_inflight", DEFAULT_MAX_INFLIGHT), ("lease_ms", DEFAULT_LEASE_MS), ("stale_ms", DEFAULT_STALE_MS)):
+                db.execute("INSERT OR IGNORE INTO meta VALUES(?,?)", (k, str(v)))
+            db.execute("INSERT OR IGNORE INTO meta VALUES('clock_floor',?)", (str(clock()),))
+            db.execute("INSERT INTO audit(at, call_id, op, detail) VALUES(?,?,?,?)",
+                       (clock(), None, "migrate", f"from v{ver} to v{SCHEMA_VERSION}; backup sha256 {digest}"))
+            after = _counts(db)
+            if after != before:
+                raise CostBlocked("migrate: row counts, states or sums changed; rolled back")
+            db.execute("UPDATE meta SET value=? WHERE key='schema_version'", (str(SCHEMA_VERSION),))
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise CostBlocked("migrate: result failed its integrity check; restore from the backup")
+    finally:
+        db.close()
+    return {"migrated": True, "from": ver, "to": SCHEMA_VERSION, "backup": backup_path, "backup_sha256": digest,
+            "calls": before["calls"], "pending": before[PENDING][0], "reserved": before[RESERVED][0]}
+
+
+def backup_ledger(path: str, dest: str) -> dict:
+    """Consistent copy of a live ledger plus its sha256 (store the digest apart from the copy)."""
+    if not os.path.isabs(path) or not os.path.isabs(dest):
+        raise CostBlocked("backup: absolute paths only")
+    _snapshot(path, dest)
+    return {"backup": dest, "sha256": _sha256_file(dest)}
+
+
+def restore_ledger(src: str, dest: str, *, expect_sha256: str, clock=None) -> dict:
+    """Restore a backup as a NEW ledger. The copy must match its recorded digest and pass quick_check. It gets a new ledger id, so
+    no approval or signature of the old ledger verifies in it (humans re-grant), every approval is revoked, PENDING and RESERVED
+    rows are kept as they were (unknown cost is never forgotten by a restore), and the clock floor is kept, never lowered."""
+    clock = clock or (lambda: int(time.time() * 1000))
+    if not os.path.isabs(src) or not os.path.isabs(dest):
+        raise CostBlocked("restore: absolute paths only")
+    if _sha256_file(src) != expect_sha256:
+        raise CostBlocked("restore: backup does not match its recorded digest")
+    _snapshot(src, dest)
+    db = sqlite3.connect(dest, isolation_level=None)
+    try:
+        if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise CostBlocked("restore: backup failed its integrity check")
+        row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        if not row or row[0] != str(SCHEMA_VERSION):
+            raise CostBlocked("restore: backup is not the current layout (migrate it first)")
+        before = _counts(db)
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute("UPDATE meta SET value=? WHERE key='ledger_id'", (os.urandom(12).hex(),))
+            db.execute("UPDATE approvals SET revoked_ms=COALESCE(revoked_ms,?)", (clock(),))
+            floor = int(db.execute("SELECT value FROM meta WHERE key='clock_floor'").fetchone()[0])
+            db.execute("UPDATE meta SET value=? WHERE key='clock_floor'", (str(max(floor, clock())),))
+            db.execute("INSERT INTO audit(at, call_id, op, detail) VALUES(?,?,?,?)", (clock(), None, "restore", f"from backup sha256 {expect_sha256}"))
+            if _counts(db) != before:
+                raise CostBlocked("restore: rows changed; rolled back")
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+    finally:
+        db.close()
+    return {"restored": dest, "calls": before["calls"], "pending": before[PENDING][0], "reserved": before[RESERVED][0]}
+
+
+
+def _verifier_from_files(pub_path: str, pin: str | None = None):
     """Pinned-key verifier from registry/approver.pub (same file format as dashboard/gates.py) and HQ_APPROVER_FP."""
     import base64
-    lines = open(pub_path, encoding="ascii").read().split()
+    with open(pub_path, encoding="ascii") as fh:
+        lines = fh.read().split()
     if len(lines) != 3 or lines[1] != "ref":
         raise CostBlocked("approver.pub: <base64 key> ref <cmsg_...>")
-    return ed25519_verifier(base64.b64decode(lines[0], validate=True), os.environ.get("HQ_APPROVER_FP", ""))
+    return ed25519_verifier(base64.b64decode(lines[0], validate=True), os.environ.get("HQ_APPROVER_FP", "") if pin is None else pin)
 
 
 def _main(argv=None):
@@ -779,8 +1179,18 @@ def _main(argv=None):
     v.add_argument("--actor", required=True); v.add_argument("--evidence", required=True)
     m = sub.add_parser("message", help="print the exact text the approver signs for one action")
     m.add_argument("--db", required=True)      # the message is bound to this ledger's id (no replay on another ledger)
-    m.add_argument("kind", choices=["grant", "reconcile", "ack_overrun", "seed_opening"]); m.add_argument("fields", nargs="+")
+    m.add_argument("kind", choices=["grant", "reconcile", "ack_overrun", "seed_opening", "correct"]); m.add_argument("fields", nargs="+")
+    mg = sub.add_parser("migrate", help="lift an older ledger to the current layout after a verified backup copy")
+    mg.add_argument("db"); mg.add_argument("backup")
+    bk = sub.add_parser("backup"); bk.add_argument("db"); bk.add_argument("dest")
+    rs = sub.add_parser("restore", help="restore a backup as a NEW ledger (new id, approvals void, pending kept)")
+    rs.add_argument("backup"); rs.add_argument("dest"); rs.add_argument("--sha256", required=True)
     a = ap.parse_args(argv)
+    if a.cmd in ("migrate", "backup", "restore"):
+        out = (migrate(a.db, a.backup) if a.cmd == "migrate" else backup_ledger(a.db, a.dest) if a.cmd == "backup"
+               else restore_ledger(a.backup, a.dest, expect_sha256=a.sha256))
+        print(json.dumps(out, sort_keys=True))
+        return
     if a.cmd == "message":
         f = list(a.fields)
         if a.kind == "grant" and len(f) == 5:                 # id project usd calls expires_ms

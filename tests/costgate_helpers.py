@@ -20,14 +20,17 @@ TEST_CLIENT = TestClient()
 cg._BLESSED.add(TEST_CLIENT)
 
 
-def guarded_call(gate, **kw):
-    kw.setdefault("client", TEST_CLIENT)
-    return cg.guarded_call(gate, **kw)
+def guarded_call(gate, *, call_id, project, model, est_usd, send, cost_of, client=TEST_CLIENT, approval=None):
+    """Test-only: manual estimate and caller-supplied cost, through the same protocol code (the real API takes neither)."""
+    return cg._guarded(gate, reserve=lambda: gate._reserve(call_id, project, model, est_usd, approval), call_id=call_id, model=model,
+                       max_output=10 ** 9, send=send, cost_of=cost_of, client=client)
 
 
-def run_with_retries(gate, **kw):
-    kw.setdefault("client", TEST_CLIENT)
-    return cg.run_with_retries(gate, **kw)
+def run_with_retries(gate, *, base_id, project, model, est_usd, send, cost_of, client=TEST_CLIENT, max_attempts=3,
+                     retryable=lambda e: False, sleep=lambda s: None, backoff_s=1.0, approval=None):
+    return cg._retrying(lambda cid: guarded_call(gate, call_id=cid, project=project, model=model, est_usd=est_usd, send=send,
+                                                 cost_of=cost_of, client=client, approval=approval),
+                        base_id, max_attempts, retryable, sleep, backoff_s)
 
 
 def VERIFY(message: bytes, signature: str) -> bool:
@@ -39,6 +42,9 @@ class TGate(cg.Gate):
         kw.setdefault("grant_verifier", VERIFY)
         super().__init__(*a, **kw)
         self.require_approval = require_approval          # instance attribute: only test code can do this
+
+    def reserve(self, *a, **k):                           # manual estimates exist in tests only (the real Gate has no such method)
+        return self._reserve(*a, **k)
 
     def grant(self, approval_id, project, max_usd, max_calls, expires_ms, *, signature=_AUTO, **kw):
         if signature is _AUTO:

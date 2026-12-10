@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from decimal import Decimal
 
@@ -758,7 +759,9 @@ class Approvals(Base):
 
 
 class UnitAdapter(Base):
-    """Venture-style contract: reserve(unit, model, max_usd) -> token ; commit(token, actual_usd|None)."""
+    """Venture-style contract: reserve(unit, model, tokens) -> token ; commit(token, response=None)."""
+    M = "claude-opus-5-5"
+
     def setUp(self):
         super().setUp()
         self.g = Gate(self.path, create=True, clock=self.clock)
@@ -766,29 +769,41 @@ class UnitAdapter(Base):
         self.g.grant("v1", "venture", 1.0, 2, self.clock() + DAY, actor="user", evidence="card")
         self.u = UnitGate(self.g, "v1", client=TEST_CLIENT, project="venture")
 
-    def test_reserve_commit_roundtrip(self):
-        t = self.u.reserve(unit="daily", model="opus", max_usd=0.4)
-        self.u.commit(t, actual_usd=0.024)
-        self.assertEqual(self.g.report()["held_micro"], 24_000)
+    def resp(self, i, o, rid="msg_1"):
+        return types.SimpleNamespace(id=rid, model=self.M, usage=types.SimpleNamespace(
+            input_tokens=i, output_tokens=o, cache_creation_input_tokens=0, cache_read_input_tokens=0))
 
-    def test_none_means_unknown_and_stays_held(self):
-        t = self.u.reserve(unit="daily", model="opus", max_usd=0.4)
-        self.u.commit(t, actual_usd=None)
+    def test_reserve_commit_roundtrip(self):
+        t = self.u.reserve(unit="daily", model=self.M, input_tokens=1000, max_output_tokens=4000)
+        self.u.commit(t, response=self.resp(1000, 100))
+        self.assertEqual(self.g.report()["held_micro"], 4000 + 2000)
+
+    def test_a_typed_dollar_amount_is_refused_and_none_means_unknown(self):
+        t = self.u.reserve(unit="daily", model=self.M, input_tokens=1000, max_output_tokens=4000)
+        with self.assertRaises(CostBlocked):
+            self.u.commit(t, actual_usd=0.001)
+        self.u.commit(t)
         r = self.g.report()
-        self.assertEqual(r["by_state"]["PENDING"]["micro"], 400_000)
+        self.assertEqual(r["by_state"]["PENDING"]["n"], 1)
         self.assertEqual(r["by_state"]["RELEASED"]["n"], 0)
 
-    def test_refusals_propagate_and_nothing_is_reserved(self):
+    def test_max_usd_is_only_a_cross_check(self):
         with self.assertRaises(CostBlocked):
-            self.u.reserve(unit="daily", model="opus", max_usd=float("nan"))
-        t = self.u.reserve(unit="daily", model="opus", max_usd=0.4)
+            self.u.reserve(unit="daily", model=self.M, input_tokens=1000, max_output_tokens=4000, max_usd=0.001)
+        with self.assertRaises(CostBlocked):
+            self.u.reserve(unit="daily", model="unknown-model", input_tokens=1, max_output_tokens=1)
+        self.assertEqual(self.g.report()["by_state"].get("RESERVED", {"n": 0})["n"], 0)
+
+    def test_concurrency_and_call_count_are_enforced(self):
+        t = self.u.reserve(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100)
         with self.assertRaises(Busy):                      # default concurrency 1
-            self.u.reserve(unit="daily", model="opus", max_usd=0.1)
-        self.u.commit(t, actual_usd=0.1)
-        t2 = self.u.reserve(unit="daily", model="opus", max_usd=0.1)
-        self.u.commit(t2, actual_usd=0.05)
+            self.u.reserve(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100)
+        self.u.commit(t, response=self.resp(100, 10))
+        t2 = self.u.reserve(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100)
+        self.u.commit(t2, response=self.resp(100, 10, "msg_2"))
         with self.assertRaises(CostBlocked):               # only 2 calls were approved
-            self.u.reserve(unit="daily", model="opus", max_usd=0.1)
+            self.u.reserve(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100)
+
 
 if __name__ == "__main__":
     unittest.main()

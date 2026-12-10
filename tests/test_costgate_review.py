@@ -12,6 +12,12 @@ import unittest
 
 from hq_cost import costgate as cg
 from hq_cost.costgate import Busy, CostBlocked, DuplicateCall
+from tests.costgate_helpers import guarded_call as _manual_guarded_call
+
+
+class _G(cg.Gate):
+    def reserve(self, *a, **k):          # manual estimates: tests only (the real Gate exposes none)
+        return self._reserve(*a, **k)
 
 DEC1 = calendar.timegm((2026, 12, 1, 0, 0, 0)) * 1000
 DAY = 24 * 3600 * 1000
@@ -51,7 +57,7 @@ class Base(unittest.TestCase):
     def gate(self, **kw):
         if NEW:
             kw.setdefault("grant_verifier", _verify)
-        g = cg.Gate(self.path, create=not os.path.exists(self.path), clock=self.clock, **kw)
+        g = _G(self.path, create=not os.path.exists(self.path), clock=self.clock, **kw)
         self.addCleanup(g.close)
         return g
 
@@ -82,12 +88,12 @@ class C01_ApprovalRecheckAtSend(Base):
     def test_guarded_call_does_not_send_when_the_approval_dies_before_send(self):
         g = self.gate(max_inflight=3); self.grant(g, ttl=1000)
         sent = []
-        real = g.reserve
+        real = g._reserve
         def reserve_then_expire(*a, **k):
             r = real(*a, **k); self.t += 1000; return r
-        g.reserve = reserve_then_expire
+        g._reserve = reserve_then_expire
         with self.assertRaises(CostBlocked):
-            cg.guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1) or {},
+            _manual_guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1) or {},
                             cost_of=lambda r: 0, client=BLESSED, approval="ap")
         self.assertEqual(sent, [])
 
@@ -146,10 +152,10 @@ class C04_NoSwitchForApprovals(Base):
     def test_constructor_has_no_way_to_turn_approvals_off(self):
         self.assertNotIn("require_approval", inspect.signature(cg.Gate.__init__).parameters)
         with self.assertRaises(TypeError):
-            cg.Gate(os.path.join(self.dir.name, "x.sqlite"), create=True, require_approval=False)
+            _G(os.path.join(self.dir.name, "x.sqlite"), create=True, require_approval=False)
 
     def test_default_gate_refuses_a_call_without_an_approval(self):
-        g = cg.Gate(os.path.join(self.dir.name, "y.sqlite"), create=True, clock=self.clock)
+        g = _G(os.path.join(self.dir.name, "y.sqlite"), create=True, clock=self.clock)
         self.addCleanup(g.close)
         with self.assertRaises(CostBlocked):
             g.reserve("a", "pta", "opus", 0.1)
@@ -167,7 +173,7 @@ class C05_HumanActionsAreSigned(Base):
             g.grant("ap", "pta", 5.0, 10, self.t + DAY, actor="user", evidence="card")      # old head: accepted
 
     def test_no_verifier_configured_means_no_grant(self):
-        g = cg.Gate(os.path.join(self.dir.name, "z.sqlite"), create=True, clock=self.clock)
+        g = _G(os.path.join(self.dir.name, "z.sqlite"), create=True, clock=self.clock)
         self.addCleanup(g.close)
         with self.assertRaises((CostBlocked, TypeError)):
             g.grant("ap", "pta", 5.0, 10, self.t + DAY, actor="user", evidence="card", signature="sig:x")
@@ -252,7 +258,7 @@ class C07_TrustBoundary(Base):
             max_retries = 0
         sent = []
         with self.assertRaises(CostBlocked):
-            cg.guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1),
+            _manual_guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1),
                             cost_of=lambda r: 0, client=Fake(), approval="ap")
         self.assertEqual(sent, [])
 
@@ -274,7 +280,7 @@ class C07_TrustBoundary(Base):
         self.addCleanup(sys.modules.pop, "anthropic", None)
         g = self.gate(max_inflight=3); self.grant(g)
         c = cg.gated_anthropic_client(60)
-        self.assertEqual(cg.guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=lambda: {"u": 0.01},
+        self.assertEqual(_manual_guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=lambda: {"u": 0.01},
                                          cost_of=lambda r: r["u"], client=c, approval="ap"), {"u": 0.01})
 
 
@@ -340,7 +346,7 @@ class D_SecondReview(Base):
     def test_B3_a_connection_cannot_raise_the_ledgers_limits(self):
         g = self.gate(max_inflight=1); self.grant(g)
         g.reserve("a", "pta", "opus", 0.1, "ap")
-        wide = cg.Gate(self.path, clock=self.clock, max_inflight=50, lease_ms=10 ** 12, stale_ms=10 ** 12, grant_verifier=_verify)
+        wide = _G(self.path, clock=self.clock, max_inflight=50, lease_ms=10 ** 12, stale_ms=10 ** 12, grant_verifier=_verify)
         self.addCleanup(wide.close)
         self.assertEqual(wide.max_inflight, 1)
         self.assertLessEqual(wide.lease_ms, cg.DEFAULT_LEASE_MS)
@@ -349,7 +355,7 @@ class D_SecondReview(Base):
             wide.reserve("b", "pta", "opus", 0.1, "ap")
 
     def test_B3_code_ceiling_on_concurrency(self):
-        g = cg.Gate(os.path.join(self.dir.name, "big.sqlite"), create=True, clock=self.clock, max_inflight=500)
+        g = _G(os.path.join(self.dir.name, "big.sqlite"), create=True, clock=self.clock, max_inflight=500)
         self.addCleanup(g.close)
         self.assertEqual(g.max_inflight, cg.MAX_INFLIGHT_CEILING)
 
@@ -357,10 +363,10 @@ class D_SecondReview(Base):
         g = self.gate(max_inflight=3); self.grant(g)
         sent = []
         with self.assertRaises((CostBlocked, TypeError)):
-            cg.guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1), cost_of=lambda r: 0,
-                            approval="ap")
+            _manual_guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1), cost_of=lambda r: 0,
+                            client=None, approval="ap")
         with self.assertRaises(CostBlocked):
-            cg.guarded_call(g, call_id="b", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1), cost_of=lambda r: 0,
+            _manual_guarded_call(g, call_id="b", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1), cost_of=lambda r: 0,
                             client=None, approval="ap")
         self.assertEqual(sent, [])
 
@@ -392,7 +398,7 @@ class D_SecondReview(Base):
     def test_B7_a_signature_is_bound_to_one_ledger(self):
         a = self.gate()
         sig = _sig(a, "grant", "apX", "pta", cg.to_micro(1.0), 2, self.t + DAY)
-        other = cg.Gate(os.path.join(self.dir.name, "other.sqlite"), create=True, clock=self.clock, grant_verifier=_verify)
+        other = _G(os.path.join(self.dir.name, "other.sqlite"), create=True, clock=self.clock, grant_verifier=_verify)
         self.addCleanup(other.close)
         self.assertNotEqual(a.ledger_id, other.ledger_id)
         with self.assertRaises(CostBlocked):
