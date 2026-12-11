@@ -105,6 +105,44 @@ def why(p):
     return "마지막 실행 실패 (자동 재실행 안 함 — 사람이 원인 확인)"
 
 
+SHADOW_EVENTS = ("schedule", "workflow_dispatch")
+SHADOW_JOB_CHECKS = 3  # 업무 실행 확인에 읽는 최근 성공 실행 수 (API 호출 상한)
+
+
+def late_shadow(p, runs, get, now, repo):
+    """SHADOW (12-11, 로그만 — 알림·깨우기·임계값을 바꾸지 않음). 기존 'late' 판정은 event=schedule 만 세서, 외부 예약(workflow_dispatch)이
+    정상 제작·분석을 돌려도 '예약이 안 돔'으로 뜬다(12-10 PTA 오탐). 업무 실행 상태와 예약 시스템 상태를 나눠 본다.
+    업무 = main 에서 schedule·workflow_dispatch 로 시작해 성공했고 건너뛴 작업이 없는 가장 최근 실행(실패·취소·건너뜀 제외).
+    같은 임계값(p['thr_h'])을 쓴다. 판정: OK(업무 최근 정상) | LATE(업무도 임계값 넘게 늦음) | NONE(정상 실행 없음) | UNKNOWN(조회 실패).
+    한계: 실행 목록에는 입력값이 없어 수동 시험(test=yes)과 정상 dispatch 를 가를 수 없다 → 시험 실행이 업무로 셈해질 수 있음(SHADOW 비교에서 확인)."""
+    cands = sorted([r for r in runs if _file(r) == p["file"] and r.get("event") in SHADOW_EVENTS and r.get("head_branch") == "main"
+                    and r.get("status") == "completed" and r.get("conclusion") == "success"],
+                   key=lambda r: r["created_at"], reverse=True)[:SHADOW_JOB_CHECKS]
+    unknown = False
+    for r in cands:
+        d = get(f"repos/{OWNER}/{repo}/actions/runs/{r['id']}/jobs?per_page=100")
+        js = d.get("jobs") if isinstance(d, dict) else None
+        if not isinstance(js, list):
+            unknown = True  # 건너뜀 여부를 못 봄 → 정상으로 세지 않음 (다음 후보는 계속 봄)
+            continue
+        if any(j.get("conclusion") == "skipped" for j in js):
+            continue
+        age_h = (now - _t(r.get("updated_at") or r["created_at"])).total_seconds() / 3600
+        return {"verdict": "OK" if age_h <= p["thr_h"] else "LATE", "work_age_h": age_h, "event": r.get("event"), "run_id": r["id"]}
+    return {"verdict": "UNKNOWN" if unknown else "NONE", "work_age_h": None, "event": None, "run_id": None}
+
+
+def shadow_line(repo, p, sh):
+    old = "알림" if p["new"] else "이미 알린 상태"
+    if sh["verdict"] in ("OK", "LATE"):
+        new = f"업무 {sh['verdict']}(마지막 정상 {sh['event']} {sh['work_age_h']:.1f}시간 전, 실행 {sh['run_id']})"
+    else:
+        new = f"업무 {sh['verdict']}"
+    diff = "일치" if sh["verdict"] == "LATE" else ("불일치(기존 오탐 가능)" if sh["verdict"] == "OK" else "확인 불가")
+    return (f"복구: SHADOW 예약지연 — {repo} · {p['wf']} · 기존={old}(예약 실행 {p['age_h']:.1f}시간째 없음, 임계 {p['thr_h']:.1f}) · "
+            f"신규={new} · 예약 시스템=예약 이벤트 {p['age_h']:.1f}시간 전이 마지막 · 비교={diff}")
+
+
 def run_round(repos, private, get, post, now=None):
     """repos = 읽을 저장소 이름들. get(path)→dict|None, post(path)→bool. → (로그 줄들, 알림 줄들)."""
     now = now or datetime.now(timezone.utc)
@@ -124,6 +162,11 @@ def run_round(repos, private, get, post, now=None):
             log.append(f"복구: 확인 못 함(UNKNOWN) — {repo} ({type(e).__name__}), 이번 회차 이 저장소는 판정·쓰기 없음")
             continue
         for p in found:
+            if p["kind"] == "late":
+                try:  # SHADOW: 로그만. 기존 판정(act)에 영향 없음
+                    log.append(shadow_line(repo, p, late_shadow(p, runs, get, now, repo)))
+                except Exception as e:  # noqa: BLE001
+                    log.append(f"복구: SHADOW 예약지연 UNKNOWN — {repo} · {p['wf']} ({type(e).__name__})")
             act = decide(p, now)
             tag = f"{repo} · {p['wf']}"
             if act == "dispatch":
