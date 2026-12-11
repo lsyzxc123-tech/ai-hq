@@ -1,6 +1,8 @@
 """인수인계 상태 카드 시제품 (읽기 전용, 운영 연결·비용 0).
 생성: python -I statecard.py [--notes handoff_notes.json] owner/repo [owner/repo ...]
-검증: python -I statecard.py --verify card.md      (실행 직전 실제 HEAD 재확인. 하나라도 다르면 종료코드 1)
+검증: python -I statecard.py --verify card.md
+      종료코드 0 FRESH / 1 STALE(HEAD·PR 추가·종료·head·draft 변경) / 2 UNKNOWN(조회 실패·불완전 카드) / 3 CORRUPT(없음·손상·확인 0건)
+생성 종료코드: 0 완전 / 2 불완전(필수 조회 실패가 있어 UNKNOWN 표시)
 - 자동 칸(사실): 기본 브랜치 HEAD, 열린 PR head·draft·갱신 시각, 보관함 결정 기록 최근 N줄(원문 인용)
 - 사람 칸(notes 파일): 다음 작업·주요 미해결 결함·HOLD 메모. 작성자·작성 시각·기준 SHA 없으면 '미기재', 기준 SHA가 지금과 다르면 낡음 표시
 - 카드는 승인·권한의 근거가 아니다. 원본 = 결정 기록 파일·PR. 저장소에는 아무것도 쓰지 않는다."""
@@ -20,14 +22,20 @@ def clean(t, n):
 
 def now(): return datetime.datetime.now(datetime.timezone.utc)
 
+FULL = re.compile(r'[0-9a-f]{40}')
+
+def open_prs(repo):
+    prs = gh(f'repos/{repo}/pulls?state=open&per_page=100')
+    return prs, len(prs) < 100   # 100개면 잘렸을 수 있어 '완전하지 않음'
+
 def repo_block(repo):
     out = []
     meta = gh(f'repos/{repo}'); br = meta['default_branch']
-    head = gh(f'repos/{repo}/commits/{br}'); prs = gh(f'repos/{repo}/pulls?state=open&per_page=100')
+    head = gh(f'repos/{repo}/commits/{br}'); prs, complete = open_prs(repo)
     out.append(f"\n## {repo}")
     out.append(f"- {br} HEAD `{head['sha']}` ({head['commit']['committer']['date']}) {clean(head['commit']['message'].splitlines()[0], 70)}")
-    out.append(f"- 열린 PR {len(prs)}개" + (' (100개 넘으면 잘림)' if len(prs) == 100 else ''))
-    for p in prs[:15]:
+    out.append(f"- 열린 PR {len(prs)}개 · 목록 {'완전' if complete else '불완전(100개 이상 — 검증 불가)'}")
+    for p in prs:
         out.append(f"  - PR#{p['number']} {'draft ' if p['draft'] else 'ready '}head `{p['head']['sha']}` 갱신 {p['updated_at']} {clean(p['title'], 60)}")
     return out
 
@@ -66,7 +74,9 @@ def reconcile(items, decisions, ledger, pr_state):
                 if st is None: warns.append(f'{who} — {ref} 조회 실패(UNKNOWN)')
                 elif kind == 'holds' and st['state'] != 'open':
                     warns.append(f"{who} — HOLD 인데 {ref} 는 이미 {'merged' if st.get('merged') else st['state']}")
-                elif st['head'] != r.get('base_sha') and st['head'][:7] != str(r.get('base_sha'))[:7]:
+                elif not FULL.fullmatch(str(r.get('base_sha'))):
+                    warns.append(f"{who} — base_sha 가 전체 SHA(40자)가 아님: 축약 비교는 하지 않는다")
+                elif st['head'] != r.get('base_sha'):
                     warns.append(f"{who} — {ref} head 가 메모 기준과 다름(메모 {str(r.get('base_sha'))[:7]} / 현재 {st['head'][:7]})")
                 if kind == 'holds':
                     for x in rows:
@@ -116,52 +126,104 @@ def notes_block(path, cur):
         if not rows: out.append(f"- {label}: 미기재"); continue
         for r in rows:
             miss = [k for k in ('text', 'author', 'at', 'base_sha') if not r.get(k)]
-            if miss: out.append(f"- {label}: [무효: {','.join(miss)} 없음] {clean(r.get('text',''), 80)}"); continue
+            if r.get('base_sha') and not FULL.fullmatch(str(r['base_sha'])): miss.append('base_sha(전체 40자 아님)')
+            if miss: out.append(f"- {label}: [무효: {','.join(miss)}] {clean(r.get('text',''), 80)}"); continue
             is_pr = '#' in str(r.get('ref', ''))   # PR 대상 메모는 main HEAD 가 아니라 reconcile 이 PR head 와 대조
             stale = '' if is_pr or cur.get(r.get('repo')) in (None, r['base_sha']) else ' ⚠낡음(기준 SHA가 현재와 다름)'
             out.append(f"- {label}: {clean(r['text'], 120)} — {r['author']} {r['at']} 기준 `{r['base_sha'][:7]}`{stale}")
     return out
 
+def redact(text):
+    """카드 전체(자동 칸·사람 칸·경고)에서 시크릿 모양을 마지막에 한 번 더 지운다."""
+    return SECRET.sub(lambda m: m.group(0) if FULL.fullmatch(m.group(0)) else '[가림]', text)   # git SHA(40자 소문자 16진)는 시크릿이 아니라 남긴다
+
 def make(repos, notes):
-    lines = [f"# 상태 카드 — 생성 {now().strftime('%Y-%m-%dT%H:%MZ')} (자동 칸=사실, 사람 칸=표시된 것만. 승인·권한 근거 아님. 실행 직전 `--verify` 필수)"]
+    failures = []
+    lines = []
     cur = {}
     for r in repos:
         try:
             blk = repo_block(r); lines += blk
             cur[r] = re.search(r'HEAD `([0-9a-f]{40})`', blk[1]).group(1)
+            if '불완전' in blk[2]: failures.append(f'{r} PR 목록 불완전')
         except Exception as e:
-            lines += [f"\n## {r}", f"- 조회 실패(UNKNOWN): {type(e).__name__}"]
+            failures.append(f'{r} 조회 실패'); lines += [f"\n## {r}", f"- 조회 실패(UNKNOWN): {type(e).__name__}"]
     try: lines += decisions_block()
-    except Exception as e: lines += ["\n## 승인·HOLD 원본 기록", f"- 조회 실패(UNKNOWN): {type(e).__name__}"]
+    except Exception as e: failures.append('결정 기록 조회 실패'); lines += ["\n## 승인·HOLD 원본 기록", f"- 조회 실패(UNKNOWN): {type(e).__name__}"]
     try: ledger = load_rows(LEDGER); lines += ledger_block(ledger)
-    except Exception as e: ledger = None; lines += ["\n## 승인 원장 열린 항목", f"- 조회 실패(UNKNOWN): {type(e).__name__}"]
+    except Exception as e: ledger = None; failures.append('승인 원장 조회 실패'); lines += ["\n## 승인 원장 열린 항목", f"- 조회 실패(UNKNOWN): {type(e).__name__}"]
     lines += notes_block(notes, cur)
     if notes:
         with open(notes, encoding='utf-8') as fh: items = json.load(fh)
         try:
             decs = load_rows(DECISIONS)
             w = reconcile(items, decs, ledger or [], pr_state_live) if ledger is not None else ['원장을 못 읽어 대조 불가(UNKNOWN)']
-        except Exception as e: w = [f'대조 실패(UNKNOWN): {type(e).__name__}']
+        except Exception as e: w = [f'대조 실패(UNKNOWN): {type(e).__name__}']; failures.append('대조 실패')
         lines += ['\n## 원장·결정 기록 대조 (사람 칸 ↔ 원본)'] + ([f'- ⚠ {x}' for x in w] if w else ['- 불일치 없음 (대조한 ref 기준)'])
-    return '\n'.join(lines) + '\n'
+    head = [f"# 상태 카드 — 생성 {now().strftime('%Y-%m-%dT%H:%MZ')} (자동 칸=사실, 사람 칸=표시된 것만. 원본 승인 기록·결정 기록·원장을 대체하지 않으며 승인·권한 근거 아님. 실행 직전 `--verify` 필수)",
+            "# 완전성: " + ('완전' if not failures else '불완전 — UNKNOWN: ' + '; '.join(failures) + ' (이 카드로 상태를 단정하지 말 것)')]
+    return redact('\n'.join(head + lines) + '\n'), (2 if failures else 0)
+
+def parse_card(txt):
+    """카드 텍스트 → {repo: {'main': sha40, 'prs': {번호: (head40, draft)}, 'complete': bool}}. 손상이면 ValueError."""
+    lines = txt.splitlines()
+    m = re.match(r'# 상태 카드 — 생성 (\d{4}-\d\d-\d\dT\d\d:\d\dZ)', lines[0]) if lines else None
+    if not m: raise ValueError('헤더(생성 시각)가 없다')
+    when = datetime.datetime.strptime(m.group(1), '%Y-%m-%dT%H:%MZ').replace(tzinfo=datetime.timezone.utc)
+    if when > now() + datetime.timedelta(minutes=5): raise ValueError(f'생성 시각이 미래({m.group(1)})')
+    if len(lines) < 2 or not lines[1].startswith('# 완전성:'): raise ValueError('완전성 줄이 없다')
+    complete = lines[1].startswith('# 완전성: 완전')
+    repos, repo = {}, None
+    for line in lines[2:]:
+        m = re.match(r'## (\S+/\S+)$', line)
+        if m: repo = m.group(1); repos[repo] = {'main': None, 'prs': {}, 'listed_complete': True}; continue
+        if repo is None: continue
+        m = re.search(r'- (\S+) HEAD `([0-9a-f]+)`', line)
+        if m:
+            if not FULL.fullmatch(m.group(2)): raise ValueError(f'{repo} main HEAD 가 전체 SHA 가 아니다(축약 SHA 금지)')
+            repos[repo]['main'] = (m.group(1), m.group(2)); continue
+        if '목록 불완전' in line: repos[repo]['listed_complete'] = False
+        m = re.match(r'\s+- PR#(\d+) (draft|ready) head `([0-9a-f]+)`', line)
+        if m:
+            if not FULL.fullmatch(m.group(3)): raise ValueError(f'{repo} PR#{m.group(1)} head 가 전체 SHA 가 아니다(축약 SHA 금지)')
+            repos[repo]['prs'][int(m.group(1))] = (m.group(3), m.group(2) == 'draft')
+    return repos, complete
 
 def verify(path):
-    with open(path, encoding='utf-8') as fh: txt = fh.read()
-    bad = 0; repo = None; checked = 0
-    for line in txt.splitlines():
-        m = re.match(r'## (\S+/\S+)$', line)
-        if m: repo = m.group(1); continue
-        m = re.search(r'HEAD `([0-9a-f]{40})`', line)
-        if m and repo:
-            now_sha = gh(f'repos/{repo}/commits/' + gh(f'repos/{repo}')['default_branch'])['sha']; checked += 1
-            if now_sha != m.group(1): bad += 1; print(f'MISMATCH {repo} main: 카드 {m.group(1)[:7]} / 현재 {now_sha[:7]}')
-        m = re.search(r'PR#(\d+) .*head `([0-9a-f]{40})`', line)
-        if m and repo:
-            p = gh(f'repos/{repo}/pulls/{m.group(1)}'); checked += 1
-            if p['head']['sha'] != m.group(2) or p['state'] != 'open':
-                bad += 1; print(f"MISMATCH {repo} PR#{m.group(1)}: 카드 {m.group(2)[:7]} / 현재 {p['head']['sha'][:7]} state={p['state']}")
-    print(('STALE' if bad else 'FRESH') + f' — 확인 {checked}건, 불일치 {bad}건')
-    return 1 if bad else 0
+    """종료코드: 0 FRESH / 1 STALE(바뀐 것 있음) / 2 UNKNOWN(조회 실패·불완전 카드) / 3 CORRUPT(없음·손상·확인 0건). 확인 0건은 절대 FRESH 가 아니다."""
+    try:
+        with open(path, encoding='utf-8') as fh: txt = fh.read()
+        repos, complete = parse_card(txt)
+    except (OSError, ValueError) as e:
+        print(f'CORRUPT — 카드를 검증할 수 없음: {e}'); return 3
+    if not repos: print('CORRUPT — 확인한 항목이 0건(저장소 섹션 없음)'); return 3
+    checked = bad = unknown = 0
+    if not complete: unknown += 1; print('UNKNOWN 이 카드는 생성 때 이미 불완전(조회 실패)')
+    for repo, c in repos.items():
+        if c['main'] is None: print(f'CORRUPT 카드에 {repo} main HEAD 가 없다'); return 3
+        if not c['listed_complete']: unknown += 1; print(f'UNKNOWN {repo} PR 목록이 불완전(100개 이상)')
+        try:
+            br = c['main'][0]
+            sha = gh(f'repos/{repo}/commits/{br}')['sha']; checked += 1
+            if sha != c['main'][1]: bad += 1; print(f'MISMATCH {repo} {br}: 카드 {c["main"][1][:7]} / 현재 {sha[:7]}')
+            prs, ok = open_prs(repo)
+            if not ok: unknown += 1; print(f'UNKNOWN {repo} 현재 PR 목록이 100개 이상이라 완전 비교 불가')
+        except Exception as e:
+            unknown += 1; print(f'UNKNOWN {repo} 조회 실패: {type(e).__name__}'); continue
+        now_map = {p['number']: (p['head']['sha'], p['draft']) for p in prs}
+        for n in sorted(set(now_map) - set(c['prs'])): bad += 1; print(f'NEW-PR {repo} PR#{n} 이 카드 생성 뒤에 생김')
+        for n, (head, draft) in sorted(c['prs'].items()):
+            checked += 1
+            if n not in now_map:
+                try: st = gh(f'repos/{repo}/pulls/{n}'); why = 'merged' if st.get('merged') else st['state']
+                except Exception as e: why = f'조회 실패({type(e).__name__})'
+                bad += 1; print(f'CLOSED {repo} PR#{n}: 이제 열려 있지 않음({why})'); continue
+            if now_map[n][0] != head: bad += 1; print(f'MISMATCH {repo} PR#{n} head: 카드 {head[:7]} / 현재 {now_map[n][0][:7]}')
+            if now_map[n][1] != draft: bad += 1; print(f"MISMATCH {repo} PR#{n} draft 상태: 카드 {'draft' if draft else 'ready'} / 현재 {'draft' if now_map[n][1] else 'ready'}")
+    if checked == 0 and not unknown: print('CORRUPT — 확인한 항목이 0건'); return 3   # 조회 실패면 CORRUPT 가 아니라 UNKNOWN
+    if bad: print(f'STALE — 확인 {checked}건, 불일치 {bad}건' + (f', UNKNOWN {unknown}건' if unknown else '')); return 1
+    if unknown: print(f'UNKNOWN — 확인 {checked}건 중 불일치 없음이지만 UNKNOWN {unknown}건(FRESH 아님)'); return 2
+    print(f'FRESH — 확인 {checked}건, 불일치 0건'); return 0
 
 if __name__ == '__main__':
     if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
@@ -169,4 +231,5 @@ if __name__ == '__main__':
     if a and a[0] == '--verify': sys.exit(verify(a[1]))
     notes = None
     if '--notes' in a: i = a.index('--notes'); notes = a[i + 1]; del a[i:i + 2]
-    sys.stdout.write(make(a, notes))
+    text, code = make(a, notes)
+    sys.stdout.write(text); sys.exit(code)

@@ -1,7 +1,8 @@
 """읽기 전용 코드 지도 생성기(표준 라이브러리만, 운영 연결·비용 0).
 생성: python -I codemap.py <저장소경로> > map.txt
-검증: python -I codemap.py <저장소경로> --check map.txt [--max-age-hours 24] [--ref origin/main]   (낡음·SHA 불일치면 종료코드 1)
-원칙: 저장소에 쓰지 않음 / 헤더에 기준 SHA·생성 시각 / 누락·파싱 오류·가림 건수 표시 / 문서줄의 시크릿·수치 의심은 가림."""
+검증: python -I codemap.py <저장소경로> --check map.txt [--max-age-hours 24] [--ref <로컬ref> | --remote origin:main]
+      종료코드 0 FRESH / 1 STALE / 2 UNKNOWN(원격 확인 실패) / 3 CORRUPT(헤더 누락·손상·미래 시각)
+원칙: 저장소에 쓰지 않음 / 기준 커밋의 내용만 분석(작업트리 아님) / 헤더에 기준 SHA·생성 시각 / 누락·파싱 오류·가림 건수 표시 / 문서줄의 시크릿·수치 의심은 가림."""
 import ast, os, re, subprocess, sys, datetime, collections
 
 def read(path):
@@ -9,8 +10,28 @@ def read(path):
 
 def git(root, *a): return subprocess.check_output(['git','-C',root,*a],text=True,encoding='utf-8').strip()
 
-def build(root):
-    files = [f for f in git(root,'ls-files','*.py').split('\n') if f]
+def blobs(root, rev, files):
+    """커밋 rev 의 파일 내용을 그대로 읽는다(작업트리 아님). 못 읽으면 None."""
+    out = {}
+    if not files: return out
+    req = ''.join(f'{rev}:{f}\n' for f in files).encode('utf-8')
+    pr = subprocess.run(['git', '-C', root, 'cat-file', '--batch'], input=req, capture_output=True, check=True)
+    buf, pos = pr.stdout, 0
+    for f in files:
+        nl = buf.index(b'\n', pos); head = buf[pos:nl].decode('utf-8', 'replace').split(); pos = nl + 1
+        if len(head) == 3 and head[1] == 'blob':
+            size = int(head[2]); out[f] = buf[pos:pos + size]; pos += size + 1
+        else: out[f] = None
+    return out
+
+def build(root, rev='HEAD'):
+    """기준 커밋 rev 의 내용만 분석한다. 작업트리 변경·추적 안 된 파일은 반영되지 않는다."""
+    files = [f for f in git(root, 'ls-tree', '-r', '--name-only', rev).split('\n') if f.endswith('.py')]
+    data = blobs(root, rev, files)
+    trees = {}
+    for f in files:
+        try: trees[f] = ast.parse(data[f].decode('utf-8')) if data[f] is not None else None
+        except Exception: trees[f] = None
     mods = {}
     for f in files:
         m = os.path.splitext(f)[0].replace('/','.')
@@ -18,10 +39,9 @@ def build(root):
         mods[m] = f
     info = {}
     for f in files:
-        try: t = ast.parse(read(os.path.join(root,f)))
-        except Exception: info[f] = None; continue
+        t = trees[f]
+        if t is None: info[f] = None; continue
         pkg = os.path.dirname(f).replace('/','.')
-        isinit = os.path.basename(f) == '__init__.py'
         deps = set()
         for n in ast.walk(t):
             names = []
@@ -31,41 +51,37 @@ def build(root):
                 base = n.module or ''
                 if n.level:
                     parts = pkg.split('.') if pkg else []
-                    up = n.level - 1 - (0 if isinit else 0)
+                    up = n.level - 1
                     parts = parts[:len(parts)-up] if up else parts
                     base = '.'.join(parts + ([base] if base else []))
                 names = [base] + [f'{base}.{a.name}' if base else a.name for a in n.names]
             for nm in names:
                 if nm in mods: deps.add(mods[nm])
                 else:
-                    # 같은 폴더 스크립트(import foo) 해석
-                    cand = (pkg + '.' + nm) if pkg else nm
+                    cand = (pkg + '.' + nm) if pkg else nm   # 같은 폴더 스크립트(import foo) 해석
                     if cand in mods: deps.add(mods[cand])
         doc = (ast.get_docstring(t) or '').strip().split('\n')[0][:80]
         defs = [x.name for x in t.body if isinstance(x,(ast.FunctionDef,ast.ClassDef)) and not x.name.startswith('_')]
         info[f] = dict(doc=doc, defs=defs, deps=sorted(deps - {f}), loose=[])
-    # sys.path 방식 import(스크립트 폴더 밖에서 `import registry`): 저장소 안에서 이름이 하나뿐일 때만 '느슨한 간선'으로 따로 표시
+    # sys.path 방식 import: 저장소 안에서 이름이 하나뿐일 때만 '추정 간선(loose)'으로 따로 표시
     base = collections.defaultdict(list)
     for f in files: base[os.path.splitext(os.path.basename(f))[0]].append(f)
     for f in files:
-        i = info[f]
+        i, t = info[f], trees[f]
         if not i: continue
-        try: t = ast.parse(read(os.path.join(root,f)))
-        except Exception: continue
         for n in ast.walk(t):
             top = []
             if isinstance(n, ast.Import): top = [a.name.split('.')[0] for a in n.names]
             elif isinstance(n, ast.ImportFrom) and not n.level and n.module: top = [n.module.split('.')[0]]
             for nm in top:
-                c = base.get(nm, [])
-                if len(c) == 1 and c[0] != f and c[0] not in i['deps'] and c[0] not in i['loose']:
-                    i['loose'].append(c[0])
-    rev = collections.defaultdict(set)
+                cands = base.get(nm, [])
+                if len(cands) == 1 and cands[0] != f and cands[0] not in i['deps'] and cands[0] not in i['loose']:
+                    i['loose'].append(cands[0])
+    rev_map = collections.defaultdict(set)
     for f,i in info.items():
         if i:
-            for d in i['deps'] + i['loose']: rev[d].add(f)
-    return info, rev
-
+            for d in i['deps'] + i['loose']: rev_map[d].add(f)
+    return info, rev_map
 
 LEAK = [re.compile(p, re.I) for p in (
     r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_\w{20,}", r"\bsk-[A-Za-z0-9_-]{16,}", r"\bAKIA[0-9A-Z]{16}",
@@ -79,38 +95,62 @@ def scrub(text):
         if p.search(text): return "[가림:시크릿·수치 의심 — 원본 확인]", True
     return text, False
 
-def render(root):
-    info, rev = build(root)
-    sha = git(root, 'rev-parse', 'HEAD')
+def render(root, rev='HEAD'):
+    info, rev_map = build(root, rev)
+    sha = git(root, 'rev-parse', rev)
     now = datetime.datetime.now(datetime.timezone.utc)
     pys = len(info); fail = sorted(f for f, i in info.items() if not i)
-    nonpy = len([f for f in git(root, 'ls-files').split('\n') if f and not f.endswith('.py')])
-    dirty = bool(git(root, 'status', '--porcelain', '--', '*.py'))
-    rows = []; masked = 0; trunc = 0
+    nonpy = len([f for f in git(root, 'ls-tree', '-r', '--name-only', rev).split('\n') if f and not f.endswith('.py')])
+    dirty_files = [l for l in git(root, 'status', '--porcelain', '-uno', '--', '*.py').split('\n') if l]
+    untracked = [l for l in git(root, 'ls-files', '--others', '--exclude-standard', '--', '*.py').split('\n') if l]
+    rows = []; masked = trunc = dtrunc = loose_n = 0
     for f in sorted(info):
         i = info[f]
-        if not i: rows.append(f'{f}|PARSE_FAIL|-|-|-'); continue
+        if not i: rows.append(f'{f}|PARSE_FAIL|-|-|-|-'); continue
         doc, hit = scrub(i['doc']); masked += hit
         if len(i['defs']) > 8: trunc += 1
-        rows.append(f"{f}|{doc}|{','.join(i['defs'][:8])}{'…' if len(i['defs'])>8 else ''}|uses:{','.join(i['deps'][:6])}|loose:{','.join(i['loose'][:4])}|usedby:{len(rev.get(f,()))}")
-    hdr = [f"# codemap {os.path.basename(root)} commit={sha} short={sha[:7]} generated={now.strftime('%Y-%m-%dT%H:%MZ')}",
-           f"# 범위: 추적 .py {pys}개 (파싱 실패 {len(fail)}{': '+','.join(fail[:5]) if fail else ''}) · .py 아님 {nonpy}개는 지도에 없음 · 작업트리 .py 변경 {'있음(지도≠작업트리)' if dirty else '없음'}",
-           f"# 가림(시크릿·수치 의심 문서줄) {masked}건 · 함수 목록 8개 초과로 잘린 파일 {trunc}개 · uses=확실한 import, loose=이름이 저장소에서 유일할 때만 추정한 sys.path 식 import",
-           f"# 원본 확인: 각 줄의 경로를 `git show {sha[:7]}:<경로>` 또는 작업트리에서 열어 확인. 지도는 길잡이일 뿐 근거가 아님.",
-           "# 낡음 경고: `--check` 로 HEAD·시각 확인. SHA가 현재 HEAD와 다르거나 24시간이 지나면 사용 금지."]
+        du, lo = i['deps'], i['loose']; loose_n += len(lo)
+        if len(du) > 6 or len(lo) > 4: dtrunc += 1
+        uses = ','.join(du[:6]) + (f',+{len(du)-6}개 더' if len(du) > 6 else '')
+        loose = ','.join(lo[:4]) + (f',+{len(lo)-4}개 더' if len(lo) > 4 else '')
+        rows.append(f"{f}|{doc}|{','.join(i['defs'][:8])}{'…' if len(i['defs'])>8 else ''}|uses:{uses}|loose~추정:{loose}|usedby:{len(rev_map.get(f,()))}")
+    hdr = [f"# codemap {os.path.basename(root)} commit={sha} short={sha[:7]} generated={now.strftime('%Y-%m-%dT%H:%MZ')} source=commit-content",
+           f"# 범위: 커밋 {sha[:7]} 에 있는 .py {pys}개 (파싱 실패 {len(fail)}{': '+','.join(fail[:5]) if fail else ''}) · .py 아님 {nonpy}개는 지도에 없음",
+           (f"# 작업트리: 이 지도는 커밋 {sha[:7]} 의 내용이다. 작업트리에 변경된 .py {len(dirty_files)}개·추적 안 된 .py {len(untracked)}개는 반영되지 않았다 → 지금 작업트리의 지도가 아님"
+            if dirty_files or untracked else f"# 작업트리: .py 변경·추적 안 된 .py 없음 (커밋 {sha[:7]} 과 같음)"),
+           f"# 가림(시크릿·수치 의심 문서줄) {masked}건 · 함수 목록 8개 초과로 잘린 파일 {trunc}개 · 의존성 목록이 잘려 '+N개 더' 로 줄인 파일 {dtrunc}개",
+           f"# 간선: uses=확실한 import, loose~추정=sys.path 식 import 를 파일 이름이 저장소에서 유일할 때만 짐작한 것 ({loose_n}개, 정확도 미검증)",
+           f"# 원본 확인: 각 줄의 경로를 `git show {sha[:7]}:<경로>` 로 열어 확인. 지도는 길잡이일 뿐 근거가 아님.",
+           "# 낡음 경고: `--check` (로컬 ref)와 `--remote` (실제 원격 확인)를 구분해서 쓴다. SHA 불일치·24시간 초과·시각 이상이면 사용 금지."]
     return '\n'.join(hdr + rows) + '\n'
 
-def check(root, path, max_age_h=24, ref='HEAD'):
-    with open(path, encoding='utf-8') as fh: txt = fh.readline()
-    m = re.search(r'commit=([0-9a-f]{40}) .*generated=(\S+)', txt)
-    if not m: return 1, 'STALE: 헤더를 읽을 수 없음'
-    cur = git(root, 'rev-parse', ref)
-    when = datetime.datetime.strptime(m.group(2), '%Y-%m-%dT%H:%MZ').replace(tzinfo=datetime.timezone.utc)
-    age = (datetime.datetime.now(datetime.timezone.utc) - when).total_seconds() / 3600
+def check(root, path, max_age_h=24, ref='HEAD', remote=None):
+    """종료코드: 0 FRESH / 1 STALE / 2 UNKNOWN(원격 확인 실패) / 3 CORRUPT(헤더 누락·손상·시각 이상)"""
+    try:
+        with open(path, encoding='utf-8') as fh: txt = fh.readline()
+    except OSError as e:
+        return 3, f'CORRUPT: 지도 파일을 읽을 수 없음({type(e).__name__})'
+    m = re.match(r'# codemap \S+ commit=([0-9a-f]{40}) short=[0-9a-f]{7} generated=(\d{4}-\d\d-\d\dT\d\d:\d\dZ)', txt)
+    if not m: return 3, 'CORRUPT: 헤더에 commit(40자)·generated 가 없거나 모양이 다름'
+    try: when = datetime.datetime.strptime(m.group(2), '%Y-%m-%dT%H:%MZ').replace(tzinfo=datetime.timezone.utc)
+    except ValueError: return 3, 'CORRUPT: generated 시각을 읽을 수 없음'
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if when > now + datetime.timedelta(minutes=5): return 3, f'CORRUPT: 생성 시각이 미래({m.group(2)})'
+    age = (now - when).total_seconds() / 3600
+    if remote:
+        rm, br = remote.split(':', 1)
+        try:
+            out = subprocess.run(['git', '-C', root, 'ls-remote', rm, f'refs/heads/{br}'], capture_output=True, text=True, timeout=30)
+            cur = out.stdout.split()[0] if out.returncode == 0 and out.stdout.split() else None
+        except (OSError, subprocess.SubprocessError): cur = None
+        if not cur: return 2, f'UNKNOWN: 원격 {remote} 를 확인하지 못함(실제 원격 최신성 미검증)'
+        label = f'원격 {remote}(ls-remote 확인)'
+    else:
+        cur = git(root, 'rev-parse', ref); label = f'로컬 ref {ref}(원격 최신성은 확인하지 않음 — --remote 로 확인)'
     probs = []
-    if m.group(1) != cur: probs.append(f'SHA 불일치(지도 {m.group(1)[:7]} / {ref} {cur[:7]})')
+    if m.group(1) != cur: probs.append(f'SHA 불일치(지도 {m.group(1)[:7]} / {label} {cur[:7]})')
     if age > max_age_h: probs.append(f'{age:.1f}시간 지남(기준 {max_age_h})')
-    return (1, 'STALE: ' + '; '.join(probs)) if probs else (0, f'FRESH: {cur[:7]}, {age:.1f}시간 전')
+    return (1, 'STALE: ' + '; '.join(probs)) if probs else (0, f'FRESH: {cur[:7]} · 대조 대상 = {label}, {age:.1f}시간 전')
 
 if __name__ == '__main__':
     if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
@@ -119,5 +159,6 @@ if __name__ == '__main__':
     if '--check' in a:
         age = int(a[a.index('--max-age-hours') + 1]) if '--max-age-hours' in a else 24
         ref = a[a.index('--ref') + 1] if '--ref' in a else 'HEAD'
-        code, msg = check(root, a[a.index('--check') + 1], age, ref); print(msg); sys.exit(code)
-    sys.stdout.write(render(root))
+        remote = a[a.index('--remote') + 1] if '--remote' in a else None
+        code, msg = check(root, a[a.index('--check') + 1], age, ref, remote); print(msg); sys.exit(code)
+    sys.stdout.write(render(root, a[a.index('--rev') + 1] if '--rev' in a else 'HEAD'))
