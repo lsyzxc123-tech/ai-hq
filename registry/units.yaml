@@ -159,9 +159,9 @@ units:
   - id: momentum
     name: 모멘텀 봇
     type: project
-    parent: hq
+    parent: securities   # 논리 소속만 증권사 산하로 (GPT 12-11 재검토 4번 GO). 권한·시크릿·스케줄·저장소 이전은 별도 승인, id 는 그대로
     aliases: [모멘텀, momentum-bot]
-    role: AI 가 종목을 고르고 규칙은 리스크 관리만 하는 봇 (v2 방향)
+    role: AI 가 종목을 고르고 규칙은 리스크 관리만 하는 봇 (v2 방향). 증권사 산하 연구 조직 — 투자 판단만 자율, 승인·예산·보안 통제는 본사
     capabilities: [백테스트]
     status: paused
     claude_project: 모름
