@@ -2,6 +2,9 @@
 Synthetic, temp ledgers. (The per-project variant belongs after #235: caps carry across months only there.)"""
 import calendar
 import os
+import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -275,6 +278,138 @@ class V4b_RefusedCallsKeepTheObservedTime(unittest.TestCase):
         with self.assertRaises(CostBlocked):
             self.g.reserve("old", "x", "haiku", 0.5)
         self.assertEqual(self.floor(), JAN1 + 2 * self.MIN)
+
+
+class V4cd_ObserveBeforeDecide(unittest.TestCase):
+    """GPT 19:13: no window between 'time seen' and 'time stored' (V4c), and no swallowed save errors (V4d).
+    The floor is stored in its own committed transaction BEFORE anything is decided, and any failure there refuses the call."""
+    MIN = 60_000
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = os.path.join(self.dir.name, "c.sqlite")
+        self.t = JAN1 - 2 * self.MIN
+        self.g = self.open()
+        self.g.set_project_cap("x", "2026-12", 5)
+        self.g.set_project_cap("x", "2027-01", 0)
+
+    def open(self, clock=None, **kw):
+        g = TGate(self.path, create=not os.path.exists(self.path), clock=clock or (lambda: self.t), require_approval=False,
+                  auto_caps=False, max_inflight=8, **kw)
+        self.addCleanup(g.close)
+        return g
+
+    def floor(self):
+        c = sqlite3.connect(self.path)
+        try:
+            return c.execute("SELECT value FROM meta WHERE key='clock_floor'").fetchone()
+        finally:
+            c.close()
+
+    def child(self, body):
+        code = ("import os, sys\nsys.path.insert(0, %r)\nfrom hq_cost import costgate as cg\nfrom tests.costgate_helpers import TGate\n"
+                "g = TGate(%r, clock=lambda: %d, require_approval=False, auto_caps=False)\n" % (os.getcwd(), self.path, JAN1 + 2 * self.MIN)) + body
+        return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+
+    # ---- V4c: kill points ----
+    def test_kill_right_after_the_floor_is_stored_before_the_decision(self):
+        r = self.child("real = g._observe\ndef k(now):\n    real(now); os._exit(9)\ng._observe = k\ng.reserve('jan', 'x', 'haiku', 0.5)\n")
+        self.assertEqual(r.returncode, 9)
+        self.assertEqual(int(self.floor()[0]), JAN1 + 2 * self.MIN)         # durable although nothing was decided
+        self.t = JAN1 - 2 * self.MIN
+        with self.assertRaises(CostBlocked):
+            self.open().reserve("back", "x", "haiku", 0.5)
+
+    def test_kill_before_the_floor_commit_leaves_no_decision_behind(self):
+        r = self.child("db = g.db\nclass W:\n    def __getattr__(s, n): return getattr(db, n)\n"
+                       "    def execute(s, sql, *a):\n        if sql == 'COMMIT': os._exit(9)\n        return db.execute(sql, *a)\n"
+                       "g.db = W()\ng.reserve('jan', 'x', 'haiku', 0.5)\n")
+        self.assertEqual(r.returncode, 9)
+        c = sqlite3.connect(self.path)
+        n = c.execute("SELECT COUNT(*) FROM calls").fetchone()[0]
+        c.close()
+        self.assertEqual(n, 0)                                              # nothing was reserved on the unstored time
+        self.assertLess(int(self.floor()[0]), JAN1)                         # and the floor is simply still December: consistent
+
+    def test_kill_after_a_refusal_still_keeps_the_floor(self):
+        r = self.child("db = g.db\nclass W:\n    def __getattr__(s, n): return getattr(db, n)\n"
+                       "    def execute(s, sql, *a):\n        r = db.execute(sql, *a)\n        if sql == 'ROLLBACK': os._exit(9)\n        return r\n"
+                       "g.db = W()\ng.reserve('jan', 'x', 'haiku', 0.5)\n")
+        self.assertEqual(r.returncode, 9)                                   # killed exactly at the old gap (right after ROLLBACK)
+        self.assertEqual(int(self.floor()[0]), JAN1 + 2 * self.MIN)
+        self.t = JAN1 - 2 * self.MIN
+        with self.assertRaises(CostBlocked):
+            self.open().reserve("back", "x", "haiku", 0.5)
+
+    # ---- V4d: failures of the floor save are refusals ----
+    def _break(self, g, trigger, exc):
+        db = g.db
+
+        class W:
+            armed = True
+
+            def __getattr__(s, n):
+                return getattr(db, n)
+
+            def execute(s, sql, *a):
+                if s.armed and trigger(sql):
+                    raise exc
+                return db.execute(sql, *a)
+        w = W()
+        g.db = w
+        return w
+
+    def test_write_failure_on_the_floor_refuses_the_call_and_nothing_is_reserved(self):
+        self.t = JAN1 + 2 * self.MIN
+        w = self._break(self.g, lambda q: "UPDATE meta SET value=? WHERE key='clock_floor'" in q, sqlite3.OperationalError("database or disk is full"))
+        for i in range(2):                                                  # the fault persists: every new call is refused, not passed
+            with self.assertRaises(CostBlocked):
+                self.g.reserve(f"a{i}", "y", "haiku", 0.1)
+        w.armed = False
+        self.assertEqual(self.g.db.execute("SELECT COUNT(*) FROM calls").fetchone()[0], 0)
+
+    def test_commit_failure_of_the_floor_refuses_the_call(self):
+        self.t = JAN1 + 2 * self.MIN
+        n = []
+        self._break(self.g, lambda q: q == "COMMIT" and not n.append(1) and len(n) == 1, sqlite3.OperationalError("disk I/O error"))
+        with self.assertRaises(CostBlocked):
+            self.g.reserve("a", "y", "haiku", 0.1)
+        self.assertEqual(self.g.db.execute("SELECT COUNT(*) FROM calls").fetchone()[0], 0)
+
+    def test_busy_database_refuses_and_recovers_when_the_lock_is_released(self):
+        self.t = JAN1 - 60_000
+        g = self.open(busy_ms=50)
+        other = sqlite3.connect(self.path, isolation_level=None)
+        self.addCleanup(other.close)
+        other.execute("BEGIN IMMEDIATE")
+        with self.assertRaises(CostBlocked):
+            g.reserve("a", "x", "haiku", 0.1)
+        other.execute("ROLLBACK")
+        g.reserve("a", "x", "haiku", 0.1)
+
+    def test_read_only_connection_refuses_when_the_time_has_to_be_stored(self):
+        self.t = JAN1 + 2 * self.MIN
+        self.g.db.execute("PRAGMA query_only=ON")
+        with self.assertRaises(CostBlocked):
+            self.g.reserve("a", "y", "haiku", 0.1)
+        self.g.db.execute("PRAGMA query_only=OFF")
+
+    def test_missing_or_garbled_floor_row_refuses_instead_of_crashing_or_passing(self):
+        c = sqlite3.connect(self.path, isolation_level=None)
+        c.execute("DELETE FROM meta WHERE key='clock_floor'")
+        with self.assertRaises(CostBlocked):
+            self.g.reserve("a", "x", "haiku", 0.1)
+        c.execute("INSERT INTO meta VALUES('clock_floor','not-a-number')")
+        with self.assertRaises(CostBlocked):
+            self.g.reserve("b", "x", "haiku", 0.1)
+        c.close()
+
+    def test_a_refusal_for_other_reasons_leaves_the_stored_floor_in_place_and_exact(self):
+        self.t = JAN1 + 2 * self.MIN
+        with self.assertRaises(CostBlocked):
+            self.g.reserve("a", "x", "haiku", 0.1)
+        self.assertEqual(int(self.floor()[0]), self.t)
 
 
 if __name__ == "__main__":

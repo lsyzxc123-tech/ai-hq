@@ -512,15 +512,13 @@ class Gate:
 
         class _T:
             def __enter__(s):
+                now = outer._now()
+                outer._observe(now)       # V4b-d: the time seen is made durable BEFORE anything can be decided or refused
                 try:
                     outer.db.execute("BEGIN IMMEDIATE")
                 except sqlite3.Error as e:
                     raise CostBlocked(f"cost ledger unavailable: {type(e).__name__}") from None
-                try:
-                    s.now = outer._now()
-                except BaseException:
-                    outer.db.execute("ROLLBACK")          # never leave the write lock held (review B5)
-                    raise
+                s.now = now
                 return s
 
             def __exit__(s, et, ev, tb):
@@ -529,7 +527,6 @@ class Gate:
                         outer.db.execute("COMMIT")
                     else:
                         outer.db.execute("ROLLBACK")
-                        outer._persist_floor(s.now)        # V4b: a refused call must not un-observe the time it saw
                 except sqlite3.Error as e:
                     if et is None:
                         raise CostBlocked(f"cost ledger commit failed: {type(e).__name__}") from None
@@ -558,21 +555,32 @@ class Gate:
         if now > floor:
             self.db.execute("UPDATE meta SET value=? WHERE key='clock_floor'", (str(now),))
 
-    def _persist_floor(self, now) -> None:
-        """Keep the latest observed time even when the transaction that observed it was refused (and rolled back). Its own tiny
-        transaction; a failure here cannot change the refusal that is already being raised. The floor only moves forward."""
+    def _observe(self, now) -> None:
+        """Make the observed time durable in its own committed transaction BEFORE the real work starts (V4b-d). A refusal, a kill
+        or a failed save afterwards can then never un-observe it. There is no window in which something was decided on a time
+        that is not yet stored. Any failure here refuses the call (fail closed); nothing is swallowed. The floor only moves forward."""
         try:
             self.db.execute("BEGIN IMMEDIATE")
+        except sqlite3.Error as e:
+            raise CostBlocked(f"cost ledger unavailable: {type(e).__name__}") from None
+        try:
+            row = self.db.execute("SELECT value FROM meta WHERE key='clock_floor'").fetchone()
+            floor = int(row[0])
+            if now + CLOCK_TOLERANCE_MS < floor:
+                raise CostBlocked("clock moved backwards; the budget month and leases cannot be trusted")
+            if now > floor:
+                self.db.execute("UPDATE meta SET value=? WHERE key='clock_floor'", (str(now),))
+            self.db.execute("COMMIT")
+        except BaseException as e:
             try:
-                floor = int(self.db.execute("SELECT value FROM meta WHERE key='clock_floor'").fetchone()[0])
-                if now > floor:
-                    self.db.execute("UPDATE meta SET value=? WHERE key='clock_floor'", (str(now),))
-                self.db.execute("COMMIT")
-            except BaseException:
                 self.db.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            if isinstance(e, CostBlocked):
                 raise
-        except (sqlite3.Error, TypeError, ValueError):
-            pass
+            if isinstance(e, (sqlite3.Error, TypeError, ValueError)):
+                raise CostBlocked(f"the clock floor could not be read or saved ({type(e).__name__}); refusing") from None
+            raise
 
     def _period(self, now) -> str:
         """Budget month for a reservation. Never earlier than the month of the clock floor: a clock stepped back inside the tolerance
