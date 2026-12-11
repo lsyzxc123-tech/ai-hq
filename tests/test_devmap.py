@@ -76,3 +76,72 @@ class Card(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
+
+
+class MaskCorpus(unittest.TestCase):
+    """가림 패턴 오탐(멀쩡한 줄을 가림)·미탐(위험한 줄을 놓침) 목록. 오탐은 안전한 쪽이라 일부 허용하되 목록으로 고정한다."""
+    MUST_MASK = [  # 미탐 방지: 이 줄들은 반드시 가려져야 한다
+        "api_key = abcdef1234567890", "ghp_" + "A" * 24, "sk-" + "b" * 20, "AKIA" + "C" * 16,
+        "-----BEGIN RSA PRIVATE KEY-----", "eyJhbGciOiJ.eyJzdWIiOiJ4", "비밀번호: hunter2xyz",
+        "ocid1.instance.oc1.ap-osaka", "서버 10.0.3.7 사용", "192.168.0.12", "한도 $5", "수익 12.5%", "비율 0.375",
+        "잔고 1,234,567", "금액 1500000", "a" * 40, "0123456789abcdef0123456789abcdef",
+    ]
+    MUST_KEEP = [  # 오탐 방지: 평범한 설명은 남아야 한다
+        "읽기 전용, AI 호출 없음, 비용 $0", "Phase 1B 합성 실행기", "승인 원장을 읽는다", "2026-12-11 추가", "시험 80개",
+        "v2 설계", "PR #235 참고", "12시간 지나면 낡음",
+    ]
+    def test_must_mask(self):
+        for t in self.MUST_MASK:
+            self.assertTrue(codemap.scrub(t)[1], f'미탐: {t}')
+    def test_must_keep(self):
+        for t in self.MUST_KEEP:
+            self.assertFalse(codemap.scrub(t)[1], f'오탐: {t}')
+    def test_known_conservative_false_positive(self):
+        # 알려진 허용 오탐: 소수점 둘 이상(버전 3.12 등)은 수치로 보고 가린다 — 안전한 쪽 오탐
+        self.assertTrue(codemap.scrub('Python 3.12 필요')[1])
+
+class CodeMapRef(unittest.TestCase):
+    def test_check_against_other_ref(self):
+        d = mkrepo({'a.py': 'X=1\n'}); p = os.path.join(d, 'm.txt')
+        with open(p, 'w', encoding='utf-8') as fh: fh.write(codemap.render(d))
+        codemap.git(d, 'branch', 'other')
+        self.assertEqual(codemap.check(d, p, ref='other')[0], 0)
+        with open(os.path.join(d, 'a.py'), 'a', encoding='utf-8') as fh: fh.write('Y=2\n')
+        codemap.git(d, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'y')
+        codemap.git(d, 'branch', '-f', 'other', 'HEAD')
+        code, msg = codemap.check(d, p, ref='other'); self.assertEqual(code, 1); self.assertIn('other', msg)
+
+LEDGER = [
+    {'seq': 1, 'key': 'k1', 'kind': '승인', 'state': 'QUEUED', 'task': 't-open', 'at': 'x'},
+    {'seq': 2, 'key': 'k2', 'kind': '승인', 'state': 'QUEUED', 'task': 't-done', 'at': 'x'},
+    {'seq': 3, 'key': 'k3', 'kind': '실행', 'state': 'COMPLETED', 'task': 't-done', 'at': 'x'},
+    {'seq': 4, 'key': 'k4', 'kind': '승인', 'state': 'BLOCKED', 'task': 't-blocked', 'target': 'o/r#7', 'at': 'x'},
+]
+DECS = [{'id': 'D-1'}]
+
+class Reconcile(unittest.TestCase):
+    def pr(self, ref): return {'o/r#7': {'state': 'open', 'merged': False, 'head': 'a' * 40},
+                               'o/r#8': {'state': 'closed', 'merged': True, 'head': 'b' * 40}}.get(ref)
+    def run_(self, holds, kind='holds'):
+        return statecard.reconcile({kind: holds}, DECS, LEDGER, self.pr)
+    def h(self, **kw): return dict({'text': 'h', 'author': 'a', 'at': 't', 'base_sha': 'a' * 40}, **kw)
+    def test_open_ledger_hides_closed_tasks(self):
+        out = '\n'.join(statecard.ledger_block(LEDGER))
+        self.assertIn('t-open', out); self.assertIn('t-blocked', out); self.assertNotIn('t-done', out)
+    def test_consistent_hold_has_no_warning(self):
+        self.assertEqual(self.run_([self.h(ref='o/r#7')]), [])
+        self.assertEqual(self.run_([self.h(ref='t-blocked')]), [])
+    def test_hold_on_merged_pr_warns(self):
+        self.assertTrue(any('merged' in w for w in self.run_([self.h(ref='o/r#8')])))
+    def test_hold_contradicting_ledger_warns(self):
+        self.assertTrue(any('모순' in w for w in self.run_([self.h(ref='t-done')])))
+    def test_unknown_decision_and_missing_ref_warn(self):
+        self.assertTrue(any('없음' in w for w in self.run_([self.h(ref='D-9')])))
+        self.assertTrue(any('ref 없음' in w for w in self.run_([self.h()])))
+    def test_pr_head_changed_warns(self):
+        self.assertTrue(any('head 가' in w for w in self.run_([self.h(ref='o/r#7', base_sha='c' * 40)])))
+    def test_pr_lookup_failure_is_unknown_not_silent(self):
+        self.assertTrue(any('UNKNOWN' in w for w in self.run_([self.h(ref='o/r#99')])))
+    def test_card_header_states_not_an_approval_basis(self):
+        src = open(os.path.join(os.path.dirname(os.path.abspath(statecard.__file__)), 'statecard.py'), encoding='utf-8').read()
+        self.assertIn('승인·권한 근거 아님', src)

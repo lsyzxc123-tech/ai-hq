@@ -1,8 +1,11 @@
 """읽기 전용 코드 지도 생성기(표준 라이브러리만, 운영 연결·비용 0).
 생성: python -I codemap.py <저장소경로> > map.txt
-검증: python -I codemap.py <저장소경로> --check map.txt [--max-age-hours 24]   (낡음·SHA 불일치면 종료코드 1)
+검증: python -I codemap.py <저장소경로> --check map.txt [--max-age-hours 24] [--ref origin/main]   (낡음·SHA 불일치면 종료코드 1)
 원칙: 저장소에 쓰지 않음 / 헤더에 기준 SHA·생성 시각 / 누락·파싱 오류·가림 건수 표시 / 문서줄의 시크릿·수치 의심은 가림."""
 import ast, os, re, subprocess, sys, datetime, collections
+
+def read(path):
+    with open(path, encoding='utf-8') as fh: return fh.read()
 
 def git(root, *a): return subprocess.check_output(['git','-C',root,*a],text=True,encoding='utf-8').strip()
 
@@ -15,7 +18,7 @@ def build(root):
         mods[m] = f
     info = {}
     for f in files:
-        try: t = ast.parse(open(os.path.join(root,f),encoding='utf-8').read())
+        try: t = ast.parse(read(os.path.join(root,f)))
         except Exception: info[f] = None; continue
         pkg = os.path.dirname(f).replace('/','.')
         isinit = os.path.basename(f) == '__init__.py'
@@ -47,7 +50,7 @@ def build(root):
     for f in files:
         i = info[f]
         if not i: continue
-        try: t = ast.parse(open(os.path.join(root,f),encoding='utf-8').read())
+        try: t = ast.parse(read(os.path.join(root,f)))
         except Exception: continue
         for n in ast.walk(t):
             top = []
@@ -69,7 +72,7 @@ LEAK = [re.compile(p, re.I) for p in (
     r"-----BEGIN [A-Z ]*PRIVATE KEY", r"\beyJ[\w-]{8,}\.[\w-]{8,}", r"\b\d{8,10}:[A-Za-z0-9_-]{30,}",
     r"(?:password|secret|token|api[_-]?key|비밀번호|토큰)\s*[:=]\s*\S{4,}", r"[A-Fa-f0-9]{32,}", r"[A-Za-z0-9+/_-]{40,}={0,2}",
     r"ocid1\.\w+\.", r"\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+(?:\.\d+)?\b",
-    r"\$\s?(?!0\b)\d", r"\d\s?%", r"[−-]?\d+\.\d{2,}")]  # 수치·금액·비율(공개 엔진 규칙: 수치 금지) 의심도 가림
+    r"\$\s?(?!0\b)\d", r"\d\s?%", r"[−-]?\d+\.\d{2,}", r"\d{1,3}(?:,\d{3})+", r"(?<![\w.])\d{6,}(?![\w.])")]  # 수치·금액·비율(공개 엔진 규칙: 수치 금지) 의심도 가림
 
 def scrub(text):
     for p in LEAK:
@@ -97,15 +100,15 @@ def render(root):
            "# 낡음 경고: `--check` 로 HEAD·시각 확인. SHA가 현재 HEAD와 다르거나 24시간이 지나면 사용 금지."]
     return '\n'.join(hdr + rows) + '\n'
 
-def check(root, path, max_age_h=24):
+def check(root, path, max_age_h=24, ref='HEAD'):
     with open(path, encoding='utf-8') as fh: txt = fh.readline()
     m = re.search(r'commit=([0-9a-f]{40}) .*generated=(\S+)', txt)
     if not m: return 1, 'STALE: 헤더를 읽을 수 없음'
-    cur = git(root, 'rev-parse', 'HEAD')
+    cur = git(root, 'rev-parse', ref)
     when = datetime.datetime.strptime(m.group(2), '%Y-%m-%dT%H:%MZ').replace(tzinfo=datetime.timezone.utc)
     age = (datetime.datetime.now(datetime.timezone.utc) - when).total_seconds() / 3600
     probs = []
-    if m.group(1) != cur: probs.append(f'SHA 불일치(지도 {m.group(1)[:7]} / 현재 {cur[:7]})')
+    if m.group(1) != cur: probs.append(f'SHA 불일치(지도 {m.group(1)[:7]} / {ref} {cur[:7]})')
     if age > max_age_h: probs.append(f'{age:.1f}시간 지남(기준 {max_age_h})')
     return (1, 'STALE: ' + '; '.join(probs)) if probs else (0, f'FRESH: {cur[:7]}, {age:.1f}시간 전')
 
@@ -115,5 +118,6 @@ if __name__ == '__main__':
     root = a[0]
     if '--check' in a:
         age = int(a[a.index('--max-age-hours') + 1]) if '--max-age-hours' in a else 24
-        code, msg = check(root, a[a.index('--check') + 1], age); print(msg); sys.exit(code)
+        ref = a[a.index('--ref') + 1] if '--ref' in a else 'HEAD'
+        code, msg = check(root, a[a.index('--check') + 1], age, ref); print(msg); sys.exit(code)
     sys.stdout.write(render(root))
