@@ -267,6 +267,13 @@ class C20_PermissionBoundary(B):
             finally:
                 os.chmod(p, mode)
 
+    def test_non_posix_host_fails_closed(self):
+        from unittest import mock
+        with mock.patch.object(cg.os, "name", "nt"):
+            with self.assertRaises(CostBlocked) as cm:
+                cg._check_boundary({}, self.path, self.path)
+        self.assertIn("POSIX", str(cm.exception))
+
     def test_limit_the_owning_account_can_still_delete_rows(self):
         """LIMIT (O-5): the account that writes the ledger can delete calls rows and get budget back. The module cannot see it;
         closing it needs the ledger in another account (placement). Stays a connection blocker."""

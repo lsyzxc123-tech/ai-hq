@@ -218,6 +218,11 @@ class C_FailClosed(Base):
             f.write(base64.b64encode(raw).decode() + "\nref cmsg_TEST\n")
         self.gate().close()
         env = {"HQ_COST_DB": self.path, "HQ_APPROVER_PUB": pub, "HQ_APPROVER_FP": hashlib.sha256(raw).hexdigest()[:16]}
+        if os.name != "posix":                              # C-20: the permission boundary is POSIX-only; elsewhere it fails closed
+            with self.assertRaises(CostBlocked) as cm:
+                open_gate(env, clock=self.clock)
+            self.assertIn("POSIX", str(cm.exception))
+            self.skipTest("open_gate refuses on non-POSIX hosts (checked above); the connected path is exercised on POSIX")
         g = open_gate(env, clock=self.clock)
         self.addCleanup(g.close)
         exp = self.clock() + DAY
