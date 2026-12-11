@@ -42,6 +42,12 @@ class Base(unittest.TestCase):
         self.addCleanup(g.close)
         return g
 
+    def thread_gate(self, **kw):
+        """A connection for ONE worker thread: opened and closed inside that thread (SQLite objects are thread-bound, and Windows
+        cannot delete a ledger that is still open)."""
+        kw.setdefault("clock", self.clock); kw.setdefault("max_inflight", 8)
+        return TGate(self.path, require_approval=False, auto_caps=False, **kw)
+
     def raw(self, sql, *a):
         c = sqlite3.connect(self.path, isolation_level=None)
         try:
@@ -194,11 +200,13 @@ class K6_Concurrency(Base):
         out = []
 
         def w(v):
-            h = self.gate()
+            h = self.thread_gate()
             try:
                 cg.Gate.set_project_cap(h, "x", "2026-12", v, signature=sigs[v]); out.append(("ok", v))
             except CostBlocked:
                 out.append(("blocked", v))
+            finally:
+                h.close()
         ts = [threading.Thread(target=w, args=(v,)) for v in (3, 2)]
         [t.start() for t in ts]; [t.join() for t in ts]
         self.assertEqual(sorted(o[0] for o in out), ["blocked", "ok"])
@@ -210,11 +218,13 @@ class K6_Concurrency(Base):
         res = []
 
         def r(i):
-            h = self.gate(max_inflight=8)
+            h = self.thread_gate()
             try:
                 h.reserve(f"c{i}", "x", "haiku", 0.1); res.append(True)
             except CostBlocked:
                 res.append(False)
+            finally:
+                h.close()
         ts = [threading.Thread(target=r, args=(i,)) for i in range(8)]
         [t.start() for t in ts]; [t.join() for t in ts]
         self.assertEqual(sum(res), 5)
