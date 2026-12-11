@@ -41,8 +41,8 @@ from decimal import ROUND_CEILING, Decimal, InvalidOperation
 MICRO = 1_000_000
 MONTH_CEILING_MICRO = 50 * MICRO     # hard ceiling in code: configuration may lower the cap, never raise it
 MAX_CALL_MICRO = 1 * MICRO           # one call above this needs a human decision (cost rule: $1 per run)
-SCHEMA_VERSION = 5
-LEGACY_SCHEMAS = (2, 3, 4)                   # older ledger layouts migrate() can lift; nothing else is opened
+SCHEMA_VERSION = 6
+LEGACY_SCHEMAS = (2, 3, 4, 5)                   # older ledger layouts migrate() can lift; nothing else is opened
 DEFAULT_MAX_INFLIGHT = 1                   # first runs: one paid call at a time (user 12-11); raise only by a recorded decision
 MAX_INFLIGHT_CEILING = 8                    # code ceiling; a ledger may store a lower value, a connection may never raise it
 MAX_APPROVAL_TTL_MS = 30 * 24 * 3600 * 1000  # an approval can be granted for at most 30 days
@@ -74,8 +74,8 @@ _SCHEMA = (
         actor TEXT NOT NULL, evidence TEXT NOT NULL, revoked_ms INTEGER, sig TEXT NOT NULL)""",
     """CREATE TABLE freezes (project TEXT PRIMARY KEY, since_ms INTEGER NOT NULL, call_id TEXT NOT NULL, reason TEXT NOT NULL)""",
     """CREATE INDEX calls_period ON calls(period, state)""",
-    """CREATE TABLE project_caps (project TEXT NOT NULL, period TEXT NOT NULL, cap_micro INTEGER NOT NULL CHECK(cap_micro >= 0),
-        PRIMARY KEY(project, period))""",
+    """CREATE TABLE project_caps (project TEXT NOT NULL, seq INTEGER NOT NULL CHECK(seq >= 1), period TEXT NOT NULL,
+        cap_micro INTEGER NOT NULL CHECK(cap_micro >= 0), prev TEXT NOT NULL, sig TEXT NOT NULL, PRIMARY KEY(project, seq))""",
     """CREATE TABLE audit (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, call_id TEXT, op TEXT NOT NULL, detail TEXT NOT NULL)""",
 )
 
@@ -575,10 +575,11 @@ class Gate:
         corr = self.db.execute("SELECT COALESCE(SUM(delta_micro),0) FROM corrections WHERE period=?" + pc, a).fetchone()[0]
         return max(0, base + corr)
 
-    def _carry(self, period) -> int:
+    def _carry(self, period, project=None) -> int:
         """Unresolved (RESERVED/PENDING) reservations of earlier months still count against this month's cap: the provider may
         bill them now. They stop counting only when a human settles them."""
-        return self.db.execute("SELECT COALESCE(SUM(est_micro),0) FROM calls WHERE state IN ('RESERVED','PENDING') AND period<?", (period,)).fetchone()[0]
+        pj, a = ("", (period,)) if project is None else (" AND project=?", (period, project))
+        return self.db.execute("SELECT COALESCE(SUM(est_micro),0) FROM calls WHERE state IN ('RESERVED','PENDING') AND period<?" + pj, a).fetchone()[0]
 
     def _sweep(self, now):
         """Orphaned reservations (no heartbeat within the lease) become PENDING. Never RELEASED: money may be spent."""
@@ -629,11 +630,11 @@ class Gate:
             month = self._held_micro(period) + self._carry(period)
             if month + est > self._cap():
                 raise CostBlocked("monthly cap would be exceeded")
-            pc = self.db.execute("SELECT cap_micro FROM project_caps WHERE project=? AND period=?", (project, period)).fetchone()
-            if pc is not None:
-                used = self._held_micro(period, project)
-                if used + est > pc[0]:
-                    raise CostBlocked("project cap would be exceeded")
+            # K4/K6: a project with no valid signed cap is DENIED; a cap stays in force across months until a signed row replaces it;
+            # reservations still unresolved from earlier months keep counting against the project (GPT 12-11 17:17).
+            pcap = self._project_cap(project, period)
+            if self._held_micro(period, project) + self._carry(period, project) + est > pcap:
+                raise CostBlocked("project cap would be exceeded")
             self.db.execute(
                 "INSERT INTO calls(call_id,project,model,period,est_micro,state,reserved_ms,beat_ms,approval_id,lease_ms) VALUES(?,?,?,?,?, 'RESERVED',?,?,?,?)",
                 (call_id, project, model, period, est, t.now, t.now, approval, lease_ms))
@@ -939,19 +940,63 @@ class Gate:
             self._audit(t.now, call_id, "correct", {"delta": delta, "actor": actor, "evidence": evidence[:120]})
         return delta
 
-    def set_project_cap(self, project: str, period: str, cap_usd, signature: str | None = None) -> None:
+    # ---- project caps: a signed, append-only chain per project (K4/K6) -----------------------------------------------
+    @staticmethod
+    def _cap_row_hash(project, r) -> str:
+        return hashlib.sha256(f"{project}|{r['seq']}|{r['period']}|{r['cap_micro']}|{r['prev']}|{r['sig']}".encode()).hexdigest()
+
+    def _cap_chain(self, project) -> list:
+        """Every row of the project's cap chain, verified: contiguous seq, prev links, a signature by the approver key over each row
+        (bound to this ledger), and the stored head. Nothing is cached, so a deleted, edited or rolled-back row is seen on the next
+        call. Cost is one verification per row of THIS project only. Any failure raises: no cap = no spending (default DENY)."""
+        rows = self.db.execute("SELECT project, seq, period, cap_micro, prev, sig FROM project_caps WHERE project=? ORDER BY seq", (project,)).fetchall()
+        head = self.db.execute("SELECT value FROM meta WHERE key=?", ("cap_head:" + project,)).fetchone()
+        if not rows:
+            if head is not None:
+                raise CostBlocked("project cap rows are missing (deleted); the project is denied until a human signs a cap again")
+            return []
+        prev = ""
+        for i, r in enumerate(rows, 1):
+            if r["seq"] != i or r["prev"] != prev:
+                raise CostBlocked("project cap chain is broken; the project is denied")
+            self._signed("project_cap", (project, r["period"], r["cap_micro"], r["seq"], r["prev"]), r["sig"])
+            prev = self._cap_row_hash(project, r)
+        if head is None or head[0] != f"{len(rows)}:{prev}":
+            raise CostBlocked("project cap head does not match (a row was removed or the ledger was rolled back); the project is denied")
+        return rows
+
+    def _project_cap(self, project, period) -> int:
+        rows = [r for r in self._cap_chain(project) if r["period"] <= period]
+        if not rows:
+            raise CostBlocked("project has no signed cap in force (unregistered projects are denied)")
+        return rows[-1]["cap_micro"]            # the latest signed row that has started; it carries over to later months
+
+    def cap_fields(self, project: str, period: str, cap_usd) -> tuple:
+        """The exact fields the approver signs (kind 'project_cap') for the NEXT row of this project's chain. Read-only."""
         _ident(project, "project")
         if not isinstance(period, str) or not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", period):
             raise CostBlocked("period must be YYYY-MM")
         cap = to_micro(cap_usd, name="cap", allow_zero=True)
-        if cap > MONTH_CEILING_MICRO:
+        rows = self._cap_chain(project)
+        prev = self._cap_row_hash(project, rows[-1]) if rows else ""
+        return (project, period, cap, len(rows) + 1, prev)
+
+    def set_project_cap(self, project: str, period: str, cap_usd, signature: str | None = None) -> None:
+        """Append one signed row: this cap holds from `period` on, until a later signed row. Every row, lower or higher, is signed:
+        a cap cannot appear, grow or be inherited without the approver key (no unsigned increase)."""
+        fields = self.cap_fields(project, period, cap_usd)
+        if fields[2] > MONTH_CEILING_MICRO:
             raise CostBlocked("project cap above the monthly ceiling")
-        with self._tx():
-            old = self.db.execute("SELECT cap_micro FROM project_caps WHERE project=? AND period=?", (project, period)).fetchone()
-            if old is not None and cap > old[0]:        # raising a limit is a loosening: signed like any money action (B6)
-                self._signed("raise_project_cap", (project, period, cap), signature)
-            self.db.execute("INSERT INTO project_caps VALUES(?,?,?) ON CONFLICT(project,period) DO UPDATE SET cap_micro=excluded.cap_micro",
-                            (project, period, cap))
+        with self._tx() as t:
+            fields = self.cap_fields(project, period, cap_usd)            # re-read inside the write lock: no two writers share a seq
+            self._signed("project_cap", fields, signature)
+            self._check_clock(t.now)
+            self.db.execute("INSERT INTO project_caps(project,seq,period,cap_micro,prev,sig) VALUES(?,?,?,?,?,?)",
+                            (fields[0], fields[3], fields[1], fields[2], fields[4], signature))
+            row = {"seq": fields[3], "period": fields[1], "cap_micro": fields[2], "prev": fields[4], "sig": signature}
+            self.db.execute("INSERT INTO meta VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                            ("cap_head:" + project, f"{fields[3]}:{self._cap_row_hash(project, row)}"))
+            self._audit(t.now, None, "project_cap", {"project": project, "period": period, "cap": fields[2], "seq": fields[3]})
 
     def sweep(self) -> int:
         """Turn orphaned reservations into PENDING now (reserve does this too). Returns how many."""
@@ -1278,6 +1323,9 @@ def migrate(path: str, backup_path: str, *, clock=None) -> dict:
                 m = re.match(r"CREATE TABLE (\w+)", stmt)
                 if m:
                     by_name[m.group(1)] = stmt
+            if "project_caps" in have and "sig" not in cols("project_caps"):
+                db.execute("DROP TABLE project_caps")          # unsigned caps do not count any more: projects are denied until a signed cap
+                have.discard("project_caps")
             for t in ("items", "corrections", "freezes", "project_caps", "audit"):
                 if t not in have:
                     db.execute(by_name[t])
@@ -1340,6 +1388,8 @@ def restore_ledger(src: str, dest: str, *, expect_sha256: str, clock=None) -> di
         try:
             db.execute("UPDATE meta SET value=? WHERE key='ledger_id'", (os.urandom(12).hex(),))
             db.execute("UPDATE approvals SET revoked_ms=COALESCE(revoked_ms,?)", (clock(),))
+            db.execute("DELETE FROM project_caps")             # their signatures were bound to the old ledger id: re-sign (projects are denied meanwhile)
+            db.execute("DELETE FROM meta WHERE key LIKE 'cap_head:%'")
             floor = int(db.execute("SELECT value FROM meta WHERE key='clock_floor'").fetchone()[0])
             db.execute("UPDATE meta SET value=? WHERE key='clock_floor'", (str(max(floor, clock())),))
             db.execute("INSERT INTO audit(at, call_id, op, detail) VALUES(?,?,?,?)", (clock(), None, "restore", f"from backup sha256 {expect_sha256}"))
@@ -1382,11 +1432,12 @@ def _main(argv=None):
     human("grant", "approval_id", "project", "max_usd", "max_calls", "expires_ms")
     human("ack-overrun", "project")
     human("seed", "project", "period", "usd")
+    human("cap", "project", "period", "usd")
     v = sub.add_parser("revoke"); v.add_argument("db"); v.add_argument("approval_id")
     v.add_argument("--actor", required=True); v.add_argument("--evidence", required=True)
     m = sub.add_parser("message", help="print the exact text the approver signs for one action")
     m.add_argument("--db", required=True)      # the message is bound to this ledger's id (no replay on another ledger)
-    m.add_argument("kind", choices=["grant", "reconcile", "ack_overrun", "seed_opening", "correct"]); m.add_argument("fields", nargs="+")
+    m.add_argument("kind", choices=["grant", "reconcile", "ack_overrun", "seed_opening", "correct", "project_cap"]); m.add_argument("fields", nargs="+")
     mg = sub.add_parser("migrate", help="lift an older ledger to the current layout after a verified backup copy")
     mg.add_argument("db"); mg.add_argument("backup")
     bk = sub.add_parser("backup"); bk.add_argument("db"); bk.add_argument("dest")
@@ -1408,6 +1459,10 @@ def _main(argv=None):
             raise CostBlocked("ack_overrun fields: project freeze_call_id freeze_since_ms (see report)")
         elif a.kind == "seed_opening" and len(f) == 3:        # project period usd
             f[2] = str(to_micro(float(f[2]), name="amount"))
+        if a.kind == "project_cap":                           # project period usd -> the next chain row (seq and prev are read from the ledger)
+            if len(f) != 3:
+                raise CostBlocked("project_cap fields: project period usd")
+            f = list(Gate(a.db).cap_fields(f[0], f[1], float(f[2])))
         print(approval_message(a.kind, Gate(a.db).ledger_id, *f).decode("utf-8"))
         return
     g = Gate(a.db, grant_verifier=_verifier_from_files(a.pub) if getattr(a, "pub", None) else None)
@@ -1422,6 +1477,9 @@ def _main(argv=None):
     elif a.cmd == "grant":
         g.grant(a.approval_id, a.project, float(a.max_usd), int(a.max_calls), int(a.expires_ms), **kw)
         print("granted", a.approval_id)
+    elif a.cmd == "cap":
+        g.set_project_cap(a.project, a.period, float(a.usd), signature=a.sig)
+        print("cap set", a.project, a.period)
     elif a.cmd == "ack-overrun":
         g.ack_overrun(a.project, **kw)
         print("acknowledged", a.project)

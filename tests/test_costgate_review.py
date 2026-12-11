@@ -12,10 +12,10 @@ import unittest
 
 from hq_cost import costgate as cg
 from hq_cost.costgate import Busy, CostBlocked, DuplicateCall
-from tests.costgate_helpers import guarded_call as _manual_guarded_call
+from tests.costgate_helpers import AutoCaps, guarded_call as _manual_guarded_call
 
 
-class _G(cg.Gate):
+class _G(AutoCaps, cg.Gate):
     def reserve(self, *a, **k):          # manual estimates: tests only (the real Gate exposes none)
         return self._reserve(*a, **k)
 
@@ -390,13 +390,15 @@ class D_SecondReview(Base):
         g.clock = good
         g.reserve("a", "pta", "opus", 0.1, "ap")                   # the same connection works again
 
-    def test_B6_raising_a_project_cap_needs_a_signature_lowering_does_not(self):
+    def test_B6_every_project_cap_row_needs_a_signature(self):
         g = self.gate(max_inflight=3)
         g.set_project_cap("pta", "2026-12", 5)
         g.set_project_cap("pta", "2026-12", 1)
-        with self.assertRaises(CostBlocked):
-            g.set_project_cap("pta", "2026-12", 4)
-        g.set_project_cap("pta", "2026-12", 4, signature=_sig(g, "raise_project_cap", "pta", "2026-12", cg.to_micro(4)))
+        for usd in (4, 0.5):                                  # raising AND lowering are signed human actions now (K6)
+            with self.assertRaises(CostBlocked):
+                cg.Gate.set_project_cap(g, "pta", "2026-12", usd)
+            with self.assertRaises(CostBlocked):
+                cg.Gate.set_project_cap(g, "pta", "2026-12", usd, signature="forged")
 
     def test_B7_a_signature_is_bound_to_one_ledger(self):
         a = self.gate()

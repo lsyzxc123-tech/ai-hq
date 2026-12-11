@@ -445,20 +445,20 @@ class C20_PermissionBoundary(B):
         self.assertEqual(len(sdk.sent), 1)
 
 
-class SchemaV5(unittest.TestCase):
-    """The current layout is v5 (an earlier report said 2->3: corrected). v2, v3 and v4 ledgers migrate to v5; nothing else opens."""
+class SchemaV6(unittest.TestCase):
+    """The current layout is v6 (signed project-cap chain). v2 to v5 ledgers migrate to v6; nothing else opens."""
 
     def test_current_version_and_legacy_set(self):
-        self.assertEqual((cg.SCHEMA_VERSION, cg.LEGACY_SCHEMAS), (5, (2, 3, 4)))
+        self.assertEqual((cg.SCHEMA_VERSION, cg.LEGACY_SCHEMAS), (6, (2, 3, 4, 5)))
 
-    def test_v4_ledger_migrates_to_v5(self):
+    def test_v4_ledger_migrates_to_v6(self):
         from tests.test_costgate_c09_c15 import C15_MigrationAndRestore
         t = C15_MigrationAndRestore("test_migrate_keeps_every_row_and_pending_and_revokes_old_approvals")
         t.setUp()
         try:
             t.legacy("4")
             r = cg.migrate(t.path, os.path.join(t.dir.name, "bak4.sqlite"), clock=t.clock)
-            self.assertEqual((r["migrated"], r["from"], r["to"]), (True, 4, 5))
+            self.assertEqual((r["migrated"], r["from"], r["to"]), (True, 4, 6))
             TGate(t.path, clock=t.clock).close()
         finally:
             t.doCleanups()
