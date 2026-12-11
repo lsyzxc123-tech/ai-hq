@@ -32,6 +32,15 @@ class OpsSyncCompat(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.p = Path(self.tmp.name) / "ledger.jsonl"
 
+    def test_ops_workflows_do_not_set_the_anchor_or_call_claim(self):
+        wf = HQ / ".github" / "workflows"
+        for f in sorted(wf.glob("*.yml")):
+            text = f.read_text(encoding="utf-8")
+            self.assertNotIn(ledger.ANCHOR_ENV, text, f.name)
+            for cmd in ("ledger.py claim", "ledger.py check", "ledger.py anchor", "ledger.py restored"):
+                self.assertNotIn(cmd, text, f"{f.name}: {cmd} — 운영 연결은 A1 배치 승인 뒤, 이 시험도 함께 고친다")
+        self.assertIn("ledger.py\" sync", (wf / "hq-precheck.yml").read_text(encoding="utf-8"))
+
     def test_sync_without_anchor_works_as_before(self):
         with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: ""}):
             self.assertEqual(ledger.sync(self.p, [orow("대기", text="x")], [], T0), 1)
@@ -65,7 +74,8 @@ class Pipeline(unittest.TestCase):
 
     # 원격·실행기 흉내
     def push(self):
-        """보호된 원격: 지금 원격 내용으로 시작하는(fast-forward) 판본만 받는다."""
+        """보호된 원격 흉내: 지금 원격 내용으로 시작하는(fast-forward) 판본만 받는다. 실제 보관함은 보호 규칙을 못 건다(Free 플랜
+        비공개) → 이 거절은 다른 기계가 먼저 올린 경우의 git 동작만 뜻하고, 강제 push 는 분리된 기준점만 잡는다."""
         local = self.path.read_text(encoding="utf-8")
         if not local.startswith(self.origin):
             return False
