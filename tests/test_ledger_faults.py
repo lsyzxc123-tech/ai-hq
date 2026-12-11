@@ -579,8 +579,8 @@ class DisasterRestore(Base):
             ok, why = fn()
             self.assertFalse(ok)
             self.assertIn("복원 줄 없음", why)
-        self.assertEqual(ledger.restored(self.path, at="2026-12-09T12:20:00Z", remote=remote), 1)
-        self.assertEqual(ledger.restored(self.path, at="2026-12-09T12:21:00Z", remote=remote), 0)  # 같은 복원은 한 줄
+        self.assertEqual(ledger.restored(self.path, at="2026-12-09T11:58:00Z", remote=remote), 1)
+        self.assertEqual(ledger.restored(self.path, at="2026-12-09T11:59:00Z", remote=remote), 0)  # 같은 복원은 한 줄
         ok, why = self.claim("x2")
         self.assertFalse(ok)
         self.assertIn("복원 줄", why)  # 복원 앞 승인은 무효
@@ -600,7 +600,7 @@ class DisasterRestore(Base):
         with self.assertRaises(ledger.LedgerError):
             ledger.restored(self.path, remote=remote)  # 복원본이 원격을 다 못 담음 → 거부
         self.path.write_text(remote, encoding="utf-8")  # 절차: 원격 판본으로 맞춤
-        self.assertEqual(ledger.restored(self.path, at="2026-12-09T12:20:00Z", remote=remote), 1)
+        self.assertEqual(ledger.restored(self.path, at="2026-12-09T11:58:00Z", remote=remote), 1)
         ledger.record(appr(msg=MSG2, req="cmsg_card0000002"), self.path)
         self.assertIn("이미 완료", self.claim("x2")[1])  # 지워졌던 완료 기록이 돌아와 재실행 막음
 

@@ -1022,6 +1022,26 @@ def _check_boundary(env, path, pub) -> None:
             raise CostBlocked(f"{what} is a symbolic link")
         if st.st_mode & 0o022:
             raise CostBlocked(f"{what} is writable by other accounts")
+        if st.st_uid != os.geteuid():       # boundary test C3: a file another account owns can be rewritten by that account
+            raise CostBlocked(f"{what} is owned by another account")
+    # boundary test C4: whoever may rename an ancestor folder can swap the whole ledger folder; every ancestor must be closed to
+    # other accounts (or sticky), and owned by this account or root.
+    anc = os.path.dirname(os.path.dirname(path))
+    seen = set()
+    while anc and anc not in seen:
+        seen.add(anc)
+        try:
+            st = os.lstat(anc)
+        except OSError:
+            raise CostBlocked("a parent folder of the ledger is unreadable") from None
+        if st.st_mode & 0o022 and not st.st_mode & 0o1000:
+            raise CostBlocked(f"a parent folder of the ledger is writable by other accounts ({anc})")
+        if st.st_uid not in (0, os.geteuid()):
+            raise CostBlocked(f"a parent folder of the ledger is owned by another account ({anc})")
+        up = os.path.dirname(anc)
+        if up == anc:
+            break
+        anc = up
 
 
 def open_gate(env=None, **kw) -> "Gate":

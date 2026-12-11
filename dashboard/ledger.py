@@ -86,7 +86,10 @@ def _parse(text):
 
 
 def read(path=PATH):
-    return _parse(path.read_text(encoding="utf-8")) if path.exists() else []
+    try:
+        return _parse(path.read_text(encoding="utf-8")) if path.exists() else []
+    except UnicodeDecodeError:  # 깨진 바이트: 예외로 터지지 않고 '1번째 줄 깨짐' 으로 돌려 모든 경로가 LedgerError·막음으로 처리 (경계 시험 L2)
+        return [{"_bad": 1}]
 
 
 def verify(path=PATH):
@@ -183,7 +186,7 @@ def run_title(task, attempt, target, sha):
 MAX_APPROVAL_H = 72  # 승인 기본 만료 (승인처리 72시간과 같음). 더 긴 만료는 기록하지 않음
 CMSG_RE = re.compile(r"^cmsg_[A-Za-z0-9]{8,80}\Z")  # \Z: 끝 줄바꿈("…\n")도 거부
 SHA_RE = re.compile(r"^[0-9a-f]{40}\Z")
-TARGET_RE = re.compile(r"^[A-Za-z0-9_.\-]+(#[0-9]+|:[^\s#]{1,200})\Z")
+TARGET_RE = re.compile(r"^[A-Za-z0-9_.\-]+(#[0-9]+|:[^\s#\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]{1,200})\Z")  # 제어·방향·0폭 글자 거부 (화면에서 보는 값과 저장 값이 달라지지 않게)
 PR_TARGET_RE = re.compile(r"^([A-Za-z0-9_.\-]+)#([0-9]+)\Z")
 ISO_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")  # ASCII 숫자만 (strptime 은 유니코드 숫자도 받음)
 SKEW = timedelta(minutes=5)  # 시계 차이 허용
@@ -330,7 +333,10 @@ def _append(path, entries, guard=None, unique_msg=False):
             guard(read(path))  # 잠금 안에서 확인 (claim: 확인과 RUNNING 기록 사이 틈 없음)
         have = {r.get("key") for r in read(path)}
         have_msg = {r.get("msg") for r in read(path) if r.get("msg")} if unique_msg else set()  # 잠금 안에서 원문 id 중복 확인
-        old = path.read_text(encoding="utf-8") if path.exists() else ""
+        try:
+            old = path.read_text(encoding="utf-8") if path.exists() else ""
+        except UnicodeDecodeError:
+            raise LedgerError("기록판을 UTF-8 로 읽을 수 없음 — 사람이 확인할 때까지 더 쓰지 않음")
         if old and not old.endswith("\n"):
             old += "\n"
         out, added = [], 0
@@ -395,6 +401,8 @@ def _iso(s, what):
 def _cost(v):
     if v in (None, "UNKNOWN"):
         return "UNKNOWN"
+    if isinstance(v, bool) or (isinstance(v, str) and not re.fullmatch(r"[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?", v)):
+        raise LedgerError("cost 는 0 이상 숫자 또는 UNKNOWN")  # True·'1_0'·' 1 ' 같은 파이썬 변환 관용 거부
     try:
         c = float(v)
     except (TypeError, ValueError):
@@ -561,6 +569,13 @@ def _check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
     except LedgerError as e:
         return False, f"{e} — 막음"
     rows = [r for r in all_rows if r.get("source") == "chat"]
+    for r in rows:  # 시계 되감기: 이 시스템이 now 로 적은 줄(실행·목표·복원)보다 시계가 과거면 만료 승인이 되살아남 → 막음 (경계 시험 L1)
+        if r.get("kind") in ("실행", "목표", "복원"):
+            try:
+                if _iso(r.get("at"), "at") > now + SKEW:
+                    return False, f"시계가 원장 {r.get('seq')}번째 줄({r.get('at')})보다 과거 — 시계 되감김 의심, 막음"
+            except LedgerError:
+                return False, f"원장 {r.get('seq')}번째 줄 시각 형식 불량 — 막음"
     voided = {r.get("of") for r in rows if r.get("kind") == "정정"}
     for r in rows:  # 같은 업무의 형식 불량 승인 줄 → 무시하지 않고 막음 (손조작 의심)
         if r.get("kind") == "승인" and r.get("task") == task and r.get("seq") not in voided:
@@ -972,7 +987,10 @@ def extends(older_text, path=PATH):
     """앞서 받아 둔 사본(older_text)의 모든 줄이 지금 원장 앞부분에 그대로 있는지 → (참/거짓, 이유).
     사슬 검사는 끝 줄 몇 개가 통째로 잘린 것을 못 잡는다 (남은 줄끼리는 맞음). 이전 사본(예: 보관함 이전 커밋)과 비교해 잡는다."""
     old = [x for x in older_text.split("\n") if x.strip()]
-    cur = [x for x in (Path(path).read_text(encoding="utf-8") if Path(path).exists() else "").split("\n") if x.strip()]
+    try:
+        cur = [x for x in (Path(path).read_text(encoding="utf-8") if Path(path).exists() else "").split("\n") if x.strip()]
+    except UnicodeDecodeError:
+        return False, "원장을 UTF-8 로 읽을 수 없음 — 막음"
     if len(cur) < len(old):
         return False, f"줄 수가 줄었음 ({len(old)} → {len(cur)}) — 끝 줄 잘림 의심"
     for i, (a, b) in enumerate(zip(old, cur), 1):
