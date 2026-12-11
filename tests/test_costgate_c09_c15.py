@@ -70,15 +70,15 @@ class C09_NoManualEstimate(B):
 
 
 class C10_UnitGateNoManualEstimate(B):
-    def test_max_usd_only_cross_checks_and_a_dollar_commit_is_refused(self):
+    def test_max_usd_only_cross_checks_and_the_old_reserve_commit_pair_is_gone(self):
         g = self.g(max_inflight=1)
         u = UnitGate(g, "ap", client=TEST_CLIENT, project="pta")
         with self.assertRaises(CostBlocked):
-            u.reserve(unit="d", model=M, input_tokens=1000, max_output_tokens=4000, max_usd=0.0001)
-        t = u.reserve(unit="d", model=M, input_tokens=1000, max_output_tokens=4000)
-        with self.assertRaises(CostBlocked):
-            u.commit(t, actual_usd=0.0001)
-        self.assertEqual(g.db.execute("SELECT state FROM calls").fetchone()[0], "RESERVED")  # still reserved, not erased
+            u.call(unit="d", model=M, input_tokens=1000, max_output_tokens=4000, max_usd=0.0001, send=lambda c: reply(1, 1, "x"))
+        for old in (u.reserve, u.commit):                      # C-18: no reservation without a transmission context
+            with self.assertRaises(CostBlocked):
+                old(unit="d", model=M, input_tokens=1000, max_output_tokens=4000)
+        self.assertIsNone(g.db.execute("SELECT state FROM calls").fetchone())  # nothing reserved
 
     def test_unblessed_client_is_refused(self):
         g = self.g()
@@ -137,7 +137,7 @@ class C11_ClientLinkedToTheGate(B):
         def send(c):
             with self.assertRaises(CostBlocked):
                 other.messages.create(model=M, max_tokens=10, messages=[])
-            return reply(1, 1, "z", M)
+            return c.messages.create(model=M, max_tokens=10, messages=[])
         cg.guarded_call(g, call_id="k2", project="pta", model=M, input_tokens=10, max_output_tokens=100, send=send, client=self.c,
                         approval="ap")
 

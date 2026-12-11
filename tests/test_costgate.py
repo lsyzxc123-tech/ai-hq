@@ -773,36 +773,31 @@ class UnitAdapter(Base):
         return types.SimpleNamespace(id=rid, model=self.M, usage=types.SimpleNamespace(
             input_tokens=i, output_tokens=o, cache_creation_input_tokens=0, cache_read_input_tokens=0))
 
-    def test_reserve_commit_roundtrip(self):
-        t = self.u.reserve(unit="daily", model=self.M, input_tokens=1000, max_output_tokens=4000)
-        self.u.commit(t, response=self.resp(1000, 100))
+    def test_call_roundtrip(self):
+        self.u.call(unit="daily", model=self.M, input_tokens=1000, max_output_tokens=4000, send=lambda c: self.resp(1000, 100))
         self.assertEqual(self.g.report()["held_micro"], 4000 + 2000)
 
-    def test_a_typed_dollar_amount_is_refused_and_none_means_unknown(self):
-        t = self.u.reserve(unit="daily", model=self.M, input_tokens=1000, max_output_tokens=4000)
-        with self.assertRaises(CostBlocked):
-            self.u.commit(t, actual_usd=0.001)
-        self.u.commit(t)
+    def test_an_error_means_unknown_and_stays_pending(self):
+        def boom(c):
+            raise TimeoutError("read timeout")
+        with self.assertRaises(TimeoutError):
+            self.u.call(unit="daily", model=self.M, input_tokens=1000, max_output_tokens=4000, send=boom)
         r = self.g.report()
         self.assertEqual(r["by_state"]["PENDING"]["n"], 1)
         self.assertEqual(r["by_state"]["RELEASED"]["n"], 0)
 
     def test_max_usd_is_only_a_cross_check(self):
         with self.assertRaises(CostBlocked):
-            self.u.reserve(unit="daily", model=self.M, input_tokens=1000, max_output_tokens=4000, max_usd=0.001)
+            self.u.call(unit="daily", model=self.M, input_tokens=1000, max_output_tokens=4000, max_usd=0.001, send=lambda c: None)
         with self.assertRaises(CostBlocked):
-            self.u.reserve(unit="daily", model="unknown-model", input_tokens=1, max_output_tokens=1)
+            self.u.call(unit="daily", model="unknown-model", input_tokens=1, max_output_tokens=1, send=lambda c: None)
         self.assertEqual(self.g.report()["by_state"].get("RESERVED", {"n": 0})["n"], 0)
 
-    def test_concurrency_and_call_count_are_enforced(self):
-        t = self.u.reserve(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100)
-        with self.assertRaises(Busy):                      # default concurrency 1
-            self.u.reserve(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100)
-        self.u.commit(t, response=self.resp(100, 10))
-        t2 = self.u.reserve(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100)
-        self.u.commit(t2, response=self.resp(100, 10, "msg_2"))
+    def test_call_count_is_enforced(self):
+        self.u.call(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100, send=lambda c: self.resp(100, 10))
+        self.u.call(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100, send=lambda c: self.resp(100, 10, "msg_2"))
         with self.assertRaises(CostBlocked):               # only 2 calls were approved
-            self.u.reserve(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100)
+            self.u.call(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100, send=lambda c: self.resp(1, 1, "m3"))
 
 
 if __name__ == "__main__":

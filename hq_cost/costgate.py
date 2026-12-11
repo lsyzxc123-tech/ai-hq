@@ -226,6 +226,90 @@ _BLESSED = weakref.WeakSet()
 _ACTIVE = contextvars.ContextVar("hq_cost_active", default=None)
 
 
+# Request fields the gated client lets through. Anything else (extra_body/headers, betas, mcp_servers, container, service_tier,
+# a per-request timeout, stream=True on create) can change what is billed or how long the request lives: refused (review C-16).
+_ALLOWED_KW = frozenset({"model", "max_tokens", "messages", "system", "tools", "tool_choice", "temperature", "top_p", "top_k",
+                         "stop_sequences", "metadata", "thinking"})
+_ALLOWED_BLOCKS = frozenset({"text", "tool_use", "tool_result", "thinking", "redacted_thinking"})
+# Upper bound of input tokens from the payload itself (review C-16). The tokenizer is byte-level: a text token covers at least
+# one UTF-8 byte, so the JSON bytes of a block (escaping only adds bytes) bound its tokens. Fixed per-request, per-message and
+# tool-use overheads are ASSUMPTIONS not yet checked against a real count (O-1 stays open): kept generous on purpose.
+PAYLOAD_BASE_TOKENS = 8
+PAYLOAD_MSG_TOKENS = 16
+PAYLOAD_TOOLS_TOKENS = 1024
+
+
+def _jbytes(v) -> int:
+    return len(json.dumps(v, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+
+
+def _blocks_ok(content, where):
+    if isinstance(content, str):
+        return
+    if not isinstance(content, list):
+        raise CostBlocked(f"{where}: content must be text or a list of blocks")
+    for b in content:
+        if not isinstance(b, dict) or b.get("type") not in _ALLOWED_BLOCKS:
+            raise CostBlocked(f"{where}: only text, tool_use, tool_result and thinking blocks can be priced by the gate")
+        if b.get("type") == "tool_result":
+            _blocks_ok(b.get("content", ""), where + " tool_result")
+
+
+def payload_input_bound(kw) -> int:
+    """Highest number of input tokens this request can be billed for, from its own payload. Images, documents, files, URLs,
+    server tools and unknown fields are refused rather than guessed."""
+    extra = set(kw) - _ALLOWED_KW
+    if extra:
+        raise CostBlocked(f"request field(s) not allowed through the gate: {sorted(extra)}")
+    msgs = kw.get("messages")
+    if not isinstance(msgs, list):
+        raise CostBlocked("messages must be a list")
+    total = PAYLOAD_BASE_TOKENS
+    for i, m in enumerate(msgs):
+        if not isinstance(m, dict) or m.get("role") not in ("user", "assistant") or set(m) - {"role", "content"}:
+            raise CostBlocked(f"messages[{i}] must be {{role, content}}")
+        _blocks_ok(m.get("content", ""), f"messages[{i}]")
+        total += PAYLOAD_MSG_TOKENS + _jbytes(m.get("content", ""))
+    if "system" in kw:
+        _blocks_ok(kw["system"], "system")
+        total += PAYLOAD_MSG_TOKENS + _jbytes(kw["system"])
+    tools = kw.get("tools")
+    if tools is not None:
+        if not isinstance(tools, list) or any(not isinstance(t, dict) or t.get("type", "custom") != "custom" for t in tools):
+            raise CostBlocked("only custom tools are allowed (server tools bill separately)")
+        total += PAYLOAD_TOOLS_TOKENS + _jbytes(tools) + _jbytes(kw.get("tool_choice"))
+    return total
+
+
+class _CapturedStream:
+    """Wraps the SDK's MessageStream: the final message the SDK assembled is what gets booked (review C-17)."""
+
+    def __init__(self, inner, ctx):
+        self._inner, self._ctx = inner, ctx
+
+    def get_final_message(self):
+        m = self._inner.get_final_message()
+        self._ctx["response"] = m
+        return m
+
+    def __iter__(self):
+        return iter(self._inner)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+class _CapturedStreamManager:
+    def __init__(self, inner, ctx):
+        self._inner, self._ctx = inner, ctx
+
+    def __enter__(self):
+        return _CapturedStream(self._inner.__enter__(), self._ctx)
+
+    def __exit__(self, *a):
+        return self._inner.__exit__(*a)
+
+
 class _GatedMessages:
     def __init__(self, owner):
         self._owner = owner
@@ -241,15 +325,21 @@ class _GatedMessages:
         mt = kw.get("max_tokens")
         if type(mt) is not int or not 0 < mt <= ctx["max_output"]:
             raise CostBlocked("request max_tokens is missing or above what was reserved")
+        bound = payload_input_bound(kw)
+        if ctx.get("input_tokens") is not None and bound > ctx["input_tokens"]:            # C-16
+            raise CostBlocked(f"payload may bill up to {bound} input tokens but only {ctx['input_tokens']} were reserved")
         ctx["used"] = True
+        return ctx
 
     def create(self, **kw):
-        self._use(kw)
-        return self._owner._sdk.messages.create(**kw)
+        ctx = self._use(kw)
+        r = self._owner._sdk.messages.create(**kw)
+        ctx["response"] = r                                     # C-17: the SDK's own reply is what gets booked
+        return r
 
     def stream(self, **kw):
-        self._use(kw)
-        return self._owner._sdk.messages.stream(**kw)
+        ctx = self._use(kw)
+        return _CapturedStreamManager(self._owner._sdk.messages.stream(**kw), ctx)
 
 
 class GatedClient:
@@ -516,8 +606,12 @@ class Gate:
             fz = self.db.execute("SELECT call_id FROM freezes WHERE project=?", (project,)).fetchone()
             if fz:
                 raise CostBlocked(f"project is frozen after a cost overrun ({fz[0]}); a signed acknowledgement is needed")
-            # an orphaned call may still be running and billing: it keeps its concurrency slot until a human settles it (C-03)
-            inflight = self.db.execute("SELECT COUNT(*) FROM calls WHERE state='RESERVED' OR (state='PENDING' AND reason LIKE 'orphan%')").fetchone()[0]
+            # an orphaned call may still be running and billing: it keeps its concurrency slot until a human settles it (C-03).
+            # A sent call put on hold (timeout, dropped connection, unreadable reply) may also still be running at the provider:
+            # it keeps its slot for one lease after it was sent (the client timeout is at most half a lease) (review C-19).
+            inflight = self.db.execute(
+                "SELECT COUNT(*) FROM calls WHERE state='RESERVED' OR (state='PENDING' AND (reason LIKE 'orphan%' "
+                "OR (sent=1 AND beat_ms >= ? - COALESCE(lease_ms, ?))))", (t.now, self.lease_ms)).fetchone()[0]
             if inflight >= self.max_inflight:
                 raise Busy(f"{inflight} paid calls in flight (limit {self.max_inflight})")
             month = self._held_micro(period) + self._carry(period)
@@ -887,6 +981,29 @@ class Gate:
             raise CostBlocked(f"cost ledger unavailable: {type(e).__name__}") from None
 
 
+_SECRETISH = re.compile(r"(APPROVER|HQ_COST).*(KEY|SECRET|PRIV|SEED|TOKEN)|(KEY|SECRET|PRIV).*APPROVER", re.I)
+
+
+def _check_boundary(env, path, pub) -> None:
+    """Permission boundary the module CAN check (review C-20). It refuses: approver signing material reachable from the
+    process that spends (env names other than the public key and its pin), a ledger file or folder other accounts can write,
+    and a public key file others can replace. It cannot stop the account that owns the ledger from rewriting it, nor a holder
+    of the provider key from calling the SDK directly: those are placement limits (O-5) and stay connection blockers."""
+    for k in env:
+        if k not in ("HQ_APPROVER_PUB", "HQ_APPROVER_FP") and _SECRETISH.search(str(k)):
+            raise CostBlocked(f"approver/ledger secret material visible to the spending process ({k}): sign elsewhere")
+    if os.name != "posix":
+        raise CostBlocked("ledger permission boundary can only be checked on POSIX hosts")
+    for p, what in ((path, "ledger file"), (os.path.dirname(path), "ledger folder"), (pub, "approver key file"),
+                    (os.path.dirname(pub), "approver key folder")):
+        try:
+            st = os.stat(p)
+        except OSError:
+            raise CostBlocked(f"{what} unreadable") from None
+        if st.st_mode & 0o022:
+            raise CostBlocked(f"{what} is writable by other accounts")
+
+
 def open_gate(env=None, **kw) -> "Gate":
     """The only way a caller should get a gate. The ledger path comes from HQ_COST_DB and the approver key from HQ_APPROVER_PUB
     (file) pinned by HQ_APPROVER_FP. Anything missing, relative or unpinned means 'not connected': the caller must not send.
@@ -904,6 +1021,7 @@ def open_gate(env=None, **kw) -> "Gate":
         raise CostBlocked("HQ_APPROVER_PUB (absolute path) is not set: approvals cannot be verified")
     if "grant_verifier" in kw:
         raise CostBlocked("open_gate builds its own verifier")
+    _check_boundary(env, path, pub)
     try:
         verifier = _verifier_from_files(pub, env.get("HQ_APPROVER_FP", ""))
     except (OSError, ValueError, ImportError) as e:
@@ -921,7 +1039,7 @@ def _require_gated_client(client) -> None:
         raise CostBlocked("client was not built by gated_anthropic_client(): hidden retries and timeouts cannot be ruled out")
 
 
-def _guarded(gate, *, reserve, call_id, model, max_output, send, cost_of, client, provider_ref_of=None):
+def _guarded(gate, *, reserve, call_id, model, max_output, send, cost_of, client, provider_ref_of=None, input_tokens=None):
     """The protocol, with the reservation step injected. Public entry points compute the reservation from the request's own limits."""
     if not isinstance(gate, Gate):
         raise CostBlocked("no cost gate connected: a paid call without a gate is refused")
@@ -935,7 +1053,9 @@ def _guarded(gate, *, reserve, call_id, model, max_output, send, cost_of, client
         except CostBlocked:
             pass    # stays RESERVED, becomes PENDING when its lease runs out: conservative
         raise
-    token = _ACTIVE.set({"client": client, "model": model, "max_output": max_output, "used": False})
+    ctx = {"client": client, "model": model, "max_output": max_output, "input_tokens": input_tokens, "used": False,
+           "response": None}
+    token = _ACTIVE.set(ctx)
     try:
         result = send()
     except BaseException as e:
@@ -944,8 +1064,17 @@ def _guarded(gate, *, reserve, call_id, model, max_output, send, cost_of, client
     finally:
         _ACTIVE.reset(token)
     try:
-        usd = cost_of(result)
-        ref = provider_ref_of(result) if provider_ref_of else None
+        if isinstance(client, GatedClient):
+            # C-17: book the reply the SDK actually returned, never what `send` chose to hand back
+            if not ctx["used"]:
+                raise CostBlocked("send returned without sending through the gate's client")
+            if ctx["response"] is None:
+                raise CostBlocked("the SDK reply was not seen (stream not finished with get_final_message)")
+            booked = ctx["response"]
+        else:
+            booked = result                     # test doubles only: gated_anthropic_client() always builds a GatedClient
+        usd = cost_of(booked)
+        ref = provider_ref_of(booked) if provider_ref_of else None
         gate.commit(call_id, usd, ref)
     except BaseException as e:
         try:
@@ -971,7 +1100,8 @@ def guarded_call(gate: Gate, *, call_id: str, project: str, model: str, input_to
         raise CostBlocked("send must be callable")
     return _guarded(gate, reserve=lambda: gate.reserve_call(call_id, project, model, input_tokens, max_output_tokens, approval),
                     call_id=call_id, model=model, max_output=max_output_tokens, send=lambda: send(client),
-                    cost_of=lambda r: Decimal(usage_cost_micro(model, r)) / Decimal(MICRO), client=client, provider_ref_of=_ref_of)
+                    cost_of=lambda r: Decimal(usage_cost_micro(model, r)) / Decimal(MICRO), client=client, provider_ref_of=_ref_of,
+                    input_tokens=input_tokens)
 
 
 def run_with_retries(gate: Gate, *, base_id: str, project: str, model: str, input_tokens: int, max_output_tokens: int, send, client,

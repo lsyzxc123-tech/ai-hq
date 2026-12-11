@@ -21,7 +21,7 @@
 | 3 | earnings 4개 클라이언트 | 성공만 기록 | 공통 `call` 래퍼 1개로 모아 `guarded_call` | #14·#15·#17 시험 재사용 | `runbudget` 는 입력 검증용으로 유지 |
 | 4 | PTA `claude_api.complete` | 호출 뒤 기록, 상한 $50 | `budget.check` 앞에 `reserve`, `budget.record` 뒤에 `commit`; 장부는 이중 기록 기간 둠 | 합성(기존 TrialCap 시험 유지) | 유일 import 지점이라 가장 쉬움 |
 | 5 | securities `llm.py` | 횟수 상한만 | `guarded_call` 로 교체, 횟수 상한은 유지 | 합성 | |
-| 6 | Venture `analyst.py` | 장부·상한 없음 | 패치 0001(`UnitGate`) | 패치 시험 | 서버 변경은 별도 승인 |
+| 6 | Venture `analyst.py` | 장부·상한 없음 | 패치 0001 개정(`UnitGate.call`, C-18) | 패치 시험 | 서버 변경은 별도 승인 |
 공통 완료 조건: 해당 경로의 합성 시험 + "게이트 미연결 → 호출 0" 시험 + 비용 장부 대조(잔차 ±$0.25).
 
 ## 3. replay/decide.py 조사 결과 (코드 읽기, 실행 없음)

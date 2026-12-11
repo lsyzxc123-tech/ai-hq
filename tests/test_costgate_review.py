@@ -275,12 +275,14 @@ class C07_TrustBoundary(Base):
     def test_a_gated_client_works_through_guarded_call(self):
         if not NEW:
             self.fail("gated_anthropic_client does not exist")
-        fake = types.ModuleType("anthropic"); fake.Anthropic = lambda **kw: _C(**kw)
+        fake = types.ModuleType("anthropic")
+        fake.Anthropic = lambda **kw: _C(messages=types.SimpleNamespace(create=lambda **k: {"u": 0.01}), **kw)
         sys.modules["anthropic"] = fake
         self.addCleanup(sys.modules.pop, "anthropic", None)
         g = self.gate(max_inflight=3); self.grant(g)
         c = cg.gated_anthropic_client(60)
-        self.assertEqual(_manual_guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=lambda: {"u": 0.01},
+        send = lambda: c.messages.create(model="opus", max_tokens=10, messages=[])
+        self.assertEqual(_manual_guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=send,
                                          cost_of=lambda r: r["u"], client=c, approval="ap"), {"u": 0.01})
 
 
