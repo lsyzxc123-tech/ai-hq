@@ -308,35 +308,6 @@ def _canonical(kw):
         raise CostBlocked("request is not plain JSON data; the gate cannot price what it cannot serialise") from None
 
 
-class _CapturedStream:
-    """Wraps the SDK's MessageStream: the final message the SDK assembled is what gets booked (review C-17)."""
-
-    def __init__(self, inner, ctx):
-        self._inner, self._ctx = inner, ctx
-
-    def get_final_message(self):
-        m = self._inner.get_final_message()
-        self._ctx["response"] = _snapshot_reply(m)
-        return m
-
-    def __iter__(self):
-        return iter(self._inner)
-
-    def __getattr__(self, name):
-        return getattr(self._inner, name)
-
-
-class _CapturedStreamManager:
-    def __init__(self, inner, ctx):
-        self._inner, self._ctx = inner, ctx
-
-    def __enter__(self):
-        return _CapturedStream(self._inner.__enter__(), self._ctx)
-
-    def __exit__(self, *a):
-        return self._inner.__exit__(*a)
-
-
 _SDK_OF = weakref.WeakKeyDictionary()
 
 
@@ -369,14 +340,17 @@ class _GatedMessages:
         return r
 
     def stream(self, **kw):
-        ctx, kw = self._use(kw)
-        return _CapturedStreamManager(_SDK_OF[self._owner].messages.stream(**kw), ctx)
+        # C-21..C-23 (GPT 12-11): a stream manager outlives the call. It could be entered twice (two requests on one
+        # reservation), entered after guarded_call returned (a request with no reservation), and its final message read twice
+        # (the booked copy overwritten). No connected path needs streaming (max_tokens stays under the SDK's non-streaming
+        # limit), so it is refused before the SDK is touched; bringing it back needs its own design and review.
+        raise CostBlocked("streaming is not supported through the cost gate: use messages.create")
 
 
 class GatedClient:
     """The only thing that can send a paid request: it refuses outside guarded_call, sends at most one request per
     reservation, only for the reserved model and never with a larger max_tokens than was reserved (review C-11). It exposes
-    `messages.create` and `messages.stream` only; every other attribute is refused."""
+    `messages.create` only (`messages.stream` is refused, C-21..C-23); every other attribute is refused."""
 
     def __init__(self, sdk):
         _SDK_OF[self] = sdk                     # not an attribute: `client._sdk` would hand the raw SDK to send() (review)
@@ -1108,7 +1082,7 @@ def _guarded(gate, *, reserve, call_id, model, max_output, send, cost_of, client
             if not ctx["used"]:
                 raise CostBlocked("send returned without sending through the gate's client")
             if ctx["response"] is None:
-                raise CostBlocked("the SDK reply was not seen (stream not finished with get_final_message)")
+                raise CostBlocked("the SDK reply was not seen")
             booked = ctx["response"]
         else:
             booked = result                     # test doubles only: gated_anthropic_client() always builds a GatedClient

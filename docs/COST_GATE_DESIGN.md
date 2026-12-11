@@ -47,7 +47,7 @@
 **추천: C.** 사용자가 정한 A1 중앙 실행 방향과 같고 새 서비스가 필요 없다. 그 전에는 코드 변경 없이 PTA 에 `PENDING` 표식 패치(감사 보고서 7절)와 #56 수정만 검토.
 
 ## 5. 연결 계획 (동결 해제·승인 뒤, 지금은 안 함)
-- PTA `claude_api.complete()`: `budget.check`+`stream`+`budget.record` 를 `guarded_call` 로 교체. 기존 장부 `cost_ledger` 에는 확정 시 한 줄씩 그대로 기록(롤업·health 유지). 클라이언트는 `max_retries=0`, 재시도는 `run_with_retries`.
+- PTA `claude_api.complete()`: `budget.check`+`stream`+`budget.record` 를 `guarded_call` 로 교체. **게이트는 스트리밍을 거부(부록 G)하므로 연결 때 `messages.create` 로 바꿔야 함**(이미지 입력도 지금 상한 계산이 거부 → PTA 연결은 별도 설계·검토). 기존 장부 `cost_ledger` 에는 확정 시 한 줄씩 그대로 기록(롤업·health 유지). 클라이언트는 `max_retries=0`, 재시도는 `run_with_retries`.
 - TrialCap: 게이트 위 껍데기로 단순화.
 - earnings·chart·증권사 엔진: `send`/`cost_of` 두 함수만 넘기면 됨(엔진 코드는 공개 저장소라 값 없이 이름만).
 - 롤업: `Gate.report()` 를 장부 하나로 읽기.
@@ -137,7 +137,7 @@
 | 번호 | 재현(886c395, 합성) | 모듈 수정 | 남는 한계 |
 |---|---|---|---|
 | C-16 | 입력 10토큰 선언·200KB payload 전송 → 예약 $0.002 로 전송됨 | `GatedClient` 가 payload 로 입력 토큰 상한 계산(`payload_input_bound`: JSON UTF-8 바이트 + 요청 8·메시지 16·도구 1024 고정값). 선언보다 크면 전송 전 거부. 이미지·문서·URL·서버 도구·`extra_body`·`betas`·`timeout`·`stream=True`·`service_tier`·`mcp_servers` 등 값 매길 수 없는 필드 거부 | 고정 오버헤드 값은 실제 `count_tokens` 대조 전 가정(O-1 유지, NOT_RUN) |
-| C-17 | `send` 가 SDK 응답 대신 작은 가짜 응답 반환 → 가짜 사용량으로 COMMITTED | 정산은 `GatedClient` 가 잡아 둔 **SDK 실제 응답**만 사용(`send` 반환값 무시). 클라이언트를 안 거치고 끝나면·스트림을 `get_final_message` 로 끝내지 않으면 PENDING | 실 SDK 스트림 객체 접합 NOT_RUN(O-3) |
+| C-17 | `send` 가 SDK 응답 대신 작은 가짜 응답 반환 → 가짜 사용량으로 COMMITTED | 정산은 `GatedClient` 가 잡아 둔 **SDK 실제 응답**만 사용(`send` 반환값 무시). 클라이언트를 안 거치고 끝나면 PENDING(스트림은 부록 G 에서 거부로 바뀜) | 실 SDK 응답 객체 접합 NOT_RUN(O-3) |
 | C-18 | `UnitGate.reserve` 는 전송 컨텍스트 없이 sent 표시 → 게이트 클라이언트로 못 보내 우회 유도 | `UnitGate.call` 하나로 통일(예약→sent→컨텍스트 안 전송→SDK 응답 정산), `reserve/commit` 거부 | Venture 패치 0001 개정 필요(O-2) |
 | C-19 | 시간 초과로 PENDING 된 호출이 동시성 칸을 비워 즉시 다음 호출 통과 | 보낸 뒤 PENDING 된 호출은 보낸 시각부터 lease 동안 동시성 칸 유지(클라이언트 timeout ≤ lease/2). 돈은 사람 reconcile 전까지 계속 묶임 | 공급자 쪽에서 lease 보다 오래 도는 경우는 확인 불가 |
 | C-20 | 다른 계정 쓰기 가능 장부·서명 비밀이 실행 환경에 있어도 `open_gate` 열림 / 같은 계정이 calls 행 삭제로 예산 회복 | `open_gate` 경계 검사: 승인자·장부 비밀처럼 보이는 환경 변수 거부, 장부 파일·폴더·공개 키 파일·폴더가 그룹/기타 쓰기 가능이면 거부, POSIX 아니면 거부 | **같은 계정 행 삭제·API 키 보유자의 SDK 직접 호출은 모듈로 못 막음 → O-5 차단 유지**(시험으로 한계 명시) |
@@ -145,3 +145,12 @@
 시험: `tests/test_costgate_c16_c20.py` 21개(재현→수정, 한계 2개 포함), 변이 4개(각 수정 되돌리기) 모두 감지. 재현 스크립트 project-files `audit/cost-c16-c20/repro.py`. O-1~O-9 운영 연결 차단 그대로.
 
 **독립 검토(1de6507, 개발 맥락 없는 세션) 반영**: 차단 2건 수정 — ① `send` 가 잡힌 SDK 응답 객체의 usage 를 고쳐 과소 기록(실 SDK+가짜 전송 재현 `actual_micro 1`) → 받는 즉시 고정 사본(`_snapshot_reply`)으로 정산 ② 검사한 payload 와 보내는 payload 가 다를 수 있음(dict 하위 클래스가 두 번째 직렬화 때 20만 자) → 한 번 직렬화한 사본(`_canonical`)으로 상한 계산·그 사본만 전송, JSON 아닌 값 거부. 머지 후 개선 2건도 같이 닫음 — `client._sdk` 로 원 SDK 접근(이제 속성 없음) · WAL/SHM 파일·심볼릭 링크 권한 검사. 남은 장기 항목: 비밀 변수 이름 검사는 이름 휴리스틱(`HQ_SIGNER_KEY` 등 통과) · 상위 폴더 1단계만 검사 · 토큰 상한 가정(도구 JSON 서버 쪽 재서식, redacted_thinking, thinking 시스템 문구)은 O-1 실측 전 UNKNOWN. **Windows(비 POSIX) 는 `open_gate` 가 항상 거부 = 운영 연결 차단 정책**, 시험은 Windows 거부(비 POSIX 에서만)와 POSIX 정상·거부(POSIX 에서만)로 분리.
+
+### G. 4차 검토 C-21~C-23 (GPT 12-11 12:00) — 스트리밍 차단
+| 번호 | 재현(338bf66, 합성: `__enter__` 마다 요청 1번 세는 가짜 SDK) | 수정 |
+|---|---|---|
+| C-21 | 같은 스트림 관리자를 두 번 `with` → 예약 1건에 요청 2번 | `GatedClient.messages.stream` 을 SDK 건드리기 전에 거부 |
+| C-22 | `send` 가 관리자를 밖에 보관 → `guarded_call` 끝난 뒤 요청 1번 더(예약 없음) | 같음(관리자 객체가 만들어지지 않음) |
+| C-23 | `get_final_message` 두 번 → 장부 정산 사본이 뒤 값(st-2)으로 덮임 | 같음. `create` 는 SDK 응답을 한 번 받아 즉시 고정 사본 |
+
+판단: 연결된 경로가 없고 지금 PTA 호출(최대 출력 16000)도 SDK 비스트리밍 한도 안이라 스트리밍이 필요 없음 → 고치는 대신 기능 제거(공격면 축소). 다시 넣으려면 별도 설계·독립 검토. 거부는 `send` 안에서 나므로 호출은 PENDING(보수적, 사람 reconcile). 시험 `C21_C23_StreamOutlivesTheCall` 3개 + C-17 스트림 시험을 거부 시험으로 교체, 변이(스트림 통과 되살리기) 3개 실패로 감지. 재현 스크립트 project-files `audit/cost-c21-c23/repro.py`(수정 뒤 3/3 FIXED). O-1~O-9 그대로, 운영 연결 0.

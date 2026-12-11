@@ -135,21 +135,69 @@ class C17_BookTheSdkReply(B):
         self.assertEqual(self.state(g, "c1"), "PENDING")
         self.assertIsNone(g.db.execute("SELECT provider_ref FROM calls").fetchone()[0])
 
-    def test_stream_is_booked_from_the_final_message_or_stays_pending(self):
-        g, sdk = self.g(max_inflight=2), FakeSdk(out_tokens=300)
+    def test_stream_is_refused_before_the_sdk_is_touched(self):
+        # was: booked from the final message (338bf66); C-21..C-23 removed streaming from the gate
+        g, sdk = self.g(), FakeSdk(out_tokens=300)
 
         def full(cl):
             with cl.messages.stream(model=M, max_tokens=500, messages=hi()) as s:
                 return s.get_final_message()
-        self.call(g, client(sdk), cid="s1", o=500, send=full)
-        self.assertEqual(g.db.execute("SELECT provider_ref FROM calls WHERE call_id='s1'").fetchone()[0], "st-1")
-
-        def unfinished(cl):
-            with cl.messages.stream(model=M, max_tokens=500, messages=hi()):
-                return reply(1, 1, "fake-st")
         with self.assertRaises(CostBlocked):
-            self.call(g, client(sdk), cid="s2", o=500, send=unfinished)
-        self.assertEqual(self.state(g, "s2"), "PENDING")
+            self.call(g, client(sdk), cid="s1", o=500, send=full)
+        self.assertEqual(sdk.sent, [])
+        self.assertEqual(self.state(g, "s1"), "PENDING")
+
+
+class C21_C23_StreamOutlivesTheCall(B):
+    """GPT 12-11 12:00: a stream manager could be entered twice (C-21), used after guarded_call returned (C-22) and its final
+    message read twice so the booked copy is overwritten (C-23). Reproduced at 338bf66 by audit/cost-c21-c23/repro.py with an
+    SDK fake that counts a request per __enter__. Fix: streaming refused, so none of the three can start."""
+
+    def _sdk(self):
+        sdk = FakeSdk()
+        sdk.enters = 0
+        inner = sdk.stream
+
+        def stream(**k):
+            m = inner(**k)
+            enter = m.__enter__
+
+            def counted():
+                sdk.enters += 1
+                return enter()
+            m.__enter__ = counted
+            return m
+        sdk.messages.stream = stream
+        return sdk
+
+    def test_c21_reentering_a_stream_sends_nothing(self):
+        g, sdk = self.g(), self._sdk()
+
+        def twice(cl):
+            m = cl.messages.stream(model=M, max_tokens=100, messages=hi())
+            with m:
+                pass
+            with m:
+                pass
+        with self.assertRaises(CostBlocked):
+            self.call(g, client(sdk), send=twice)
+        self.assertEqual((sdk.sent, sdk.enters), ([], 0))
+
+    def test_c22_no_stream_object_survives_the_call(self):
+        g, sdk, kept = self.g(), self._sdk(), []
+
+        def leak(cl):
+            kept.append(cl.messages.stream(model=M, max_tokens=100, messages=hi()))
+        with self.assertRaises(CostBlocked):
+            self.call(g, client(sdk), send=leak)
+        self.assertEqual(kept, [])
+        self.assertEqual(sdk.sent, [])
+
+    def test_c23_booked_reply_is_the_one_create_returned(self):
+        g, sdk = self.g(), FakeSdk(out_tokens=7)
+        self.call(g, client(sdk), send=lambda cl: cl.messages.create(model=M, max_tokens=100, messages=hi()))
+        self.assertEqual(tuple(g.db.execute("SELECT provider_ref, state FROM calls").fetchone()), ("sdk-1", "COMMITTED"))
+        self.assertEqual(len(sdk.sent), 1)
 
 
 class ReviewBlockers(B):
