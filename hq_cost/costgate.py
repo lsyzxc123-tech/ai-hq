@@ -557,6 +557,12 @@ class Gate:
         if now > floor:
             self.db.execute("UPDATE meta SET value=? WHERE key='clock_floor'", (str(now),))
 
+    def _period(self, now) -> str:
+        """Budget month for a reservation. Never earlier than the month of the clock floor: a clock stepped back inside the tolerance
+        across a month boundary must not hide the newer month's spend (V4)."""
+        floor = int(self.db.execute("SELECT value FROM meta WHERE key='clock_floor'").fetchone()[0])
+        return max(period_of(now), period_of(floor))
+
     def _audit(self, now, call_id, op, detail=None):
         self.db.execute("INSERT INTO audit(at,call_id,op,detail) VALUES(?,?,?,?)",
                         (now, call_id, op, json.dumps(detail or {}, sort_keys=True)[:400]))
@@ -608,7 +614,7 @@ class Gate:
             self._sweep(t.now)
             if self.db.execute("SELECT 1 FROM calls WHERE call_id=?", (call_id,)).fetchone():
                 raise DuplicateCall(f"call id already used: {call_id}")
-            period = period_of(t.now)
+            period = self._period(t.now)
             stale = self.db.execute(
                 "SELECT call_id FROM calls WHERE project=? AND state='PENDING' AND reserved_ms < ? LIMIT 1",
                 (project, t.now - self.stale_ms)).fetchone()
@@ -727,7 +733,7 @@ class Gate:
             # F2: the cap is checked again at send time. A reservation that has not left yet obeys a cap that was lowered (or removed)
             # after it was made; this call's own estimate is already inside `held`. A call that WAS sent keeps being tracked and is
             # never released by this rule (it is not re-checked after this point).
-            period = period_of(t.now)
+            period = self._period(t.now)
             pcap = self._project_cap(r["project"], period)
             if self._held_micro(period, r["project"]) + self._carry(period, r["project"]) > pcap:
                 raise CostBlocked("project cap was lowered or removed after this reservation; do not send (release it unsent)")
@@ -1016,7 +1022,7 @@ class Gate:
         """Totals for a month across every project. Read-only. PENDING is its own line, never folded into 'spent'."""
         try:
             now = self._now()
-            period = period or period_of(now)
+            period = period or self._period(now)
             by_state = {s: {"n": 0, "micro": 0} for s in (RESERVED, COMMITTED, PENDING, RELEASED)}
             projects: dict = {}
             for r in self.db.execute("SELECT project,state,COUNT(*) n, SUM(CASE state WHEN 'COMMITTED' THEN actual_micro WHEN 'RELEASED' THEN 0 ELSE est_micro END) m "
