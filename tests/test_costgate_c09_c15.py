@@ -451,7 +451,7 @@ class Corrections(B):
         return g.db.execute("SELECT actual_micro FROM calls WHERE call_id='k1'").fetchone()[0]
 
     def sig(self, g, cid, delta_micro):
-        return fake_sig(g.ledger_id, "correct", cid, delta_micro)
+        return fake_sig(g.ledger_id, "correct", cid, delta_micro, 1)       # signed for correction number 1 of this call
 
     def test_correction_adds_a_row_and_leaves_the_original(self):
         g = self.g(); act = self.booked(g)

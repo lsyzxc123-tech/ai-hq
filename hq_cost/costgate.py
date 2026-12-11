@@ -758,6 +758,9 @@ class Gate:
             # F2: the cap is checked again at send time. A reservation that has not left yet obeys a cap that was lowered (or removed)
             # after it was made; this call's own estimate is already inside `held`. A call that WAS sent keeps being tracked and is
             # never released by this rule (it is not re-checked after this point).
+            fz = self.db.execute("SELECT call_id FROM freezes WHERE project=?", (r["project"],)).fetchone()
+            if fz:                                                  # F2 (Codex 12-11): a freeze after an overrun also stops what was reserved before it
+                raise CostBlocked(f"project is frozen after a cost overrun ({fz[0]}); do not send (release it unsent)")
             period = self._period(t.now)
             pcap = self._project_cap(r["project"], period)
             if self._held_micro(period, r["project"]) + self._carry(period, r["project"]) > pcap:
@@ -966,7 +969,17 @@ class Gate:
         delta = sign * to_micro(abs(delta_usd), name="delta")
         with self._tx() as t:
             self._check_clock(t.now)
-            self._signed("correct", (call_id, delta), signature)
+            # F1 (Codex 12-11): a signed correction is a one-shot. The signature covers the NEXT correction number of this call, so a
+            # replay after it applied no longer verifies; a retry of the exact same request (lost response) is answered with what
+            # was already applied and changes nothing.
+            if isinstance(signature, str):
+                seen = self.db.execute("SELECT call_id, delta_micro FROM corrections WHERE sig=?", (signature,)).fetchone()
+                if seen is not None:
+                    if seen["call_id"] == call_id and seen["delta_micro"] == delta:
+                        return delta
+                    raise CostBlocked("this signature was already used for a different correction")
+            nth = self.db.execute("SELECT COUNT(*) FROM corrections WHERE call_id=?", (call_id,)).fetchone()[0] + 1
+            self._signed("correct", (call_id, delta, nth), signature)
             r = self.db.execute("SELECT state, actual_micro, period FROM calls WHERE call_id=?", (call_id,)).fetchone()
             if r is None or r["state"] != COMMITTED:
                 raise CostBlocked("only a COMMITTED call can be corrected")
@@ -1501,6 +1514,14 @@ def _main(argv=None):
             raise CostBlocked("ack_overrun fields: project freeze_call_id freeze_since_ms (see report)")
         elif a.kind == "seed_opening" and len(f) == 3:        # project period usd
             f[2] = str(to_micro(float(f[2]), name="amount"))
+        elif a.kind == "correct" and len(f) == 2:             # call_id usd(+/-) -> call_id delta_micro nth
+            usd = float(f[1])
+            gm = Gate(a.db)
+            try:
+                nth = gm.db.execute("SELECT COUNT(*) FROM corrections WHERE call_id=?", (f[0],)).fetchone()[0] + 1
+            finally:
+                gm.close()
+            f = [f[0], str((-1 if usd < 0 else 1) * to_micro(abs(usd), name="delta")), str(nth)]
         if a.kind == "project_cap":                           # project period usd -> the next chain row (seq and prev are read from the ledger)
             if len(f) != 3:
                 raise CostBlocked("project_cap fields: project period usd")

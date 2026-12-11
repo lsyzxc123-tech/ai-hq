@@ -199,6 +199,7 @@ PROVENANCE = ("chat_cited", "UNVERIFIED")
 # SIGNED_UNVERIFIED·VERIFIED 는 서명 검증 코드(D3, 재심사 대기)가 생기기 전에는 만들 수도 인정할 수도 없다.
 ASSURANCE = ("UNKNOWN", "UNSIGNED", "SIGNED_UNVERIFIED", "VERIFIED", "INVALID")
 WRITABLE_ASSURANCE = ("UNSIGNED",)
+FAILED_CONCLUSIONS = ("failure", "timed_out", "startup_failure", "cancelled")  # 실행이 끝났고 실패라고 명시된 값만 FAILED 로 기록 (F4)
 
 
 def _lock(path):
@@ -928,6 +929,9 @@ def ended(path=PATH, now=None, probe=GhProbe):
                 continue
             if r.get("conclusion") == "success":  # 실행은 성공이라는데 대상은 그대로 — 모순, 기록하지 않음
                 item.update(verdict="ENDED_UNVERIFIED", why="실행 결론 success 인데 대상 PR 미머지 — 사람 확인", evidence=run)
+                continue
+            if r.get("conclusion") not in FAILED_CONCLUSIONS:  # F4(Codex 12-11): 결론이 비었거나 모르는 값이면 실패로 단정하지 않음 — FAILED 줄은 재 claim 을 연다
+                item.update(verdict="ENDED_UNVERIFIED", why=f"실행은 끝났지만 결론이 실패로 확인되지 않음({r.get('conclusion')!r}) — 사람 확인", evidence=run)
                 continue
             item.update(verdict="ENDED_NOT_DONE", why=f"이 시도의 실행 종료({r.get('conclusion')}) 확인 · 대상 PR 미머지", evidence=run,
                         goal="NOT_DONE", attempt_outcome="FAILURE", attempt_evidence=run)
