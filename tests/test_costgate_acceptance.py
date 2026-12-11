@@ -206,7 +206,7 @@ class C_FailClosed(Base):
         with self.assertRaises(CostBlocked):
             open_gate({"HQ_COST_DB": "cost.sqlite"})
 
-    def test_open_gate_works_when_connected_and_still_needs_an_approval(self):
+    def _connected_env(self):
         import base64
         import hashlib
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -217,12 +217,20 @@ class C_FailClosed(Base):
         with open(pub, "w", encoding="ascii") as f:
             f.write(base64.b64encode(raw).decode() + "\nref cmsg_TEST\n")
         self.gate().close()
-        env = {"HQ_COST_DB": self.path, "HQ_APPROVER_PUB": pub, "HQ_APPROVER_FP": hashlib.sha256(raw).hexdigest()[:16]}
-        if os.name != "posix":                              # C-20: the permission boundary is POSIX-only; elsewhere it fails closed
-            with self.assertRaises(CostBlocked) as cm:
-                open_gate(env, clock=self.clock)
-            self.assertIn("POSIX", str(cm.exception))
-            self.skipTest("open_gate refuses on non-POSIX hosts (checked above); the connected path is exercised on POSIX")
+        return key, {"HQ_COST_DB": self.path, "HQ_APPROVER_PUB": pub, "HQ_APPROVER_FP": hashlib.sha256(raw).hexdigest()[:16]}
+
+    @unittest.skipIf(os.name == "posix", "Windows/non-POSIX refusal (POSIX side: the connected test below)")
+    def test_open_gate_refuses_on_a_non_posix_host(self):
+        """C-20 policy: operations connection is blocked on Windows (the permission boundary cannot be checked there)."""
+        _, env = self._connected_env()
+        with self.assertRaises(CostBlocked) as cm:
+            open_gate(env, clock=self.clock)
+        self.assertIn("POSIX", str(cm.exception))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission bits (non-POSIX side: the refusal test above)")
+    def test_open_gate_works_when_connected_and_still_needs_an_approval(self):
+        import base64
+        key, env = self._connected_env()
         g = open_gate(env, clock=self.clock)
         self.addCleanup(g.close)
         exp = self.clock() + DAY

@@ -26,6 +26,8 @@ The month cap can be lowered by configuration, never raised above MONTH_CEILING_
 from __future__ import annotations
 
 import contextvars
+import copy
+import types
 import hashlib
 import json
 import os
@@ -281,6 +283,31 @@ def payload_input_bound(kw) -> int:
     return total
 
 
+_USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+
+def _snapshot_reply(r):
+    """Frozen copy of what gets booked, taken the moment the SDK hands the reply over (review of C-17): `send` holds the same
+    object and could rewrite its usage before it is priced. Anything that cannot be copied leaves the call PENDING."""
+    u = getattr(r, "usage", None)
+    st = getattr(u, "server_tool_use", None) if u is not None else None
+    return types.SimpleNamespace(
+        id=copy.deepcopy(getattr(r, "id", None)), model=copy.deepcopy(getattr(r, "model", None)),
+        usage=None if u is None else types.SimpleNamespace(
+            **{k: copy.deepcopy(getattr(u, k, None)) for k in _USAGE_FIELDS},
+            server_tool_use=None if st is None else types.SimpleNamespace(
+                **{k: copy.deepcopy(getattr(st, k, 0)) for k in ("web_search_requests", "web_fetch_requests")})))
+
+
+def _canonical(kw):
+    """One serialisation of the request: the bound is computed on it and exactly it is sent (review of C-16: a dict subclass or a
+    mutable object could show the check one payload and the SDK another)."""
+    try:
+        return json.loads(json.dumps(kw, ensure_ascii=False, allow_nan=False))
+    except (TypeError, ValueError, RecursionError):
+        raise CostBlocked("request is not plain JSON data; the gate cannot price what it cannot serialise") from None
+
+
 class _CapturedStream:
     """Wraps the SDK's MessageStream: the final message the SDK assembled is what gets booked (review C-17)."""
 
@@ -289,7 +316,7 @@ class _CapturedStream:
 
     def get_final_message(self):
         m = self._inner.get_final_message()
-        self._ctx["response"] = m
+        self._ctx["response"] = _snapshot_reply(m)
         return m
 
     def __iter__(self):
@@ -310,11 +337,15 @@ class _CapturedStreamManager:
         return self._inner.__exit__(*a)
 
 
+_SDK_OF = weakref.WeakKeyDictionary()
+
+
 class _GatedMessages:
     def __init__(self, owner):
         self._owner = owner
 
     def _use(self, kw):
+        kw = _canonical(kw)
         ctx = _ACTIVE.get()
         if ctx is None or ctx["client"] is not self._owner:
             raise CostBlocked("no active reservation: a paid request may only be sent from inside guarded_call")
@@ -329,17 +360,17 @@ class _GatedMessages:
         if ctx.get("input_tokens") is not None and bound > ctx["input_tokens"]:            # C-16
             raise CostBlocked(f"payload may bill up to {bound} input tokens but only {ctx['input_tokens']} were reserved")
         ctx["used"] = True
-        return ctx
+        return ctx, kw
 
     def create(self, **kw):
-        ctx = self._use(kw)
-        r = self._owner._sdk.messages.create(**kw)
-        ctx["response"] = r                                     # C-17: the SDK's own reply is what gets booked
+        ctx, kw = self._use(kw)
+        r = _SDK_OF[self._owner].messages.create(**kw)          # the canonical copy that was checked, nothing else
+        ctx["response"] = _snapshot_reply(r)                    # C-17: the SDK's own reply, frozen before send() sees it
         return r
 
     def stream(self, **kw):
-        ctx = self._use(kw)
-        return _CapturedStreamManager(self._owner._sdk.messages.stream(**kw), ctx)
+        ctx, kw = self._use(kw)
+        return _CapturedStreamManager(_SDK_OF[self._owner].messages.stream(**kw), ctx)
 
 
 class GatedClient:
@@ -348,16 +379,16 @@ class GatedClient:
     `messages.create` and `messages.stream` only; every other attribute is refused."""
 
     def __init__(self, sdk):
-        self._sdk = sdk
+        _SDK_OF[self] = sdk                     # not an attribute: `client._sdk` would hand the raw SDK to send() (review)
         self.messages = _GatedMessages(self)
 
     @property
     def max_retries(self):
-        return getattr(self._sdk, "max_retries", None)
+        return getattr(_SDK_OF[self], "max_retries", None)
 
     @property
     def timeout(self):
-        return getattr(self._sdk, "timeout", None)
+        return getattr(_SDK_OF[self], "timeout", None)
 
     def __getattr__(self, name):
         raise CostBlocked(f"GatedClient does not expose {name!r}")
@@ -994,12 +1025,20 @@ def _check_boundary(env, path, pub) -> None:
             raise CostBlocked(f"approver/ledger secret material visible to the spending process ({k}): sign elsewhere")
     if os.name != "posix":
         raise CostBlocked("ledger permission boundary can only be checked on POSIX hosts")
-    for p, what in ((path, "ledger file"), (os.path.dirname(path), "ledger folder"), (pub, "approver key file"),
-                    (os.path.dirname(pub), "approver key folder")):
+    checks = [(path, "ledger file", True), (os.path.dirname(path), "ledger folder", True), (pub, "approver key file", True),
+              (os.path.dirname(pub), "approver key folder", True), (path + "-wal", "ledger WAL file", False),
+              (path + "-shm", "ledger shared-memory file", False)]
+    for p, what, required in checks:
         try:
-            st = os.stat(p)
+            st = os.lstat(p)
+        except FileNotFoundError:
+            if required:
+                raise CostBlocked(f"{what} unreadable") from None
+            continue
         except OSError:
             raise CostBlocked(f"{what} unreadable") from None
+        if os.path.islink(p):
+            raise CostBlocked(f"{what} is a symbolic link")
         if st.st_mode & 0o022:
             raise CostBlocked(f"{what} is writable by other accounts")
 

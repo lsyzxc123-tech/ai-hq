@@ -276,14 +276,15 @@ class C07_TrustBoundary(Base):
         if not NEW:
             self.fail("gated_anthropic_client does not exist")
         fake = types.ModuleType("anthropic")
-        fake.Anthropic = lambda **kw: _C(messages=types.SimpleNamespace(create=lambda **k: {"u": 0.01}), **kw)
+        rep = types.SimpleNamespace(id="m1", model="opus", usage=types.SimpleNamespace(input_tokens=1, output_tokens=1))
+        fake.Anthropic = lambda **kw: _C(messages=types.SimpleNamespace(create=lambda **k: rep), **kw)
         sys.modules["anthropic"] = fake
         self.addCleanup(sys.modules.pop, "anthropic", None)
         g = self.gate(max_inflight=3); self.grant(g)
         c = cg.gated_anthropic_client(60)
         send = lambda: c.messages.create(model="opus", max_tokens=10, messages=[])
-        self.assertEqual(_manual_guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=send,
-                                         cost_of=lambda r: r["u"], client=c, approval="ap"), {"u": 0.01})
+        self.assertIs(_manual_guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.1, send=send,
+                                      cost_of=lambda r: 0.01 if r.id == "m1" else 1, client=c, approval="ap"), rep)
 
 
 class C08_SpendBeforeTheGate(Base):

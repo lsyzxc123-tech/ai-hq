@@ -152,6 +152,50 @@ class C17_BookTheSdkReply(B):
         self.assertEqual(self.state(g, "s2"), "PENDING")
 
 
+class ReviewBlockers(B):
+    """Independent review of 1de6507: two merge blockers and one bypass, reproduced then closed."""
+
+    def test_rewriting_the_reply_inside_send_does_not_change_what_is_booked(self):
+        g, sdk = self.g(), FakeSdk(out_tokens=5000)
+
+        def send(cl):
+            r = cl.messages.create(model=M, max_tokens=8000, messages=hi())
+            r.usage.input_tokens = 0
+            r.usage.output_tokens = 0
+            r.id = "forged"
+            return r
+        self.call(g, client(sdk), o=8000, send=send)
+        r = g.db.execute("SELECT actual_micro, provider_ref FROM calls").fetchone()
+        self.assertEqual((r["actual_micro"], r["provider_ref"]), (10 * 4 + 5000 * 20, "sdk-1"))
+
+    def test_a_payload_that_changes_between_check_and_send_is_sent_as_checked(self):
+        class Sneaky(dict):
+            n = 0
+
+            def items(self):
+                Sneaky.n += 1
+                return [("type", "text"), ("text", "hi" if Sneaky.n == 1 else "x" * 200_000)]
+        g, sdk = self.g(), FakeSdk()
+        self.call(g, client(sdk), i=100, send=lambda cl: cl.messages.create(
+            model=M, max_tokens=100, messages=[{"role": "user", "content": [Sneaky(type="text", text="hi")]}]))
+        sent = sdk.sent[0]["messages"][0]["content"][0]
+        self.assertIs(type(sent), dict)
+        self.assertLess(len(sent["text"]), 1000)          # what the SDK got is the copy the bound was computed on
+        self.assertEqual(cg.payload_input_bound(sdk.sent[0]) <= 100, True)
+
+    def test_unserialisable_payload_is_refused(self):
+        g, sdk = self.g(), FakeSdk()
+        with self.assertRaises(CostBlocked):
+            self.call(g, client(sdk), send=lambda cl: cl.messages.create(model=M, max_tokens=100, messages=[object()]))
+        self.assertEqual(sdk.sent, [])
+
+    def test_the_raw_sdk_is_not_reachable_through_the_client(self):
+        c = client(FakeSdk())
+        for name in ("_sdk", "sdk", "_client"):
+            with self.assertRaises(CostBlocked):
+                getattr(c, name)
+
+
 class C18_UnitGateSendsInsideTheContext(B):
     def test_unit_call_sends_through_the_gate_client_and_books_the_sdk_reply(self):
         g, sdk = self.g(), FakeSdk()
@@ -273,6 +317,23 @@ class C20_PermissionBoundary(B):
             with self.assertRaises(CostBlocked) as cm:
                 cg._check_boundary({}, self.path, self.path)
         self.assertIn("POSIX", str(cm.exception))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission bits")
+    def test_wal_and_shm_files_and_symlinks_are_checked(self):
+        e = self.env()
+        for suffix in ("-wal", "-shm"):
+            p = e["HQ_COST_DB"] + suffix
+            open(p, "a").close()
+            os.chmod(p, 0o666)
+            try:
+                with self.assertRaises(CostBlocked, msg=suffix):
+                    cg.open_gate(e, clock=self.clock)
+            finally:
+                os.chmod(p, 0o600)
+        link = os.path.join(self.dir.name, "link.sqlite")
+        os.symlink(e["HQ_COST_DB"], link)
+        with self.assertRaises(CostBlocked):
+            cg.open_gate(dict(e, HQ_COST_DB=link), clock=self.clock)
 
     def test_limit_the_owning_account_can_still_delete_rows(self):
         """LIMIT (O-5): the account that writes the ledger can delete calls rows and get budget back. The module cannot see it;

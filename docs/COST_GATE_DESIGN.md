@@ -143,3 +143,5 @@
 | C-20 | 다른 계정 쓰기 가능 장부·서명 비밀이 실행 환경에 있어도 `open_gate` 열림 / 같은 계정이 calls 행 삭제로 예산 회복 | `open_gate` 경계 검사: 승인자·장부 비밀처럼 보이는 환경 변수 거부, 장부 파일·폴더·공개 키 파일·폴더가 그룹/기타 쓰기 가능이면 거부, POSIX 아니면 거부 | **같은 계정 행 삭제·API 키 보유자의 SDK 직접 호출은 모듈로 못 막음 → O-5 차단 유지**(시험으로 한계 명시) |
 
 시험: `tests/test_costgate_c16_c20.py` 21개(재현→수정, 한계 2개 포함), 변이 4개(각 수정 되돌리기) 모두 감지. 재현 스크립트 project-files `audit/cost-c16-c20/repro.py`. O-1~O-9 운영 연결 차단 그대로.
+
+**독립 검토(1de6507, 개발 맥락 없는 세션) 반영**: 차단 2건 수정 — ① `send` 가 잡힌 SDK 응답 객체의 usage 를 고쳐 과소 기록(실 SDK+가짜 전송 재현 `actual_micro 1`) → 받는 즉시 고정 사본(`_snapshot_reply`)으로 정산 ② 검사한 payload 와 보내는 payload 가 다를 수 있음(dict 하위 클래스가 두 번째 직렬화 때 20만 자) → 한 번 직렬화한 사본(`_canonical`)으로 상한 계산·그 사본만 전송, JSON 아닌 값 거부. 머지 후 개선 2건도 같이 닫음 — `client._sdk` 로 원 SDK 접근(이제 속성 없음) · WAL/SHM 파일·심볼릭 링크 권한 검사. 남은 장기 항목: 비밀 변수 이름 검사는 이름 휴리스틱(`HQ_SIGNER_KEY` 등 통과) · 상위 폴더 1단계만 검사 · 토큰 상한 가정(도구 JSON 서버 쪽 재서식, redacted_thinking, thinking 시스템 문구)은 O-1 실측 전 UNKNOWN. **Windows(비 POSIX) 는 `open_gate` 가 항상 거부 = 운영 연결 차단 정책**, 시험은 Windows 거부(비 POSIX 에서만)와 POSIX 정상·거부(POSIX 에서만)로 분리.
