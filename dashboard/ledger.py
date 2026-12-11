@@ -255,6 +255,13 @@ def _check_anchor(rows):
         _need(isinstance(n, int) and not isinstance(n, bool) and n >= 0 and isinstance(h, str), "형식")
     except (OSError, ValueError, KeyError, TypeError, LedgerError):
         raise LedgerError(f"기준점({ANCHOR_ENV}) 파일이 없거나 못 읽음 — 사람이 확인할 때까지 쓰지 않음 (처음이면 ledger.py anchor --init-n N --init-hash H)")
+    at = a.get("at") if isinstance(a, dict) else None
+    if at is not None:  # 기준점을 마지막으로 옮긴 시각보다 시계가 과거면 쓰지 않음 (원장 줄이 없던 기간의 시계 역행, 부분 방어 — 기준점이 최근일 때만 의미)
+        try:
+            if datetime.now(timezone.utc) + SKEW < _iso(at, "at"):
+                raise LedgerError("시계가 기준점 갱신 시각보다 과거 — 시계 되감김 의심, 사람이 확인할 때까지 쓰지 않음")
+        except LedgerError:
+            raise
     if len(rows) < n:
         raise LedgerError(f"원장이 기준점보다 짧음 ({n} → {len(rows)}줄) — 끝 줄 잘림 의심, 쓰지 않음")
     if n and rows[n - 1].get("hash") != h:
@@ -284,7 +291,7 @@ def anchor(remote_text, init_expect=None):
             _check_anchor(rows)
         tmp = f.with_name(f".{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps({"n": n, "hash": head}))
+            fh.write(json.dumps({"n": n, "hash": head, "at": _now()}))
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, f)

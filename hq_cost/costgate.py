@@ -1006,10 +1006,18 @@ def _check_boundary(env, path, pub) -> None:
             raise CostBlocked(f"approver/ledger secret material visible to the spending process ({k}): sign elsewhere")
     if os.name != "posix":
         raise CostBlocked("ledger permission boundary can only be checked on POSIX hosts")
-    checks = [(path, "ledger file", True), (os.path.dirname(path), "ledger folder", True), (pub, "approver key file", True),
-              (os.path.dirname(pub), "approver key folder", True), (path + "-wal", "ledger WAL file", False),
-              (path + "-shm", "ledger shared-memory file", False)]
-    for p, what, required in checks:
+    import stat as _stat
+    me = os.geteuid()
+    for p, what in ((path, "ledger file"), (pub, "approver key file")):       # no symbolic link in ANY component of either path
+        if os.path.realpath(p) != os.path.normpath(p):
+            raise CostBlocked(f"{what} path goes through a symbolic link or is not normalised")
+    # (path, label, required, kind, accepted owners). The ledger is written by the spending process itself, so it must be that
+    # account's own; the approver key file may also be root's. Nothing here grants a write permission to anyone.
+    checks = [(path, "ledger file", True, "file", (me,)), (os.path.dirname(path), "ledger folder", True, "dir", (me,)),
+              (pub, "approver key file", True, "file", (0, me)), (os.path.dirname(pub), "approver key folder", True, "dir", (0, me)),
+              (path + "-wal", "ledger WAL file", False, "file", (me,)), (path + "-shm", "ledger shared-memory file", False, "file", (me,))]
+    ident = {}
+    for p, what, required, kind, owners in checks:
         try:
             st = os.lstat(p)
         except FileNotFoundError:
@@ -1018,30 +1026,50 @@ def _check_boundary(env, path, pub) -> None:
             continue
         except OSError:
             raise CostBlocked(f"{what} unreadable") from None
-        if os.path.islink(p):
+        if _stat.S_ISLNK(st.st_mode):
             raise CostBlocked(f"{what} is a symbolic link")
+        if not (_stat.S_ISREG(st.st_mode) if kind == "file" else _stat.S_ISDIR(st.st_mode)):
+            raise CostBlocked(f"{what} is not a regular {'file' if kind == 'file' else 'folder'}")
+        if kind == "file" and st.st_nlink != 1:
+            raise CostBlocked(f"{what} has extra hard links")
         if st.st_mode & 0o022:
             raise CostBlocked(f"{what} is writable by other accounts")
-        if st.st_uid != os.geteuid():       # boundary test C3: a file another account owns can be rewritten by that account
+        if st.st_uid not in owners:          # boundary test C3: a file another account owns can be rewritten by that account
             raise CostBlocked(f"{what} is owned by another account")
-    # boundary test C4: whoever may rename an ancestor folder can swap the whole ledger folder; every ancestor must be closed to
-    # other accounts (or sticky), and owned by this account or root.
-    anc = os.path.dirname(os.path.dirname(path))
+        if required:        # WAL/shm files are created and removed by SQLite itself, so only the stable files are pinned
+            ident[p] = (st.st_dev, st.st_ino)
+    # boundary test C4/B3: whoever may rename ANY ancestor folder of the ledger or the approver key can swap the whole folder.
     seen = set()
-    while anc and anc not in seen:
-        seen.add(anc)
+    for start in (os.path.dirname(os.path.dirname(path)), os.path.dirname(os.path.dirname(pub))):
+        anc = start
+        while anc and anc not in seen:
+            seen.add(anc)
+            try:
+                st = os.lstat(anc)
+            except OSError:
+                raise CostBlocked(f"a parent folder is unreadable ({anc})") from None
+            if _stat.S_ISLNK(st.st_mode) or not _stat.S_ISDIR(st.st_mode):
+                raise CostBlocked(f"a parent folder is a link or not a folder ({anc})")
+            if st.st_mode & 0o022 and not st.st_mode & 0o1000:
+                raise CostBlocked(f"a parent folder is writable by other accounts ({anc})")
+            if st.st_uid not in (0, me):
+                raise CostBlocked(f"a parent folder is owned by another account ({anc})")
+            up = os.path.dirname(anc)
+            if up == anc:
+                break
+            anc = up
+    return ident
+
+
+def _same_files(ident) -> None:
+    """The files the boundary check looked at must still be the same files (path swapped between check and open = refuse)."""
+    for p, key in ident.items():
         try:
-            st = os.lstat(anc)
+            st = os.lstat(p)
         except OSError:
-            raise CostBlocked("a parent folder of the ledger is unreadable") from None
-        if st.st_mode & 0o022 and not st.st_mode & 0o1000:
-            raise CostBlocked(f"a parent folder of the ledger is writable by other accounts ({anc})")
-        if st.st_uid not in (0, os.geteuid()):
-            raise CostBlocked(f"a parent folder of the ledger is owned by another account ({anc})")
-        up = os.path.dirname(anc)
-        if up == anc:
-            break
-        anc = up
+            raise CostBlocked("a checked file disappeared while opening the gate") from None
+        if (st.st_dev, st.st_ino) != key:
+            raise CostBlocked("a checked file was replaced while opening the gate")
 
 
 def open_gate(env=None, **kw) -> "Gate":
@@ -1061,12 +1089,19 @@ def open_gate(env=None, **kw) -> "Gate":
         raise CostBlocked("HQ_APPROVER_PUB (absolute path) is not set: approvals cannot be verified")
     if "grant_verifier" in kw:
         raise CostBlocked("open_gate builds its own verifier")
-    _check_boundary(env, path, pub)
+    ident = _check_boundary(env, path, pub)
     try:
         verifier = _verifier_from_files(pub, env.get("HQ_APPROVER_FP", ""))
     except (OSError, ValueError, ImportError) as e:
         raise CostBlocked(f"approver key unusable: {type(e).__name__}") from None
-    return Gate(path, create=False, grant_verifier=verifier, **kw)
+    _same_files(ident)
+    gate = Gate(path, create=False, grant_verifier=verifier, **kw)
+    try:
+        _same_files(ident)
+    except CostBlocked:
+        gate.close()
+        raise
+    return gate
 
 
 def _require_gated_client(client) -> None:
