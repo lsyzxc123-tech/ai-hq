@@ -253,5 +253,87 @@ class AnchorClockFloor(unittest.TestCase):
                     os.environ["HQ_LEDGER_ANCHOR"] = old
 
 
+class RealAccountSplit(unittest.TestCase):
+    """GPT 12-11 16:33: root 소유 승인 공개키를 '일반 게이트 계정'(uid 65534)이 실제로 읽고 open_gate 를 통과하는지.
+    root 로 도는 합성 환경에서만 가능(자식 프로세스가 setuid). root 가 아니면 NOT_RUN(skip)."""
+
+    CHILD = r"""
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+from hq_cost import costgate as cg
+env = {"HQ_COST_DB": sys.argv[2], "HQ_APPROVER_PUB": sys.argv[3], "HQ_APPROVER_FP": sys.argv[4]}
+try:
+    g = cg.open_gate(env=env)
+    out = {"open": True, "uid": os.geteuid(), "verifier": callable(g.grant_verifier)}
+    g.close()
+except cg.CostBlocked as e:
+    out = {"open": False, "why": str(e)[:120], "uid": os.geteuid()}
+print(json.dumps(out))
+"""
+
+    def setUp(self):
+        import base64
+        import hashlib
+        import shutil
+        import subprocess
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.sp = subprocess
+        self.root = tempfile.mkdtemp(prefix="acct_")
+        self.addCleanup(lambda: shutil.rmtree(self.root, ignore_errors=True))
+        os.chmod(self.root, 0o755)
+        code = os.path.join(self.root, "code", "hq_cost")
+        os.makedirs(code)
+        shutil.copy(HERE.parent / "hq_cost" / "costgate.py", code)
+        Path(code, "__init__.py").write_text("")
+        for p in (os.path.join(self.root, "code"), code):
+            os.chmod(p, 0o755)
+        for f in os.listdir(code):
+            os.chmod(os.path.join(code, f), 0o644)
+        raw = Ed25519PrivateKey.generate().public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        self.fp = hashlib.sha256(raw).hexdigest()[:16]
+        keys = os.path.join(self.root, "keys")
+        os.mkdir(keys)
+        os.chmod(keys, 0o755)
+        self.pub = os.path.join(keys, "approver.pub")
+        Path(self.pub).write_text(base64.b64encode(raw).decode() + " ref cmsg_x")
+        os.chmod(self.pub, 0o644)                       # root 소유, 게이트 계정은 읽기만
+        led = os.path.join(self.root, "led")
+        os.mkdir(led)
+        self.db = os.path.join(led, "cost.db")
+        TGate(self.db, create=True).close()
+        for p in (led, self.db):
+            os.chown(p, 65534, 65534)
+        os.chmod(led, 0o700)
+        os.chmod(self.db, 0o600)
+
+    def run_as_gate(self):
+        r = self.sp.run([sys.executable, "-I", "-c", self.CHILD, os.path.join(self.root, "code"), self.db, self.pub, self.fp],
+                        capture_output=True, text=True, user=65534, group=65534, timeout=60)
+        return __import__("json").loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {"open": None, "stderr": r.stderr[-300:]}
+
+    @unittest.skipUnless(os.name == "posix" and os.geteuid() == 0, "needs root to run a child as another uid (NOT_RUN otherwise)")
+    def test_unprivileged_gate_account_opens_with_root_owned_key(self):
+        out = self.run_as_gate()
+        self.assertTrue(out.get("open"), out)
+        self.assertEqual(out["uid"], 65534)
+        self.assertTrue(out["verifier"])
+
+    @unittest.skipUnless(os.name == "posix" and os.geteuid() == 0, "needs root (NOT_RUN otherwise)")
+    def test_gate_account_cannot_write_the_key_and_a_third_account_key_is_refused(self):
+        r = self.sp.run(["sh", "-c", f"echo x >> '{self.pub}'"], capture_output=True, user=65534, group=65534)
+        self.assertNotEqual(r.returncode, 0)             # root 소유 0644 → 게이트 계정이 못 고침
+        os.chown(self.pub, 65533, 65533)                 # 제3 계정 소유로 바꾸면 거절
+        out = self.run_as_gate()
+        self.assertFalse(out.get("open"), out)
+        self.assertIn("owned by another account", out.get("why", ""))
+
+    @unittest.skipUnless(os.name == "posix" and os.geteuid() == 0, "needs root (NOT_RUN otherwise)")
+    def test_ledger_owned_by_root_is_refused_for_the_gate_account(self):
+        os.chown(self.db, 0, 0)                          # 장부가 실행 계정 소유가 아님 → 거절(열 수도 없음)
+        out = self.run_as_gate()
+        self.assertFalse(out.get("open"), out)
+
+
 if __name__ == "__main__":
     unittest.main()
