@@ -199,6 +199,19 @@ PROVENANCE = ("chat_cited", "UNVERIFIED")
 # SIGNED_UNVERIFIED·VERIFIED 는 서명 검증 코드(D3, 재심사 대기)가 생기기 전에는 만들 수도 인정할 수도 없다.
 ASSURANCE = ("UNKNOWN", "UNSIGNED", "SIGNED_UNVERIFIED", "VERIFIED", "INVALID")
 WRITABLE_ASSURANCE = ("UNSIGNED",)
+FAILED_CONCLUSIONS = ("failure", "timed_out", "startup_failure", "cancelled")  # 실행이 끝났고 실패라고 명시된 값만 FAILED 로 기록 (F4)
+
+
+def classify_run(r):
+    """실행 조회 결과 → SUCCESS / FAILURE / UNVERIFIED. ended()·_outcome_of() 가 같은 기준을 쓴다(F5).
+    completed 가 아니면 성공도 실패도 확정하지 않는다. 결론이 success 면 SUCCESS, FAILED_CONCLUSIONS 에 있으면 FAILURE,
+    비었거나 neutral·skipped·action_required·stale·모르는 값은 UNVERIFIED."""
+    if not r or r.get("status") != "completed":
+        return "UNVERIFIED"
+    c = r.get("conclusion")
+    if c == "success":
+        return "SUCCESS"
+    return "FAILURE" if c in FAILED_CONCLUSIONS else "UNVERIFIED"
 
 
 def _lock(path):
@@ -630,6 +643,11 @@ def _check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
         return False, "같은 업무·SHA 의 목표가 이미 완료됨(대상 머지) — 중복 실행 막음"
     if any(r.get("state") == "COMPLETED" for r in runs):  # 옛 줄·사람 기록: 시도 COMPLETED 도 보수적으로 막음
         return False, "같은 업무·SHA 가 이미 완료됨 — 중복 실행 막음"
+    # F6(GPT 12-11): FAILED 를 이 장치가 종료 조회로 추정해 적었다면(via=ended) 외부 부수 효과는 확인된 적이 없다 → 같은 승인으로 다시 열지 않음,
+    # 새 사람 승인(그 줄보다 뒤)이 있어야 재시도. 사람이 확인해 직접 적은 FAILED 는 기존 규칙(승인 1건당 MAX_TRIES)대로.
+    if any(r.get("kind") == "실행" and r.get("task") == task and r.get("state") == "FAILED" and r.get("via") == "ended" and r["seq"] > last["seq"]
+           for r in rows):
+        return False, "실행 종료 조회로 기록된 실패(부수 효과 확인 안 됨) 뒤라 같은 승인으로 다시 실행하지 않음 — 외부 효과 확인 뒤 새 사람 승인 필요"
     tries = sum(1 for r in rows if r.get("kind") == "실행" and r.get("via") == "claim" and r.get("state") == "RUNNING"
                 and r.get("approval_seq") == last["seq"])
     if tries >= MAX_TRIES:
@@ -926,8 +944,12 @@ def ended(path=PATH, now=None, probe=GhProbe):
                 if ok_done:
                     item.update(goal="DONE", goal_evidence=pr.get("url") or "", **_outcome_of(r, run))
                 continue
-            if r.get("conclusion") == "success":  # 실행은 성공이라는데 대상은 그대로 — 모순, 기록하지 않음
+            cls = classify_run(r)
+            if cls == "SUCCESS":  # 실행은 성공이라는데 대상은 그대로 — 모순, 기록하지 않음
                 item.update(verdict="ENDED_UNVERIFIED", why="실행 결론 success 인데 대상 PR 미머지 — 사람 확인", evidence=run)
+                continue
+            if cls != "FAILURE":  # F4(Codex 12-11): 결론이 비었거나 모르는 값이면 실패로 단정하지 않음 — FAILED 줄은 재 claim 을 연다
+                item.update(verdict="ENDED_UNVERIFIED", why=f"실행은 끝났지만 결론이 실패로 확인되지 않음({r.get('conclusion')!r}) — 사람 확인", evidence=run)
                 continue
             item.update(verdict="ENDED_NOT_DONE", why=f"이 시도의 실행 종료({r.get('conclusion')}) 확인 · 대상 PR 미머지", evidence=run,
                         goal="NOT_DONE", attempt_outcome="FAILURE", attempt_evidence=run)
@@ -944,9 +966,10 @@ def ended(path=PATH, now=None, probe=GhProbe):
 
 def _outcome_of(r, run):
     """묶임이 확인된 실행 r 의 결론 → 시도 결과. 끝나지 않았거나 결론이 없으면 UNVERIFIED."""
-    if not r or r.get("status") != "completed" or not r.get("conclusion"):
+    oc = classify_run(r)
+    if oc == "UNVERIFIED":
         return {"attempt_outcome": "UNVERIFIED", "attempt_evidence": ""}
-    return {"attempt_outcome": "SUCCESS" if r["conclusion"] == "success" else "FAILURE", "attempt_evidence": run}
+    return {"attempt_outcome": oc, "attempt_evidence": run}
 
 
 def _attempt_outcome(probe, run, claim_row, o, target_m):
