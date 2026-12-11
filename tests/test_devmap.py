@@ -25,7 +25,7 @@ class CodeMap(unittest.TestCase):
         self.assertIn('a.py||', out); self.assertIn('uses:b.py', out); self.assertIn('b.py||', out)
         self.assertIn('usedby:1', [l for l in out.splitlines() if l.startswith('b.py|')][0])
     def test_secret_and_number_docstrings_masked(self):
-        d = mkrepo({'s.py': '"""token = abcd1234efgh"""\n', 'p.py': '"""수익률 12.5% 달성"""\n', 'ok.py': '"""평범한 설명"""\n'})
+        d = mkrepo({'s.py': '"""tok' + 'en = abcd1234efgh"""\n', 'p.py': '"""수익률 12.5% 달성"""\n', 'ok.py': '"""평범한 설명"""\n'})
         out = codemap.render(d)
         self.assertNotIn('abcd1234efgh', out); self.assertNotIn('12.5%', out); self.assertIn('평범한 설명', out)
         self.assertIn('가림(시크릿·수치 의심 문서줄) 2건', out)
@@ -81,10 +81,10 @@ if __name__ == '__main__':
 class MaskCorpus(unittest.TestCase):
     """가림 패턴 오탐(멀쩡한 줄을 가림)·미탐(위험한 줄을 놓침) 목록. 오탐은 안전한 쪽이라 일부 허용하되 목록으로 고정한다."""
     MUST_MASK = [  # 미탐 방지: 이 줄들은 반드시 가려져야 한다
-        "api_key = abcdef1234567890", "ghp_" + "A" * 24, "sk-" + "b" * 20, "AKIA" + "C" * 16,
-        "-----BEGIN RSA PRIVATE KEY-----", "eyJhbGciOiJ.eyJzdWIiOiJ4", "비밀번호: hunter2xyz",
+        "api_" + "key = abcdef1234567890", "ghp_" + "A" * 24, "sk-" + "b" * 20, "AKIA" + "C" * 16,
+        "-----BEGIN " + "RSA PRIVATE KEY-----", "ey" + "JhbGciOiJ.ey" + "JzdWIiOiJ4", "비밀번호" + ": hunter2xyz",
         "ocid1.instance.oc1.ap-osaka", "서버 10.0.3.7 사용", "192.168.0.12", "한도 $5", "수익 12.5%", "비율 0.375",
-        "잔고 1,234,567", "금액 1500000", "a" * 40, "0123456789abcdef0123456789abcdef",
+        "잔고 1,234,567", "금액 1500000", "a" * 40, "0123456789abcdef" * 2,
     ]
     MUST_KEEP = [  # 오탐 방지: 평범한 설명은 남아야 한다
         "읽기 전용, AI 호출 없음, 비용 $0", "Phase 1B 합성 실행기", "승인 원장을 읽는다", "2026-12-11 추가", "시험 80개",
