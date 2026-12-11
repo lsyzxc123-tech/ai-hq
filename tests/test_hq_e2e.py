@@ -109,7 +109,8 @@ class Flow:
         t = self.t
         self.n += 1
         msg = msg or "cmsg_E2EAPPR%016d" % self.n
-        cost = (self.estimate(run) / CENT) if scope_cost is None else scope_cost
+        # 승인 금액 = 그 승인으로 나갈 수 있는 최대 금액(시도 누적). 기본은 예상 × 승인당 시도 수 → 재시도까지 한 승인으로 덮음
+        cost = (self.estimate(run) * ledger.MAX_TRIES / CENT) if scope_cost is None else scope_cost
         ledger.record(ledger.approval_entry(run.task, msg, "req-%d" % self.n, decision, "user", run.target, run.sha,
                                             "합성 시험 범위", cost, self.iso(ttl_ms), at=self.iso()), t.path)
         if not hub:
@@ -702,8 +703,10 @@ class E2E(HubBase):
         self.assertEqual(self.hub_state(run), "failed")
         self.assertEqual([r["state"] for r in self.rows("실행")], ["RUNNING", "FAILED"] * 3)
         self.assertEqual(self.q.reports("securities"), [])
+        f.decide(run, hub=False)  # 원장 재승인(시도 상한 초기화) 뒤에도 Hub 가 끝난 작업을 다시 집지 않는다
         f.execute(run)
         self.assertNotEqual(run.status, "EXECUTED")  # 끝난 작업은 다시 안 돈다
+        self.assertEqual(run.status, "NOT_STARTED", run.why)  # 막은 쪽이 원장(시도 상한)이 아니라 Hub 여야 함
 
 
 class DefectInjection(unittest.TestCase):
