@@ -141,7 +141,7 @@ attempt   = attempt_id(call_key, n)  (n = 1..3, 게이트 기존 함수)        
 ## 11. 재시도 조건 (⑦, 기존 연결 계획과 정합)
 
 - SDK `max_retries=0` 고정(GatedClient 강제). 앱 재시도는 한 계층(`run_with_retries`), 시도마다 별도 예약·별도 `attempt`, 상한 3.
-- 재시도 허용: ① 보내기 전 실패(게이트가 RELEASED 처리) ② provider 가 처리 안 했다고 확정한 응답(429·529·연결 거절) — 이때 그 시도는 usage 없음으로 RELEASED/0 확정. 
+- 재시도 허용: ① 보내기 전 실패(게이트가 RELEASED 처리) ② provider 가 처리 안 했다고 확정한 응답(429·529·연결 거절) — 지금 게이트는 보낸 뒤 오류를 전부 PENDING(`hold`)으로 두므로, **B2 에 포함**: provider 가 처리 거절을 확정한 HTTP 상태(429·529)에 한해 그 시도를 0원 확정(감사 행에 상태 코드), 나머지 오류는 PENDING 유지(보수적).
 - 재시도 금지: 시간 초과·연결 끊김(보냈는지 모름 → PENDING), 잘림(`Truncated`, 입력·한도 바꿔 새 업무로), 게이트 거부(`CostBlocked`·`Busy` 는 다음 회차로).
 - 도구 결과 없음(`NoToolResult`): 이미 청구된 응답이라 COMMITTED, 재시도는 시도 1회로 셈(chart 계획 그대로).
 - 기존 부서 안전장치는 **없애지 않고 겹쳐 둔다**: 증권사 하루 호출 횟수 상한, earnings `runbudget`(입력 검증), PTA 일·월 예산 확인. 게이트가 최종 관문, 부서 장치는 앞단 거름망.
