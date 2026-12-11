@@ -174,6 +174,10 @@ class DeadAttempt(Base):
         self.assertEqual(self.states(), [("x1", "RUNNING"), ("x1", "FAILED")])  # 새 RUNNING 없음 = 자동 재실행 없음
         self.assertEqual(ledger.reap(self.path, now=later, probe=p), [])  # 다시 돌려도 그대로
         self.assertEqual(len(self.states()), 2)
+        ok, why = self.claim("x2", now=later)  # F6: 종료 조회로 추정해 적은 실패는 부수 효과를 모른다 → 같은 승인으로는 다시 열리지 않음
+        self.assertFalse(ok)
+        self.assertIn("새 사람 승인", why)
+        ledger.record(appr(msg=MSG2, req="cmsg_card0000002"), self.path)   # 사람이 외부 효과를 확인하고 새 승인을 줌
         self.assertTrue(self.claim("x2", now=later)[0])  # 재시도는 사람이·같은 확인(승인·만료·SHA·횟수)을 다시 거쳐서만
         a = ledger.audit(self.path)
         self.assertEqual((a["violations"], a["unclaimed"]), ([], []))
@@ -766,15 +770,22 @@ class ApprovalReuse(Base):
         self.assertTrue(self.claim("x9")[0])
 
     def test_reaped_failures_count_as_tries(self):
+        """F6(GPT 12-11): 종료 조회로 추정해 적은 실패는 부수 효과를 모르므로 같은 승인으로 다시 열리지 않는다(이전: MAX_TRIES 번까지 자동 재시도 가능).
+        재시도는 새 사람 승인마다 1번씩이고, 승인 1건당 횟수 상한과 승인 금액 누적은 그대로다."""
         ledger.record(appr(), self.path)
         t = NOW
         for i in range(ledger.MAX_TRIES):
-            self.assertTrue(self.claim(f"x{i}", now=t, run=RUN)[0], i)
+            ok, why = self.claim(f"x{i}", now=t, run=RUN)
+            self.assertTrue(ok, f"{i}: {why}")
             p = Probe(run={"status": "completed", "conclusion": "failure", "started_at": (t + timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")},
                       attempt=f"x{i}")
             t += timedelta(hours=1)
             self.assertEqual(len(ledger.reap(self.path, now=t, probe=p)), 1)
-        self.assertIn("번 시도함", self.claim("x9", now=t)[1])  # 죽고 풀리고를 반복해도 승인 한 건으로 무한 재시도 못 함
+            ok, why = self.claim(f"y{i}", now=t)                      # 같은 승인으로는 다시 안 열림
+            self.assertFalse(ok)
+            self.assertIn("새 사람 승인", why)
+            ledger.record(appr(msg=f"cmsg_TESTUSER00000000000000{i + 10}", req=f"cmsg_card00000{i + 10}"), self.path,)   # 사람이 새로 승인
+            t += timedelta(seconds=1)
 
     def test_approved_amount_is_cumulative_across_attempts(self):
         ledger.record(appr(cost=1), self.path)

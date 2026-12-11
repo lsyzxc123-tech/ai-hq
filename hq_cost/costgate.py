@@ -973,11 +973,15 @@ class Gate:
             # replay after it applied no longer verifies; a retry of the exact same request (lost response) is answered with what
             # was already applied and changes nothing.
             if isinstance(signature, str):
-                seen = self.db.execute("SELECT call_id, delta_micro FROM corrections WHERE sig=?", (signature,)).fetchone()
+                seen = self.db.execute("SELECT id, call_id, delta_micro FROM corrections WHERE sig=?", (signature,)).fetchone()
                 if seen is not None:
-                    if seen["call_id"] == call_id and seen["delta_micro"] == delta:
-                        return delta
-                    raise CostBlocked("this signature was already used for a different correction")
+                    if seen["call_id"] != call_id or seen["delta_micro"] != delta:
+                        raise CostBlocked("this signature was already used for a different correction")
+                    # a retry is answered only after the signature verifies again for THIS ledger, THIS call, delta and number:
+                    # another ledger, a restored ledger (new id), another approver key or no verifier all fail here
+                    mine = self.db.execute("SELECT COUNT(*) FROM corrections WHERE call_id=? AND id<=?", (call_id, seen["id"])).fetchone()[0]
+                    self._signed("correct", (call_id, delta, mine), signature)
+                    return delta
             nth = self.db.execute("SELECT COUNT(*) FROM corrections WHERE call_id=?", (call_id,)).fetchone()[0] + 1
             self._signed("correct", (call_id, delta, nth), signature)
             r = self.db.execute("SELECT state, actual_micro, period FROM calls WHERE call_id=?", (call_id,)).fetchone()
@@ -1486,6 +1490,7 @@ def _main(argv=None):
     human("grant", "approval_id", "project", "max_usd", "max_calls", "expires_ms")
     human("ack-overrun", "project")
     human("seed", "project", "period", "usd")
+    human("correct", "call_id", "usd")
     human("cap", "project", "period", "usd")
     v = sub.add_parser("revoke"); v.add_argument("db"); v.add_argument("approval_id")
     v.add_argument("--actor", required=True); v.add_argument("--evidence", required=True)
@@ -1556,6 +1561,8 @@ def _main(argv=None):
         elif a.cmd == "cap":
             g.set_project_cap(a.project, a.period, float(a.usd), signature=a.sig)
             print("cap set", a.project, a.period)
+        elif a.cmd == "correct":
+            print(g.correct(a.call_id, float(a.usd), **kw))
         elif a.cmd == "ack-overrun":
             g.ack_overrun(a.project, **kw)
             print("acknowledged", a.project)
