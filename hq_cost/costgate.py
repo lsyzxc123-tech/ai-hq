@@ -714,7 +714,7 @@ class Gate:
         _ident(call_id, "call_id")
         with self._tx() as t:
             self._check_clock(t.now)
-            r = self.db.execute("SELECT approval_id FROM calls WHERE call_id=? AND state='RESERVED' AND sent=0 AND beat_ms >= ? - COALESCE(lease_ms, ?)",
+            r = self.db.execute("SELECT approval_id, project FROM calls WHERE call_id=? AND state='RESERVED' AND sent=0 AND beat_ms >= ? - COALESCE(lease_ms, ?)",
                 (call_id, t.now, self.lease_ms)).fetchone()
             if r is None:
                 raise CostBlocked("reservation is not active, expired, or was already marked sent; do not send")     # C-02
@@ -724,6 +724,13 @@ class Gate:
                     self._verify_approval_row(a)
                 if a is None or a["revoked_ms"] is not None or t.now >= a["expires_ms"]:
                     raise CostBlocked("approval was revoked or has expired; do not send")
+            # F2: the cap is checked again at send time. A reservation that has not left yet obeys a cap that was lowered (or removed)
+            # after it was made; this call's own estimate is already inside `held`. A call that WAS sent keeps being tracked and is
+            # never released by this rule (it is not re-checked after this point).
+            period = period_of(t.now)
+            pcap = self._project_cap(r["project"], period)
+            if self._held_micro(period, r["project"]) + self._carry(period, r["project"]) > pcap:
+                raise CostBlocked("project cap was lowered or removed after this reservation; do not send (release it unsent)")
             self.db.execute("UPDATE calls SET sent=1, beat_ms=? WHERE call_id=?", (t.now, call_id))
 
     def heartbeat(self, call_id: str) -> None:
@@ -1437,6 +1444,7 @@ def _main(argv=None):
     v.add_argument("--actor", required=True); v.add_argument("--evidence", required=True)
     m = sub.add_parser("message", help="print the exact text the approver signs for one action")
     m.add_argument("--db", required=True)      # the message is bound to this ledger's id (no replay on another ledger)
+    m.add_argument("--pub", help="approver.pub; REQUIRED for project_cap (the existing chain is verified before the next row is offered)")
     m.add_argument("kind", choices=["grant", "reconcile", "ack_overrun", "seed_opening", "correct", "project_cap"]); m.add_argument("fields", nargs="+")
     mg = sub.add_parser("migrate", help="lift an older ledger to the current layout after a verified backup copy")
     mg.add_argument("db"); mg.add_argument("backup")
@@ -1462,30 +1470,45 @@ def _main(argv=None):
         if a.kind == "project_cap":                           # project period usd -> the next chain row (seq and prev are read from the ledger)
             if len(f) != 3:
                 raise CostBlocked("project_cap fields: project period usd")
-            f = list(Gate(a.db).cap_fields(f[0], f[1], float(f[2])))
-        print(approval_message(a.kind, Gate(a.db).ledger_id, *f).decode("utf-8"))
+            if not a.pub:
+                raise CostBlocked("project_cap message needs --pub: the chain is verified with the pinned approver key, there is no unverified path")
+            gv = Gate(a.db, grant_verifier=_verifier_from_files(a.pub))
+            try:
+                f = list(gv.cap_fields(f[0], f[1], float(f[2])))
+                print(approval_message(a.kind, gv.ledger_id, *f).decode("utf-8"))
+            finally:
+                gv.close()
+            return
+        gm = Gate(a.db)
+        try:
+            print(approval_message(a.kind, gm.ledger_id, *f).decode("utf-8"))
+        finally:
+            gm.close()
         return
     g = Gate(a.db, grant_verifier=_verifier_from_files(a.pub) if getattr(a, "pub", None) else None)
-    kw = dict(actor=getattr(a, "actor", None), evidence=getattr(a, "evidence", None), signature=getattr(a, "sig", None))
-    if a.cmd == "report":
-        print(json.dumps(g.report(a.period), ensure_ascii=False, sort_keys=True, indent=1))
-    elif a.cmd == "revoke":
-        g.revoke(a.approval_id, actor=a.actor, evidence=a.evidence)      # stopping spending needs no signature
-        print("revoked", a.approval_id)
-    elif a.cmd == "reconcile":
-        print(g.reconcile(a.call_id, float(a.actual_usd), **kw))
-    elif a.cmd == "grant":
-        g.grant(a.approval_id, a.project, float(a.max_usd), int(a.max_calls), int(a.expires_ms), **kw)
-        print("granted", a.approval_id)
-    elif a.cmd == "cap":
-        g.set_project_cap(a.project, a.period, float(a.usd), signature=a.sig)
-        print("cap set", a.project, a.period)
-    elif a.cmd == "ack-overrun":
-        g.ack_overrun(a.project, **kw)
-        print("acknowledged", a.project)
-    else:
-        print(g.seed_opening(a.project, a.period, float(a.usd), **kw))
+    try:
+        kw = dict(actor=getattr(a, "actor", None), evidence=getattr(a, "evidence", None), signature=getattr(a, "sig", None))
+        if a.cmd == "report":
+            print(json.dumps(g.report(a.period), ensure_ascii=False, sort_keys=True, indent=1))
+        elif a.cmd == "revoke":
+            g.revoke(a.approval_id, actor=a.actor, evidence=a.evidence)      # stopping spending needs no signature
+            print("revoked", a.approval_id)
+        elif a.cmd == "reconcile":
+            print(g.reconcile(a.call_id, float(a.actual_usd), **kw))
+        elif a.cmd == "grant":
+            g.grant(a.approval_id, a.project, float(a.max_usd), int(a.max_calls), int(a.expires_ms), **kw)
+            print("granted", a.approval_id)
+        elif a.cmd == "cap":
+            g.set_project_cap(a.project, a.period, float(a.usd), signature=a.sig)
+            print("cap set", a.project, a.period)
+        elif a.cmd == "ack-overrun":
+            g.ack_overrun(a.project, **kw)
+            print("acknowledged", a.project)
+        else:
+            print(g.seed_opening(a.project, a.period, float(a.usd), **kw))
 
+    finally:
+        g.close()
 
 if __name__ == "__main__":
     _main()

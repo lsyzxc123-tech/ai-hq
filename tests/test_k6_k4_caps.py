@@ -289,5 +289,234 @@ class K6_RestoreAndMigrate(Base):
             g.reserve("a", "x", "haiku", 0.01)
 
 
+class F2_SendTimeCapRecheck(Base):
+    def test_cap_lowered_to_zero_after_reserve_blocks_the_send_and_the_call_can_be_released(self):
+        g = self.gate()
+        g.set_project_cap("x", "2026-12", 5)
+        g.reserve("a", "x", "haiku", 0.5)
+        g.set_project_cap("x", "2026-12", 0)
+        with self.assertRaises(CostBlocked):
+            g.mark_sent("a")
+        self.assertEqual(g.db.execute("SELECT state, sent FROM calls WHERE call_id='a'").fetchone()[:], ("RESERVED", 0))
+        g.release_unsent("a")                              # an unsent reservation is given back by the caller, never silently
+        self.assertEqual(g.db.execute("SELECT state FROM calls WHERE call_id='a'").fetchone()[0], "RELEASED")
+
+    def test_a_lowered_cap_that_still_covers_the_reservation_lets_it_go(self):
+        g = self.gate()
+        g.set_project_cap("x", "2026-12", 5)
+        g.reserve("a", "x", "haiku", 0.5)
+        g.set_project_cap("x", "2026-12", 0.5)
+        g.mark_sent("a")
+
+    def test_an_already_sent_call_keeps_being_tracked_and_is_not_released_by_a_new_cap(self):
+        g = self.gate()
+        g.set_project_cap("x", "2026-12", 5)
+        g.reserve("a", "x", "haiku", 0.5)
+        g.mark_sent("a")
+        g.set_project_cap("x", "2026-12", 0)
+        g.commit("a", 0.4)                                 # the result still lands and is counted
+        self.assertEqual(g.report()["projects"]["x"]["COMMITTED"], 400_000)
+        with self.assertRaises(CostBlocked):
+            g.reserve("b", "x", "haiku", 0.1)              # and the new cap now blocks anything new
+
+    def test_sent_call_with_unknown_result_stays_pending_after_the_cap_drops(self):
+        g = self.gate()
+        g.set_project_cap("x", "2026-12", 5)
+        g.reserve("a", "x", "haiku", 0.5)
+        g.mark_sent("a")
+        g.hold("a", "timeout")
+        g.set_project_cap("x", "2026-12", 0)
+        self.assertEqual(g.db.execute("SELECT state FROM calls WHERE call_id='a'").fetchone()[0], "PENDING")
+        with self.assertRaises(CostBlocked):
+            g.release_unsent("a")                          # no automatic release of an unknown result
+
+    def test_deleting_the_cap_chain_after_reserve_blocks_the_send(self):
+        g = self.gate()
+        g.set_project_cap("x", "2026-12", 5)
+        g.reserve("a", "x", "haiku", 0.5)
+        self.raw("DELETE FROM project_caps")
+        with self.assertRaises(CostBlocked):
+            g.mark_sent("a")
+
+    def test_lowering_the_cap_while_a_send_is_in_flight_never_sends_after_the_lowering(self):
+        for _ in range(15):
+            self.setUp()
+            g = self.gate()
+            g.set_project_cap("x", "2026-12", 5)
+            g.reserve("a", "x", "haiku", 0.5)
+            sig = fake_sig(g.ledger_id, "project_cap", *g.cap_fields("x", "2026-12", 0))
+            res = {}
+
+            def send():
+                h = self.thread_gate()
+                try:
+                    h.mark_sent("a"); res["send"] = True
+                except CostBlocked:
+                    res["send"] = False
+                finally:
+                    h.close()
+
+            def lower():
+                h = self.thread_gate()
+                try:
+                    cg.Gate.set_project_cap(h, "x", "2026-12", 0, signature=sig)
+                finally:
+                    h.close()
+            ts = [threading.Thread(target=send), threading.Thread(target=lower)]
+            [t.start() for t in ts]; [t.join() for t in ts]
+            row = g.db.execute("SELECT state, sent FROM calls WHERE call_id='a'").fetchone()
+            self.assertEqual(row["sent"], 1 if res["send"] else 0)      # no half state
+            self.assertEqual(len(g._cap_chain("x")), 2)                  # the lowering always landed
+            if not res["send"]:
+                self.assertEqual(row["state"], "RESERVED")
+            g.close()
+
+
+class F3_TamperEachWayOnAValidChain(Base):
+    def _g(self):
+        g = self.gate()
+        g.set_project_cap("x", "2026-12", 5)
+        return g
+
+    def test_single_amount_change_on_a_one_row_chain_is_detected(self):
+        g = self._g()
+        self.raw("UPDATE project_caps SET cap_micro=cap_micro+1 WHERE seq=1")
+        with self.assertRaises(CostBlocked):
+            g.reserve("a", "x", "haiku", 0.01)
+
+    def test_period_change_is_detected(self):
+        g = self._g()
+        self.raw("UPDATE project_caps SET period='2000-01' WHERE seq=1")
+        with self.assertRaises(CostBlocked):
+            g.reserve("a", "x", "haiku", 0.01)
+
+    def test_signature_swap_between_rows_is_detected(self):
+        g = self._g()
+        g.set_project_cap("x", "2026-12", 4)
+        a, b = [r[0] for r in self.raw("SELECT sig FROM project_caps ORDER BY seq")]
+        self.raw("UPDATE project_caps SET sig=? WHERE seq=1", b)
+        self.raw("UPDATE project_caps SET sig=? WHERE seq=2", a)
+        with self.assertRaises(CostBlocked):
+            g.reserve("a", "x", "haiku", 0.01)
+
+    def test_a_valid_chain_is_not_blocked_by_any_of_these_checks(self):
+        g = self._g()
+        g.set_project_cap("x", "2026-12", 4)
+        g.reserve("a", "x", "haiku", 0.5)
+
+    def test_cap_lowering_races_real_parallel_reservations(self):
+        g = self.gate(max_inflight=8)
+        g.set_project_cap("x", "2026-12", 1)
+        sig = fake_sig(g.ledger_id, "project_cap", *g.cap_fields("x", "2026-12", 0.3))
+        ok = []
+
+        def r(i):
+            h = self.thread_gate()
+            try:
+                h.reserve(f"c{i}", "x", "haiku", 0.1); ok.append(i)
+            except CostBlocked:
+                pass
+            finally:
+                h.close()
+
+        def lower():
+            h = self.thread_gate()
+            try:
+                cg.Gate.set_project_cap(h, "x", "2026-12", 0.3, signature=sig)
+            finally:
+                h.close()
+        ts = [threading.Thread(target=r, args=(i,)) for i in range(8)] + [threading.Thread(target=lower)]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        rows = g.db.execute("SELECT id, op FROM audit WHERE op IN ('reserve','project_cap') ORDER BY id").fetchall()
+        lowered_at = [r["id"] for r in rows if r["op"] == "project_cap"][-1]
+        before = sum(1 for r in rows if r["op"] == "reserve" and r["id"] < lowered_at)
+        after = sum(1 for r in rows if r["op"] == "reserve" and r["id"] > lowered_at)
+        self.assertLessEqual(after, max(0, 3 - before))      # nothing beyond the lowered cap was reserved after the lowering
+
+
+class F3_DefaultDenyIsNotHiddenByTheTestHelper(Base):
+    def test_the_production_gate_has_no_auto_cap_and_denies(self):
+        import inspect
+        self.assertNotIn("auto_caps", inspect.getsource(cg))
+        class Real(cg.Gate):
+            require_approval = False
+        g = Real(self.path, create=True, clock=self.clock, grant_verifier=VERIFY)
+        self.addCleanup(g.close)
+        with self.assertRaises(CostBlocked):
+            g._reserve("a", "anything", "haiku", 0.01)
+
+
+class F1_CliWithARealKey(Base):
+    """The CLI path with real Ed25519: first cap, lower, raise, rerun; wrong key and no key refused. No unverified path."""
+
+    def setUp(self):
+        super().setUp()
+        import base64, hashlib
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives import serialization as ser
+        self.key = Ed25519PrivateKey.generate()
+        raw = self.key.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+        self.pub = os.path.join(self.dir.name, "approver.pub")
+        with open(self.pub, "w", encoding="ascii") as f:
+            f.write(base64.b64encode(raw).decode() + " ref cmsg_TEST\n")
+        self.fp = hashlib.sha256(raw).hexdigest()[:16]
+        self.b64 = base64.b64encode
+        g = cg.Gate(self.path, create=True)                # real clock, real layout; no verifier: it only creates the file
+        g.close()
+        self.period = cg.period_of(int(__import__("time").time() * 1000))
+        old = os.environ.get("HQ_APPROVER_FP")
+        os.environ["HQ_APPROVER_FP"] = self.fp
+        self.addCleanup(lambda: os.environ.pop("HQ_APPROVER_FP", None) if old is None else os.environ.__setitem__("HQ_APPROVER_FP", old))
+
+    def cli(self, *argv):
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cg._main(list(argv))
+        return out.getvalue().strip()
+
+    def sign(self, text):
+        return self.b64(self.key.sign(text.encode("utf-8"))).decode()
+
+    def set_cap(self, usd, pub=None):
+        msg = self.cli("message", "--db", self.path, "--pub", pub or self.pub, "project_cap", "pta", self.period, str(usd))
+        self.cli("cap", self.path, "pta", self.period, str(usd), "--actor", "u", "--evidence", "card", "--sig", self.sign(msg), "--pub", pub or self.pub)
+
+    def test_first_lower_raise_and_rerun(self):
+        self.set_cap(5)
+        self.set_cap(1)
+        self.set_cap(3)
+        g = cg.Gate(self.path, grant_verifier=cg._verifier_from_files(self.pub))
+        self.addCleanup(g.close)
+        self.assertEqual([r["cap_micro"] for r in g._cap_chain("pta")], [5_000_000, 1_000_000, 3_000_000])
+        self.set_cap(2)                                        # rerun after the chain exists
+        self.assertEqual(len(g._cap_chain("pta")), 4)
+
+    def test_message_without_a_pub_key_is_refused(self):
+        with self.assertRaises(cg.CostBlocked):
+            self.cli("message", "--db", self.path, "project_cap", "pta", self.period, "1")
+
+    def test_wrong_key_or_fingerprint_is_refused_on_message_and_cap(self):
+        self.set_cap(5)
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives import serialization as ser
+        other = os.path.join(self.dir.name, "other.pub")
+        raw = Ed25519PrivateKey.generate().public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+        with open(other, "w", encoding="ascii") as f:
+            f.write(__import__("base64").b64encode(raw).decode() + " ref cmsg_X\n")
+        with self.assertRaises(cg.CostBlocked):                # fingerprint does not match the pin
+            self.cli("message", "--db", self.path, "--pub", other, "project_cap", "pta", self.period, "1")
+        os.environ["HQ_APPROVER_FP"] = "0" * 16
+        with self.assertRaises(cg.CostBlocked):
+            self.cli("message", "--db", self.path, "--pub", self.pub, "project_cap", "pta", self.period, "1")
+
+    def test_a_signature_by_another_key_is_refused(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        msg = self.cli("message", "--db", self.path, "--pub", self.pub, "project_cap", "pta", self.period, "1")
+        bad = self.b64(Ed25519PrivateKey.generate().sign(msg.encode())).decode()
+        with self.assertRaises(cg.CostBlocked):
+            self.cli("cap", self.path, "pta", self.period, "1", "--actor", "u", "--evidence", "c", "--sig", bad, "--pub", self.pub)
+
+
 if __name__ == "__main__":
     unittest.main()
