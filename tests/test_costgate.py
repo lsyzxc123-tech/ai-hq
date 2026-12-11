@@ -8,13 +8,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from decimal import Decimal
 
 from hq_cost import costgate as cg
 from hq_cost.adapter import UnitGate
-from hq_cost.costgate import (Busy, CostBlocked, DuplicateCall, Gate, attempt_id, guarded_call, retries_of,
-                              run_with_retries, to_micro)
+from hq_cost.costgate import Busy, CostBlocked, DuplicateCall, attempt_id, retries_of, to_micro
+from tests.costgate_helpers import TEST_CLIENT, TGate as Gate, guarded_call, run_with_retries
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEC1 = calendar.timegm((2026, 12, 1, 0, 0, 0)) * 1000
@@ -185,12 +186,12 @@ class Concurrency(Base):
         g.reserve("c", "chart", "haiku", 0.1)                # a slot is free again
 
     def test_3_parallel_callers_cannot_pass_the_cap_together(self):                            # 원자성
-        Gate(self.path, create=True, clock=self.clock, cap_micro=1_000_000).close()
+        Gate(self.path, create=True, clock=self.clock, cap_micro=1_000_000, max_inflight=8).close()
         ok, blocked, errors = [], [], []
 
         def worker(i):
             try:
-                g = Gate(self.path, clock=self.clock, max_inflight=100, busy_ms=20000, require_approval=False)
+                g = Gate(self.path, clock=self.clock, max_inflight=8, busy_ms=20000, require_approval=False)
                 try:
                     g.reserve(f"c{i}", f"p{i % 3}", "opus", 0.3)
                     ok.append(i)
@@ -236,7 +237,7 @@ class Concurrency(Base):
 
 
 class Crash(Base):
-    CHILD = ("import sys,os; sys.path.insert(0,%r); from hq_cost.costgate import Gate;"
+    CHILD = ("import sys,os; sys.path.insert(0,%r); from tests.costgate_helpers import TGate as Gate;"
              "g=Gate(sys.argv[1], clock=lambda:int(sys.argv[2]), require_approval=False);"
              "g.reserve('dead','pta','opus',0.4); %s; os._exit(9)")
 
@@ -278,12 +279,15 @@ class Crash(Base):
         with self.assertRaises(CostBlocked):
             g.mark_sent("slow")                              # the paid call must not start after the lease ended
 
-    def test_late_commit_of_an_orphan_is_accepted_with_a_real_usage(self):
+    def test_a_late_result_of_an_orphan_is_settled_by_a_signed_reconcile_not_by_commit(self):
         g = self.gate()
         g.reserve("slow", "pta", "opus", 0.4); g.mark_sent("slow")
         self.clock.t += cg.DEFAULT_LEASE_MS + 1
         g.sweep()
-        self.assertEqual(g.commit("slow", 0.2), 200_000)
+        with self.assertRaises(CostBlocked):                       # review B1: commit can never settle a PENDING call
+            g.commit("slow", 0)
+        self.assertEqual(g.report()["held_micro"], 400_000)
+        self.assertEqual(g.reconcile("slow", 0.2, actor="owner", evidence="Console row shows $0.20"), 200_000)
         self.assertEqual(g.report()["held_micro"], 200_000)
 
     def test_heartbeat_keeps_a_long_call_alive(self):
@@ -323,9 +327,9 @@ class FailClosed(Base):
             Gate(self.path, clock=self.clock)
 
     def test_truncated_database_blocks(self):
-        g = self.gate(max_inflight=100)
+        g = self.gate()
         for i in range(30):
-            g.reserve(f"c{i}", "pta", "opus", 0.01)
+            g.reserve(f"c{i}", "pta", "opus", 0.01); g.mark_sent(f"c{i}"); g.commit(f"c{i}", 0.01)
         g.close()
         with open(self.path, "rb") as fh:
             data = fh.read()
@@ -430,7 +434,7 @@ class Protocol(Base):
             guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.4, send=lambda: "r", cost_of=lambda r: float("nan"))
         self.assertEqual(self.row(g, "a")["state"], "PENDING")
 
-    def test_unbilled_hook_is_opt_in(self):
+    def test_a_rejected_looking_failure_is_never_released_by_the_caller(self):                  # review C-07
         g = self.gate()
 
         class Rejected(Exception):
@@ -440,11 +444,11 @@ class Protocol(Base):
             raise Rejected()
         with self.assertRaises(Rejected):
             guarded_call(g, call_id="a", project="pta", model="opus", est_usd=0.4, send=boom, cost_of=lambda r: 0)
-        self.assertEqual(self.row(g, "a")["state"], "PENDING")               # default: nothing is assumed free
-        with self.assertRaises(Rejected):
+        self.assertEqual(self.row(g, "a")["state"], "PENDING")               # nothing is assumed free
+        with self.assertRaises(TypeError):                                   # the caller-supplied 'unbilled' hook no longer exists
             guarded_call(g, call_id="b", project="pta", model="opus", est_usd=0.4, send=boom, cost_of=lambda r: 0,
-                         unbilled=lambda e: getattr(e, "status_code", None) == 429)
-        self.assertEqual(self.row(g, "b")["state"], "RELEASED")
+                         unbilled=lambda e: True)
+        self.assertEqual(g.report()["by_state"]["RELEASED"]["n"], 0)
 
     def test_audit_trail_records_every_step(self):
         g = self.gate()
@@ -455,8 +459,10 @@ class Protocol(Base):
 
 class Retries(Base):
     class Client:
-        def __init__(self, n):
+        def __init__(self, n, blessed=True):
             self.max_retries = n
+            if blessed:
+                cg._BLESSED.add(self)        # stands for gated_anthropic_client(); its own tests are in test_costgate_review
 
     def test_6_hidden_sdk_retries_are_refused(self):                                           # SDK 재시도 비용 추적
         g = self.gate()
@@ -470,6 +476,10 @@ class Retries(Base):
             with self.assertRaises(CostBlocked):
                 retries_of(bad)
         self.assertEqual(retries_of(self.Client(0)), 0)
+        with self.assertRaises(CostBlocked):          # a look-alike with max_retries=0 that the gate did not build is refused too
+            guarded_call(g, call_id="look", project="pta", model="opus", est_usd=0.1, send=lambda: sent.append(1),
+                         cost_of=lambda r: 0, client=self.Client(0, blessed=False))
+        self.assertEqual(sent, [])
 
     def test_every_attempt_is_its_own_reservation_and_charge(self):
         g = self.gate()
@@ -714,14 +724,32 @@ class Approvals(Base):
         ops = [r[0] for r in g.db.execute("SELECT op FROM audit ORDER BY id")]
         self.assertIn("grant", ops); self.assertIn("reserve", ops)
 
-    def test_cli_grant_and_report(self):
-        Gate(self.path, create=True).close()      # real clock: the CLI uses it too
+    def test_cli_signed_grant_and_report(self):
+        import base64
+        import hashlib
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives import serialization as ser
+        key = Ed25519PrivateKey.generate()
+        raw = key.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+        pub = os.path.join(self.dir.name, "approver.pub")
+        with open(pub, "w", encoding="ascii") as f:
+            f.write(base64.b64encode(raw).decode() + "\nref cmsg_TEST\n")
+        env = dict(os.environ, HQ_APPROVER_FP=hashlib.sha256(raw).hexdigest()[:16])
+        cg.Gate(self.path, create=True).close()                 # real clock: the CLI uses it too
         exp = str(int(__import__("time").time() * 1000) + 3600_000)
-        out = subprocess.run([sys.executable, "-m", "hq_cost.costgate", "grant", self.path, "ap9", "pta", "0.5", "2", exp,
-                              "--actor", "user", "--evidence", "card"], cwd=ROOT, capture_output=True)
+        fields = ["ap9", "pta", "0.5", "2", exp]
+        msg = subprocess.run([sys.executable, "-m", "hq_cost.costgate", "message", "--db", self.path, "grant", *fields], cwd=ROOT, capture_output=True, check=True).stdout.strip()
+        sig = base64.b64encode(key.sign(msg)).decode()
+        base = [sys.executable, "-m", "hq_cost.costgate", "grant", self.path, *fields, "--actor", "user", "--evidence", "card", "--pub", pub]
+        bad = subprocess.run(base + ["--sig", base64.b64encode(key.sign(b"other")).decode()], cwd=ROOT, capture_output=True, env=env)
+        self.assertNotEqual(bad.returncode, 0)                  # a signature over something else is refused
+        out = subprocess.run(base + ["--sig", sig], cwd=ROOT, capture_output=True, env=env)
         self.assertEqual(out.returncode, 0, out.stderr)
         rep = subprocess.run([sys.executable, "-m", "hq_cost.costgate", "report", self.path], cwd=ROOT, capture_output=True)
         self.assertIn(b'"ap9"', rep.stdout)
+        unpinned = subprocess.run(base[:4] + ["ap10"] + fields[1:] + base[9:] + ["--sig", sig], cwd=ROOT, capture_output=True,
+                                  env=dict(os.environ, HQ_APPROVER_FP="0000000000000000"))
+        self.assertNotEqual(unpinned.returncode, 0)             # key not pinned by the user: nothing verifies
 
     def test_worst_case_helper(self):
         self.assertEqual(cg.to_micro(cg.worst_case_usd(1000, 16000, 4, 20)), 324_000)
@@ -731,37 +759,46 @@ class Approvals(Base):
 
 
 class UnitAdapter(Base):
-    """Venture-style contract: reserve(unit, model, max_usd) -> token ; commit(token, actual_usd|None)."""
+    """Venture-style contract: reserve(unit, model, tokens) -> token ; commit(token, response=None)."""
+    M = "claude-opus-5-5"
+
     def setUp(self):
         super().setUp()
         self.g = Gate(self.path, create=True, clock=self.clock)
         self.addCleanup(self.g.close)
         self.g.grant("v1", "venture", 1.0, 2, self.clock() + DAY, actor="user", evidence="card")
-        self.u = UnitGate(self.g, "v1", project="venture")
+        self.u = UnitGate(self.g, "v1", client=TEST_CLIENT, project="venture")
 
-    def test_reserve_commit_roundtrip(self):
-        t = self.u.reserve(unit="daily", model="opus", max_usd=0.4)
-        self.u.commit(t, actual_usd=0.024)
-        self.assertEqual(self.g.report()["held_micro"], 24_000)
+    def resp(self, i, o, rid="msg_1"):
+        return types.SimpleNamespace(id=rid, model=self.M, usage=types.SimpleNamespace(
+            input_tokens=i, output_tokens=o, cache_creation_input_tokens=0, cache_read_input_tokens=0))
 
-    def test_none_means_unknown_and_stays_held(self):
-        t = self.u.reserve(unit="daily", model="opus", max_usd=0.4)
-        self.u.commit(t, actual_usd=None)
+    def test_call_roundtrip(self):
+        self.u.call(unit="daily", model=self.M, input_tokens=1000, max_output_tokens=4000, send=lambda c: self.resp(1000, 100))
+        self.assertEqual(self.g.report()["held_micro"], 4000 + 2000)
+
+    def test_an_error_means_unknown_and_stays_pending(self):
+        def boom(c):
+            raise TimeoutError("read timeout")
+        with self.assertRaises(TimeoutError):
+            self.u.call(unit="daily", model=self.M, input_tokens=1000, max_output_tokens=4000, send=boom)
         r = self.g.report()
-        self.assertEqual(r["by_state"]["PENDING"]["micro"], 400_000)
+        self.assertEqual(r["by_state"]["PENDING"]["n"], 1)
         self.assertEqual(r["by_state"]["RELEASED"]["n"], 0)
 
-    def test_refusals_propagate_and_nothing_is_reserved(self):
+    def test_max_usd_is_only_a_cross_check(self):
         with self.assertRaises(CostBlocked):
-            self.u.reserve(unit="daily", model="opus", max_usd=float("nan"))
-        t = self.u.reserve(unit="daily", model="opus", max_usd=0.4)
-        with self.assertRaises(Busy):                      # default concurrency 1
-            self.u.reserve(unit="daily", model="opus", max_usd=0.1)
-        self.u.commit(t, actual_usd=0.1)
-        t2 = self.u.reserve(unit="daily", model="opus", max_usd=0.1)
-        self.u.commit(t2, actual_usd=0.05)
+            self.u.call(unit="daily", model=self.M, input_tokens=1000, max_output_tokens=4000, max_usd=0.001, send=lambda c: None)
+        with self.assertRaises(CostBlocked):
+            self.u.call(unit="daily", model="unknown-model", input_tokens=1, max_output_tokens=1, send=lambda c: None)
+        self.assertEqual(self.g.report()["by_state"].get("RESERVED", {"n": 0})["n"], 0)
+
+    def test_call_count_is_enforced(self):
+        self.u.call(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100, send=lambda c: self.resp(100, 10))
+        self.u.call(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100, send=lambda c: self.resp(100, 10, "msg_2"))
         with self.assertRaises(CostBlocked):               # only 2 calls were approved
-            self.u.reserve(unit="daily", model="opus", max_usd=0.1)
+            self.u.call(unit="daily", model=self.M, input_tokens=100, max_output_tokens=100, send=lambda c: self.resp(1, 1, "m3"))
+
 
 if __name__ == "__main__":
     unittest.main()
