@@ -3,6 +3,7 @@ Synthetic, temp ledgers. (The per-project variant belongs after #235: caps carry
 import calendar
 import os
 import tempfile
+import threading
 import unittest
 
 from hq_cost import costgate as cg
@@ -147,6 +148,133 @@ class V4_Invariants(unittest.TestCase):
         self.t = JAN1 - 2 * self.MIN
         self.assertEqual(self.g.report("2026-12")["period"], "2026-12")        # reporting a past month stays possible
         self.assertEqual(self.g.report()["held_micro"], 900_000)             # the default view is the month being charged
+
+
+class V4b_RefusedCallsKeepTheObservedTime(unittest.TestCase):
+    """GPT 19:01: the clock floor was updated inside the reservation transaction, so a REFUSED call rolled it back and a later
+    step back to the older month looked fine. The observed time must survive every refusal path."""
+    MIN = 60_000
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = os.path.join(self.dir.name, "c.sqlite")
+        self.t = JAN1 - 2 * self.MIN                                  # 12-31 23:58
+        self.g = self.open(max_inflight=8)
+        self.g.set_project_cap("x", "2026-12", 5)
+        self.g.set_project_cap("x", "2027-01", 0)                    # January: nothing allowed
+
+    def open(self, clock=None, **kw):
+        kw.setdefault("require_approval", False)
+        g = TGate(self.path, create=not os.path.exists(self.path), clock=clock or (lambda: self.t), **kw)
+        self.addCleanup(g.close)
+        return g
+
+    def floor(self, g=None):
+        return int((g or self.g).db.execute("SELECT value FROM meta WHERE key='clock_floor'").fetchone()[0])
+
+    def assert_back_is_blocked(self, g=None, cid="back"):
+        self.t = JAN1 - 2 * self.MIN
+        with self.assertRaises(CostBlocked):
+            (g or self.g).reserve(cid, "x", "haiku", 0.5)
+
+    def test_cap_refusal_keeps_the_floor_and_a_step_back_stays_blocked(self):
+        self.g.reserve("dec", "x", "haiku", 0.5)
+        self.t = JAN1 + 2 * self.MIN
+        with self.assertRaises(CostBlocked):
+            self.g.reserve("jan", "x", "haiku", 0.5)
+        self.assertEqual(self.floor(), JAN1 + 2 * self.MIN)                # the stored value itself, not just the outcome
+        self.assert_back_is_blocked()
+
+    def test_approval_refusal_then_step_back(self):
+        g = self.open(require_approval=True)
+        self.t = JAN1 + 2 * self.MIN
+        with self.assertRaises(CostBlocked):
+            g._reserve("jan", "x", "haiku", 0.1, "no-such-approval")
+        self.assertEqual(self.floor(g), JAN1 + 2 * self.MIN)
+        self.assert_back_is_blocked(g)
+
+    def test_concurrency_limit_refusal_then_step_back(self):
+        g = self.open(max_inflight=1)
+        g.reserve("open", "x", "haiku", 0.1)                               # occupies the only slot (RESERVED)
+        self.t = JAN1 + 2 * self.MIN
+        with self.assertRaises(CostBlocked):
+            g.reserve("jan", "x", "haiku", 0.1)
+        self.assertEqual(self.floor(g), JAN1 + 2 * self.MIN)
+        self.assert_back_is_blocked(g)
+
+    def test_mark_sent_refusal_then_step_back(self):
+        self.g.reserve("dec", "x", "haiku", 0.5)
+        self.t = JAN1 + 2 * self.MIN
+        with self.assertRaises(CostBlocked):
+            self.g.mark_sent("dec")                                        # January cap 0 refuses the send
+        self.assertEqual(self.floor(), JAN1 + 2 * self.MIN)
+        self.t = JAN1 - 2 * self.MIN
+        with self.assertRaises(CostBlocked):
+            self.g.mark_sent("dec")
+
+    def test_restart_right_after_a_refusal_keeps_the_floor(self):
+        self.t = JAN1 + 2 * self.MIN
+        with self.assertRaises(CostBlocked):
+            self.g.reserve("jan", "x", "haiku", 0.5)
+        self.g.close()
+        g2 = self.open()
+        self.assertEqual(self.floor(g2), JAN1 + 2 * self.MIN)
+        self.assert_back_is_blocked(g2)
+
+    def test_two_connections_across_the_boundary_in_parallel(self):
+        for round_ in range(10):
+            path = os.path.join(self.dir.name, f"p{round_}.sqlite")
+            ta, tb = [JAN1 + 2 * self.MIN], [JAN1 - 2 * self.MIN]
+            first = TGate(path, create=True, clock=lambda: tb[0], require_approval=False, auto_caps=False, max_inflight=8)
+            first.set_project_cap("x", "2026-12", 5); first.set_project_cap("x", "2027-01", 0)
+            first.close()
+
+            def jan():
+                h = TGate(path, clock=lambda: ta[0], require_approval=False, auto_caps=False, max_inflight=8)
+                try:
+                    h.reserve("j", "x", "haiku", 0.5)
+                except CostBlocked:
+                    pass
+                finally:
+                    h.close()
+
+            def dec():
+                h = TGate(path, clock=lambda: tb[0], require_approval=False, auto_caps=False, max_inflight=8)
+                try:
+                    h.reserve("d", "x", "haiku", 0.5)
+                except CostBlocked:
+                    pass
+                finally:
+                    h.close()
+            ts = [threading.Thread(target=jan), threading.Thread(target=dec)]
+            [t.start() for t in ts]; [t.join() for t in ts]
+            h = TGate(path, clock=lambda: tb[0], require_approval=False, auto_caps=False, max_inflight=8)
+            try:
+                with self.assertRaises(CostBlocked, msg=f"round {round_}"):
+                    h.reserve("late", "x", "haiku", 0.5)                    # whoever won the race, December is closed afterwards
+            finally:
+                h.close()
+
+    def test_an_absurd_future_clock_is_remembered_and_fails_closed(self):
+        """Recorded behavior, not a fix: a clock far in the future raises the floor for good. The gate then refuses (fail closed)
+        until real time catches up or a human acts. Availability cost; a signed floor-reset action is an open design item."""
+        self.t = JAN1 + 400 * 24 * 3600 * 1000
+        with self.assertRaises(CostBlocked):
+            self.g.reserve("future", "x", "haiku", 0.1)
+        self.assertEqual(self.floor(), self.t)
+        self.t = JAN1 + 2 * self.MIN
+        with self.assertRaisesRegex(CostBlocked, "clock moved backwards"):
+            self.g.reserve("normal", "y", "haiku", 0.1)
+
+    def test_a_refusal_never_moves_the_floor_backwards(self):
+        self.t = JAN1 + 2 * self.MIN
+        with self.assertRaises(CostBlocked):
+            self.g.reserve("jan", "x", "haiku", 0.5)
+        self.t = JAN1 - 20 * self.MIN                                      # far back: refused by the clock rule
+        with self.assertRaises(CostBlocked):
+            self.g.reserve("old", "x", "haiku", 0.5)
+        self.assertEqual(self.floor(), JAN1 + 2 * self.MIN)
 
 
 if __name__ == "__main__":

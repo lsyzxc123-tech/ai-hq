@@ -529,6 +529,7 @@ class Gate:
                         outer.db.execute("COMMIT")
                     else:
                         outer.db.execute("ROLLBACK")
+                        outer._persist_floor(s.now)        # V4b: a refused call must not un-observe the time it saw
                 except sqlite3.Error as e:
                     if et is None:
                         raise CostBlocked(f"cost ledger commit failed: {type(e).__name__}") from None
@@ -556,6 +557,22 @@ class Gate:
             raise CostBlocked("clock moved backwards; the budget month and leases cannot be trusted")
         if now > floor:
             self.db.execute("UPDATE meta SET value=? WHERE key='clock_floor'", (str(now),))
+
+    def _persist_floor(self, now) -> None:
+        """Keep the latest observed time even when the transaction that observed it was refused (and rolled back). Its own tiny
+        transaction; a failure here cannot change the refusal that is already being raised. The floor only moves forward."""
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                floor = int(self.db.execute("SELECT value FROM meta WHERE key='clock_floor'").fetchone()[0])
+                if now > floor:
+                    self.db.execute("UPDATE meta SET value=? WHERE key='clock_floor'", (str(now),))
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+        except (sqlite3.Error, TypeError, ValueError):
+            pass
 
     def _period(self, now) -> str:
         """Budget month for a reservation. Never earlier than the month of the clock floor: a clock stepped back inside the tolerance
