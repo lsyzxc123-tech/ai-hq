@@ -200,6 +200,52 @@ class C21_C23_StreamOutlivesTheCall(B):
         self.assertEqual(len(sdk.sent), 1)
 
 
+class ReviewOf5d4744d(B):
+    """Independent review of 5d4744d: a copied context outlives guarded_call (send outside a reservation) and two threads
+    could both pass the one-request check (two sends, one booked). Reproduced, then closed with a lock and a closed flag."""
+
+    def test_a_copied_context_cannot_send_after_the_call_returned(self):
+        import contextvars
+        g, sdk, kept = self.g(), FakeSdk(), []
+
+        def leak(cl):
+            kept.append((contextvars.copy_context(), cl))
+        with self.assertRaises(CostBlocked):
+            self.call(g, client(sdk), send=leak)                 # nothing sent: PENDING
+        ctx, cl = kept[0]
+        with self.assertRaises(CostBlocked):
+            ctx.run(lambda: cl.messages.create(model=M, max_tokens=100, messages=hi()))
+        self.assertEqual(sdk.sent, [])
+
+    def test_two_threads_on_one_reservation_send_once(self):
+        import contextvars
+        from unittest import mock
+        g, sdk = self.g(), FakeSdk()
+        barrier, real = threading.Barrier(2), cg.payload_input_bound
+
+        def slow_bound(kw):
+            barrier.wait(timeout=5)                              # both threads are past the pure checks together
+            return real(kw)
+        errors = []
+
+        def send(cl):
+            def one():
+                try:
+                    cl.messages.create(model=M, max_tokens=100, messages=hi())
+                except CostBlocked as e:
+                    errors.append(e)
+            ts = [threading.Thread(target=contextvars.copy_context().run, args=(one,)) for _ in range(2)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+        with mock.patch.object(cg, "payload_input_bound", slow_bound):
+            self.call(g, client(sdk), send=send)
+        self.assertEqual(len(sdk.sent), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(self.state(g, "c1"), "COMMITTED")
+
+
 class ReviewBlockers(B):
     """Independent review of 1de6507: two merge blockers and one bypass, reproduced then closed."""
 

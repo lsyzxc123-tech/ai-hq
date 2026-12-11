@@ -33,6 +33,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 import weakref
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
@@ -320,8 +321,6 @@ class _GatedMessages:
         ctx = _ACTIVE.get()
         if ctx is None or ctx["client"] is not self._owner:
             raise CostBlocked("no active reservation: a paid request may only be sent from inside guarded_call")
-        if ctx["used"]:
-            raise CostBlocked("this reservation already sent its one request")
         if kw.get("model") != ctx["model"]:
             raise CostBlocked("request model differs from the reserved model")
         mt = kw.get("max_tokens")
@@ -330,7 +329,15 @@ class _GatedMessages:
         bound = payload_input_bound(kw)
         if ctx.get("input_tokens") is not None and bound > ctx["input_tokens"]:            # C-16
             raise CostBlocked(f"payload may bill up to {bound} input tokens but only {ctx['input_tokens']} were reserved")
-        ctx["used"] = True
+        # Review of 5d4744d: a copied context (contextvars.copy_context, asyncio.to_thread) still holds ctx after guarded_call
+        # returned, and two threads could both pass a `used` check made before the slow checks above. After the pure checks,
+        # the one send is taken atomically under a lock; a closed reservation never sends.
+        with ctx["lock"]:
+            if ctx["closed"]:
+                raise CostBlocked("this reservation is closed: guarded_call already returned")
+            if ctx["used"]:
+                raise CostBlocked("this reservation already sent its one request")
+            ctx["used"] = True
         return ctx, kw
 
     def create(self, **kw):
@@ -1067,7 +1074,7 @@ def _guarded(gate, *, reserve, call_id, model, max_output, send, cost_of, client
             pass    # stays RESERVED, becomes PENDING when its lease runs out: conservative
         raise
     ctx = {"client": client, "model": model, "max_output": max_output, "input_tokens": input_tokens, "used": False,
-           "response": None}
+           "response": None, "closed": False, "lock": threading.Lock()}
     token = _ACTIVE.set(ctx)
     try:
         result = send()
@@ -1075,6 +1082,8 @@ def _guarded(gate, *, reserve, call_id, model, max_output, send, cost_of, client
         gate.hold(call_id, type(e).__name__)
         raise
     finally:
+        with ctx["lock"]:
+            ctx["closed"] = True
         _ACTIVE.reset(token)
     try:
         if isinstance(client, GatedClient):
