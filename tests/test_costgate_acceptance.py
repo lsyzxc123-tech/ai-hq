@@ -238,6 +238,10 @@ class C_FailClosed(Base):
         with self.assertRaises(CostBlocked):
             self._call(g)                                   # real Gate: no approval id, no call
         g.grant("ap", "pta", 1.0, 2, exp, actor="user", evidence="card", signature=sig)
+        with self.assertRaises(CostBlocked):
+            self._call(g, approval="ap")                    # a valid approval alone is not enough: the project needs a signed cap (K4)
+        cap_sig = base64.b64encode(key.sign(approval_message("project_cap", g.ledger_id, *g.cap_fields("pta", "2026-12", 5)))).decode()
+        g.set_project_cap("pta", "2026-12", 5, signature=cap_sig)
         self._call(g, approval="ap")
         self.assertEqual(self.sent, [1])
         with self.assertRaises(CostBlocked):                # no pinned key file at all: not connected

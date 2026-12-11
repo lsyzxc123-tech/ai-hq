@@ -37,11 +37,35 @@ def VERIFY(message: bytes, signature: str) -> bool:
     return signature == "sig:" + hashlib.sha256(message).hexdigest()
 
 
-class TGate(cg.Gate):
-    def __init__(self, *a, require_approval=True, **kw):
+class AutoCaps:
+    """Test convenience: a project without a cap chain gets one signed, ceiling-sized row (the real Gate denies it: K4)."""
+    auto_caps = True
+
+    def _reserve(self, call_id, project, *a, **k):
+        if self.auto_caps and project and cg._ID.match(project):
+            try:
+                have = self._cap_chain(project)
+            except Exception:
+                have = True                               # a broken chain must stay broken: tests for it use auto_caps=False
+            if not have:
+                try:
+                    self.set_project_cap(project, "2000-01", cg.MONTH_CEILING_MICRO // cg.MICRO)
+                except cg.CostBlocked:
+                    pass                                  # another writer made it first
+        return super()._reserve(call_id, project, *a, **k)
+
+    def set_project_cap(self, project, period, cap_usd, signature=_AUTO):
+        if signature is _AUTO:
+            signature = fake_sig(self.ledger_id, "project_cap", *self.cap_fields(project, period, cap_usd))
+        return super().set_project_cap(project, period, cap_usd, signature)
+
+
+class TGate(AutoCaps, cg.Gate):
+    def __init__(self, *a, require_approval=True, auto_caps=True, **kw):
         kw.setdefault("grant_verifier", VERIFY)
         super().__init__(*a, **kw)
         self.require_approval = require_approval          # instance attribute: only test code can do this
+        self.auto_caps = auto_caps
 
     def reserve(self, *a, **k):                           # manual estimates exist in tests only (the real Gate has no such method)
         return self._reserve(*a, **k)
