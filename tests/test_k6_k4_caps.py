@@ -281,10 +281,20 @@ class K6_RestoreAndMigrate(Base):
                      ("max_inflight", "1"), ("lease_ms", "1800000"), ("stale_ms", "604800000")):
             db.execute("INSERT INTO meta VALUES(?,?)", (k, v))
         db.execute("INSERT INTO project_caps VALUES('x','2026-12',9000000)")
+        M = "claude-haiku-5-5"
+        for cid, st, est, act, sent in (("a", "COMMITTED", 2000, 1500, 1), ("b", "PENDING", 4000, None, 1), ("c", "RESERVED", 3000, None, 0)):
+            db.execute("INSERT INTO calls(call_id,project,model,period,est_micro,actual_micro,state,sent,reserved_ms,beat_ms) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                       (cid, "x", M, cg.period_of(self.clock()), est, act, st, sent, self.clock(), self.clock()))
         db.close()
         r = cg.migrate(self.path, os.path.join(self.dir.name, "bak.sqlite"), clock=self.clock)
         self.assertEqual((r["from"], r["to"]), (5, 6))
+        self.assertEqual((r["calls"], r["pending"], r["reserved"]), (3, 1, 1))        # costs, reservations and PENDING survive
+        bak = sqlite3.connect(os.path.join(self.dir.name, "bak.sqlite"))
+        self.assertEqual(bak.execute("SELECT cap_micro FROM project_caps").fetchone()[0], 9_000_000)   # the backup still shows the old cap
+        bak.close()
         g = self.gate()
+        self.assertIn("9000000", g.db.execute("SELECT detail FROM audit WHERE op='migrate_caps_dropped'").fetchone()[0])   # and so does the audit log
+        self.assertEqual(g.report()["by_state"]["PENDING"]["micro"], 4000)
         with self.assertRaises(CostBlocked):
             g.reserve("a", "x", "haiku", 0.01)
 

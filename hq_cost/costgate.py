@@ -1331,6 +1331,9 @@ def migrate(path: str, backup_path: str, *, clock=None) -> dict:
                 if m:
                     by_name[m.group(1)] = stmt
             if "project_caps" in have and "sig" not in cols("project_caps"):
+                old_caps = [list(r) for r in db.execute("SELECT project, period, cap_micro FROM project_caps ORDER BY project, period")]
+                db.execute("INSERT INTO audit(at, call_id, op, detail) VALUES(?,?,?,?)",   # the old, unsigned caps stay readable in the audit log
+                           (clock(), None, "migrate_caps_dropped", json.dumps(old_caps)))
                 db.execute("DROP TABLE project_caps")          # unsigned caps do not count any more: projects are denied until a signed cap
                 have.discard("project_caps")
             for t in ("items", "corrections", "freezes", "project_caps", "audit"):
