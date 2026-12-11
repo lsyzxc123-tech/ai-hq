@@ -33,7 +33,7 @@
   python dashboard/ledger.py claim   --task T --target repo#N --sha <40자> --cost X --attempt ID [--run <…/actions/runs/ID/attempts/N> --workflow .github/workflows/X.yml]  # 확인 + RUNNING 을 잠금 안에서 한 번에 (승인 1건당 MAX_TRIES 번)
   python dashboard/ledger.py ended   [--write]  # 열린 시도 판정: 임대 만료 ≠ 종료. --write 는 증거 있는 것(PR 머지 확인·실행 종료+미머지)만 끝 줄 기록, 재실행 안 함
   python dashboard/ledger.py anchor  [--ref origin/main] [--init-n N --init-hash H]  # push 확인 뒤: 원격 판본으로 기준점 전진 (HQ_LEDGER_ANCHOR). 뒤로 안 감·자동 재생성 없음. 설정되면 모든 쓰기가 기준점 대조
-  python dashboard/ledger.py restored  # 백업에서 복원한 직후 한 번: 원장 옆 restore.json 을 '복원' 줄로. 그 앞 승인 무효, 표시만 있고 줄 없으면 claim·check 막힘
+  python dashboard/ledger.py restored [--ref origin/main]  # 백업에서 복원한 직후 한 번: 원격 판본을 다 담은 원장만, restore.json 을 '복원' 줄로. 그 앞 승인 무효, 표시만 있고 줄 없으면 claim·check 막힘
   python dashboard/ledger.py verify  [--against 이전 사본]   # 사슬 확인 (+ 이전 사본 줄이 그대로 앞에 있는지 = 끝 줄 잘림 탐지). 깨졌으면 종료 코드 1
   python dashboard/ledger.py show     # 최근 줄 (JSON)
 """
@@ -448,6 +448,19 @@ def approval_entry(task, msg, req, decision, actor, target, sha, scope, cost, ex
             "key": _key("a", task, msg or "", str(req), decision, actor, target, sha.lower(), expires, str(_cost(cost)), provenance)}
 
 
+def goal_entry(task, target, sha, evidence, at=None, via="ended"):
+    """업무 목표 완료 줄 (GPT 12-11 #212 3번: 목표 완료 ≠ 시도 성공). 증거 = 대상 PR 이 승인 SHA 로 머지된 주소.
+    이 줄은 같은 업무·SHA 재실행을 막을 뿐, 어느 시도가 해냈는지는 말하지 않는다 (시도 성공은 실행 결론 증거로 따로)."""
+    at = _at(at)
+    _need(TASK_RE.match(task or ""), "task 형식 오류")
+    _need(TARGET_RE.match(target or ""), "target 형식 오류")
+    _need(SHA_RE.match((sha or "").lower()), "sha 는 40자 커밋 해시")
+    _need(bool(evidence) and URL_RE.fullmatch(evidence), "목표 완료 증거는 https 주소 하나 (머지된 PR)")
+    return {"at": at, "kind": "목표", "ref": task, "state": "COMPLETED", "label": "목표 완료", "note": "대상이 승인 SHA 로 머지됨",
+            "evidence": evidence, "source": "chat", "task": task, "target": target, "sha": sha.lower(), "via": via,
+            "key": _key("g", task, target, sha.lower())}
+
+
 def attempt_entry(task, attempt, state, target, sha, result="", evidence="", at=None, extra=None):
     at = _at(at)
     _need(TASK_RE.match(task or ""), "task 형식 오류")
@@ -591,7 +604,9 @@ def _check_rows(all_rows, task, target, sha, now, cost=None, attempt=None):
     if c == "UNKNOWN" or (ap == "UNKNOWN" and c > 0) or (ap != "UNKNOWN" and c > ap):
         return False, f"비용 범위 밖 (승인 {ap}, 이번 {c}) — 재승인 필요"
     runs = [r for r in rows if r.get("kind") == "실행" and r.get("task") == task and r.get("sha") == sha]  # 정정해도 중복 실행 막음은 그대로
-    if any(r.get("state") == "COMPLETED" for r in runs):
+    if any(r.get("kind") == "목표" and r.get("task") == task and r.get("sha") == sha and r.get("state") == "COMPLETED" for r in rows):
+        return False, "같은 업무·SHA 의 목표가 이미 완료됨(대상 머지) — 중복 실행 막음"
+    if any(r.get("state") == "COMPLETED" for r in runs):  # 옛 줄·사람 기록: 시도 COMPLETED 도 보수적으로 막음
         return False, "같은 업무·SHA 가 이미 완료됨 — 중복 실행 막음"
     tries = sum(1 for r in rows if r.get("kind") == "실행" and r.get("via") == "claim" and r.get("state") == "RUNNING"
                 and r.get("approval_seq") == last["seq"])
@@ -642,8 +657,19 @@ def orphans(path=PATH, now=None):
     return [o for o in _open_runs(runs, now) if o["orphan"]]
 
 
+def _ops_anchor():
+    """운영 경로(claim·check·CLI)는 원장 밖 기준점이 필수 (GPT 12-11 #212 3번). 기준점이 없으면 '옛 백업 복원 + 복원 표시 없음'
+    때 이미 쓴 승인이 다시 통과한다 — 막을 근거가 원장 안에 없기 때문. 시험 전용 *_at 함수만 기준점 없이 돈다."""
+    if _anchor_file() is None:
+        raise LedgerError(f"운영 경로는 기준점({ANCHOR_ENV}) 필수 — 설정 전엔 claim·check 가 막힘 (배치 때 anchor --init-n N --init-hash H)")
+
+
 def check(task, target, sha, path=PATH, cost=None, attempt=None):
-    """승인 필요 작업 실행 직전 확인(읽기만) → (통과 여부, 이유). 시계는 시스템 시계만 (시각 주입 없음)."""
+    """승인 필요 작업 실행 직전 확인(읽기만) → (통과 여부, 이유). 시계는 시스템 시계만 (시각 주입 없음). 기준점 필수."""
+    try:
+        _ops_anchor()
+    except LedgerError as e:
+        return False, f"{e} — 막음"
     return check_at(task, target, sha, datetime.now(timezone.utc), path=path, cost=cost, attempt=attempt)
 
 
@@ -686,10 +712,15 @@ def _check_restore(path, rows):
         raise LedgerError("복원 표시는 있는데 원장에 복원 줄 없음 — `ledger.py restored` 로 복원 줄을 먼저 기록")
 
 
-def restored(path=PATH, at=None):
-    """복원 직후 사람이 한 번: restore.json 의 백업 정보를 '복원' 줄로 남긴다. 이 줄 앞의 승인은 다시 쓰지 않는다 → 덧붙인 수."""
+def restored(path=PATH, at=None, remote=None):
+    """복원 직후 사람이 한 번: restore.json 의 백업 정보를 '복원' 줄로 남긴다. 이 줄 앞의 승인은 다시 쓰지 않는다 → 덧붙인 수.
+    복원 절차 강제 (GPT 12-11 #212 3번): remote = push 가 확인된 원격 판본(remote_text). 복원한 원장이 원격의 모든 줄을 앞부분에
+    그대로 갖고 있을 때만 쓴다 — 원격보다 짧은 옛 백업이면 원격 판본으로 먼저 바꾸라고 막는다 (복원으로 지워진 완료·시도 기록 되살림)."""
     m = _restore_marker(path)
     _need(m is not None, "복원 표시(restore.json) 없음 — 복원 줄 안 씀")
+    _need(isinstance(remote, str), "원격 판본(remote_text) 대조 없이 복원 줄 안 씀 — ledger.py restored --ref origin/<브랜치>")
+    ok, why = extends(remote, path)
+    _need(ok, f"복원한 원장이 원격 판본을 다 담고 있지 않음({why}) — 원격 판본으로 먼저 맞춘 뒤 다시")
     at = _at(at)
     entry = {"at": at, "kind": "복원", "ref": "restore", "state": "BLOCKED", "label": "복원 표시",
              "note": _clip(f"백업 {m['backup_created_at']} 에서 복원 — 이 줄 앞 승인은 무효"), "evidence": "", "source": "chat",
@@ -701,7 +732,11 @@ def restored(path=PATH, at=None):
 def claim(task, target, sha, attempt, cost, path=PATH, run=None, workflow=None):
     """확인 + RUNNING 기록을 잠금 안에서 한 번에 → (통과, 이유). 통과해도 보관함 push 가 성공한 뒤에만 실행한다
     (다른 기계와 겹치면 push 가 거절되고, 되돌린 뒤 다시 claim 하면 앞 실행의 RUNNING 이 보여 막힌다).
-    시계는 시스템 시계만 쓴다: 과거 시각을 넘겨 만료를 피할 수 없다."""
+    시계는 시스템 시계만 쓴다: 과거 시각을 넘겨 만료를 피할 수 없다. 기준점(HQ_LEDGER_ANCHOR) 필수."""
+    try:
+        _ops_anchor()
+    except LedgerError as e:
+        return False, f"{e} — 막음"
     return claim_at(task, target, sha, attempt, cost, datetime.now(timezone.utc), path=path, run=run, workflow=workflow)
 
 
@@ -803,6 +838,10 @@ def _run_mismatch(r, claim_row, o, url_m, target_m):
 
 
 # ended 판정 (RUNNING 시도마다). 임대(ORPHAN_H) 만료는 '실행 종료'가 아니다 — 종료는 증거로만 본다.
+# 목표(goal)와 시도(attempt)는 따로 판정한다 (GPT 12-11 #212 3번):
+#   goal    DONE = 대상 PR 이 승인 SHA 로 머지됨 → '목표' 줄 (재실행 막음). 누가 머지했는지는 말하지 않는다
+#   attempt SUCCESS/FAILURE = 이 시도에 묶인 실행(run ID·회차·workflow·run-name 일치)의 결론. 묶인 실행 증거가 없으면 UNVERIFIED
+#           → 시도 끝 줄은 SUCCESS(+목표 DONE)=COMPLETED, FAILURE=FAILED 일 때만. UNVERIFIED 는 열린 채 사람 확인
 #   LIVE           claim 뒤 ORPHAN_H 안 (실행 중으로 본다)
 #   LEASE_EXPIRED  ORPHAN_H 넘음, 종료 증거 없음 → 막힌 채 사람 확인 (자동 해제 없음)
 #   ENDED_DONE     대상 PR 이 그 SHA 로 머지됨 → COMPLETED 기록 가능 (재실행을 더 단단히 막는 쪽)
@@ -837,7 +876,8 @@ def ended(path=PATH, now=None, probe=GhProbe):
             continue
         if pr and pr["merged"]:
             if pr["head"] == o["sha"]:
-                item.update(verdict="ENDED_DONE", why="대상 PR 이 승인 SHA 로 머지됨", evidence=pr.get("url") or "")
+                item.update(verdict="ENDED_DONE", why="대상 PR 이 승인 SHA 로 머지됨", evidence=pr.get("url") or "",
+                            goal="DONE", goal_evidence=pr.get("url") or "", **_attempt_outcome(probe, run, claim_row, o, m))
             else:
                 item.update(verdict="CONFLICT", why=f"대상 PR 이 다른 SHA({pr['head'][:12]})로 머지됨 — 사람 확인")
             continue
@@ -861,8 +901,14 @@ def ended(path=PATH, now=None, probe=GhProbe):
                 item.update(verdict="ENDED_DONE" if ok_done else "CONFLICT",
                             why="대상 PR 이 승인 SHA 로 머지됨" if ok_done else "재조회 때 PR 이 다른 SHA 로 머지됐거나 닫힘 — 사람 확인",
                             evidence=(pr.get("url") or "") if ok_done else "")
+                if ok_done:
+                    item.update(goal="DONE", goal_evidence=pr.get("url") or "", **_outcome_of(r, run))
                 continue
-            item.update(verdict="ENDED_NOT_DONE", why=f"이 시도의 실행 종료({r.get('conclusion')}) 확인 · 대상 PR 미머지", evidence=run)
+            if r.get("conclusion") == "success":  # 실행은 성공이라는데 대상은 그대로 — 모순, 기록하지 않음
+                item.update(verdict="ENDED_UNVERIFIED", why="실행 결론 success 인데 대상 PR 미머지 — 사람 확인", evidence=run)
+                continue
+            item.update(verdict="ENDED_NOT_DONE", why=f"이 시도의 실행 종료({r.get('conclusion')}) 확인 · 대상 PR 미머지", evidence=run,
+                        goal="NOT_DONE", attempt_outcome="FAILURE", attempt_evidence=run)
         elif done:
             item.update(verdict="ENDED_UNVERIFIED", why="실행 종료는 확인, 결과 확인 방법 없음 — 사람 확인", evidence=run)
         elif run and r is None:
@@ -874,22 +920,50 @@ def ended(path=PATH, now=None, probe=GhProbe):
     return out
 
 
+def _outcome_of(r, run):
+    """묶임이 확인된 실행 r 의 결론 → 시도 결과. 끝나지 않았거나 결론이 없으면 UNVERIFIED."""
+    if not r or r.get("status") != "completed" or not r.get("conclusion"):
+        return {"attempt_outcome": "UNVERIFIED", "attempt_evidence": ""}
+    return {"attempt_outcome": "SUCCESS" if r["conclusion"] == "success" else "FAILURE", "attempt_evidence": run}
+
+
+def _attempt_outcome(probe, run, claim_row, o, target_m):
+    """목표 완료가 보인 시도의 시도 결과: 이 시도에 묶인 실행이 있고 일치할 때만 그 결론. 아니면 UNVERIFIED."""
+    if not run:
+        return {"attempt_outcome": "UNVERIFIED", "attempt_evidence": ""}
+    r = probe.run(run)
+    if r is None or _run_mismatch(r, claim_row, o, RUN_RE.match(run), target_m):
+        return {"attempt_outcome": "UNVERIFIED", "attempt_evidence": ""}
+    return _outcome_of(r, run)
+
+
 def reap(path=PATH, now=None, probe=GhProbe):
-    """ended 판정 중 증거가 있는 것(ENDED_DONE·ENDED_NOT_DONE)만 끝 줄로 기록 → 기록한 판정 목록.
-    새 claim·재실행은 하지 않는다. LEASE_EXPIRED·UNKNOWN·CONFLICT·ENDED_UNVERIFIED 는 그대로 막힌 채 둔다."""
+    """ended 판정 중 증거가 있는 것만 기록 → 기록한 판정 목록. 새 claim·재실행은 하지 않는다.
+    목표 DONE → '목표' 줄 (같은 업무·SHA 한 줄). 시도 끝 줄은 묶인 실행 결론이 있을 때만: SUCCESS+목표 DONE = COMPLETED,
+    FAILURE = FAILED. 시도 결과 UNVERIFIED 는 열린 채 사람 확인 (목표 줄이 재실행은 이미 막음).
+    LEASE_EXPIRED·UNKNOWN·CONFLICT·ENDED_UNVERIFIED 는 아무것도 안 쓴다."""
     now = now or datetime.now(timezone.utc)
+    at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     done = []
     for it in ended(path, now, probe):
-        state = WRITABLE_ENDED.get(it["verdict"])
-        if not state:
+        if it["verdict"] not in WRITABLE_ENDED:
             continue
-        try:
-            n = finish(it["task"], it["attempt"], state, it["target"], it["sha"], result=f"ended: {it['why']}",
-                       evidence=it["evidence"], path=path, at=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                       extra={"via": "ended", "verdict": it["verdict"]})
-        except LedgerError:
-            continue  # 실행자가 그새 기록했으면 건너뜀
-        if n:
+        wrote = 0
+        if it.get("goal") == "DONE":
+            try:
+                wrote += _append(path, [goal_entry(it["task"], it["target"], it["sha"], it["goal_evidence"], at=at)])
+            except LedgerError:
+                pass
+        oc = it.get("attempt_outcome")
+        state = "COMPLETED" if oc == "SUCCESS" and it.get("goal") == "DONE" else "FAILED" if oc == "FAILURE" else None
+        if state:
+            try:
+                wrote += finish(it["task"], it["attempt"], state, it["target"], it["sha"], result=f"ended: {it['why']}",
+                                evidence=it["attempt_evidence"], path=path, at=at,
+                                extra={"via": "ended", "verdict": it["verdict"]})
+            except LedgerError:
+                pass  # 실행자가 그새 기록했으면 건너뜀
+        if wrote:
             done.append(it)
     return done
 
@@ -1188,7 +1262,7 @@ def main(argv=None):
         sys.exit(1 if bad_n else 0)
     if a.cmd == "restored":
         try:
-            print(f"덧붙임 {restored()} (복원 줄 — 그 앞 승인은 다시 안 씀)")
+            print(f"덧붙임 {restored(remote=remote_text(PATH, a.ref))} (복원 줄 — 그 앞 승인은 다시 안 씀)")
         except (LedgerError, OSError) as e:
             sys.exit(f"복원 줄 실패: {e}")
         return

@@ -105,21 +105,64 @@ class DeadAttempt(Base):
         self.assertEqual(ledger.reap(self.path, now=later, probe=p), [])
         self.assertFalse(self.claim("x2", now=later)[0])
 
-    def test_merged_at_approved_sha_is_recorded_completed(self):
+    def test_merged_without_attempt_evidence_records_goal_only(self):
+        """GPT 12-11 #212 3번: 대상 머지 = 목표 완료 증거일 뿐, 이 시도가 해냈다는 증거가 아니다 (사람이 머지했을 수도)."""
         ledger.record(appr(), self.path)
-        self.assertTrue(self.claim("x1")[0])  # 머지는 했는데 결과 기록 전에 죽음
+        self.assertTrue(self.claim("x1")[0])  # 머지는 됐는데 결과 기록 전에 죽음, 묶인 실행 주소 없음
         later = NOW + timedelta(hours=1)
         p = Probe(pr={"head": SHA, "state": "closed", "merged": True, "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/152"})
-        self.assertEqual(self.verdicts(later, p), [("x1", "ENDED_DONE")])
+        v = ledger.ended(self.path, now=later, probe=p)
+        self.assertEqual([(x["verdict"], x["goal"], x["attempt_outcome"]) for x in v], [("ENDED_DONE", "DONE", "UNVERIFIED")])
+        self.assertEqual(len(ledger.reap(self.path, now=later, probe=p)), 1)
+        self.assertEqual(self.states(), [("x1", "RUNNING")])  # 시도 끝 줄 없음 — 사람 확인
+        goals = [r for r in ledger.read(self.path) if r.get("kind") == "목표"]
+        self.assertEqual([(g["state"], g["evidence"]) for g in goals], [("COMPLETED", "https://github.com/lsyzxc123-tech/ai-hq/pull/152")])
+        self.assertEqual(ledger.reap(self.path, now=later, probe=p), [])  # 목표 줄은 한 번만
+        ok, why = self.claim("x2", now=later)
+        self.assertFalse(ok)
+        self.assertIn("목표가 이미 완료", why)  # 같은 승인으로 다시 실행 못 함
+        a = ledger.audit(self.path)
+        self.assertEqual((a["violations"], a["unclaimed"]), ([], []))
+
+    def test_merged_with_linked_successful_run_closes_attempt_completed(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(self.claim("x1", run=RUN)[0])
+        later = NOW + timedelta(hours=1)
+        merged = {"head": SHA, "state": "closed", "merged": True, "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/152"}
+        p = Probe(pr=merged, run={"status": "completed", "conclusion": "success"})
         self.assertEqual(len(ledger.reap(self.path, now=later, probe=p)), 1)
         self.assertEqual(self.states(), [("x1", "RUNNING"), ("x1", "COMPLETED")])
         last = ledger.read(self.path)[-1]
-        self.assertEqual((last["via"], last["verdict"]), ("ended", "ENDED_DONE"))
-        ok, why = self.claim("x2", now=later)
-        self.assertFalse(ok)
-        self.assertIn("이미 완료", why)  # 같은 승인으로 다시 실행 못 함
-        a = ledger.audit(self.path)
-        self.assertEqual((a["violations"], a["unclaimed"]), ([], []))
+        self.assertEqual((last["via"], last["verdict"], last["evidence"]), ("ended", "ENDED_DONE", RUN))  # 시도 증거 = 실행
+        self.assertEqual(sum(r.get("kind") == "목표" for r in ledger.read(self.path)), 1)
+
+    def test_merged_but_linked_run_failed_goal_done_attempt_failed(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(self.claim("x1", run=RUN)[0])
+        later = NOW + timedelta(hours=1)
+        merged = {"head": SHA, "state": "closed", "merged": True, "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/152"}
+        ledger.reap(self.path, now=later, probe=Probe(pr=merged, run={"status": "completed", "conclusion": "failure"}))
+        self.assertEqual(self.states(), [("x1", "RUNNING"), ("x1", "FAILED")])
+        self.assertIn("목표가 이미 완료", self.claim("x2", now=later)[1])
+
+    def test_merged_and_run_not_linked_is_unverified_attempt(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(self.claim("x1", run=RUN)[0])
+        later = NOW + timedelta(hours=1)
+        merged = {"head": SHA, "state": "closed", "merged": True, "url": "https://github.com/lsyzxc123-tech/ai-hq/pull/152"}
+        p = Probe(pr=merged, run={"status": "completed", "conclusion": "success", "run_attempt": 2})  # 다른 회차
+        self.assertEqual(ledger.ended(self.path, now=later, probe=p)[0]["attempt_outcome"], "UNVERIFIED")
+        ledger.reap(self.path, now=later, probe=p)
+        self.assertEqual(self.states(), [("x1", "RUNNING")])
+
+    def test_successful_run_but_unmerged_target_writes_nothing(self):
+        ledger.record(appr(), self.path)
+        self.assertTrue(self.claim("x1", run=RUN)[0])
+        later = NOW + timedelta(hours=1)
+        p = Probe(run={"status": "completed", "conclusion": "success"})
+        self.assertEqual(self.verdicts(later, p), [("x1", "ENDED_UNVERIFIED")])
+        self.assertEqual(ledger.reap(self.path, now=later, probe=p), [])
+        self.assertEqual(self.states(), [("x1", "RUNNING")])
 
     def test_run_ended_and_not_merged_unlocks_but_never_reruns(self):
         ledger.record(appr(), self.path)
@@ -496,19 +539,48 @@ class DisasterRestore(Base):
     def mark(self, **kw):
         self.path.with_name("restore.json").write_text(json.dumps({"manifest_sha256": self.MAN, "backup_created_at": AT, **kw}))
 
-    def test_without_marker_the_hole_remains(self):
+    def test_without_marker_and_without_anchor_approval_reuse_is_possible(self):
+        """알려진 한계(명시, GPT 12-11 #212 3번): 복원 표시도 원장 밖 기준점도 없으면 옛 백업 복원 뒤 이미 쓴 승인이 다시 통과한다.
+        막을 근거가 원장 안에 없다. 그래서 운영 경로(claim·check)는 기준점이 필수고, 이 구멍은 시험 전용 *_at 경로에만 남는다."""
         self._old_backup_restored()
-        self.assertTrue(self.claim("x2")[0])  # 표시도 기준점도 없으면 막을 근거가 없음 (절차 의존 — 알려진 한계)
+        self.assertTrue(self.claim("x2")[0])
+
+    def test_ops_path_refuses_without_anchor(self):
+        ledger.record(appr(), self.path)
+        with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: ""}):
+            for ok, why in (ledger.claim("t1", TARGET, SHA, "x1", 0.2, path=self.path),
+                            ledger.check("t1", TARGET, SHA, path=self.path, cost=0.2)):
+                self.assertFalse(ok)
+                self.assertIn("기준점", why)
+        self.assertEqual(self.states(), [])
+
+    def test_ops_path_with_anchor_blocks_the_old_backup(self):
+        anc = Path(self.dir.name) / "anc"
+        with mock.patch.dict(os.environ, {ledger.ANCHOR_ENV: str(anc)}):
+            ledger.anchor("", init_expect=(0, ledger.GENESIS))
+            self._old_backup_restored_anchored()
+            ok, why = ledger.check("t1", TARGET, SHA, path=self.path, cost=0.2)
+            self.assertFalse(ok)
+            self.assertIn("짧음", why)
+
+    def _old_backup_restored_anchored(self):
+        ledger.record(appr(), self.path)
+        backup = self.path.read_text(encoding="utf-8")
+        self.assertTrue(self.claim("x1")[0])
+        ledger.finish("t1", "x1", "COMPLETED", TARGET, SHA, path=self.path, at="2026-12-09T12:05:00Z")
+        ledger.anchor(self.path.read_text(encoding="utf-8"))
+        self.path.write_text(backup, encoding="utf-8")
 
     def test_marker_blocks_until_restore_row_and_old_approval_is_void(self):
-        self._old_backup_restored()
+        ledger.record(appr(), self.path)
+        remote = self.path.read_text(encoding="utf-8")  # 백업 = 원격 (잃은 줄 없음)
         self.mark()
         for fn in (lambda: self.claim("x2"), lambda: ledger.check_at("t1", TARGET, SHA, NOW, path=self.path, cost=0.2)):
             ok, why = fn()
             self.assertFalse(ok)
             self.assertIn("복원 줄 없음", why)
-        self.assertEqual(ledger.restored(self.path, at="2026-12-09T12:20:00Z"), 1)
-        self.assertEqual(ledger.restored(self.path, at="2026-12-09T12:21:00Z"), 0)  # 같은 복원은 한 줄
+        self.assertEqual(ledger.restored(self.path, at="2026-12-09T12:20:00Z", remote=remote), 1)
+        self.assertEqual(ledger.restored(self.path, at="2026-12-09T12:21:00Z", remote=remote), 0)  # 같은 복원은 한 줄
         ok, why = self.claim("x2")
         self.assertFalse(ok)
         self.assertIn("복원 줄", why)  # 복원 앞 승인은 무효
@@ -516,6 +588,27 @@ class DisasterRestore(Base):
         self.assertTrue(self.claim("x2")[0])  # 복구 경로는 안 막힘
         a = ledger.audit(self.path)
         self.assertEqual((a["violations"], a["unclaimed"]), ([], []))
+
+    def test_restore_from_backup_older_than_remote_is_refused_until_remote_is_taken(self):
+        ledger.record(appr(), self.path)
+        backup = self.path.read_text(encoding="utf-8")
+        self.assertTrue(self.claim("x1")[0])
+        ledger.finish("t1", "x1", "COMPLETED", TARGET, SHA, path=self.path, at="2026-12-09T12:05:00Z")
+        remote = self.path.read_text(encoding="utf-8")  # push 된 원격: 완료 기록 있음
+        self.path.write_text(backup, encoding="utf-8")  # 옛 백업 복원
+        self.mark()
+        with self.assertRaises(ledger.LedgerError):
+            ledger.restored(self.path, remote=remote)  # 복원본이 원격을 다 못 담음 → 거부
+        self.path.write_text(remote, encoding="utf-8")  # 절차: 원격 판본으로 맞춤
+        self.assertEqual(ledger.restored(self.path, at="2026-12-09T12:20:00Z", remote=remote), 1)
+        ledger.record(appr(msg=MSG2, req="cmsg_card0000002"), self.path)
+        self.assertIn("이미 완료", self.claim("x2")[1])  # 지워졌던 완료 기록이 돌아와 재실행 막음
+
+    def test_restored_needs_remote(self):
+        ledger.record(appr(), self.path)
+        self.mark()
+        with self.assertRaises(ledger.LedgerError):
+            ledger.restored(self.path)
 
     def test_bad_marker_fails_closed(self):
         self._old_backup_restored()
