@@ -3,7 +3,7 @@
 검증: python -I codemap.py <저장소경로> --check map.txt [--max-age-hours 24] [--ref <로컬ref> | --remote origin:main]
       종료코드 0 FRESH / 1 STALE / 2 UNKNOWN(원격 확인 실패) / 3 CORRUPT(헤더 누락·손상·미래 시각)
 원칙: 저장소에 쓰지 않음 / 기준 커밋의 내용만 분석(작업트리 아님) / 헤더에 기준 SHA·생성 시각 / 누락·파싱 오류·가림 건수 표시 / 문서줄의 시크릿·수치 의심은 가림."""
-import ast, os, re, subprocess, sys, datetime, collections
+import ast, hashlib, os, re, subprocess, sys, datetime, collections
 
 def read(path):
     with open(path, encoding='utf-8') as fh: return fh.read()
@@ -24,7 +24,16 @@ def blobs(root, rev, files):
         else: out[f] = None
     return out
 
+FULLSHA = re.compile(r'[0-9a-f]{40}')
+
+def resolve(root, rev):
+    """rev 를 커밋의 전체 SHA 로 확정한다. 이후 모든 분석은 이 SHA 만 쓴다(HEAD 같은 움직이는 이름 금지)."""
+    sha = git(root, 'rev-parse', '--verify', f'{rev}^{{commit}}')
+    if not FULLSHA.fullmatch(sha): raise ValueError(f'전체 SHA 확정 실패: {rev}')
+    return sha
+
 def build(root, rev='HEAD'):
+    rev = rev if FULLSHA.fullmatch(rev) else resolve(root, rev)   # 직접 호출돼도 먼저 고정
     """기준 커밋 rev 의 내용만 분석한다. 작업트리 변경·추적 안 된 파일은 반영되지 않는다."""
     files = [f for f in git(root, 'ls-tree', '-r', '--name-only', rev).split('\n') if f.endswith('.py')]
     data = blobs(root, rev, files)
@@ -96,11 +105,16 @@ def scrub(text):
     return text, False
 
 def render(root, rev='HEAD'):
-    info, rev_map = build(root, rev)
-    sha = git(root, 'rev-parse', rev)
+    sha = resolve(root, rev)               # 1) 전체 SHA 확정 — ls-tree·cat-file·나머지 분석·헤더 표시가 전부 이 값만 쓴다
+    info, rev_map = build(root, sha)
+    try: again = resolve(root, rev)
+    except Exception: again = None
     now = datetime.datetime.now(datetime.timezone.utc)
     pys = len(info); fail = sorted(f for f, i in info.items() if not i)
-    nonpy = len([f for f in git(root, 'ls-tree', '-r', '--name-only', rev).split('\n') if f and not f.endswith('.py')])
+    tree = git(root, 'rev-parse', f'{sha}^{{tree}}')
+    allf = [f for f in git(root, 'ls-tree', '-r', '--name-only', sha).split('\n') if f]
+    nonpy = len([f for f in allf if not f.endswith('.py')])
+    if pys != len(allf) - nonpy: raise RuntimeError('표시 SHA 의 .py 수와 분석한 수가 다름')
     dirty_files = [l for l in git(root, 'status', '--porcelain', '-uno', '--', '*.py').split('\n') if l]
     untracked = [l for l in git(root, 'ls-files', '--others', '--exclude-standard', '--', '*.py').split('\n') if l]
     rows = []; masked = trunc = dtrunc = loose_n = 0
@@ -122,18 +136,39 @@ def render(root, rev='HEAD'):
            f"# 간선: uses=확실한 import, loose~추정=sys.path 식 import 를 파일 이름이 저장소에서 유일할 때만 짐작한 것 ({loose_n}개, 정확도 미검증)",
            f"# 원본 확인: 각 줄의 경로를 `git show {sha[:7]}:<경로>` 로 열어 확인. 지도는 길잡이일 뿐 근거가 아님.",
            "# 낡음 경고: `--check` (로컬 ref)와 `--remote` (실제 원격 확인)를 구분해서 쓴다. SHA 불일치·24시간 초과·시각 이상이면 사용 금지."]
-    return '\n'.join(hdr + rows) + '\n'
+    if again != sha:
+        hdr.insert(1, f"# 주의: 생성 중 {rev} 가 {(again or '확인불가')[:7]} 로 바뀜 — 분석은 처음 고정한 {sha[:7]}(tree {tree[:7]}) 기준")
+    body = '\n'.join(rows) + '\n'
+    hdr.append(f"# 무결성: 본문 {len(rows)}줄 body-sha256={hashlib.sha256(body.encode('utf-8')).hexdigest()} tree={tree[:12]} — 우발적 절단·편집 탐지용이며 헤더 일치만으로 본문을 보증하지 않는다(악의적 재생성은 못 막음)")
+    return '\n'.join(hdr) + '\n' + body + f'# END rows={len(rows)}\n'
+
+def body_ok(full):
+    """본문 줄 수·sha256·END 표식을 대조해 절단·누락·우발적 편집을 잡는다. (헤더가 맞아도 본문이 잘렸을 수 있다.)"""
+    lines = full.split('\n')
+    if lines and lines[-1] == '': lines = lines[:-1]
+    m = next((re.match(r'# 무결성: 본문 (\d+)줄 body-sha256=([0-9a-f]{64})', l) for l in lines if l.startswith('# 무결성:')), None)
+    if not m: return False, '무결성 줄 없음'
+    if not lines or not re.fullmatch(r'# END rows=\d+', lines[-1]): return False, 'END 표식 없음(절단 의심)'
+    n, digest = int(m.group(1)), m.group(2)
+    if int(lines[-1].split('=')[1]) != n: return False, 'END 줄 수와 무결성 줄 수가 다름'
+    rows = [l for l in lines[:-1] if not l.startswith('# ')]
+    if len(rows) != n: return False, f'본문 {len(rows)}줄 / 기록 {n}줄'
+    if hashlib.sha256(('\n'.join(rows) + '\n').encode('utf-8')).hexdigest() != digest: return False, '본문 해시 불일치(편집·손상)'
+    return True, ''
 
 def check(root, path, max_age_h=24, ref='HEAD', remote=None):
     """종료코드: 0 FRESH / 1 STALE / 2 UNKNOWN(원격 확인 실패) / 3 CORRUPT(헤더 누락·손상·시각 이상)"""
     try:
-        with open(path, encoding='utf-8') as fh: txt = fh.readline()
-    except OSError as e:
+        with open(path, encoding='utf-8') as fh: full = fh.read()
+    except (OSError, UnicodeDecodeError) as e:
         return 3, f'CORRUPT: 지도 파일을 읽을 수 없음({type(e).__name__})'
+    txt = full.split('\n', 1)[0]
     m = re.match(r'# codemap \S+ commit=([0-9a-f]{40}) short=[0-9a-f]{7} generated=(\d{4}-\d\d-\d\dT\d\d:\d\dZ)', txt)
     if not m: return 3, 'CORRUPT: 헤더에 commit(40자)·generated 가 없거나 모양이 다름'
     try: when = datetime.datetime.strptime(m.group(2), '%Y-%m-%dT%H:%MZ').replace(tzinfo=datetime.timezone.utc)
     except ValueError: return 3, 'CORRUPT: generated 시각을 읽을 수 없음'
+    ok, why = body_ok(full)
+    if not ok: return 3, f'CORRUPT: 본문 무결성 실패 — {why}'
     now = datetime.datetime.now(datetime.timezone.utc)
     if when > now + datetime.timedelta(minutes=5): return 3, f'CORRUPT: 생성 시각이 미래({m.group(2)})'
     age = (now - when).total_seconds() / 3600

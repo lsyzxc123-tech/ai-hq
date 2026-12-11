@@ -1,7 +1,7 @@
 """인수인계 상태 카드 시제품 (읽기 전용, 운영 연결·비용 0).
 생성: python -I statecard.py [--notes handoff_notes.json] owner/repo [owner/repo ...]
 검증: python -I statecard.py --verify card.md
-      종료코드 0 FRESH / 1 STALE(HEAD·PR 추가·종료·head·draft 변경) / 2 UNKNOWN(조회 실패·불완전 카드) / 3 CORRUPT(없음·손상·확인 0건)
+      종료코드 0 FRESH / 1 STALE(HEAD·PR 추가·종료·head·draft 변경, 승인 원장·결정 기록 원본 변경, 유효기간 24시간 초과) / 2 UNKNOWN(조회 실패·불완전 카드) / 3 CORRUPT(없음·손상·확인 0건)
 생성 종료코드: 0 완전 / 2 불완전(필수 조회 실패가 있어 UNKNOWN 표시)
 - 자동 칸(사실): 기본 브랜치 HEAD, 열린 PR head·draft·갱신 시각, 보관함 결정 기록 최근 N줄(원문 인용)
 - 사람 칸(notes 파일): 다음 작업·주요 미해결 결함·HOLD 메모. 작성자·작성 시각·기준 SHA 없으면 '미기재', 기준 SHA가 지금과 다르면 낡음 표시
@@ -43,9 +43,20 @@ LEDGER = ('lsyzxc123-tech/ai-hq-inbox', 'ledger.jsonl')
 DONE = ('COMPLETED', 'RUNNING', 'EXECUTED')   # HOLD 메모와 모순되는 원장 상태
 OPEN = ('QUEUED', 'BLOCKED')
 
-def load_rows(src, raw=None):
-    txt = raw if raw is not None else gh(f'repos/{src[0]}/contents/{src[1]}', raw=True)
-    return [json.loads(l) for l in txt.splitlines() if l.strip()]
+def load_source(src):
+    """원본 파일을 한 번의 API 응답으로 읽어 (행 목록, blob SHA) 를 돌려준다. 내용과 지문이 같은 응답에서 나와 읽는 사이 바뀌는 틈이 없다.
+    1MB 를 넘어 내용이 안 오면 예외(UNKNOWN 처리)."""
+    import base64
+    r = gh(f'repos/{src[0]}/contents/{src[1]}')
+    if r.get('encoding') != 'base64' or 'content' not in r: raise ValueError('내용을 받지 못함(크기 초과 등)')
+    txt = base64.b64decode(r['content']).decode('utf-8')
+    if not FULL.fullmatch(str(r.get('sha', ''))): raise ValueError('blob SHA 없음')
+    return [json.loads(l) for l in txt.splitlines() if l.strip()], r['sha']
+
+def source_blob_sha(src):
+    r = gh(f'repos/{src[0]}/contents/{src[1]}'); sha = str(r.get('sha', ''))
+    if not FULL.fullmatch(sha): raise ValueError('blob SHA 없음')
+    return sha
 
 def latest_by_key(rows):
     last = {}
@@ -107,9 +118,8 @@ def pr_state_live(ref):
         p = gh(f'repos/{repo}/pulls/{n}'); return {'state': p['state'], 'merged': bool(p.get('merged')), 'head': p['head']['sha']}
     except Exception: return None
 
-def decisions_block(n=5):
+def decisions_block(rows, n=5):
     repo, path = DECISIONS
-    rows = [json.loads(l) for l in gh(f'repos/{repo}/contents/{path}', raw=True).splitlines() if l.strip()]
     out = [f"\n## 승인·HOLD 원본 기록 (최근 {n}줄 인용 — 원본 {repo}/{path} 가 정본, 이 카드는 대체 못 함)"]
     for r in rows[-n:]:
         out.append(f"- {r.get('id')} {r.get('at')} · {clean(r.get('subject',''), 70)} · 결정: {clean(r.get('ruling',''), 90)}")
@@ -133,9 +143,26 @@ def notes_block(path, cur):
             out.append(f"- {label}: {clean(r['text'], 120)} — {r['author']} {r['at']} 기준 `{r['base_sha'][:7]}`{stale}")
     return out
 
+STRUCT = (re.compile(r'^(- \S+ HEAD `)([0-9a-f]{40})(` )'),                         # 저장소 기본 브랜치 HEAD 줄(API 값)
+          re.compile(r'^(  - PR#\d+ (?:draft|ready) head `)([0-9a-f]{40})(` )'),       # 열린 PR head 줄(API 값)
+          re.compile(r'^(- (?:decisions|ledger) \S+ blob `)([0-9a-f]{40})(`)$'))         # 원본 지문 줄(API 값)
+
 def redact(text):
-    """카드 전체(자동 칸·사람 칸·경고)에서 시크릿 모양을 마지막에 한 번 더 지운다."""
-    return SECRET.sub(lambda m: m.group(0) if FULL.fullmatch(m.group(0)) else '[가림]', text)   # git SHA(40자 소문자 16진)는 시크릿이 아니라 남긴다
+    """카드 전체에서 시크릿 모양을 지운다. 40자 16진수를 통째로 예외 처리하지 않는다:
+    예외는 API 에서 받은 **구조 필드**(HEAD·PR head·원본 지문) 줄의 SHA 한 칸뿐이고, 사람 메모·경고·제목·문서에 있는 40자 16진수는 가린다."""
+    out = []
+    for line in text.split('\n'):
+        keep = None
+        for rx in STRUCT:
+            m = rx.match(line)
+            if m: keep = m; break
+        if keep:
+            a, sha, z = keep.group(1), keep.group(2), line[keep.end(2):]
+            out.append(redact_plain(a) + sha + redact_plain(z))
+        else: out.append(redact_plain(line))
+    return '\n'.join(out)
+
+def redact_plain(t): return SECRET.sub('[가림]', t)
 
 def make(repos, notes):
     failures = []
@@ -148,16 +175,21 @@ def make(repos, notes):
             if '불완전' in blk[2]: failures.append(f'{r} PR 목록 불완전')
         except Exception as e:
             failures.append(f'{r} 조회 실패'); lines += [f"\n## {r}", f"- 조회 실패(UNKNOWN): {type(e).__name__}"]
-    try: lines += decisions_block()
+    decs = ledger = None; fp = []
+    try:
+        decs, dsha = load_source(DECISIONS); lines += decisions_block(decs); fp.append(('decisions', DECISIONS, dsha))
     except Exception as e: failures.append('결정 기록 조회 실패'); lines += ["\n## 승인·HOLD 원본 기록", f"- 조회 실패(UNKNOWN): {type(e).__name__}"]
-    try: ledger = load_rows(LEDGER); lines += ledger_block(ledger)
-    except Exception as e: ledger = None; failures.append('승인 원장 조회 실패'); lines += ["\n## 승인 원장 열린 항목", f"- 조회 실패(UNKNOWN): {type(e).__name__}"]
+    try:
+        ledger, lsha = load_source(LEDGER); lines += ledger_block(ledger); fp.append(('ledger', LEDGER, lsha))
+    except Exception as e: failures.append('승인 원장 조회 실패'); lines += ["\n## 승인 원장 열린 항목", f"- 조회 실패(UNKNOWN): {type(e).__name__}"]
+    if fp:
+        lines += ["\n## 원본 기록 지문 (verify 가 원본과 다시 대조 — 원장·결정 기록이 카드 생성 뒤 바뀌면 STALE)"]
+        lines += [f"- {name} {src[0]}/{src[1]} blob `{sha}`" for name, src, sha in fp]
     lines += notes_block(notes, cur)
     if notes:
         with open(notes, encoding='utf-8') as fh: items = json.load(fh)
         try:
-            decs = load_rows(DECISIONS)
-            w = reconcile(items, decs, ledger or [], pr_state_live) if ledger is not None else ['원장을 못 읽어 대조 불가(UNKNOWN)']
+            w = reconcile(items, decs, ledger, pr_state_live) if (ledger is not None and decs is not None) else ['원장·결정 기록을 못 읽어 대조 불가(UNKNOWN)']
         except Exception as e: w = [f'대조 실패(UNKNOWN): {type(e).__name__}']; failures.append('대조 실패')
         lines += ['\n## 원장·결정 기록 대조 (사람 칸 ↔ 원본)'] + ([f'- ⚠ {x}' for x in w] if w else ['- 불일치 없음 (대조한 ref 기준)'])
     head = [f"# 상태 카드 — 생성 {now().strftime('%Y-%m-%dT%H:%MZ')} (자동 칸=사실, 사람 칸=표시된 것만. 원본 승인 기록·결정 기록·원장을 대체하지 않으며 승인·권한 근거 아님. 실행 직전 `--verify` 필수)",
@@ -173,10 +205,14 @@ def parse_card(txt):
     if when > now() + datetime.timedelta(minutes=5): raise ValueError(f'생성 시각이 미래({m.group(1)})')
     if len(lines) < 2 or not lines[1].startswith('# 완전성:'): raise ValueError('완전성 줄이 없다')
     complete = lines[1].startswith('# 완전성: 완전')
-    repos, repo = {}, None
+    repos, repo, sources = {}, None, {}
     for line in lines[2:]:
         m = re.match(r'## (\S+/\S+)$', line)
         if m: repo = m.group(1); repos[repo] = {'main': None, 'prs': {}, 'listed_complete': True}; continue
+        m = re.match(r'- (decisions|ledger) ([^/\s]+/[^/\s]+)/(\S+) blob `([0-9a-f]+)`$', line)
+        if m:
+            if not FULL.fullmatch(m.group(4)): raise ValueError('원본 지문이 전체 SHA 가 아니다')
+            sources[m.group(1)] = ((m.group(2), m.group(3)), m.group(4)); continue
         if repo is None: continue
         m = re.search(r'- (\S+) HEAD `([0-9a-f]+)`', line)
         if m:
@@ -187,17 +223,25 @@ def parse_card(txt):
         if m:
             if not FULL.fullmatch(m.group(3)): raise ValueError(f'{repo} PR#{m.group(1)} head 가 전체 SHA 가 아니다(축약 SHA 금지)')
             repos[repo]['prs'][int(m.group(1))] = (m.group(3), m.group(2) == 'draft')
-    return repos, complete
+    return repos, complete, sources, when
 
-def verify(path):
+def verify(path, max_age_h=24):
     """종료코드: 0 FRESH / 1 STALE(바뀐 것 있음) / 2 UNKNOWN(조회 실패·불완전 카드) / 3 CORRUPT(없음·손상·확인 0건). 확인 0건은 절대 FRESH 가 아니다."""
     try:
         with open(path, encoding='utf-8') as fh: txt = fh.read()
-        repos, complete = parse_card(txt)
+        repos, complete, sources, when = parse_card(txt)
     except (OSError, ValueError) as e:
         print(f'CORRUPT — 카드를 검증할 수 없음: {e}'); return 3
     if not repos: print('CORRUPT — 확인한 항목이 0건(저장소 섹션 없음)'); return 3
+    if complete and set(sources) != {'decisions', 'ledger'}: print('CORRUPT — 완전하다고 표시된 카드에 원본 기록 지문(decisions·ledger)이 없다'); return 3
     checked = bad = unknown = 0
+    age_h = (now() - when).total_seconds() / 3600
+    if age_h > max_age_h: bad += 1; print(f'EXPIRED 카드 유효기간 초과({age_h:.1f}시간 > {max_age_h}시간, 미래 허용 오차 5분)')
+    for name, (src, sha) in sorted(sources.items()):
+        try:
+            cur = source_blob_sha(src); checked += 1
+            if cur != sha: bad += 1; print(f'ORIGINAL-CHANGED {name} {src[0]}/{src[1]}: 카드 {sha[:7]} / 현재 {cur[:7]} (원본이 카드 생성 뒤 바뀜)')
+        except Exception as e: unknown += 1; print(f'UNKNOWN {name} 원본 조회 실패: {type(e).__name__}')
     if not complete: unknown += 1; print('UNKNOWN 이 카드는 생성 때 이미 불완전(조회 실패)')
     for repo, c in repos.items():
         if c['main'] is None: print(f'CORRUPT 카드에 {repo} main HEAD 가 없다'); return 3
@@ -228,7 +272,9 @@ def verify(path):
 if __name__ == '__main__':
     if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
     a = sys.argv[1:]
-    if a and a[0] == '--verify': sys.exit(verify(a[1]))
+    if a and a[0] == '--verify':
+        age = int(a[a.index('--max-age-hours') + 1]) if '--max-age-hours' in a else 24
+        sys.exit(verify(a[1], age))
     notes = None
     if '--notes' in a: i = a.index('--notes'); notes = a[i + 1]; del a[i:i + 2]
     text, code = make(a, notes)

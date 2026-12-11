@@ -1,6 +1,6 @@
 """tools/devmap (코드 지도·인수인계 카드) 시험. 임시 저장소·가짜 gh 만 쓴다(네트워크 없음).
 자격증명 모양 문자열은 저장소 유출 검사(test_hq_phase8)에 걸리므로 실행 시 조합한다."""
-import datetime, json, os, subprocess, sys, tempfile, unittest
+import base64, contextlib, datetime, io, json, os, re, subprocess, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'devmap'))
 import codemap, statecard
@@ -107,6 +107,53 @@ class CodeMap(unittest.TestCase):
         p = self.mapfile(d, lambda t: __import__('re').sub(r'generated=\S+', f'generated={future}', t, count=1))
         code, msg = codemap.check(d, p); self.assertEqual(code, 3); self.assertIn('미래', msg)
 
+    # --- D2: 생성 전에 전체 SHA 확정, 이후 분석은 그 SHA 만
+    def test_head_moving_during_generation_does_not_mix_commits(self):
+        d = mkrepo({'a.py': 'def old_fn():\n    pass\n'}); old = G(d, 'rev-parse', 'HEAD')
+        real = codemap.blobs
+        def moving(root, rev, files):
+            out = real(root, rev, files)          # 이 커밋의 내용을 읽은 직후에 HEAD 가 움직인다
+            write(os.path.join(root, 'a.py'), 'def new_fn():\n    pass\n'); G(root, 'commit', '-qam', 'moved')
+            return out
+        codemap.blobs = moving
+        try: out = codemap.render(d)
+        finally: codemap.blobs = real
+        new = G(d, 'rev-parse', 'HEAD'); self.assertNotEqual(old, new)
+        self.assertIn(f'commit={old}', out.splitlines()[0]); self.assertIn('old_fn', out); self.assertNotIn('new_fn', out)
+        self.assertIn('주의: 생성 중 HEAD 가', out); self.assertIn(new[:7], out)
+    def test_analysis_uses_only_the_pinned_sha_not_a_moving_name(self):
+        d = mkrepo({'a.py': 'def one():\n    pass\n'}); sha = codemap.resolve(d, 'HEAD')
+        seen = []; real = codemap.blobs
+        def spy(root, rev, files): seen.append(rev); return real(root, rev, files)
+        codemap.blobs = spy
+        try: codemap.render(d)
+        finally: codemap.blobs = real
+        self.assertEqual(seen, [sha]); self.assertRegex(seen[0], r'^[0-9a-f]{40}$')
+    def test_symbolic_name_is_resolved_to_full_sha_and_bad_name_fails(self):
+        d = mkrepo({'a.py': 'X=1\n'}); self.assertRegex(codemap.resolve(d, 'HEAD'), r'^[0-9a-f]{40}$')
+        with self.assertRaises(subprocess.CalledProcessError): codemap.resolve(d, 'no-such-ref')
+
+    # --- D5: 본문 누락·절단 탐지 (헤더 일치만으로 무결성 확정 금지)
+    def intact(self):
+        d = mkrepo({'a.py': 'import b\n', 'b.py': 'X=1\n', 'c.py': 'Y=2\n'}); return d, codemap.render(d)
+    def test_intact_map_passes_body_check(self):
+        d, txt = self.intact(); self.assertEqual(codemap.check(d, tmpfile('m.txt', txt))[0], 0)
+    def test_truncated_map_with_valid_header_is_corrupt(self):
+        d, txt = self.intact(); cut = txt.rsplit('\n', 3)[0] + '\n'   # 헤더는 멀쩡, 끝 줄(들) 절단
+        code, msg = codemap.check(d, tmpfile('m.txt', cut)); self.assertEqual(code, 3); self.assertIn('본문 무결성', msg)
+    def test_missing_middle_row_is_corrupt(self):
+        d, txt = self.intact(); lines = txt.split('\n'); i = next(k for k, l in enumerate(lines) if l.startswith('b.py|')); del lines[i]
+        self.assertEqual(codemap.check(d, tmpfile('m.txt', '\n'.join(lines)))[0], 3)
+    def test_edited_row_is_corrupt(self):
+        d, txt = self.intact(); self.assertEqual(codemap.check(d, tmpfile('m.txt', txt.replace('c.py|', 'c.py|조작된 설명 ', 1)))[0], 3)
+    def test_missing_integrity_line_or_end_marker_is_corrupt(self):
+        d, txt = self.intact()
+        no_int = '\n'.join(l for l in txt.split('\n') if not l.startswith('# 무결성:'))
+        self.assertEqual(codemap.check(d, tmpfile('m.txt', no_int))[0], 3)
+        self.assertEqual(codemap.check(d, tmpfile('m.txt', txt.replace('# END rows=3\n', '')))[0], 3)
+    def test_limitation_is_written_in_the_map_itself(self):
+        d, txt = self.intact(); self.assertIn('헤더 일치만으로 본문을 보증하지 않는다', txt); self.assertIn('악의적 재생성은 못 막음', txt)
+
 class MaskCorpus(unittest.TestCase):
     """가림 패턴 오탐(멀쩡한 줄을 가림)·미탐(위험한 줄을 놓침) 목록."""
     MUST_MASK = ["api_" + "key = abcdef1234567890", "gh" + "p_" + "A" * 24, "sk" + "-" + "b" * 20, "AK" + "IA" + "C" * 16,
@@ -163,19 +210,27 @@ class Notes(unittest.TestCase):
     def test_no_notes_is_unrecorded_not_invented(self): self.assertIn('미기재', '\n'.join(statecard.notes_block(None, {})))
     def test_secret_in_title_masked(self): self.assertEqual(statecard.clean('tok' + 'en = abcdef123456', 50), '[가림]')
 
-def card_text(repos, complete=True, when=None, short=False):
+LEDGER_SRC = ('lsyzxc123-tech/ai-hq-inbox', 'ledger.jsonl'); DEC_SRC = ('lsyzxc123-tech/ai-hq-inbox', 'decisions/2026-12.jsonl')
+LSHA, DSHA = 'd' * 40, 'e' * 40
+
+def card_text(repos, complete=True, when=None, short=False, sources=True):
     when = when or datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
     out = [f'# 상태 카드 — 생성 {when} (x)', '# 완전성: ' + ('완전' if complete else '불완전 — UNKNOWN: x')]
     for repo, (main, prs) in repos.items():
         out += ['', f'## {repo}', f"- main HEAD `{main[:7] if short else main}` (t) m", f'- 열린 PR {len(prs)}개 · 목록 완전']
         for n, (head, draft) in prs.items(): out.append(f"  - PR#{n} {'draft ' if draft else 'ready '}head `{head}` 갱신 t x")
+    if sources:
+        out += ['', '## 원본 기록 지문', f'- decisions {DEC_SRC[0]}/{DEC_SRC[1]} blob `{DSHA}`', f'- ledger {LEDGER_SRC[0]}/{LEDGER_SRC[1]} blob `{LSHA}`']
     return '\n'.join(out) + '\n'
+
+def contents_json(rows, sha):
+    return {'encoding': 'base64', 'sha': sha, 'content': base64.b64encode('\n'.join(json.dumps(r, ensure_ascii=False) for r in rows).encode('utf-8')).decode()}
 
 class Verify(unittest.TestCase):
     """실제 gh 대신 가짜. now = 현재 GitHub 상태."""
     def setUp(self): self.orig = statecard.gh
     def tearDown(self): statecard.gh = self.orig
-    def fake(self, main=A, prs=None, fail=False, closed=None):
+    def fake(self, main=A, prs=None, fail=False, lsha=LSHA, dsha=DSHA, src_fail=False):
         prs = prs if prs is not None else {5: (B, True)}
         def gh(path, raw=False):
             if fail: raise OSError('down')
@@ -183,11 +238,19 @@ class Verify(unittest.TestCase):
             if path == 'repos/o/r/commits/main': return {'sha': main}
             if path.startswith('repos/o/r/pulls?state=open'):
                 return [{'number': n, 'draft': d, 'head': {'sha': h}} for n, (h, d) in prs.items()]
-            if path.startswith('repos/o/r/pulls/'): return closed or {'state': 'closed', 'merged': False}
+            if path.startswith('repos/o/r/pulls/'): return {'state': 'closed', 'merged': False}
+            if path == f'repos/{LEDGER_SRC[0]}/contents/{LEDGER_SRC[1]}':
+                if src_fail: raise OSError('403')
+                return {'sha': lsha}
+            if path == f'repos/{DEC_SRC[0]}/contents/{DEC_SRC[1]}':
+                if src_fail: raise OSError('403')
+                return {'sha': dsha}
             raise AssertionError(path)
         statecard.gh = gh
-    def run_(self, text, **kw):
-        self.fake(**kw); return statecard.verify(tmpfile('c.md', text))
+    def run_(self, text, max_age=24, **kw):
+        self.fake(**kw); buf = io.StringIO()
+        with contextlib.redirect_stdout(buf): code = statecard.verify(tmpfile('c.md', text), max_age)
+        self.out = buf.getvalue(); return code
     def test_fresh(self): self.assertEqual(self.run_(card_text({'o/r': (A, {5: (B, True)})})), 0)
     def test_zero_checked_is_never_fresh(self):
         self.assertEqual(self.run_('# 상태 카드 — 생성 ' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ') + ' (x)\n# 완전성: 완전\n'), 3)
@@ -196,8 +259,8 @@ class Verify(unittest.TestCase):
         self.assertEqual(self.run_(''), 3); self.assertEqual(self.run_('아무 글\n'), 3)
     def test_future_creation_time_is_corrupt(self):
         future = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)).strftime('%Y-%m-%dT%H:%MZ')
-        self.assertEqual(self.run_(card_text({'o/r': (A, {})}, when=future)), 3)
-    def test_short_sha_in_card_is_corrupt(self): self.assertEqual(self.run_(card_text({'o/r': (A, {})}, short=True)), 3)
+        self.assertEqual(self.run_(card_text({'o/r': (A, {})}, when=future), prs={}), 3)
+    def test_short_sha_in_card_is_corrupt(self): self.assertEqual(self.run_(card_text({'o/r': (A, {})}, short=True), prs={}), 3)
     def test_lookup_failure_is_unknown_not_fresh(self): self.assertEqual(self.run_(card_text({'o/r': (A, {5: (B, True)})}), fail=True), 2)
     def test_incomplete_card_is_unknown(self): self.assertEqual(self.run_(card_text({'o/r': (A, {})}, complete=False), prs={}), 2)
     def test_main_moved_is_stale(self): self.assertEqual(self.run_(card_text({'o/r': (A, {})}), main=C, prs={}), 1)
@@ -206,35 +269,109 @@ class Verify(unittest.TestCase):
     def test_pr_head_change_detected(self): self.assertEqual(self.run_(card_text({'o/r': (A, {5: (B, True)})}), prs={5: (C, True)}), 1)
     def test_draft_state_change_detected(self): self.assertEqual(self.run_(card_text({'o/r': (A, {5: (B, True)})}), prs={5: (B, False)}), 1)
     def test_hundred_open_prs_is_unknown_not_fresh(self):
-        prs = {n: (A, False) for n in range(1, 101)}
-        self.assertEqual(self.run_(card_text({'o/r': (A, prs)}), prs=prs), 2)
+        prs = {n: (A, False) for n in range(1, 101)}; self.assertEqual(self.run_(card_text({'o/r': (A, prs)}), prs=prs), 2)
+    # --- D1: 승인 원장·결정 기록 원본 변경 탐지
+    def test_ledger_only_changed_is_stale(self):
+        self.assertEqual(self.run_(card_text({'o/r': (A, {})}), prs={}, lsha='f' * 40), 1); self.assertIn('ORIGINAL-CHANGED ledger', self.out)
+    def test_decisions_only_changed_is_stale(self):
+        self.assertEqual(self.run_(card_text({'o/r': (A, {})}), prs={}, dsha='f' * 40), 1); self.assertIn('ORIGINAL-CHANGED decisions', self.out)
+        self.assertNotIn('ledger', self.out.replace('ledger.jsonl', ''))
+    def test_source_lookup_failure_is_unknown(self):
+        self.assertEqual(self.run_(card_text({'o/r': (A, {})}), prs={}, src_fail=True), 2); self.assertIn('원본 조회 실패', self.out)
+    def test_complete_card_without_source_fingerprints_is_corrupt(self):
+        self.assertEqual(self.run_(card_text({'o/r': (A, {})}, sources=False), prs={}), 3)
+    def test_fingerprint_line_with_nested_path_keeps_repo_and_path_split(self):
+        repos, complete, sources, when = statecard.parse_card(card_text({'o/r': (A, {})}))
+        self.assertEqual(sources['decisions'][0], DEC_SRC); self.assertEqual(sources['ledger'][0], LEDGER_SRC)
+    # --- D4: 유효기간
+    def old_card(self, hours):
+        w = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)).strftime('%Y-%m-%dT%H:%MZ')
+        return card_text({'o/r': (A, {})}, when=w)
+    def test_card_older_than_24h_is_stale_even_if_everything_matches(self):
+        self.assertEqual(self.run_(self.old_card(25), prs={}), 1); self.assertIn('EXPIRED', self.out)
+    def test_card_within_24h_is_fresh_and_limit_is_configurable(self):
+        self.assertEqual(self.run_(self.old_card(23), prs={}), 0)
+        self.assertEqual(self.run_(self.old_card(3), prs={}, max_age=2), 1)
+    def test_small_future_clock_skew_is_tolerated_but_large_is_corrupt(self):
+        near = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=2)).strftime('%Y-%m-%dT%H:%MZ')
+        self.assertEqual(self.run_(card_text({'o/r': (A, {})}, when=near), prs={}), 0)
+        far = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=20)).strftime('%Y-%m-%dT%H:%MZ')
+        self.assertEqual(self.run_(card_text({'o/r': (A, {})}, when=far), prs={}), 3)
 
 class Make(unittest.TestCase):
-    def setUp(self): self.orig = (statecard.gh, statecard.load_rows)
-    def tearDown(self): statecard.gh, statecard.load_rows = self.orig
-    def test_required_repo_failure_marks_card_incomplete_unknown(self):
+    def setUp(self): self.orig = statecard.gh
+    def tearDown(self): statecard.gh = self.orig
+    def gh_for(self, ledger_rows=(), dec_rows=(), lsha=LSHA, dsha=DSHA, prs=(), title='m', fail_repos=()):
         def gh(path, raw=False):
-            if path == 'repos/o/bad': raise OSError('down')
+            m = re.match(r'repos/o/(\w+)$', path)
+            if m and m.group(1) in fail_repos: raise OSError('down')
             if path == 'repos/o/r': return {'default_branch': 'main'}
-            if path == 'repos/o/r/commits/main': return {'sha': A, 'commit': {'committer': {'date': 't'}, 'message': 'm'}}
-            if path.startswith('repos/o/r/pulls?'): return []
+            if path == 'repos/o/r/commits/main': return {'sha': A, 'commit': {'committer': {'date': 't'}, 'message': title}}
+            if path.startswith('repos/o/r/pulls?'): return list(prs)
+            if path == f'repos/{LEDGER_SRC[0]}/contents/{LEDGER_SRC[1]}': return contents_json(ledger_rows, lsha)
+            if path == f'repos/{DEC_SRC[0]}/contents/{DEC_SRC[1]}': return contents_json(dec_rows, dsha)
+            if path.startswith('repos/o/') and fail_repos: raise OSError('down')
             raise AssertionError(path)
-        statecard.gh = gh; statecard.load_rows = lambda src, raw=None: []
+        return gh
+    def test_required_repo_failure_marks_card_incomplete_unknown(self):
+        statecard.gh = self.gh_for(fail_repos=('bad',))
         text, code = statecard.make(['o/r', 'o/bad'], None)
         self.assertEqual(code, 2); self.assertIn('# 완전성: 불완전 — UNKNOWN', text); self.assertIn('o/bad 조회 실패', text)
-    def test_whole_card_redacts_secrets_from_human_input_and_warnings_but_keeps_full_sha(self):
-        secret = 'gh' + 'p_' + 'Z' * 30
+    def test_make_records_source_fingerprints_and_roundtrips_to_fresh_then_stale(self):
+        statecard.gh = self.gh_for(ledger_rows=[{'seq': 1, 'key': 'k', 'state': 'QUEUED', 'task': 't'}], dec_rows=[{'id': 'D-1', 'subject': 's', 'ruling': 'r'}])
+        text, code = statecard.make(['o/r'], None); self.assertEqual(code, 0)
+        self.assertIn(f'blob `{LSHA}`', text); self.assertIn(f'blob `{DSHA}`', text)
+        p = tmpfile('c.md', text)
+        def fake_now(lsha):
+            def gh(path, raw=False):
+                if path == 'repos/o/r': return {'default_branch': 'main'}
+                if path == 'repos/o/r/commits/main': return {'sha': A}
+                if path.startswith('repos/o/r/pulls?'): return []
+                if 'ledger.jsonl' in path: return {'sha': lsha}
+                if 'decisions' in path: return {'sha': DSHA}
+                raise AssertionError(path)
+            return gh
+        buf = io.StringIO()
+        statecard.gh = fake_now(LSHA)
+        with contextlib.redirect_stdout(buf): self.assertEqual(statecard.verify(p), 0)
+        statecard.gh = fake_now('9' * 40)   # 원장만 바뀜
+        with contextlib.redirect_stdout(buf): self.assertEqual(statecard.verify(p), 1)
+    def test_source_without_content_is_unknown_not_silent(self):
+        base = self.gh_for()
         def gh(path, raw=False):
-            if path == 'repos/o/r': return {'default_branch': 'main'}
-            if path == 'repos/o/r/commits/main': return {'sha': A, 'commit': {'committer': {'date': 't'}, 'message': 'm'}}
-            if path.startswith('repos/o/r/pulls?'): return []
-            raise AssertionError(path)
-        statecard.gh = gh; statecard.load_rows = lambda src, raw=None: []
-        notes = tmpfile('n.json', json.dumps({'next': [{'repo': 'o/r', 'text': 'x ' + secret, 'author': secret, 'at': secret, 'base_sha': A, 'ref': 'ref-' + secret}], 'holds': []}))
-        text, _ = statecard.make(['o/r'], notes)
-        self.assertNotIn(secret, text); self.assertIn(A, text)
+            if 'ledger.jsonl' in path: return {'sha': LSHA, 'encoding': 'none'}   # 1MB 초과 등
+            return base(path, raw)
+        statecard.gh = gh; text, code = statecard.make(['o/r'], None)
+        self.assertEqual(code, 2); self.assertIn('승인 원장 조회 실패', text)
+    # --- D3: 구조 필드 SHA 만 예외, 나머지 40자 16진수는 가림
+    def make_with(self, title='m', note_text='ok', author='a', ref=None, prs=()):
+        statecard.gh = self.gh_for(title=title, prs=prs)
+        n = {'repo': 'o/r', 'text': note_text, 'author': author, 'at': 't', 'base_sha': A}
+        if ref: n['ref'] = ref
+        return statecard.make(['o/r'], tmpfile('n.json', json.dumps({'next': [n], 'holds': []})))[0]
+    def test_structural_shas_are_kept(self):
+        pr = [{'number': 5, 'draft': True, 'head': {'sha': B}, 'title': 't', 'updated_at': 'u'}]
+        text = self.make_with(prs=pr); self.assertIn(f'HEAD `{A}`', text); self.assertIn(f'head `{B}`', text); self.assertIn(f'blob `{LSHA}`', text)
+    def test_40hex_in_human_memo_warning_and_titles_is_masked(self):
+        h = '1234567890abcdef' * 2 + '12345678'   # 40자 16진수
+        pr = [{'number': 5, 'draft': False, 'head': {'sha': B}, 'title': 'PR ' + h, 'updated_at': 'u'}]
+        text = self.make_with(title='커밋 ' + h, note_text='메모 ' + h, author=h, ref='ref-' + h, prs=pr)
+        self.assertNotIn(h, text); self.assertIn(f'HEAD `{A}`', text)
+    def test_forged_structural_line_in_memo_cannot_smuggle_hex(self):
+        h = 'abcdef0123456789' * 2 + 'abcdef01'
+        text = self.make_with(note_text="x\n- main HEAD `" + h + "` (t) m\n  - PR#9 draft head `" + h + "` 갱신")
+        self.assertNotIn(h, text)
+    def test_secret_straddling_truncation_is_not_leaked_in_fragments(self):
+        secret = 'gh' + 'p_' + 'Q' * 36
+        for pre in (5, 50, 55, 59, 70, 110, 118):
+            self.assertEqual(statecard.clean('x' * pre + secret, 60), '[가림]')
+        text = self.make_with(title='y' * 55 + secret, note_text='z' * 115 + secret)
+        self.assertNotIn('Q' * 6, text); self.assertNotIn('gh' + 'p_', text)
+    def test_whole_card_redacts_secrets_from_human_input_and_warnings(self):
+        secret = 'gh' + 'p_' + 'Z' * 30
+        text = self.make_with(note_text='x ' + secret, author=secret, ref='ref-' + secret); self.assertNotIn(secret, text)
     def test_card_header_says_it_does_not_replace_original_records(self):
-        statecard.gh = lambda path, raw=False: (_ for _ in ()).throw(OSError('x')); statecard.load_rows = lambda src, raw=None: []
+        statecard.gh = lambda path, raw=False: (_ for _ in ()).throw(OSError('x'))
         text, _ = statecard.make(['o/r'], None)
         self.assertIn('원본 승인 기록', text.splitlines()[0]); self.assertIn('승인·권한 근거 아님', text.splitlines()[0])
 
