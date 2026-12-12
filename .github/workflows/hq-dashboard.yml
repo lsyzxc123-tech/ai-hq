@@ -84,4 +84,5 @@ jobs:
         working-directory: ai-hq
         env:
           HQ_DASHBOARD_TOKEN: ${{ secrets.HQ_DASHBOARD_TOKEN }}
+          HQ_SITE_CNAME: ${{ vars.HQ_SITE_CNAME }}   # 선택: 사용자 지정 도메인 (비우면 github.io 주소 그대로)
         run: bash dashboard/publish_site.sh
