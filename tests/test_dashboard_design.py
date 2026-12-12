@@ -61,5 +61,56 @@ class SharedTokens(unittest.TestCase):
         self.assertNotIn("#ddd", page)
 
 
+class StatusSeven(unittest.TestCase):
+    """상태 7종 표시 (12-12): 판정 값은 그대로, 보여 주는 이름만 7종. 색·기호·글자를 같이 쓴다."""
+    CODES = ("PASS", "FAIL", "HOLD", "RUNNING", "UNKNOWN", "NOT_RUN", "APPROVAL_REQUIRED")
+
+    def block(self):
+        return PAGE[PAGE.index("const ST7 = {"):PAGE.index("const st7Code")]
+
+    def test_seven_codes_with_symbol_and_words(self):
+        b = self.block()
+        for c in self.CODES:
+            self.assertRegex(b, c + r": \['[^']+', '[^']+', '[^']+'\]", c)
+            self.assertIn(".hq-st7." + c, PAGE, c)
+
+    def test_every_existing_value_is_mapped(self):
+        b = self.block()
+        for v in ("'초록'", "'노랑'", "'빨강'", "'막힘'", "'모름'", "'정상'", "'오래됨'", "'보고 없음'", "'대기'", "'처리 중'", "'완료'", "'승인 필요'", "'취소'",
+                  "COMPLETED", "RUNNING", "RECEIVED", "QUEUED", "AWAITING_APPROVAL", "BLOCKED", "FAILED", "CANCELLED",
+                  "done", "active", "blocked", "todo", "paused", "quarantined", "idea", "archived", "'좋음'", "'주의'", "'나쁨'"):
+            self.assertIn(v, b, v)
+
+    def test_unmapped_falls_back_to_unknown_not_pass(self):
+        self.assertIn("|| 'UNKNOWN';", PAGE[PAGE.index("const st7Code"):][:120])
+
+    def test_original_value_kept_in_title(self):
+        self.assertIn("' · 원래 표시: ' + raw", PAGE)
+
+    def test_status_views_use_badge(self):
+        for name in ("runLamps", "projStatus", "ledgerList", "phases", "autonomy", "matrix", "orgTree", "chatEntry"):
+            body = PAGE[PAGE.index("hq('" + name + "'"):]
+            body = body[:body.index("\n});")]
+            self.assertIn("st7(", body, name)
+
+
+class CostUnknownShown(unittest.TestCase):
+    """비용 미확인 (12-12): 못 읽은 장부를 0원처럼 보이지 않게. 합계 계산(cost_total)은 그대로."""
+
+    def test_reads_cost_unknown_dataset(self):
+        self.assertIn("dash.data('cost_unknown')", PAGE)
+        self.assertIn("unreadable_ledgers", PAGE)
+
+    def test_kpi_matrix_bars_show_gap(self):
+        for name in ("dsKpis", "matrix", "bars"):
+            body = PAGE[PAGE.index("hq('" + name + "'"):]
+            body = body[:body.index("\n});")]
+            self.assertIn("costGaps()", body, name)
+        self.assertIn("0원이 아님", PAGE)
+
+    def test_total_calc_unchanged(self):
+        self.assertIn("return Math.round(costs.filter((r) => r.month === m).reduce((s, r) => s + Number(r.cost_usd), 0) * 100) / 100;", PAGE)
+
+
 if __name__ == "__main__":
     unittest.main()

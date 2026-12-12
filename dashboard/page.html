@@ -444,7 +444,7 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 .ds-list a.go{font-size:12px;color:var(--ds-accent);white-space:nowrap}
 /* 단계 줄 (Gantt 형): 칸 = 단계, 채움 = 완료 항목 비율 */
 .ds-phases{display:grid;gap:8px}
-.ds-ph{display:grid;grid-template-columns:2.4em minmax(0,1fr) 4.6em;gap:8px;align-items:center;font-size:12px}
+.ds-ph{display:grid;grid-template-columns:2.4em minmax(0,1fr) auto;gap:8px;align-items:center;font-size:12px}
 .ds-ph .n{color:var(--ds-fg-2);white-space:nowrap}
 .ds-ph .tr{height:8px;border-radius:2px;background:var(--cds-chart-grid);overflow:hidden}
 .ds-ph .tr i{display:block;height:100%;background:var(--ds-accent)}
@@ -484,6 +484,17 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 .ds-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.ds-kpi{min-height:84px;padding:10px 12px}.ds-kpi .v{font-size:22px}
 .ds-status{grid-template-columns:auto minmax(0,1fr)}.ds-status .ds-badge{grid-column:1/-1;justify-self:start}
 .ds-mx .opt{display:none}.ds-mx{font-size:12px}.ds-mx td,.ds-mx th{padding:6px 3px}.ds-mx td .ds-cell+.ds-cell{margin-left:0}}
+/* 상태 7종 (12-12): 색 + 기호 + 글자. 기존 판정 값은 그대로 두고 보여 주는 이름만 맞춘다 */
+.hq{--ds-appr:#c4a3ff}
+.hq-st7{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px 0 5px;border-radius:4px;border:1px solid currentColor;font-size:11px;font-weight:600;line-height:1;white-space:nowrap;background:color-mix(in srgb,currentColor 12%,transparent);vertical-align:middle}
+.hq-st7::before{content:attr(data-i);font-weight:700}
+.hq-st7 .ko{font-weight:400;opacity:.85}
+.hq-st7.PASS{color:var(--ds-ok)}.hq-st7.FAIL{color:var(--ds-bad)}.hq-st7.HOLD{color:var(--ds-warn)}.hq-st7.RUNNING{color:var(--ds-accent)}
+.hq-st7.UNKNOWN,.hq-st7.NOT_RUN{color:var(--ds-fg-3);background:transparent}.hq-st7.NOT_RUN{border-style:dashed}
+.hq-st7.APPROVAL_REQUIRED{color:var(--ds-appr)}
+.ds-mx td .hq-st7+.hq-st7{margin-left:6px}
+.ds-legend .hq-st7{font-weight:500}
+.hq-dot.run{background:var(--ds-accent);opacity:1}
 </style>
 
 <div class='hq'>
@@ -889,12 +900,50 @@ dash.draw('rmRing', (el) => { const d = dash.data('roadmap_total'); el.style.set
 dash.draw('builtAt', (el) => { const d = dash.data('built'); el.textContent = d.status === 'ok' && d.data[0] ? d.data[0].built_kst : '—'; });
 
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// ---- 상태 7종 (12-12): 기존 판정 값은 바꾸지 않고 보여 주는 이름만 7종으로 맞춘다. 원래 표시는 title 에 남김 ----
+const ST7 = {
+  PASS: ['✓', '정상', '정상 · 검증 통과'], FAIL: ['✕', '실패', '실패 · 바로 확인 필요'],
+  HOLD: ['‖', '보류', '보류 · 조건이 풀릴 때까지 멈춤 또는 확인 대기'], RUNNING: ['▶', '실행 중', '실행 중 · 운영 또는 진행 중'],
+  UNKNOWN: ['?', '미확인', '미확인 · 자료가 없거나 못 읽음 (0 이나 정상으로 보지 않음)'], NOT_RUN: ['–', '미실행', '미실행 · 아직 안 돌렸거나 예정'],
+  APPROVAL_REQUIRED: ['!', '승인 필요', '승인 필요 · 사용자 결정 전에는 진행 안 함'],
+};
+const ST7_MAP = {  // 막힘·BLOCKED 는 실패가 아니라 보류로 통일
+  lamp: { '초록': 'PASS', '노랑': 'HOLD', '빨강': 'FAIL', '막힘': 'HOLD', '모름': 'UNKNOWN' },
+  report: { '정상': 'PASS', '막힘': 'HOLD', '오래됨': 'UNKNOWN', '보고 없음': 'UNKNOWN' },
+  ledger: { COMPLETED: 'PASS', RUNNING: 'RUNNING', RECEIVED: 'NOT_RUN', QUEUED: 'NOT_RUN', AWAITING_APPROVAL: 'APPROVAL_REQUIRED', BLOCKED: 'HOLD', FAILED: 'FAIL', CANCELLED: 'NOT_RUN' },
+  order: { '대기': 'NOT_RUN', '처리 중': 'RUNNING', '완료': 'PASS', '승인 필요': 'APPROVAL_REQUIRED', '막힘': 'HOLD', '취소': 'NOT_RUN' },
+  stage: { done: 'PASS', active: 'RUNNING', blocked: 'HOLD', todo: 'NOT_RUN' },
+  unit: { active: 'RUNNING', paused: 'HOLD', quarantined: 'HOLD', idea: 'NOT_RUN', archived: 'NOT_RUN' },
+  op: { '움직임': 'RUNNING', '조용함': 'NOT_RUN', '모름': 'UNKNOWN' },
+  health: { '좋음': 'PASS', '주의': 'HOLD', '나쁨': 'FAIL' },
+};
+const st7Code = (kind, raw) => (ST7_MAP[kind] || {})[raw] || 'UNKNOWN';
+const st7Dot = (kind, raw) => ({ PASS: 'ok', FAIL: 'bad', HOLD: 'warn', RUNNING: 'run' }[st7Code(kind, raw)] || '');
+const st7 = (kind, raw, ko, compact) => {
+  const code = st7Code(kind, raw), s = ST7[code], e = mk('span', 'hq-st7 ' + code);
+  e.dataset.i = s[0]; e.title = s[2] + (raw != null && raw !== '' ? ' · 원래 표시: ' + raw : '');
+  e.append(document.createTextNode(code)); if (!compact || ko) e.append(mk('span', 'ko', ko || s[1]));
+  return e;
+};
+const st7Legend = () => { const lg = mk('div', 'ds-legend'); for (const c of Object.keys(ST7)) { const e = mk('span', 'hq-st7 ' + c); e.dataset.i = ST7[c][0]; e.title = ST7[c][2]; e.append(document.createTextNode(c), mk('span', 'ko', ST7[c][1])); lg.append(e); } return lg; };
+// ---- 비용 미확인 (12-12): 못 읽은 장부·비용 모름 기록. 합계 계산은 그대로, 0원처럼 보이지 않게 따로 표시 ----
+const costGaps = () => { const d = dash.data('cost_unknown'); return (d.status === 'ok' && d.data ? d.data : []).filter((g) => (g.unreadable_ledgers || []).length || Number(g.unknown_records) > 0 || Number(g.undated_unknown) > 0); };
+const gapText = (g) => [(g.unreadable_ledgers || []).length ? '장부 ' + g.unreadable_ledgers.length + '개 못 읽음' : '', Number(g.unknown_records) > 0 ? '비용 모름 ' + g.unknown_records + '건' : '', Number(g.undated_unknown) > 0 ? '날짜 모름 ' + g.undated_unknown + '건' : ''].filter(Boolean).join(' · ');
 const failed = (el, d, what) => { el.replaceChildren(...(d.status === 'error' ? [mk('p', 'hq-empty', what + ' 자료를 읽지 못했습니다.')] : [mk('div', 'hq-sk'), mk('div', 'hq-sk'), mk('div', 'hq-sk')])); };
 
 hq('bars', (el) => {
   const d = { ...dash.data('cost_by_project') }; if (d.status === 'ok' && d.data) d.data = d.data.filter((r) => projOk(r.project));
   if (d.status !== 'ok' || !d.data) return failed(el, d, '비용');
-  if (!d.data.length) return el.replaceChildren(mk('p', 'hq-empty', '이번 달 기록된 비용이 없습니다.'));
+  const rp = dash.data('repos'), projOf = (repo) => { const r = rp.status === 'ok' && rp.data ? rp.data.find((x) => x.repo === repo) : null; return r && r.project ? r.project : '명단 밖 · ' + repo; };
+  const gaps = costGaps().filter((g) => projOk(projOf(g.repo)));
+  const gapRows = gaps.filter((g) => !d.data.some((r) => r.project === projOf(g.repo))).map((g) => {
+    const row = mk('div', 'hq-bar'), top = mk('div', 'top'), amt = mk('span', 'amt');
+    amt.append(st7('lamp', '모름', '비용 모름'));
+    top.append(mk('span', 'name', projOf(g.repo)), amt);
+    row.append(top, mk('div', 'parts', g.repo + ' ' + gapText(g) + ' — 0원이 아님, 합계에서 빠짐'));
+    return row;
+  });
+  if (!d.data.length) return el.replaceChildren(...(gapRows.length ? gapRows : [mk('p', 'hq-empty', '이번 달 기록된 비용이 없습니다.')]));
   const max = Math.max(...d.data.map((r) => Math.max(r.cost_usd, r.limit_usd))) * 1.08;
   el.replaceChildren(...d.data.map((r, i) => {
     const row = mk('div', 'hq-bar');
@@ -915,10 +964,12 @@ hq('bars', (el) => {
     track.setAttribute('role', 'img');
     track.setAttribute('aria-label', r.project + ' ' + usd(r.cost_usd) + ', 한도 ' + usd(r.limit_usd));
     const pct = Math.round(r.cost_usd / r.limit_usd * 100);
-    const note = mk('div', 'parts', '한도의 ' + pct + '% · ' + r.parts);
+    const g2 = gaps.filter((g) => projOf(g.repo) === r.project);
+    const note = mk('div', 'parts', '한도의 ' + pct + '% · ' + r.parts + (g2.length ? ' · 미확인: ' + g2.map((g) => g.repo + ' ' + gapText(g)).join(', ') + ' (실제보다 클 수 있음)' : ''));
+    if (g2.length) amt.append(document.createTextNode(' '), st7('lamp', '모름', '+모름', true));
     row.append(top, track, note);
     return row;
-  }));
+  }), ...gapRows);
 });
 
 // GitHub Actions 이번 달 사용량 (dashboard/usage.py 추정). 세로선 = 경고선
@@ -1197,7 +1248,6 @@ const decUI = (repo, num, title) => {
   return box;
 };
 
-const ORDER_TAG = { '대기': 'warn', '처리 중': 'warn', '완료': 'ok', '승인 필요': 'bad', '막힘': 'bad', '취소': '' };
 const newOrderId = () => 'o' + new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14) + Math.random().toString(36).slice(2, 6).padEnd(4, '0');
 let localOrders = [];  // claude.ai 화면에서 방금 보낸 것 (저장소 자료가 따라올 때까지)
 const sendOrder = async (action, id, text, prev) => {
@@ -1267,7 +1317,7 @@ const drawOrders = (el) => {
     const li = mk('li'); li.dataset.key = String(o.id);
     const st = String(o.status || '대기');
     const top = mk('div', 'top');
-    const tag = mk('span', 'hq-tag ' + (ORDER_TAG[st] ?? ''), st);
+    const tag = st7('order', st, st);
     tag.dataset.source = 'orders'; tag.dataset.field = 'status'; tag.dataset.where = 'id=' + encodeURIComponent(String(o.id));
     if (HQM.isNew(o)) tag.classList.add('newdot');
     top.append(tag, mk('span', 'hq-small', fmtT(o.at) + ' 보냄' + (o.updated && st !== '대기' ? ' · ' + fmtT(o.updated) + ' ' + st : '')));
@@ -1411,8 +1461,8 @@ hq('orgTree', (el) => {
     const det = mk('details', 'hq-od ' + (HEALTH[u.health] || '') + (u.status === 'idea' ? ' idea' : '')); det.dataset.k = u.id;
     det.style.marginLeft = ((u.depth - base) * 14) + 'px'; det.open = wasOpen.has(u.id);
     const sum = mk('summary'); sum.append(mk('b', null, String(u.name)), mk('span', 'hq-tag', String(u.type_ko)));
-    if (u.status !== 'active') sum.append(mk('span', 'hq-tag' + (u.status === 'paused' ? ' warn' : ''), String(u.status_ko)));
-    if (u.health && u.health !== '—') sum.append(mk('span', 'hq-tag ' + (HEALTH[u.health] || ''), String(u.health)));
+    sum.append(st7('unit', u.status, String(u.status_ko || u.status)));
+    if (u.health && u.health !== '—') { const h = st7('health', u.health, '건강 ' + u.health, true); sum.append(h); }
     const body = mk('div', 'hq-obody');
     if (u.role) body.append(mk('div', null, String(u.role)));
     if (u.repos) body.append(mk('div', 'hq-small', '저장소: ' + u.repos));
@@ -1572,11 +1622,10 @@ hq('brief', (el) => {
   const todo = t.data.filter((r) => r.when === '지금' || (/^\d{4}-\d\d-\d\d$/.test(r.when) && r.when <= today)).length;
   const stuck = p.data.filter((x) => x.waiting_approval === true && ageDays(x.opened) >= 4).length;
   const chip = (label, val, cls, view) => { const b = mk('button', 'hq-bchip' + (cls ? ' ' + cls : '')); b.type = 'button'; b.append(mk('b', null, val), mk('span', null, label)); b.onclick = () => setView(view); return b; };
-  el.replaceChildren(chip('오늘 할 일', todo + '개', todo ? 'warn' : '', 'approve'), chip('막힌 것 (4일 넘게 기다린 승인)', stuck + '개', stuck ? 'bad' : '', 'approve'), chip('이번 달 AI 비용', c.status === 'ok' && c.data != null ? usd(c.data) : '모름', '', 'cost'));
+  el.replaceChildren(chip('오늘 할 일', todo + '개', todo ? 'warn' : '', 'approve'), chip('막힌 것 (4일 넘게 기다린 승인)', stuck + '개', stuck ? 'bad' : '', 'approve'), chip('이번 달 AI 비용', c.status === 'ok' && c.data != null ? usd(c.data) + (costGaps().length ? ' + 모름' : '') : '모름', costGaps().length ? 'warn' : '', 'cost'));
 });
 
 // ---- 실행 신호등 (runs 자료: 저장소별 Actions 최근 실행, 못 읽으면 모름) ----
-const LAMP = { '초록': 'ok', '노랑': 'warn', '빨강': 'bad', '막힘': 'warn' };
 const LAMPORD = { '빨강': 0, '노랑': 1, '막힘': 2, '모름': 3, '초록': 4, '—': 4 };
 hq('runLamps', (el) => {
   const d = dash.data('runs');
@@ -1584,17 +1633,16 @@ hq('runLamps', (el) => {
   const rows = d.data.filter((r) => repoOk(r.repo)).sort((a, b) => (LAMPORD[a.state] ?? 5) - (LAMPORD[b.state] ?? 5) || String(a.repo).localeCompare(String(b.repo)));
   if (!rows.length) return el.replaceChildren(mk('p', 'hq-empty', '보여 줄 저장소가 없습니다.'));
   el.replaceChildren(...rows.map((r) => {
-    const li = mk('li'); const dot = mk('span', 'hq-dot ' + (LAMP[r.state] || '')); dot.title = String(r.state);
+    const li = mk('li'); const dot = mk('span', 'hq-dot ' + st7Dot('lamp', r.state)); dot.title = String(r.state);
     const u = unitOfRepo(r.repo), main = mk('div');
     const ago = r.hours_ago == null ? '' : r.hours_ago < 1 ? '방금' : r.hours_ago < 48 ? Math.round(r.hours_ago) + '시간 전' : Math.round(r.hours_ago / 24) + '일 전';
     main.append(mk('b', null, String(r.repo) + (u ? ' · ' + u.name : '')), mk('div', 'hq-small', String(r.note) + (r.last_kst ? ' · 마지막 실행 ' + r.last_kst + ' (' + ago + ')' : '')));
-    li.append(dot, main, mk('span', 'hq-tag ' + (LAMP[r.state] || ''), String(r.state)));
+    li.append(dot, main, st7('lamp', String(r.state), null, true));
     return li;
   }));
 });
 
 // ---- 프로젝트별 최근 보고 (project_status 자료: 한 줄 보고, 없으면 마지막 커밋) ----
-const PS_CLS = { '막힘': 'bad', '오래됨': 'warn', '보고 없음': '', '정상': 'ok' };
 const PS_ORD = { '막힘': 0, '오래됨': 1, '정상': 2, '보고 없음': 3 };
 hq('projStatus', (el) => {
   const d = dash.data('project_status');
@@ -1602,7 +1650,7 @@ hq('projStatus', (el) => {
   const rows = d.data.filter((r) => !F.unit || subtree(F.unit).some((u) => u.id === r.unit)).sort((a, b) => (PS_ORD[a.state] ?? 4) - (PS_ORD[b.state] ?? 4) || String(b.at_kst || b.last_commit).localeCompare(String(a.at_kst || a.last_commit)));
   if (!rows.length) return el.replaceChildren(mk('p', 'hq-empty', '보여 줄 부서가 없습니다.'));
   el.replaceChildren(...rows.map((r) => {
-    const li = mk('li'); const dot = mk('span', 'hq-dot ' + (PS_CLS[r.state] || '')); dot.title = String(r.state);
+    const li = mk('li'); const dot = mk('span', 'hq-dot ' + st7Dot('report', r.state)); dot.title = String(r.state);
     const main = mk('div'), head = mk('b', null, String(r.name) + ' · ');
     const url = String(r.claude_project_url || '');
     if (url.startsWith('https://')) { const a = mk('a', null, String(r.claude_project)); a.href = url; a.target = '_blank'; a.rel = 'noopener'; head.append(a); }
@@ -1613,13 +1661,12 @@ hq('projStatus', (el) => {
       sub = r.at_kst + ' (' + ago + ') · 한 일: ' + r.done + ' · 남은 일: ' + r.todo + (r.state === '막힘' ? ' · 막힌 점: ' + r.blocked : '') + (r.cost ? ' · 비용: ' + r.cost : '');
     } else sub = '한 줄 보고 없음' + (r.last_commit ? ' · 마지막 커밋 ' + r.last_commit : ' · 저장소 없음');
     main.append(head, mk('div', 'hq-small', sub));
-    li.append(dot, main, mk('span', 'hq-tag ' + (PS_CLS[r.state] || ''), String(r.state)));
+    li.append(dot, main, st7('report', String(r.state), r.state === '오래됨' ? '오래됨' : r.state === '보고 없음' ? '보고 없음' : null, true));
     return li;
   }));
 });
 
 // ---- 작업 기록판 (비공개 보관함 ledger.jsonl, 사이트 화면에서만 보임) ----
-const LEDGER_CLS = { COMPLETED: 'ok', RUNNING: 'warn', RECEIVED: '', QUEUED: 'warn', AWAITING_APPROVAL: 'bad', BLOCKED: 'bad', FAILED: 'bad', CANCELLED: '' };
 hq('ledgerChain', (el) => {
   const c = dash.data('ledger_chain');
   if (c.status === 'loading') return;
@@ -1634,7 +1681,7 @@ hq('ledgerList', (el) => {
   const rows = (l.status === 'ok' && l.data ? l.data : []).filter((e) => e.kind === '지시' || repoOk(String(e.ref).split('#')[0])).slice(0, 40);
   if (!rows.length) return el.replaceChildren(mk('li', 'hq-empty', '기록이 없습니다.'));
   el.replaceChildren(...rows.map((e) => {
-    const li = mk('li'); const t = mk('span', 'hq-small t', fmtT(e.at)), tag = mk('span', 'hq-tag ' + (LEDGER_CLS[e.state] ?? ''), String(e.label || e.state));
+    const li = mk('li'); const t = mk('span', 'hq-small t', fmtT(e.at)), tag = st7('ledger', String(e.state), String(e.kind), true);
     const text = String(e.kind) + ' ' + String(e.ref) + (e.note ? ' · ' + String(e.note) : '') + ' · ' + String(e.state) + (e.assurance ? ' · 근거 ' + String(e.assurance) : '');
     const body = String(e.evidence).startsWith('https://') ? mk('a', null, text) : mk('span', null, text);
     if (body.tagName === 'A') { body.href = e.evidence; body.target = '_blank'; body.rel = 'noopener'; }
@@ -1927,7 +1974,7 @@ const kpi = (label, v, cls, sub, view) => {
   b.append(mk('div', 'l', label), vv, mk('div', 's', sub)); return b;
 };
 hq('dsKpis', (el) => {
-  const prs = dget('prs'), todos = dget('todos'), tot = dget('cost_total'), uc = unknownCost(), month = dget('cost_month'), rm = dget('roadmap_total');
+  const prs = dget('prs'), todos = dget('todos'), tot = dget('cost_total'), gaps = costGaps(), month = dget('cost_month'), rm = dget('roadmap_total');
   const wait = prs ? prs.filter((p) => p.waiting_approval === true) : null;
   const stuck = wait ? wait.filter((p) => ageDays(p.opened) >= 4).length : 0;
   const today = todayKST();
@@ -1935,7 +1982,7 @@ hq('dsKpis', (el) => {
   el.replaceChildren(
     kpi('승인 대기 PR', wait ? [String(wait.length), '개'] : ['모름'], wait == null ? 'na' : wait.length ? 'warn' : '', wait == null ? 'PR 자료 없음' : stuck ? '4일 넘음 ' + stuck + '개' : '4일 넘은 것 없음', 'approve'),
     kpi('오늘 할 일 (너)', todo == null ? ['모름'] : [String(todo), '개'], todo == null ? 'na' : todo ? 'warn' : '', '날짜 지났거나 "지금"', 'approve'),
-    kpi((month ? Number(String(month).slice(5)) + '월 ' : '') + 'AI 비용', tot == null ? ['모름'] : [usd(tot), uc ? '+ 모름 ' + uc + '건' : ''], tot == null ? 'na' : uc ? 'warn' : '', '저장소가 기록한 것만 · 세션 사용 빠짐', 'cost'),
+    kpi((month ? Number(String(month).slice(5)) + '월 ' : '') + 'AI 비용', tot == null ? ['모름'] : [usd(tot), gaps.length ? '+ 모름' : ''], tot == null ? 'na' : gaps.length ? 'warn' : '', gaps.length ? '확인된 비용만 · 미확인: ' + gaps.map((g) => g.repo + ' ' + gapText(g)).join(', ') : '저장소가 기록한 것만 · 세션 사용 빠짐', 'cost'),
     kpi('전체 로드맵', rm == null ? ['모름'] : [rm + '%'], rm == null ? 'na' : '', '완료 항목 비율 (작업량 아님)', 'road'));
 });
 
@@ -1973,7 +2020,8 @@ hq('phases', (el) => {
     if (open.length) { const g = mk('b', 'gate'); g.style.width = Math.min(40, open.length * 10) + '%'; tr.append(g); }
     r.title = verifyText(p) + (gs.length ? '\n' + gs.map((g) => (g.status === 'open' ? '○ ' : g.closable === false ? '⚠ 증거 없이 닫힘 ' : '✓ ') + GK_KO[g.kind] + ': ' + g.title + gateEv(g)).join('\n') : '');
     const tag = p.synthetic && p.state === 'done' ? '합성 완료' : ST_KO[p.state] || p.state;
-    r.append(mk('span', 'n', p.id), tr, mk('span', 'p', tag), mk('span', 'lb', p.name + (open.length ? ' · 남은 관문 ' + open.length : '') + (p.state === 'done' ? ' · ' + verifyText(p) : '')));
+    const pb = mk('span', 'p'); pb.append(st7('stage', p.state, p.synthetic && p.state === 'done' ? '합성' : null, true)); pb.title = tag;
+    r.append(mk('span', 'n', p.id), tr, pb, mk('span', 'lb', p.name + (open.length ? ' · 남은 관문 ' + open.length : '') + (p.state === 'done' ? ' · ' + verifyText(p) : '')));
     box.append(r);
   }
   const openG = gt.filter((g) => g.status === 'open' && rows.some((p) => p.id === g.stage));
@@ -1998,7 +2046,8 @@ hq('autonomy', (el) => {
     const gs = gt.filter((g) => g.stage === a.id), open = gs.filter((g) => g.status === 'open');
     const li = mk('li'); const main = mk('span', 't');
     main.append(mk('b', null, a.id + ' ' + a.name), mk('div', 'hq-small', [a.state === 'done' ? verifyText(a) : '', a.note || '', open.length ? '남은 관문: ' + open.map((g) => g.title).join(', ') : ''].filter(Boolean).join(' · ') || '—'));
-    li.append(mk('span', 'dot ' + (ST_CLS[a.state] || '')), main, mk('span', 'm', ST_KO[a.state] || a.state)); list.append(li);
+    const m = mk('span', 'm'); m.append(st7('stage', a.state, a.synthetic && a.state === 'done' ? '합성' : null, true));
+    li.append(mk('span', 'dot ' + (ST_CLS[a.state] || '')), main, m); list.append(li);
   }
   const live = rows.some((a) => a.state === 'done' && !a.synthetic);
   el.replaceChildren(list, mk('p', 'hq-small', live ? '실제 운영 결과: 운영 단계 완료 기록 있음' : '실제 운영 결과: 아직 없음 — 운영 연결 단계(A2 이후)가 완료 기록 전'), prov('registry/stages.json', 'real', ['stages', 'gates']));
@@ -2013,6 +2062,8 @@ hq('matrix', (el) => {
   const runs = dget('runs') || [], ps = dget('project_status') || [], prs = dget('prs'), rp = dget('roadmap_projects') || [], costs = monthRows(), repoRows = dget('repos') || [];
   const rows = all.filter((u) => u.status !== 'idea' && u.status !== 'archived');
   const cell = (cls, txt, title) => { const td = mk('td'); const s = mk('span', 'ds-cell ' + (cls || 'na'), txt); if (title) s.title = title; td.append(s); return td; };
+  const cell7 = (kind, raw, title) => { const td = mk('td'); const s = st7(kind, raw, null, true); if (title) s.title += '\n' + title; td.append(s); return td; };
+  const gapsAll = costGaps();
   const tb = mk('tbody');
   for (const u of rows) {
     const own = new Set(nameList(u));
@@ -2024,20 +2075,21 @@ hq('matrix', (el) => {
     const live = ranH.some((h) => h <= 48) || quiet.some((d) => d <= 7);
     const opState = !ranH.length && !quiet.length ? ['', '모름'] : live ? ['ok', '움직임'] : ['warn', '조용함'];
     const tds = mk('td'); tds.dataset.l = '상태';
-    const org = mk('span', 'ds-cell ' + (u.status === 'active' ? 'ok' : u.status === 'paused' ? 'warn' : 'na') + ' opt', String(u.status_ko || u.status));
-    const op = mk('span', 'ds-cell ' + (opState[0] || 'na'), opState[1]);
-    op.title = '최근 실행 ' + (ranH.length ? Math.round(Math.min(...ranH)) + '시간 전' : '기록 없음') + ' · 최근 커밋 ' + (quiet.length ? Math.min(...quiet) + '일 전' : '기록 없음');
+    const org = st7('unit', u.status, String(u.status_ko || u.status), true); org.classList.add('opt');
+    const op = st7('op', opState[1], opState[1], true);
+    op.title += '\n최근 실행 ' + (ranH.length ? Math.round(Math.min(...ranH)) + '시간 전' : '기록 없음') + ' · 최근 커밋 ' + (quiet.length ? Math.min(...quiet) + '일 전' : '기록 없음');
     tds.append(org, op); tr.append(tds);
     const rr = runs.filter((r) => own.has(String(r.repo)));
     const worst = rr.sort((a, b) => (LAMPORD[a.state] ?? 5) - (LAMPORD[b.state] ?? 5))[0];
-    tr.append(worst && MX_RUN[worst.state] ? cell(MX_RUN[worst.state][0], MX_RUN[worst.state][1], rr.map((r) => r.repo + ' ' + r.state).join('\n')) : cell('', rr.length ? '모름' : '—', rr.length ? '' : '이 부서 저장소에 실행 기록 없음'));
+    tr.append(worst && MX_RUN[worst.state] ? cell7('lamp', worst.state, rr.map((r) => r.repo + ' ' + r.state).join('\n')) : rr.length ? cell7('lamp', '모름') : cell('', '—', '이 부서 저장소에 실행 기록 없음'));
     const p = ps.find((x) => x.unit === u.id);
-    const tdr = p && MX_REP[p.state] ? cell(MX_REP[p.state][0], MX_REP[p.state][1]) : cell('', '모름'); tdr.className = 'opt'; tr.append(tdr);
+    const tdr = p && MX_REP[p.state] ? cell7('report', p.state) : cell7('report', '보고 없음'); tdr.className = 'opt'; tr.append(tdr);
     const par = all.find((x) => x.id === u.parent), sec = u.roadmap_section && (!par || u.roadmap_section !== par.roadmap_section) ? rp.find((x) => x.project === u.roadmap_section) : null;
     const tdp = cell('', sec ? sec.pct + '%' : '상위에 포함'); tdp.className = 'opt'; tr.append(tdp);
     const mine = costs.filter((r) => own.has(r.repo)), sum = mine.reduce((s, r) => s + Number(r.cost_usd), 0), unk = mine.reduce((s, r) => s + (Number(r.unknown_records) || 0), 0);
     const lim = u.monthly_limit != null ? Number(u.monthly_limit) : null;
-    const tdc = !mine.length ? cell('', '기록 없음', '이번 달 비용 기록 파일이 없음 (0원이라는 뜻 아님)') : cell(unk ? 'warn' : lim > 0 && sum > lim ? 'bad' : 'ok', usd(sum) + (unk ? ' +모름' : ''), unk ? '비용 모름 ' + unk + '건' : ''); tdc.className = 'opt'; tr.append(tdc);
+    const gOwn = gapsAll.filter((g) => own.has(String(g.repo))), gt = gOwn.map((g) => g.repo + ' ' + gapText(g)).join('\n');
+    const tdc = !mine.length ? (gOwn.length ? cell7('lamp', '모름', '비용 미확인 — 0원 아님\n' + gt) : cell('', '기록 없음', '이번 달 비용 기록 파일이 없음 (0원이라는 뜻 아님)')) : cell(unk || gOwn.length ? 'warn' : lim > 0 && sum > lim ? 'bad' : 'ok', usd(sum) + (unk || gOwn.length ? ' +모름' : ''), [unk ? '비용 모름 ' + unk + '건' : '', gt].filter(Boolean).join('\n')); tdc.className = 'opt'; tr.append(tdc);
     const w = prs ? prs.filter((x) => own.has(String(x.repo)) && x.waiting_approval === true).length : null;
     tr.append(w == null ? cell('', '모름') : cell(w ? 'warn' : 'ok', String(w)));
     tb.append(tr);
@@ -2046,7 +2098,7 @@ hq('matrix', (el) => {
   ['부서', '조직 · 운영', '실행', '보고', '진행', '이번 달 비용', '승인'].forEach((x, i) => { const c = mk('th', i >= 3 && i <= 5 ? 'opt' : null, x); h.append(c); });
   th.append(h); t.append(th, tb);
   const wrap = mk('div', 'hq-scroll'); wrap.append(t);
-  const lg = mk('div', 'ds-legend'); [['ok', '정상'], ['warn', '주의'], ['bad', '위험'], ['na', '모름·없음 (정상 아님)']].forEach(([c, l]) => lg.append(mk('span', 'ds-cell ' + c, l)));
+  const lg = st7Legend();
   el.replaceChildren(wrap, lg, prov('명부·실행 신호등·한 줄 보고·로드맵·비용 기록·PR', 'real', ['units', 'runs', 'project_status', 'costs', 'prs']));
 });
 
@@ -2055,7 +2107,7 @@ hq('chatEntry', (el) => {
   const od = dash.data('orders'), off = dget('orders_off');
   const list = mk('ul', 'ds-list');
   const rows = od.status === 'ok' && od.data ? od.data.slice(0, 3) : [];
-  for (const o of rows) { const li = mk('li'); li.append(mk('span', 'dot ' + (o.status === '완료' ? 'ok' : o.status === '막힘' ? 'bad' : 'warn')), mk('span', 't', String(o.text || '').slice(0, 60)), mk('span', 'm', String(o.status || ''))); list.append(li); }
+  for (const o of rows) { const li = mk('li'), m = mk('span', 'm'); m.append(st7('order', String(o.status || ''), null, true)); li.append(mk('span', 'dot ' + (o.status === '완료' ? 'ok' : o.status === '막힘' ? 'bad' : 'warn')), mk('span', 't', String(o.text || '').slice(0, 60)), m); list.append(li); }
   if (!rows.length) list.append(mk('li', 'hq-empty', od.status === 'ok' ? '최근 지시 없음' : '지시 자료 없음 (미수집)'));
   el.replaceChildren(list, mk('p', 'hq-small', off ? '이 사이트는 보기 전용 — 지시·승인은 claude.ai 대시보드에서' : '지시는 Claude 가 정해진 회차에 처리'), goBtn('지시 화면', 'orders'), prov('지시 기록', od.status === 'ok' ? 'real' : 'miss', ['orders']));
 });
