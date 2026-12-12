@@ -514,12 +514,12 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 
 <section class='hq-view' data-view='summary'>
 <div class='ds-status' role='status' data-draw='opsStatus' data-source='built alerts runs leaks actions_usage tokens prs costs'></div>
-<div class='ds-kpis' data-draw='dsKpis' data-source='prs todos cost_total costs cost_month roadmap_total'></div>
+<div class='ds-kpis' data-draw='dsKpis' data-source='prs todos cost_total costs cost_month roadmap_total cost_unknown'></div>
 <div class='ds-grid'>
 <section class='hq-card'><div class='hq-h'><h2>긴급한 문제</h2><p class='hq-small'>위험 먼저 · 최대 6건</p></div><div data-draw='urgent' data-source='alerts runs leaks actions_usage tokens prs costs built'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>개발 단계</h2><p class='hq-small'>AI Enterprise OS · 칸 = 완료 항목 비율</p></div><div data-draw='phases' data-source='stages gates cutover built'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>자율 운영</h2><p class='hq-small'>단계별 상태와 실제 결과</p></div><div data-draw='autonomy' data-source='stages gates built'></div></section>
-<section class='hq-card ds-span2'><div class='hq-h'><h2>부서 상태</h2><p class='hq-small'>줄을 누르면 그 부서만 봄 · 부서는 명부에서</p></div><div data-draw='matrix' data-source='units runs repos project_status roadmap_projects costs prs built'></div></section>
+<section class='hq-card ds-span2'><div class='hq-h'><h2>부서 상태</h2><p class='hq-small'>줄을 누르면 그 부서만 봄 · 부서는 명부에서</p></div><div data-draw='matrix' data-source='units runs repos project_status roadmap_projects costs prs built cost_unknown'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>지시</h2><p class='hq-small'>통합 채팅 입구</p></div><div class='ds-chat' data-draw='chatEntry' data-source='orders built'></div></section>
 </div>
 <section class='hq-card'>
@@ -678,7 +678,7 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 <div class='hq-main even'>
   <section class='hq-card' id='costs'>
     <div class='hq-h'><h2>이번 달 AI 비용</h2><p class='hq-small'>세로선 = 월 한도 (기본 $5)</p></div>
-    <div class='hq-bars' data-draw='bars' data-source='cost_by_project'></div>
+    <div class='hq-bars' data-draw='bars' data-source='cost_by_project cost_unknown'></div>
     <div class='hq-trend' id='trend'>
       <h3>달마다</h3>
       <div class='hq-bars' data-draw='trend' data-source='cost_by_month'></div>
@@ -927,15 +927,25 @@ const st7 = (kind, raw, ko, compact) => {
 };
 const st7Legend = () => { const lg = mk('div', 'ds-legend'); for (const c of Object.keys(ST7)) { const e = mk('span', 'hq-st7 ' + c); e.dataset.i = ST7[c][0]; e.title = ST7[c][2]; e.append(document.createTextNode(c), mk('span', 'ko', ST7[c][1])); lg.append(e); } return lg; };
 // ---- 비용 미확인 (12-12): 못 읽은 장부·비용 모름 기록. 합계 계산은 그대로, 0원처럼 보이지 않게 따로 표시 ----
-const costGaps = () => { const d = dash.data('cost_unknown'); return (d.status === 'ok' && d.data ? d.data : []).filter((g) => (g.unreadable_ledgers || []).length || Number(g.unknown_records) > 0 || Number(g.undated_unknown) > 0); };
+// null = 미확인 자료 자체를 못 읽음(없음·오류·불러오는 중) → 합계를 완전한 것으로 보지 않음. [] = 정상으로 읽었고 미확인 없음
+const costGaps = () => { const d = dash.data('cost_unknown'); if (d.status !== 'ok' || !Array.isArray(d.data)) return null; return d.data.filter((g) => (g.unreadable_ledgers || []).length || Number(g.unknown_records) > 0 || Number(g.undated_unknown) > 0); };
 const gapText = (g) => [(g.unreadable_ledgers || []).length ? '장부 ' + g.unreadable_ledgers.length + '개 못 읽음' : '', Number(g.unknown_records) > 0 ? '비용 모름 ' + g.unknown_records + '건' : '', Number(g.undated_unknown) > 0 ? '날짜 모름 ' + g.undated_unknown + '건' : ''].filter(Boolean).join(' · ');
+// 비용 미확인 요약: 못 읽은 장부(cost_unknown) + 장부 안 '비용 모름' 기록 수(costs.unknown_records, 기존 unknownCost 정보). 겹치면 한 번만
+const costUnk = () => {
+  const gaps = costGaps(), uc = unknownCost() || 0, parts = [];
+  if (gaps == null) parts.push(dash.data('cost_unknown').status === 'loading' ? '미확인 자료 불러오는 중 — 합계가 전부인지 아직 모름' : '미확인 자료 못 읽음 — 합계가 전부인지 모름');
+  else gaps.forEach((g) => parts.push(g.repo + ' ' + gapText(g)));
+  if (uc && !(gaps || []).some((g) => Number(g.unknown_records) > 0)) parts.push('비용 모름 ' + uc + '건');
+  return { any: gaps == null || gaps.length > 0 || uc > 0, gaps: gaps || [], missing: gaps == null, text: parts.join(', ') };
+};
 const failed = (el, d, what) => { el.replaceChildren(...(d.status === 'error' ? [mk('p', 'hq-empty', what + ' 자료를 읽지 못했습니다.')] : [mk('div', 'hq-sk'), mk('div', 'hq-sk'), mk('div', 'hq-sk')])); };
 
 hq('bars', (el) => {
   const d = { ...dash.data('cost_by_project') }; if (d.status === 'ok' && d.data) d.data = d.data.filter((r) => projOk(r.project));
   if (d.status !== 'ok' || !d.data) return failed(el, d, '비용');
   const rp = dash.data('repos'), projOf = (repo) => { const r = rp.status === 'ok' && rp.data ? rp.data.find((x) => x.repo === repo) : null; return r && r.project ? r.project : '명단 밖 · ' + repo; };
-  const gaps = costGaps().filter((g) => projOk(projOf(g.repo)));
+  const cu = costUnk(), gaps = cu.gaps.filter((g) => projOk(projOf(g.repo)));
+  const missNote = cu.missing ? [mk('p', 'hq-small', '⚠ 비용 미확인 자료를 못 읽음 — 아래 금액이 전부라고 볼 수 없음')] : [];
   const gapRows = gaps.filter((g) => !d.data.some((r) => r.project === projOf(g.repo))).map((g) => {
     const row = mk('div', 'hq-bar'), top = mk('div', 'top'), amt = mk('span', 'amt');
     amt.append(st7('lamp', '모름', '비용 모름'));
@@ -943,9 +953,9 @@ hq('bars', (el) => {
     row.append(top, mk('div', 'parts', g.repo + ' ' + gapText(g) + ' — 0원이 아님, 합계에서 빠짐'));
     return row;
   });
-  if (!d.data.length) return el.replaceChildren(...(gapRows.length ? gapRows : [mk('p', 'hq-empty', '이번 달 기록된 비용이 없습니다.')]));
+  if (!d.data.length) return el.replaceChildren(...missNote, ...(gapRows.length ? gapRows : [mk('p', 'hq-empty', '이번 달 기록된 비용이 없습니다.')]));
   const max = Math.max(...d.data.map((r) => Math.max(r.cost_usd, r.limit_usd))) * 1.08;
-  el.replaceChildren(...d.data.map((r, i) => {
+  el.replaceChildren(...missNote, ...d.data.map((r, i) => {
     const row = mk('div', 'hq-bar');
     const top = mk('div', 'top');
     const name = mk('span', 'name', r.project);
@@ -1622,7 +1632,7 @@ hq('brief', (el) => {
   const todo = t.data.filter((r) => r.when === '지금' || (/^\d{4}-\d\d-\d\d$/.test(r.when) && r.when <= today)).length;
   const stuck = p.data.filter((x) => x.waiting_approval === true && ageDays(x.opened) >= 4).length;
   const chip = (label, val, cls, view) => { const b = mk('button', 'hq-bchip' + (cls ? ' ' + cls : '')); b.type = 'button'; b.append(mk('b', null, val), mk('span', null, label)); b.onclick = () => setView(view); return b; };
-  el.replaceChildren(chip('오늘 할 일', todo + '개', todo ? 'warn' : '', 'approve'), chip('막힌 것 (4일 넘게 기다린 승인)', stuck + '개', stuck ? 'bad' : '', 'approve'), chip('이번 달 AI 비용', c.status === 'ok' && c.data != null ? usd(c.data) + (costGaps().length ? ' + 모름' : '') : '모름', costGaps().length ? 'warn' : '', 'cost'));
+  el.replaceChildren(chip('오늘 할 일', todo + '개', todo ? 'warn' : '', 'approve'), chip('막힌 것 (4일 넘게 기다린 승인)', stuck + '개', stuck ? 'bad' : '', 'approve'), chip('이번 달 AI 비용', c.status === 'ok' && c.data != null ? usd(c.data) + (costUnk().any ? ' + 모름' : '') : '모름', costUnk().any ? 'warn' : '', 'cost'));
 });
 
 // ---- 실행 신호등 (runs 자료: 저장소별 Actions 최근 실행, 못 읽으면 모름) ----
@@ -1974,7 +1984,7 @@ const kpi = (label, v, cls, sub, view) => {
   b.append(mk('div', 'l', label), vv, mk('div', 's', sub)); return b;
 };
 hq('dsKpis', (el) => {
-  const prs = dget('prs'), todos = dget('todos'), tot = dget('cost_total'), gaps = costGaps(), month = dget('cost_month'), rm = dget('roadmap_total');
+  const prs = dget('prs'), todos = dget('todos'), tot = dget('cost_total'), cu = costUnk(), month = dget('cost_month'), rm = dget('roadmap_total');
   const wait = prs ? prs.filter((p) => p.waiting_approval === true) : null;
   const stuck = wait ? wait.filter((p) => ageDays(p.opened) >= 4).length : 0;
   const today = todayKST();
@@ -1982,7 +1992,7 @@ hq('dsKpis', (el) => {
   el.replaceChildren(
     kpi('승인 대기 PR', wait ? [String(wait.length), '개'] : ['모름'], wait == null ? 'na' : wait.length ? 'warn' : '', wait == null ? 'PR 자료 없음' : stuck ? '4일 넘음 ' + stuck + '개' : '4일 넘은 것 없음', 'approve'),
     kpi('오늘 할 일 (너)', todo == null ? ['모름'] : [String(todo), '개'], todo == null ? 'na' : todo ? 'warn' : '', '날짜 지났거나 "지금"', 'approve'),
-    kpi((month ? Number(String(month).slice(5)) + '월 ' : '') + 'AI 비용', tot == null ? ['모름'] : [usd(tot), gaps.length ? '+ 모름' : ''], tot == null ? 'na' : gaps.length ? 'warn' : '', gaps.length ? '확인된 비용만 · 미확인: ' + gaps.map((g) => g.repo + ' ' + gapText(g)).join(', ') : '저장소가 기록한 것만 · 세션 사용 빠짐', 'cost'),
+    kpi((month ? Number(String(month).slice(5)) + '월 ' : '') + 'AI 비용', tot == null ? ['모름'] : [usd(tot), cu.any ? '+ 모름' : ''], tot == null ? 'na' : cu.any ? 'warn' : '', cu.any ? '확인된 비용만 · 미확인: ' + cu.text : '저장소가 기록한 것만 · 세션 사용 빠짐', 'cost'),
     kpi('전체 로드맵', rm == null ? ['모름'] : [rm + '%'], rm == null ? 'na' : '', '완료 항목 비율 (작업량 아님)', 'road'));
 });
 
@@ -2063,7 +2073,7 @@ hq('matrix', (el) => {
   const rows = all.filter((u) => u.status !== 'idea' && u.status !== 'archived');
   const cell = (cls, txt, title) => { const td = mk('td'); const s = mk('span', 'ds-cell ' + (cls || 'na'), txt); if (title) s.title = title; td.append(s); return td; };
   const cell7 = (kind, raw, title) => { const td = mk('td'); const s = st7(kind, raw, null, true); if (title) s.title += '\n' + title; td.append(s); return td; };
-  const gapsAll = costGaps();
+  const cuAll = costUnk(), gapsAll = cuAll.gaps;
   const tb = mk('tbody');
   for (const u of rows) {
     const own = new Set(nameList(u));
@@ -2089,7 +2099,9 @@ hq('matrix', (el) => {
     const mine = costs.filter((r) => own.has(r.repo)), sum = mine.reduce((s, r) => s + Number(r.cost_usd), 0), unk = mine.reduce((s, r) => s + (Number(r.unknown_records) || 0), 0);
     const lim = u.monthly_limit != null ? Number(u.monthly_limit) : null;
     const gOwn = gapsAll.filter((g) => own.has(String(g.repo))), gt = gOwn.map((g) => g.repo + ' ' + gapText(g)).join('\n');
-    const tdc = !mine.length ? (gOwn.length ? cell7('lamp', '모름', '비용 미확인 — 0원 아님\n' + gt) : cell('', '기록 없음', '이번 달 비용 기록 파일이 없음 (0원이라는 뜻 아님)')) : cell(unk || gOwn.length ? 'warn' : lim > 0 && sum > lim ? 'bad' : 'ok', usd(sum) + (unk || gOwn.length ? ' +모름' : ''), [unk ? '비용 모름 ' + unk + '건' : '', gt].filter(Boolean).join('\n')); tdc.className = 'opt'; tr.append(tdc);
+    // 확인된 비용만으로 한도를 넘으면 미확인이 있어도 위험(bad) 유지. 미확인 자료를 못 읽었으면 '정상(ok)'으로 그리지 않음
+    const miss = cuAll.missing ? '비용 미확인 자료를 못 읽음 — 이 금액이 전부인지 모름' : '';
+    const tdc = !mine.length ? (gOwn.length ? cell7('lamp', '모름', '비용 미확인 — 0원 아님\n' + gt) : cell('', '기록 없음', '이번 달 비용 기록 파일이 없음 (0원이라는 뜻 아님)' + (miss ? '\n' + miss : ''))) : cell(lim > 0 && sum > lim ? 'bad' : unk || gOwn.length || miss ? 'warn' : 'ok', usd(sum) + (unk || gOwn.length || miss ? ' +모름' : ''), [lim > 0 && sum > lim ? '확인된 비용만으로 한도 초과' : '', unk ? '비용 모름 ' + unk + '건' : '', gt, miss].filter(Boolean).join('\n')); tdc.className = 'opt'; tr.append(tdc);
     const w = prs ? prs.filter((x) => own.has(String(x.repo)) && x.waiting_approval === true).length : null;
     tr.append(w == null ? cell('', '모름') : cell(w ? 'warn' : 'ok', String(w)));
     tb.append(tr);

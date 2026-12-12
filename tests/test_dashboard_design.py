@@ -105,8 +105,25 @@ class CostUnknownShown(unittest.TestCase):
         for name in ("dsKpis", "matrix", "bars"):
             body = PAGE[PAGE.index("hq('" + name + "'"):]
             body = body[:body.index("\n});")]
-            self.assertIn("costGaps()", body, name)
+            self.assertIn("costUnk()", body, name)
         self.assertIn("0원이 아님", PAGE)
+
+    def test_unreadable_gap_data_is_not_an_empty_list(self):
+        # 미확인 자료를 못 읽으면(없음·오류) [] 가 아니라 null → '미확인 자료 못 읽음'으로 표시, 완전한 집계처럼 그리지 않음
+        body = PAGE[PAGE.index("const costGaps = "):][:300]
+        self.assertIn("if (d.status !== 'ok' || !Array.isArray(d.data)) return null;", body)
+        self.assertIn("미확인 자료 못 읽음 — 합계가 전부인지 모름", PAGE)
+        self.assertIn("any: gaps == null ||", PAGE)
+
+    def test_old_unknown_record_count_still_shown(self):
+        # 기존 unknownCost()(장부 안 '비용 모름' 기록 수) 정보가 미확인 요약에 남는다
+        body = PAGE[PAGE.index("const costUnk = "):][:700]
+        self.assertIn("unknownCost()", body)
+        self.assertIn("'비용 모름 ' + uc + '건'", body)
+
+    def test_over_limit_stays_bad_even_with_unknown(self):
+        # 확인된 비용만으로 한도를 넘으면 미확인 여부와 관계없이 위험(bad) 먼저
+        self.assertIn("cell(lim > 0 && sum > lim ? 'bad' : unk || gOwn.length || miss ? 'warn' : 'ok'", PAGE)
 
     def test_total_calc_unchanged(self):
         self.assertIn("return Math.round(costs.filter((r) => r.month === m).reduce((s, r) => s + Number(r.cost_usd), 0) * 100) / 100;", PAGE)
