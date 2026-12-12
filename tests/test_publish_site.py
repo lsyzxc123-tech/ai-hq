@@ -106,6 +106,25 @@ class PublishSite(unittest.TestCase):
         self.assertIn("변화 없음", r.stdout)
         self.assertEqual(len(self.log()), n)
 
+    def test_cname_only_when_variable_set(self):
+        r = self.run_pub()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        files = sh("git", "--git-dir", str(self.remote), "ls-tree", "--name-only", "main").stdout.split()
+        self.assertNotIn("CNAME", files)  # 변수 없음 = 지금과 같음
+        self.env["HQ_SITE_CNAME"] = "hq.example.dev"
+        self.env["HQ_RUN_START_TS"] = str(int(time.time()) + 2)
+        r = self.run_pub()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cname = sh("git", "--git-dir", str(self.remote), "show", "main:CNAME").stdout
+        self.assertEqual(cname, "hq.example.dev\n")
+        self.assertEqual(self.content(), "v1")
+
+    def test_bad_cname_blocks_publish(self):
+        before = self.head()
+        for bad in ("hq.example.dev evil.com", "HQ.Example.dev", "nodot", "a.b/../c", "x.dev\nother.dev", "-a.dev"):
+            self.env["HQ_SITE_CNAME"] = bad
+            self.assert_blocked(self.run_pub(), before, bad)
+
     def test_interleaved_publish_retries_on_latest(self):
         inter = self.tmp / "inter"
         sh("git", "clone", "-q", str(self.remote), str(inter))
