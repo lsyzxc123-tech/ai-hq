@@ -11,7 +11,7 @@ class LedgerGate(unittest.TestCase):
     H = "54b3617" + "0" * 33
 
     def line(self, subject="ai-hq #228 54b3617", **kw):
-        d = {"id": "D-1", "source_msg": "cmsg_x", "actor": "사용자", "subject": subject, "source_doc": "", "scope": "", "ruling": ""}
+        d = {"id": "D-1", "source_msg": "cmsg_x", "actor": "사용자(이성윤)", "subject": subject, "source_doc": "", "scope": "", "ruling": "머지 승인"}
         d.update(kw)
         return d
 
@@ -48,6 +48,21 @@ class LedgerGate(unittest.TestCase):
         self.assertTrue(self.gate([], grade="c")[0])
         self.assertFalse(self.gate([], grade="")[0])
         self.assertFalse(self.gate([], grade="Z")[0])
+
+    def test_deny_rulings_block(self):
+        for w in ("거절", "보류", "철회", "승인 취소", "미승인"):
+            self.assertFalse(self.gate([self.line(ruling="머지 " + w)])[0], w)
+        self.assertFalse(self.gate([self.line(ruling="")])[0])
+
+    def test_corrected_line_blocks(self):
+        rows = [self.line(), self.line(id="D-2", subject="정정", correction_of="D-1")]
+        self.assertFalse(self.gate(rows)[0])
+        rows = [self.line(), self.line(id="D-2", subject="정정", correction_of=["D-1"])]
+        self.assertFalse(self.gate(rows)[0])
+
+    def test_non_user_or_bad_msg_blocks(self):
+        self.assertFalse(self.gate([self.line(actor="Claude")])[0])
+        self.assertFalse(self.gate([self.line(source_msg="x")])[0])
 
     def test_short_head_blocks(self):
         self.assertFalse(self.gate([self.line()], head="54b3617")[0])

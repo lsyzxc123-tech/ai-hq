@@ -10,7 +10,9 @@ from pathlib import Path
 
 SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 GATED_GRADES = ("S", "A")
-GRADES = ("S", "A", "B", "C")
+GRADES = GATED_GRADES + ("B", "C")
+MSG_RE = re.compile(r"^cmsg_[A-Za-z0-9]+$")
+DENY_WORDS = ("거절", "거부", "보류", "철회", "반려", "취소", "불승인", "미승인")
 INBOX_DECISIONS = "repos/lsyzxc123-tech/ai-hq-inbox/contents/decisions/2026-12.jsonl"
 LINE_FIELDS = ("subject", "source_doc", "scope", "ruling")
 
@@ -59,9 +61,19 @@ def ledger_gate(repo, number, head, grade, decisions=None):
     if rows is None:
         return False, "막음: 승인 원장을 읽지 못함 (읽기 실패·깨진 줄)"
     pr_re = re.compile(rf"(?<![A-Za-z0-9._-]){re.escape(repo)}\s*#{number}(?!\d)")
+    corrected = set()
     for r in rows:
-        if not isinstance(r, dict) or not r.get("id") or not r.get("source_msg") or not r.get("actor"):
-            continue  # 출처 메시지·행위자 없는 줄은 승인 근거 아님
+        if isinstance(r, dict):
+            c = r.get("correction_of")
+            corrected.update([c] if isinstance(c, str) else [x for x in (c or []) if isinstance(x, str)])
+    for r in rows:
+        if not isinstance(r, dict) or not r.get("id") or r["id"] in corrected:
+            continue  # 정정으로 무효가 된 원 줄은 근거 아님
+        if not MSG_RE.match(str(r.get("source_msg") or "")) or not str(r.get("actor") or "").startswith("사용자"):
+            continue  # 사용자 원문 메시지에서 온 줄만 (Claude 가 쓴 줄은 승인 아님)
+        ruling = str(r.get("ruling") or "")
+        if "승인" not in ruling or any(w in ruling for w in DENY_WORDS):
+            continue  # 거절·보류·철회 줄은 승인 아님 (애매하면 막음)
         text = " ".join(str(r.get(k) or "") for k in LINE_FIELDS)
         if not pr_re.search(text):
             continue
@@ -77,10 +89,8 @@ def main(argv=None):
     ap.add_argument("number")
     ap.add_argument("--head", default=None)
     ap.add_argument("--grade", default=None)
-    ap.add_argument("--decisions", default=None, help="원장 파일 경로(시험용). 없으면 보관함에서 읽음")
     a = ap.parse_args(argv)
-    rows = read_decisions(a.decisions) if a.decisions else None
-    ok, msg = ledger_gate(a.repo, a.number, a.head, a.grade, rows)
+    ok, msg = ledger_gate(a.repo, a.number, a.head, a.grade)  # 원장은 항상 보관함에서 읽음, 못 읽으면 막음
     print(msg)
     sys.exit(0 if ok else 1)
 
