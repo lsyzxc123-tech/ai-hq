@@ -29,7 +29,14 @@ class Template(unittest.TestCase):
 
     def test_buttons_send_nothing(self):
         self.assertIn("window.HQ_SAVE = async () => false;", TEMPLATE)
-        self.assertIn("window.HQ_ORDER = async () => false;", TEMPLATE)
+        # 지시 (12-13): 사이트가 보내는 것은 여전히 없다. GitHub 이슈 새 글 화면을 새 탭으로 열 뿐(사용자가 GitHub 에서 직접 등록)
+        for bad in ("fetch(", "XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", "<form action", "method="):
+            self.assertNotIn(bad, TEMPLATE)
+        start = TEMPLATE.index("window.HQ_ORDER = async (action, id, text) => {")
+        body = TEMPLATE[start:TEMPLATE.index("\n  };\n", start)]
+        urls = set(__import__("re").findall(r"https://[^'\"\s]+", body))
+        self.assertEqual(urls, {"https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/new?labels=hq-order&title="})
+        self.assertIn("if (action !== '보내기') return false;", body)  # 취소 등 다른 동작은 아무것도 안 함
 
     def test_workflow_does_not_pass_decision_token(self):
         wf = (HQ / ".github" / "workflows" / "hq-dashboard.yml").read_text(encoding="utf-8")
