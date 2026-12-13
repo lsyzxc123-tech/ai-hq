@@ -236,7 +236,7 @@ class HQSideBadInput(unittest.TestCase):
         with redirect_stdout(buf):
             sent, err = self.run_kick(gh)
         self.assertIsNone(err)  # 예외가 위로 안 올라옴
-        self.assertEqual(len(n), len(precheck.KICKS) + 1)  # 모든 저장소 + 본사 점검 조회
+        self.assertEqual(len(n), len(precheck.KICKS) + 2)  # 모든 저장소 + 본사 점검 조회
         self.assertEqual(sum(f"/{first}/" in p for p in n), 1)  # 결과 불명 저장소 재조회 없음
         self.assertNotIn(first, {r for r, _ in sent})  # 그 저장소는 안 깨움
         self.assertIn(f"UNKNOWN): {first}/", buf.getvalue())
@@ -264,7 +264,7 @@ class HQSideBadInput(unittest.TestCase):
                 self.assertNotIn("ai-hq", sent)  # 본사 사전 점검도 시각 불명이면 안 깨움
                 self.assertIn(f"UNKNOWN): {first}/", out)
                 self.assertIn("UNKNOWN): ai-hq/", out)
-                self.assertEqual(len(asked), len(precheck.KICKS) + 1)  # 나머지 저장소 점검 지속
+                self.assertEqual(len(asked), len(precheck.KICKS) + 2)  # 나머지 저장소 점검 지속
                 self.assertIn("chart-ai-engine", sent)  # 정상 저장소는 그대로 깨움
 
     def test_unreadable_vs_zero_runs_vs_garbage_are_distinct(self):
