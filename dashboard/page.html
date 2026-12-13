@@ -1373,7 +1373,7 @@ document.querySelectorAll('#ask').forEach((f) => f.addEventListener('submit', as
     if (r.link) {
       const a = document.createElement('a'); a.href = r.link; a.target = '_blank'; a.rel = 'noopener noreferrer';
       a.textContent = r.unsure ? 'GitHub 이슈 목록에서 확인' : 'GitHub 로 보내기 (새 탭에서 Submit new issue)'; msg.append(a);
-    } else msg.append(document.createTextNode('글을 줄여 다시 보내 주세요.'));
+    } else msg.append(document.createTextNode('거절된 이유를 고친 뒤 다시 보내 주세요 (상한이면 잠시 뒤).'));
     return;
   }
   if (ok) {

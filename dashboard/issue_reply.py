@@ -9,6 +9,7 @@
   python dashboard/issue_reply.py import            # 보관함 이슈(전부, 쪽 넘김)를 orders.jsonl 에 합침 (= orders.py import-issues)
   python dashboard/issue_reply.py reply             # 끝난 지시마다 댓글·닫기
   python dashboard/issue_reply.py reply --dry-run   # 할 일만 출력
+  python dashboard/issue_reply.py import|reply --issue N   # 그 이슈 하나만 (이벤트 세션은 이것만 씀)
 """
 import argparse
 import json
@@ -51,9 +52,20 @@ def pages(call, path):
     raise ReplyError(f"{MAX_PAGES}쪽 넘음 → 사람 확인")
 
 
-def run(call=gh, path=orders.PATH, dry=False):
-    """→ [(이슈 번호, 지시 id, 한 일)] 한 일 = 댓글+닫기 / 닫기만(이미 회신) / (dry) 계획"""
-    open_issues = pages(call, f"repos/{REPO}/issues?state=open")
+def one(call, n):
+    """이슈 하나만 (이벤트 경로 --issue N). → [이슈] (PR·읽기 실패면 거부)"""
+    if not isinstance(n, int) or n <= 0:
+        raise ReplyError("이슈 번호 이상")
+    it = call(["-X", "GET", f"repos/{REPO}/issues/{n}"])
+    if not isinstance(it, dict) or it.get("number") != n:
+        raise ReplyError("이슈 읽기 실패")
+    return [it]
+
+
+def run(call=gh, path=orders.PATH, dry=False, issue=None):
+    """→ [(이슈 번호, 지시 id, 한 일)] 한 일 = 댓글+닫기 / 닫기만(이미 회신) / (dry) 계획.
+    issue=N 이면 그 이슈 하나만 본다 (이벤트 세션은 반드시 이것으로 — 다른 지시에 손대지 않음)."""
+    open_issues = one(call, issue) if issue is not None else pages(call, f"repos/{REPO}/issues?state=open")
     done = []
     for r in orders.issue_replies(open_issues, path):
         n = r["issue"]
@@ -69,22 +81,24 @@ def run(call=gh, path=orders.PATH, dry=False):
     return done
 
 
-def import_all(call=gh, path=orders.PATH):
-    """보관함 이슈 전부(열림·닫힘, 쪽 넘김) → orders.import_issues. → (추가, 취소, 막힘)"""
-    return orders.import_issues(pages(call, f"repos/{REPO}/issues?state=all&sort=created&direction=desc"), path)
+def import_all(call=gh, path=orders.PATH, issue=None):
+    """보관함 이슈 전부(열림·닫힘, 쪽 넘김) 또는 issue=N 하나 → orders.import_issues. → (추가, 취소, 막힘)"""
+    its = one(call, issue) if issue is not None else pages(call, f"repos/{REPO}/issues?state=all&sort=created&direction=desc")
+    return orders.import_issues(its, path)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["import", "reply"])
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--issue", type=int, help="이 이슈 하나만 (이벤트 세션 필수)")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "import":
-            added, cancelled, blocked = import_all()
+            added, cancelled, blocked = import_all(issue=a.issue)
             print(f"추가 {added} · 취소 반영 {cancelled} · 글 거부(막힘) {blocked}")
             return
-        for n, oid, what in run(dry=a.dry_run):
+        for n, oid, what in run(dry=a.dry_run, issue=a.issue):
             print(f"#{n} {oid} {what}")
     except ReplyError as e:
         sys.exit(f"회신 멈춤: {e}")
