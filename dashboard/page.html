@@ -1312,7 +1312,7 @@ const drawOrders = (el) => {
   const d = dash.data('orders');
   if (window.DS) {
     const b = window.DS.built && window.DS.built[0];
-    const off = window.DS.orders_off ? '이 사이트는 보기 전용 — 지시는 claude.ai 대시보드에서' : (b && b.orders_ready === false ? '비공개 보관함 토큰(HQ_INBOX_TOKEN) 없음' : '');
+    const off = window.DS.orders_via === 'github-issue' ? '' : window.DS.orders_off ? '이 사이트는 보기 전용 — 지시는 claude.ai 대시보드에서' : (b && b.orders_ready === false ? '비공개 보관함 토큰(HQ_INBOX_TOKEN) 없음' : '');
     document.querySelectorAll('#ask').forEach((f) => { f.hidden = !!off; });
     if (off) { el.replaceChildren(mk('li', 'hq-small', '지시 칸이 꺼져 있습니다 (' + off + ').')); return; }
   }
@@ -1331,7 +1331,12 @@ const drawOrders = (el) => {
     tag.dataset.source = 'orders'; tag.dataset.field = 'status'; tag.dataset.where = 'id=' + encodeURIComponent(String(o.id));
     if (HQM.isNew(o)) tag.classList.add('newdot');
     top.append(tag, mk('span', 'hq-small', fmtT(o.at) + ' 보냄' + (o.updated && st !== '대기' ? ' · ' + fmtT(o.updated) + ' ' + st : '')));
-    if (st === '대기' && !o.note) {
+    const viaIssue = window.DS && window.DS.orders_via === 'github-issue';
+    if (Number.isInteger(o.issue) && o.issue > 0) {  // 도메인 지시: 원래 이슈로 (취소 = 처리 전에 이슈 닫기, 답도 이슈에 달림)
+      const a = mk('a', 'hq-small', 'GitHub 이슈 #' + o.issue); a.href = 'https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/' + o.issue; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      top.append(a);
+    }
+    if (st === '대기' && !o.note && !viaIssue) {
       const c = mk('button', 'hq-btn ghost', '취소'); c.type = 'button';
       c.onclick = async () => { HQM.busy(c); if (await sendOrder('취소', String(o.id), '', o)) HQM.toast('지시를 취소했어요'); else HQM.idle(c, '취소 실패, 다시'); };
       top.append(c);
@@ -1354,6 +1359,11 @@ document.querySelectorAll('#ask').forEach((f) => f.addEventListener('submit', as
   const oid = newOrderId();
   HQM.busy(btn);
   const ok = await sendOrder('보내기', oid, text);
+  if (ok && window.DS && window.DS.orders_via === 'github-issue') {
+    HQM.idle(btn, '보내기');
+    msg.textContent = '새 탭의 GitHub 화면에서 「Submit new issue」를 눌러야 접수됩니다. 다음 처리 회차에 Claude 가 그 이슈에 답하고 닫습니다.';
+    return;
+  }
   if (ok) {
     HQM.done(btn); setTimeout(() => HQM.idle(btn, '보내기'), 1100);
     ta.value = ''; msg.textContent = '받았습니다. 다음 처리 시각에 Claude 가 답합니다.';
