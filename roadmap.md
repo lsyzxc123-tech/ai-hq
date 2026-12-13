@@ -1056,8 +1056,8 @@
 
 | 날짜 | 프로젝트 | 일 | 누가 | 상태 |
 |---|---|---|---|---|
-| 지금 | AI 본사 | OCI 백업·점검 1회: https://cloud.oracle.com 로그인 → 우측 위 Cloud Shell(>_) → 아래 두 줄 붙여넣기 (STACK_OCID 는 https://cloud.oracle.com/resourcemanager/stacks 의 ai-media-group 상세에서 복사) → 출력 중 '겹치는 광범위 정책 후보'·config_problems·config_sha256 만 채팅에 붙여넣기. 두 줄: curl -sO https://raw.githubusercontent.com/lsyzxc123-tech/oci-auto-retry/main/scripts/cloudshell_backup.sh 그리고 bash cloudshell_backup.sh STACK_OCID | 너 |  |
-| 지금 | AI 본사 | 서명 키 만들기: 내 PC 에서 ai-hq 받고 pip install cryptography → python tools/approve.py keygen --private 개인폴더/approver.key (저장소 밖) → 출력된 공개 키·지문 16자를 채팅에 올리기 → 지문을 https://github.com/lsyzxc123-tech/ai-hq/settings/variables/actions 에 변수 HQ_APPROVER_FP 로 등록 (개인 키는 어디에도 올리지 않기) | 너 | 보류 |
+| 지금 | AI 본사 | OCI 백업·점검 1회: https://cloud.oracle.com 로그인 → 우측 위 Cloud Shell(>_) → 아래 두 줄 붙여넣기 (STACK_OCID 는 https://cloud.oracle.com/resourcemanager/stacks 의 ai-media-group 상세에서 복사) → 출력 중 '겹치는 광범위 정책 후보'·config_problems·config_sha256 만 채팅에 붙여넣기. 두 줄: curl -sO https://raw.githubusercontent.com/lsyzxc123-tech/oci-auto-retry/main/scripts/cloudshell_backup.sh 그리고 bash cloudshell_backup.sh STACK_OCID (12-14 대조: 이 스택 백업 실행 근거는 못 찾음. 12-14 에는 볼륨 한도 Console 실측만 확인 — A1 볼륨 백업 5개 중 1개 사용 @ai-hq-inbox#97) | 너 |  |
+| 지금 | AI 본사 | 서명 키 만들기: 내 PC 에서 ai-hq 받고 pip install cryptography → python tools/approve.py keygen --private 개인폴더/approver.key (저장소 밖) → 출력된 공개 키·지문 16자를 채팅에 올리기 → 지문을 https://github.com/lsyzxc123-tech/ai-hq/settings/variables/actions 에 변수 HQ_APPROVER_FP 로 등록 (개인 키는 어디에도 올리지 않기) (12-14 실측: 서명 공개 키·HQ_APPROVER_FP 없음 = 서명 승인 0, 사용자 보류 — A1 확보 뒤 C2 종료 서명 직전에 진행) | 너 | 보류 |
 | 12-31 전 | Price Tag Atlas (유튜브) | 경쟁 채널 자료 30일 규칙 적용 (첫 30일 초과 12-31) | Claude |  |
 | 12-07 ~ 12-18 | AI 증권사 | 3차 재점검 기간 (미국 날짜) | 자동 |  |
 | 12-08 11:30 | AI 증권사 | 장부 대조 진단 1회 (23시간 거래 뒤 야후 동작) | Claude |  |
