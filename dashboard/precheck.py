@@ -5,16 +5,18 @@
 - 새 보고서: 명부의 비공개 저장소 + 보관함 reports/ (reports.py 와 같은 기준)
 - 승인 버튼: ai-hq decisions.csv 의 PR 마다 마지막 줄이 `처리 대기` 이거나 처리일이 된 `예약`
 결과는 비공개 보관함의 `precheck.json` 에 숫자만 쓴다 (내용이 바뀔 때만 커밋 → 빈 회차에는 커밋 없음).
+같은 회차의 작업 기록판(ledger.py sync) 결과도 `ledger` 칸에 적는다: OK / FAIL. 하나라도 OK 가 아니면 회차 상태는
+PARTIAL(숫자는 썼고 기록판 실패) 또는 FAIL(숫자·보관함 쓰기 실패)이고, 워크플로는 녹색으로 끝나지 않는다 (12-10 P5).
 claude.ai 대시보드 저장 칸은 Actions 가 못 읽으므로 예약 작업이 직접 본다.
 
 예약 작업(Claude)은 첫 단계에서 `python dashboard/precheck.py gate` 하나만 돌린다.
-- 최근 100분 안에 성공한 사전 점검 실행이 있고 세 수가 모두 0 이면 "처리할 것 없음" (종료 코드 0)
+- 사전 점검의 가장 최근 실행이 성공으로 끝났고(진행 중·실패·PARTIAL·조회 불가면 전체 확인) 100분 안이며, 기록판 OK, 세 수가 모두 0 이면 "처리할 것 없음" (종료 코드 0)
 - 아니면 "할 일 있음 …" 또는 "사전 점검 없음/오래됨 → 전체 확인" (종료 코드 10) — 원래 순서대로 전부 본다
 - 사전 점검이 못 읽은 저장소(보관함 포함)가 있으면 전체 확인 (놓치지 않는 쪽)
 
 실행:
   python dashboard/precheck.py count            # 세 수 JSON 출력 (Actions)
-  python dashboard/precheck.py write            # 보관함 precheck.json 에 씀, 바뀌었으면 "changed" 출력
+  python dashboard/precheck.py write --ledger OK|FAIL   # 보관함 precheck.json 에 씀(같은 회차 기록판 결과 포함), 바뀌었으면 "changed" 출력
   python dashboard/precheck.py gate             # 예약 작업 첫 단계
   python dashboard/precheck.py kick             # 예약이 안 뜬 공개 엔진 정기 실행을 깨움 (gate 가 매 회차 자동으로 부름)
   python dashboard/precheck.py stale            # 대기 알림: 4일 넘게 기다린 승인 대기 PR (하루 한 번, KST 09시대 회차만)
@@ -95,8 +97,16 @@ def count():
     return {"orders": pend, "reports": len(new), "decisions": decisions_due(), "unreadable": sorted(lost)}
 
 
-def write():
+LEDGER_STATES = ("OK", "FAIL")
+
+
+def write(ledger=None):
+    """ledger = 같은 회차 기록판 동기화 결과(OK/FAIL). 빠지면 기록하지 않음 → gate 가 '모름' 으로 전체 확인."""
     data = count()
+    if ledger is not None:
+        if ledger not in LEDGER_STATES:
+            raise ValueError(f"ledger 는 {'/'.join(LEDGER_STATES)} 중 하나")
+        data["ledger"] = ledger
     p = orders.INBOX / FLAG
     text = json.dumps(data, ensure_ascii=False, sort_keys=True) + "\n"
     old = p.read_text(encoding="utf-8") if p.exists() else ""
@@ -116,11 +126,23 @@ def _gh(path, raw=False):
 
 
 def decide(flag, run, now=None):
-    """→ (끝내도 되는지, 한 줄). run = 최근 성공한 사전 점검 실행 {updated_at}."""
+    """→ (끝내도 되는지, 한 줄). run = 사전 점검의 **가장 최근 실행**(상태 무관) {status, conclusion, updated_at}.
+    최근 '성공' 실행만 보면, 최신 실행이 실패(PARTIAL·FAIL)했는데 이전 회차의 OK 파일이 남아 조용히 끝날 수 있다 (12-10 검토).
+    그래서 최신 실행이 완료·성공이 아니면(진행 중·실패·취소·모름) 파일 내용과 상관없이 전체 확인."""
     now = now or datetime.now(timezone.utc)
+    if run is None:
+        return False, "사전 점검 실행 조회 불가 → 전체 확인"
     if not run:
         return False, "사전 점검 없음 → 전체 확인"
-    at = datetime.strptime(run["updated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    if run.get("status") != "completed":
+        return False, f"최신 사전 점검 실행이 끝나지 않음({run.get('status') or '모름'}) → 전체 확인"
+    if run.get("conclusion") != "success":
+        return False, (f"최신 사전 점검 실행 {run.get('conclusion') or '결과 모름'} (PARTIAL·FAIL 포함) "
+                       "→ 이전 결과 파일은 안 믿고 전체 확인")
+    try:
+        at = datetime.strptime(run["updated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (KeyError, TypeError, ValueError):
+        return False, "사전 점검 실행 시각 모름 → 전체 확인"
     if now - at > timedelta(minutes=MAX_AGE_MIN):
         return False, f"사전 점검 오래됨 ({int((now - at).total_seconds() // 60)}분 전) → 전체 확인"
     if not isinstance(flag, dict) or not all(isinstance(flag.get(k), int) for k in ("orders", "reports", "decisions")):
@@ -128,6 +150,11 @@ def decide(flag, run, now=None):
     lost = flag.get("unreadable")
     if lost is None or lost:
         return False, f"사전 점검이 못 읽은 저장소 {','.join(lost or ['?'])} → 전체 확인"
+    led = flag.get("ledger")
+    if led == "FAIL":
+        return False, "사전 점검 PARTIAL: 작업 기록판 동기화 실패 → 전체 확인 (ledger.py verify 로 사슬 대조)"
+    if led != "OK":
+        return False, "사전 점검 기록판 상태 모름 → 전체 확인"
     total = flag["orders"] + flag["reports"] + flag["decisions"]
     if total == 0:
         return True, "처리할 것 없음"
@@ -158,22 +185,30 @@ def gate():
         kick()
     except Exception:
         pass
-    runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?status=success&per_page=1")
-    run = ((runs or {}).get("workflow_runs") or [None])[0]
-    flag = None
-    raw = _gh(f"repos/{OWNER}/{reports.INBOX_REPO}/contents/{FLAG}", raw=True)
-    if raw:
-        try:
-            flag = json.loads(raw)
-        except json.JSONDecodeError:
-            flag = None
-    ok, line = decide(flag, run)
+    # 최신 실행 1건(상태 무관, main). 조회 실패 = None → 전체 확인. 실행 0건 = {} → '사전 점검 없음'
+    try:  # 최신 실행·상태 파일 조회의 어떤 예외(시간 초과·깨진 JSON·이상한 응답)든 조용히 끝내지 않고 전체 확인 (12-10 검토)
+        runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?branch=main&per_page=1")
+        wr = runs.get("workflow_runs") if isinstance(runs, dict) else None
+        run = None if not isinstance(wr, list) else (wr[0] if wr and isinstance(wr[0], dict) else {})
+        flag = None
+        raw = _gh(f"repos/{OWNER}/{reports.INBOX_REPO}/contents/{FLAG}", raw=True)
+        if raw:
+            try:
+                flag = json.loads(raw)
+            except json.JSONDecodeError:
+                flag = None
+        ok, line = decide(flag, run)
+    except Exception as e:  # noqa: BLE001
+        ok, line = False, f"사전 점검 조회 오류 ({type(e).__name__}) → 전체 확인"
     print(line)
     return 0 if ok else 10
 
 
 # GitHub 가 공개 저장소의 예약(cron)을 안 띄우는 문제 우회 (2026-12-03 조사): 예약 시각이 지났는데 그날 실행이 없으면
 # workflow_dispatch(via=external)로 깨운다. 엔진 쪽 gate 가 AUTORUN 꺼짐·같은 날 중복을 막으므로 여러 번 불러도 안전.
+# (12-10 조사) heal 의 실패 작업 재실행과 달리 여기서는 '새 실행' 을 만든다 → gate 작업이 처음부터 다시 돌아 AUTORUN·미국 거래일·
+# 회차·회차 완료(저장 성공 표시)를 판정한다 (chart·swing #11/#12, earnings #12). 깨우기 전에 그 워크플로 실행 기록을 먼저
+# 읽고(대조), 못 읽음·0건·결과 불명(호출 시간 초과)이면 이번 회차에 다시 부르지 않는다. 다음 회차는 실행 기록을 다시 읽고서만 판단.
 # (저장소, 워크플로, UTC 예약 시각 HH:MM, 요일 0=월..6=일). 사전 점검 자신은 50분 넘게 안 돌았으면 깨운다.
 KICKS = [
     ("swing-lab-engine", "screener.yml", "22:37", range(0, 5)),
@@ -209,28 +244,77 @@ def _dispatch(repo, wf, via=True):
 
 
 def kick(now=None):
-    """빠진 정기 실행을 깨우고 한 줄씩 출력. 공개 저장소 Actions 만 건드림(무료)."""
+    """빠진 정기 실행을 깨우고 한 줄씩 출력. 공개 저장소 Actions 만 건드림(무료).
+    저장소마다 따로 판정: 조회 실패·시간 초과·깨진 응답은 그 저장소만 UNKNOWN(깨우지 않음)으로 두고 나머지는 계속 (12-10 사용자 판정)."""
     now = now or datetime.now(timezone.utc)
     for repo, wf, hm, days in KICKS:
-        runs = _gh(f"repos/{OWNER}/{repo}/actions/workflows/{wf}/runs?per_page=1")
-        if runs is None:
-            print(f"깨우기 확인 못 함: {repo}")
-            continue
-        wr = runs.get("workflow_runs")
-        if not wr:  # 읽기는 됐는데 실행이 0건 = 새 워크플로·조회 이상·가짜 응답 → 깨우지 않고 알림만 (12-09: 시험이 빈 응답으로 진짜 dispatch 를 보냄)
-            print(f"깨우기 건너뜀: 실행 기록 0건 — {repo}/{wf} (사람이 확인)")
-            continue
-        last = _parse(wr[0].get("created_at"))
-        if kick_due(now, last, hm, days):
-            print(f"깨우기 {repo}/{wf}: " + ("호출함" if _dispatch(repo, wf) else "호출 실패"))
+        line = _isolated(f"{repo}/{wf}", lambda: _kick_engine(repo, wf, hm, days, now))
+        if line:
+            print(line)
+    line = _isolated(f"{HQ_REPO}/{WORKFLOW}", lambda: _kick_self(now))
+    if line:
+        print(line)
+
+
+def _isolated(label, fn):
+    """한 저장소 판정을 감싸 예외를 그 저장소 UNKNOWN 한 줄로 바꿈. 깨우기 호출 뒤 예외여도 다시 부르지 않음(결과 불명)."""
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001 — 어떤 예외든 그 저장소만 멈추고 나머지는 계속
+        return f"깨우기 확인 못 함(UNKNOWN): {label} ({type(e).__name__}) — 이번 회차 안 깨움, 자동 재시도 안 함"
+
+
+def _kick_engine(repo, wf, hm, days, now):
+    runs = _gh(f"repos/{OWNER}/{repo}/actions/workflows/{wf}/runs?per_page=1")
+    if runs is None:
+        return f"깨우기 확인 못 함(UNKNOWN, 조회 실패): {repo}/{wf} — 이번 회차 안 깨움"
+    wr = runs["workflow_runs"] if isinstance(runs, dict) and "workflow_runs" in runs else None
+    if wr is not None and not isinstance(wr, list):
+        raise TypeError("workflow_runs 가 목록이 아님")
+    if not wr:  # 읽기는 됐는데 실행이 0건 = 새 워크플로·조회 이상·가짜 응답 → 깨우지 않고 알림만 (12-09: 시험이 빈 응답으로 진짜 dispatch 를 보냄)
+        if not isinstance(runs, dict):
+            raise TypeError("응답이 객체가 아님")
+        return f"깨우기 건너뜀: 실행 기록 0건 — {repo}/{wf} (사람이 확인)"
+    if not isinstance(wr[0], dict):
+        raise TypeError("실행 기록이 객체가 아님")
+    last = _created(wr[0])
+    if kick_due(now, last, hm, days):
+        return f"깨우기 {repo}/{wf}: " + _kick_once(repo, wf)
+    return None
+
+
+def _created(r):
+    """실행 기록 시각. 누락·null·빈 값·형식 오류 = 시각 불명 → 예외(그 저장소 UNKNOWN, 깨우지 않음).
+    '예약이 안 돎(실행 없음)' 과 '실행은 있는데 시각을 모름' 을 섞지 않는다 (12-10 검토)."""
+    ts = r.get("created_at")
+    if not isinstance(ts, str) or not ts.strip():
+        raise ValueError("실행 기록 시각(created_at) 불명")
+    return _parse(ts)
+
+
+def _kick_self(now):
     runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{WORKFLOW}/runs?per_page=1")
-    wr = (runs or {}).get("workflow_runs")
-    if runs is not None and not wr:
-        print(f"깨우기 건너뜀: 실행 기록 0건 — {HQ_REPO}/{WORKFLOW} (사람이 확인)")
-        return
-    last = _parse(wr[0].get("created_at")) if wr else None
-    if runs is not None and (not last or now - last > timedelta(minutes=PRECHECK_KICK_MIN)):
-        print("깨우기 사전 점검: " + ("호출함" if _dispatch(HQ_REPO, WORKFLOW, via=False) else "호출 실패"))
+    if runs is None:
+        return f"깨우기 확인 못 함(UNKNOWN, 조회 실패): {HQ_REPO}/{WORKFLOW} — 이번 회차 안 깨움"
+    if not isinstance(runs, dict) or not isinstance(runs.get("workflow_runs", []), list):
+        raise TypeError("응답 모양이 다름")
+    wr = runs.get("workflow_runs")
+    if not wr:
+        return f"깨우기 건너뜀: 실행 기록 0건 — {HQ_REPO}/{WORKFLOW} (사람이 확인)"
+    if not isinstance(wr[0], dict):
+        raise TypeError("실행 기록이 객체가 아님")
+    last = _created(wr[0])
+    if now - last > timedelta(minutes=PRECHECK_KICK_MIN):
+        return "깨우기 사전 점검: " + _kick_once(HQ_REPO, WORKFLOW, via=False)
+    return None
+
+
+def _kick_once(repo, wf, via=True):
+    """한 번만 호출. 시간 초과 = 결과 불명 → 같은 회차에 다시 부르지 않고(다음 회차가 실행 기록부터 대조) 나머지 깨우기는 계속."""
+    try:
+        return "호출함" if _dispatch(repo, wf, via) else "호출 실패"
+    except subprocess.TimeoutExpired:
+        return "결과 불명 (호출 시간 초과) — 자동 재호출 안 함, 다음 회차가 실행 기록을 먼저 대조"
 
 
 def _post(path):
@@ -431,11 +515,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["count", "write", "gate", "stale", "kick"])
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--ledger", choices=LEDGER_STATES)
     a = ap.parse_args(argv)
     if a.cmd == "count":
         print(json.dumps(count(), ensure_ascii=False))
     elif a.cmd == "write":
-        write()
+        write(a.ledger)
     elif a.cmd == "kick":
         kick()
     elif a.cmd == "stale":

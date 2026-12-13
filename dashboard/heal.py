@@ -2,13 +2,16 @@
 
 저장소 실행 목록(읽기)을 보고 문제를 찾아, 안전한 것만 스스로 고치고 못 고친 것만 알린다.
 - 빨강(예약이 안 돔) · 노랑(워크플로 마지막 실행 실패) 둘 다 본다. 한도에 막힌 비공개 실패(막힘)는 여기서 안 다룸.
-- 자동 복구 = 공개 저장소의 허용 목록(ALLOW) 워크플로만: 실패한 실행의 실패 작업 재실행(1회, run_attempt 가 1일 때만) ·
-  빠진 예약 실행 깨우기(workflow_dispatch). 비공개 저장소는 Actions 를 돌리지 않는다(무료 분) → 알림만.
-- 허용 목록에 없으면 기본 거부 = 알림만. 일부러 뺀 것: ai-securities-engine(자체 건강검진이 복구), price-tag-atlas-pipeline(영상 게시 = 승인),
-  매매·삭제·비밀값이 닿는 워크플로 전부. 코드 수정 PR 은 자동으로 안 만든다(원인이 코드면 알림에 원인 줄만).
+- 실패한 실행은 **다시 돌리지 않고 알림만** 한다 (사용자 12-10 'HQ heal' 지시). 예전의 실패 작업 재실행(rerun-failed-jobs)은
+  이미 성공한 gate 작업의 판정(go·회차)을 그대로 다시 써서 run 작업만 다시 돌렸다 → AUTORUN·거래일·회차 완료·저장 상태·
+  비용을 다시 보지 않아 같은 회차가 두 번 처리되고(chart 는 AI 비용 중복) 결과 불명인 실행도 또 돌 수 있었다.
+  빠진 엔진 회차는 precheck.kick 이 workflow_dispatch(via=external)로 새 실행을 만들어 엔진 gate 가 처음부터 다시 판정한다.
+- 자동 깨우기(workflow_dispatch)는 DISPATCH_OK 만: 엔진이 아니고 AUTORUN·회차·비용·게시가 없는 본사 대시보드 갱신.
+  엔진 정기 실행 깨우기는 precheck.kick 담당이라 여기서 하지 않는다. 비공개 저장소는 Actions 를 돌리지 않는다(무료 분) → 알림만.
+- 목록 밖은 기본 거부 = 알림만. 코드 수정 PR 은 자동으로 안 만든다(원인이 코드면 알림에 원인 줄만).
 - 기본 가지(main)가 아닌 가지·PR 실행의 실패는 복구도 알림도 안 함 (시험 중인 브랜치).
-- 알림은 상태 파일 없이 중복을 막는다: 문제가 '이번 회차 창(65분) 안에 새로 생긴 것'일 때만 한 번 알림. 오래된 문제는
-  하루 한 번 아침 요약(precheck.lamps)이 맡는다. 재실행해서 풀리면 알림 없음 (재실행도 실패하면 그때 알림).
+- 알림은 상태 파일 없이 중복을 막는다: 문제가 '이번 회차 창(65분) 안에 새로 생긴 것'이고, 실패는 그 앞 main 실행이 실패가
+  아니었을 때(연속 실패의 첫 번)만 한 번 알림. 계속되는 문제는 하루 한 번 아침 요약(precheck.lamps)이 맡는다.
 출력: 줄 단위. '복구:' 로 시작 = 로그용(채팅 안 올림), '복구 알림:' 아래 줄 = 프로젝트 채팅에 올림.
 """
 import statistics
@@ -17,8 +20,11 @@ from datetime import datetime, timedelta, timezone
 OWNER = "lsyzxc123-tech"
 FAILED = {"failure", "timed_out", "startup_failure"}
 WINDOW_MIN = 65  # 회차 간격(60분) + 여유. 한 문제는 이 창 안에서 딱 한 회차에만 '새로' 보인다
-RERUN_MAX_AGE_H = 6  # 이보다 오래 전에 실패한 실행은 다시 돌리지 않음 (다음 예약이 대신함)
-# (저장소, 워크플로 파일) — 공개 저장소 · 멱등(같은 날 중복은 워크플로 자체 gate 가 막음) · 매매·삭제·게시·비밀값 쓰기 없음
+# 자동 깨우기 허용 — 엔진 아님 · AUTORUN·거래일·회차·비용·게시·비밀값 쓰기 없음 · 같은 걸 두 번 돌려도 결과가 같음
+DISPATCH_OK = {
+    ("ai-hq", "hq-dashboard.yml"),
+}
+# heal 이 실패를 알림으로 맡는 워크플로 (재실행은 안 함). schedwatch 는 summary 아닌 회차에 이 실패를 다시 알리지 않는다
 ALLOW = {
     ("swing-lab-engine", "screener.yml"),
     ("chart-ai-engine", "chart-ai.yml"),
@@ -26,9 +32,9 @@ ALLOW = {
     ("ai-hq", "hq-precheck.yml"),
     ("ai-hq", "hq-dashboard.yml"),
 }
-# precheck.kick 이 이미 깨우는 것 (같은 걸 두 번 부르지 않음)
-KICKED = {("swing-lab-engine", "screener.yml"), ("chart-ai-engine", "chart-ai.yml"),
-          ("earnings-ai-engine", "daily.yml"), ("ai-hq", "hq-precheck.yml")}
+# 엔진 정기 실행 = precheck.kick 이 회차를 보고 깨움 (엔진 gate 가 AUTORUN·거래일·회차 완료를 다시 판정)
+ENGINES = {("swing-lab-engine", "screener.yml"), ("chart-ai-engine", "chart-ai.yml"),
+           ("earnings-ai-engine", "daily.yml"), ("ai-securities-engine", "score.yml")}
 
 
 def _t(s):
@@ -56,8 +62,9 @@ def problems(repo, runs, now, private=False, default_branch="main"):
             r = main[0]
             if (now - _t(r["created_at"])).days < 7 and not (private and _quick_fail(r)):
                 age = (now - _t(r.get("updated_at") or r["created_at"])).total_seconds() / 60
+                streak = len(main) > 1 and main[1].get("conclusion") in FAILED  # 앞 실행도 실패 = 이미 알린 연속 실패
                 out.append({**base, "kind": "failed", "run_id": r["id"], "attempt": r.get("run_attempt") or 1,
-                            "event": r.get("event"), "age_min": age, "new": age <= WINDOW_MIN})
+                            "event": r.get("event"), "age_min": age, "new": age <= WINDOW_MIN and not streak})
         sched = [_t(r["created_at"]) for r in wf if r.get("event") == "schedule"][:7]
         if len(sched) >= 3 and not private:  # 비공개는 무료 한도 때문에 예약을 일부러 끔 → 예약 없음은 경보 아님
             med = statistics.median([(a - b).total_seconds() / 3600 for a, b in zip(sched, sched[1:])])
@@ -77,13 +84,10 @@ def _quick_fail(r):
 
 
 def decide(p, now=None):
-    """→ 'rerun' | 'dispatch' | 'alert' | 'quiet'. 허용 목록 밖·비공개는 알림만."""
-    allowed = not p["private"] and (p["repo"], p["file"]) in ALLOW
+    """→ 'dispatch' | 'alert' | 'quiet'. 실패는 절대 다시 돌리지 않는다(알림만). 깨우기는 DISPATCH_OK 의 빠진 예약만."""
     if p["kind"] == "failed":
-        if allowed and p["attempt"] == 1 and p["event"] in ("schedule", "workflow_dispatch") and p["age_min"] <= RERUN_MAX_AGE_H * 60:
-            return "rerun"
         return "alert" if p["new"] else "quiet"
-    if allowed and (p["repo"], p["file"]) not in KICKED and p["new"]:
+    if not p["private"] and (p["repo"], p["file"]) in DISPATCH_OK and p["new"]:
         return "dispatch"
     return "alert" if p["new"] else "quiet"
 
@@ -93,11 +97,50 @@ def why(p):
         return f"예약이 안 돔 — 평소 {p['med_h']:.0f}시간마다인데 {p['age_h']:.0f}시간째 예약 실행 없음"
     if p["private"]:
         return "마지막 실행 실패 (비공개 저장소 — 무료 분 때문에 자동 재실행 안 함)"
-    if (p["repo"], p["file"]) not in ALLOW:
-        return "마지막 실행 실패 (자동 복구 허용 목록 밖 — 사람이 원인 확인)"
     if p["attempt"] > 1:
-        return "마지막 실행 실패 (자동 재실행도 실패 — 원인이 코드·설정일 수 있음)"
-    return "마지막 실행 실패"
+        return "마지막 실행 실패 (재실행도 실패 — 원인이 코드·설정일 수 있음)"
+    if (p["repo"], p["file"]) in ENGINES:
+        return ("마지막 실행 실패 (자동 재실행 안 함 — 같은 회차 중복·비용 위험. 회차가 비면 깨우기가 엔진 판정을 거쳐 새로 돌림, "
+                "저장 여부는 비공개 logs/ 에서 확인)")
+    return "마지막 실행 실패 (자동 재실행 안 함 — 사람이 원인 확인)"
+
+
+SHADOW_EVENTS = ("schedule", "workflow_dispatch")
+SHADOW_JOB_CHECKS = 3  # 업무 실행 확인에 읽는 최근 성공 실행 수 (API 호출 상한)
+
+
+def late_shadow(p, runs, get, now, repo):
+    """SHADOW (12-11, 로그만 — 알림·깨우기·임계값을 바꾸지 않음). 기존 'late' 판정은 event=schedule 만 세서, 외부 예약(workflow_dispatch)이
+    정상 제작·분석을 돌려도 '예약이 안 돔'으로 뜬다(12-10 PTA 오탐). 업무 실행 상태와 예약 시스템 상태를 나눠 본다.
+    업무 = main 에서 schedule·workflow_dispatch 로 시작해 성공했고 건너뛴 작업이 없는 가장 최근 실행(실패·취소·건너뜀 제외).
+    같은 임계값(p['thr_h'])을 쓴다. 판정: OK(업무 최근 정상) | LATE(업무도 임계값 넘게 늦음) | NONE(정상 실행 없음) | UNKNOWN(조회 실패).
+    한계: 실행 목록에는 입력값이 없어 수동 시험(test=yes)과 정상 dispatch 를 가를 수 없다 → 시험 실행이 업무로 셈해질 수 있음(SHADOW 비교에서 확인)."""
+    cands = sorted([r for r in runs if _file(r) == p["file"] and r.get("event") in SHADOW_EVENTS and r.get("head_branch") == "main"
+                    and r.get("status") == "completed" and r.get("conclusion") == "success"],
+                   key=lambda r: r["created_at"], reverse=True)[:SHADOW_JOB_CHECKS]
+    unknown = False
+    for r in cands:
+        d = get(f"repos/{OWNER}/{repo}/actions/runs/{r['id']}/jobs?per_page=100")
+        js = d.get("jobs") if isinstance(d, dict) else None
+        if not isinstance(js, list):
+            unknown = True  # 건너뜀 여부를 못 봄 → 정상으로 세지 않음 (다음 후보는 계속 봄)
+            continue
+        if any(j.get("conclusion") == "skipped" for j in js):
+            continue
+        age_h = (now - _t(r.get("updated_at") or r["created_at"])).total_seconds() / 3600
+        return {"verdict": "OK" if age_h <= p["thr_h"] else "LATE", "work_age_h": age_h, "event": r.get("event"), "run_id": r["id"]}
+    return {"verdict": "UNKNOWN" if unknown else "NONE", "work_age_h": None, "event": None, "run_id": None}
+
+
+def shadow_line(repo, p, sh):
+    old = "알림" if p["new"] else "이미 알린 상태"
+    if sh["verdict"] in ("OK", "LATE"):
+        new = f"업무 {sh['verdict']}(마지막 정상 {sh['event']} {sh['work_age_h']:.1f}시간 전, 실행 {sh['run_id']})"
+    else:
+        new = f"업무 {sh['verdict']}"
+    diff = "일치" if sh["verdict"] == "LATE" else ("불일치(기존 오탐 가능)" if sh["verdict"] == "OK" else "확인 불가")
+    return (f"복구: SHADOW 예약지연 — {repo} · {p['wf']} · 기존={old}(예약 실행 {p['age_h']:.1f}시간째 없음, 임계 {p['thr_h']:.1f}) · "
+            f"신규={new} · 예약 시스템=예약 이벤트 {p['age_h']:.1f}시간 전이 마지막 · 비교={diff}")
 
 
 def run_round(repos, private, get, post, now=None):
@@ -105,19 +148,34 @@ def run_round(repos, private, get, post, now=None):
     now = now or datetime.now(timezone.utc)
     log, alerts = [], []
     for repo in repos:
-        d = get(f"repos/{OWNER}/{repo}/actions/runs?per_page=40")
-        if d is None:
-            continue  # 못 읽음은 아침 요약이 '모름' 으로 따로 알림
-        for p in problems(repo, d.get("workflow_runs") or [], now, repo in private):
+        try:  # 저장소마다 따로: 조회 실패·시간 초과·깨진 응답은 그 저장소만 UNKNOWN, 나머지는 계속 (12-10 사용자 판정)
+            d = get(f"repos/{OWNER}/{repo}/actions/runs?per_page=40")
+            if d is None:
+                continue  # 못 읽음은 아침 요약이 '모름' 으로 따로 알림
+            runs = d.get("workflow_runs") if isinstance(d, dict) else None
+            if runs is None and isinstance(d, dict):
+                runs = []
+            if not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs):
+                raise TypeError("실행 목록 모양이 다름")
+            found = problems(repo, runs, now, repo in private)
+        except Exception as e:  # noqa: BLE001
+            log.append(f"복구: 확인 못 함(UNKNOWN) — {repo} ({type(e).__name__}), 이번 회차 이 저장소는 판정·쓰기 없음")
+            continue
+        for p in found:
+            if p["kind"] == "late":
+                try:  # SHADOW: 로그만. 기존 판정(act)에 영향 없음
+                    log.append(shadow_line(repo, p, late_shadow(p, runs, get, now, repo)))
+                except Exception as e:  # noqa: BLE001
+                    log.append(f"복구: SHADOW 예약지연 UNKNOWN — {repo} · {p['wf']} ({type(e).__name__})")
             act = decide(p, now)
             tag = f"{repo} · {p['wf']}"
-            if act == "rerun":
-                ok = post(f"repos/{OWNER}/{repo}/actions/runs/{p['run_id']}/rerun-failed-jobs")
-                log.append(f"복구: 실패 작업 재실행 {'요청함' if ok else '요청 실패'} — {tag}")
-                if not ok:
-                    alerts.append(f"- 빨강/노랑 · {tag} · 실패했고 자동 재실행 요청도 거절됨 (권한 확인)")
-            elif act == "dispatch":
-                ok = post(f"repos/{OWNER}/{repo}/actions/workflows/{p['file']}/dispatches?ref=main")
+            if act == "dispatch":
+                try:
+                    ok = post(f"repos/{OWNER}/{repo}/actions/workflows/{p['file']}/dispatches?ref=main")
+                except Exception as e:  # noqa: BLE001 — 호출 결과 불명: 다시 부르지 않음, 다음 회차가 실행 목록부터 대조
+                    log.append(f"복구: 빠진 예약 실행 깨움 결과 불명 ({type(e).__name__}) — {tag}, 자동 재시도 안 함")
+                    alerts.append(f"- 빨강 · {tag} · {why(p)} · 깨우기 결과 불명(재시도 안 함)")
+                    continue
                 log.append(f"복구: 빠진 예약 실행 깨움 {'호출함' if ok else '호출 실패'} — {tag}")
                 if not ok:
                     alerts.append(f"- 빨강 · {tag} · {why(p)} · 깨우기 호출도 실패")

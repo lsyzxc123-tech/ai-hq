@@ -37,6 +37,12 @@
 | `scorecard` | (매매 부서만) 주간 성적표에 올림. `dept` = 증권사 신호 기록(`ledger/scores.csv`)의 부서 이름, `source` = 자체 거래 기록 읽는 법 (`shadow_all`·`shadow_dept`·`chart_live`·`earnings_eval`·`none`). 설명 `dashboard/scorecard.py` |
 | `tokens` | 토큰 이름·넣는 저장소(`secret_in`)·쓰는 곳·만료일. 값은 적지 않음. 만료 30일 전부터 '내가 할 일'. 선택 칸: `gh_name`(GitHub 토큰 이름), `scope: repo`(저장소 시크릿에 남기는 읽기 전용 토큰), `env_moved: YYYY-MM-DD`(main-only 환경으로 옮긴 걸 확인한 날 — 없으면 시크릿 이전 점검 노랑, `dashboard/envcheck.py`) |
 
+## 계층·통제 상속 (사용자 12-10)
+- 본사(`hq`)가 최상위다. 증권사 등 모든 조직은 본사 산하이고, 본사를 하위 모듈로 두지 않는다.
+- 본사 전담: 승인·예산·보안·감사·업무 배정·실행 통제·성과 평가·자원 배분. 하위 조직은 자기 전문 분야의 판단(예: 증권사의 투자 판단)만 자율이고, 본사 통제 정책과 사용자 승인 권한을 우회하거나 바꿀 수 없다 (`permissions` 느슨화 금지 + `exceptions` 에 오너 승인 근거).
+- 새 계열사도 `parent` 만 정하면 같은 계층·같은 통제(`policies`·`permissions`·`budget` 상속)를 그대로 받는다. 등록만으로 권한은 생기지 않는다.
+- 기존 승인 정책·평가 동결·실매매 금지는 그대로다.
+
 ## 검사 (`python dashboard/registry.py check`)
 오류: id 중복 · 상위 없음 · 순환 · 본사 2개 · 저장소 중복 소유 · 이름/별칭 겹침 · 실행 저장소 비공개 · 짝 안 맞음 ·
 권한이 상위보다 느슨함(예외 기록 없이) · 하위 한도 합 초과 · 보관·정지·격리 부서 아래 운영 중 부서 · 토큰 저장소 없음 ·

@@ -233,8 +233,10 @@ def evaluate(task, now, runs=None, jobs=None, commits=None, out_commits=None, ho
                     continue
                 last = mine[-1]
                 at = _t(last.get("updated_at") or last["created_at"])
-                if now < min(deadline, at + timedelta(minutes=RETRY_GRACE_MIN)):
+                decided = min(deadline, at + timedelta(minutes=RETRY_GRACE_MIN))
+                if now < decided:
                     continue  # 실패·건너뜀 직후: 재실행·다음 실행이 올 수 있어 기한(또는 30분)까지 판정 보류
+                at = decided  # 경보 창은 판정이 난 시각으로 센다: 실패 시각으로 세면 보류 중에 지나간 회차(아침 요약) 뒤 창에서 빠져 영영 안 나옴
                 if "failed" in ks:
                     states.append("FAILED")
                     note = "일한 실행 없이 실패"
@@ -271,13 +273,15 @@ def _stale(task, last, now):
             "note": f"마지막 정상 {when} (기준 {h}시간)"}
 
 
-def pick(findings, now, all_=False, lookback_h=LOOKBACK_H, summary=False):
+def pick(findings, now, all_=False, lookback_h=LOOKBACK_H, summary=False, since=None):
     """경보로 올릴 것. summary = 아침 요약(지난 24시간 전부, 지연 포함). 아니면 최근 lookback_h 안 + 오늘 아침 요약 뒤 + 지연 빼고.
-    all_ = 거르지 않고 전부 (수동 확인용)."""
+    since = 요약 시작을 이보다 앞으로 넓힘 (예약 작업이 연속으로 빠져 경보가 안 나간 구간 회수). all_ = 거르지 않고 전부 (수동 확인용)."""
     if all_:
         return list(findings)
     if summary:
         lo = now - timedelta(hours=SUMMARY_LOOKBACK_H)
+        if since is not None:
+            lo = min(lo, since)
         return [f for f in findings if f["at"] is not None and (lo < f["at"] <= now or "STALE" in f["states"])]  # 오래된 자료는 지금도 열린 문제
     lo = now - timedelta(hours=lookback_h)
     k = now.astimezone(KST)
@@ -370,7 +374,20 @@ def round_lines(now=None, gh=_gh, force_all=False):
     morning = k.replace(hour=SUMMARY_HOURS[0], minute=13, second=0, microsecond=0).astimezone(timezone.utc)
     missed_morning = any(f["task"] == "hq-routine" and f["slot"] == morning and "MISSED" in f["states"] for f in found)
     summary = force_all or k.hour in SUMMARY_HOURS or (now > morning and missed_morning)
-    sel = pick(found, now, summary=summary)
+    # 경보를 내는 이 예약 작업이 연속으로 빠졌으면, 마지막으로 돈 회차 뒤에 생긴 문제는 아무도 올리지 않았다 → 요약 시작을 그 회차로 넓힌다.
+    since, gap_note = None, ""
+    if rt:
+        missed_rt = {f["slot"] for f in found if f["task"] == "hq-routine" and f["slot"] and "MISSED" in f["states"]}
+        past = [x for x in slots(rt["cron"], now - timedelta(hours=HORIZON_H), now) if x != cur and x < now]
+        ran = [x for x in past if x not in missed_rt]
+        gap = [x for x in past if x in missed_rt and (not ran or x > ran[-1])]  # 마지막으로 돈 회차 뒤 연속으로 빠진 회차
+        if gap:
+            summary = True
+            since = ran[-1] if ran else now - timedelta(hours=HORIZON_H)
+            if not ran:  # 감시 범위 안에 돈 회차가 하나도 없음 → 그보다 앞의 문제는 이 판정으로 못 회수
+                gap_note = (f"- 감시 공백: 지난 {HORIZON_H}시간 동안 예약 작업 회차 기록이 없음. "
+                            f"그보다 앞 구간의 문제는 판정 못 함 — 수동 확인 필요")
+    sel = pick(found, now, summary=summary, since=since)
     if not summary:
         try:
             import heal
@@ -380,6 +397,8 @@ def round_lines(now=None, gh=_gh, force_all=False):
         sel = [f for f in sel if not (f.get("retry") and f["states"] == ["FAILED"]
                                       and (tb.get(f["task"], {}).get("repo"), tb.get(f["task"], {}).get("workflow")) in allow)]
     out = lines(sel)
+    if gap_note:
+        out.append(gap_note)
     if lost and summary:
         out.append(f"- 감시가 못 읽은 저장소: {', '.join(lost)} (그 업무는 이번에 판정 못 함)")
     if out:

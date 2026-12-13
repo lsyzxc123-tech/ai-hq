@@ -21,7 +21,65 @@
 | 회차 누락은 기록 자체로 잡음(`min_rounds`·`min_days`). 워크플로(`hq-precheck.yml`)는 바꾸지 않음 | 새 권한·토큰·유료 API·외부 연결, 예약 횟수 변경 |
 
 - `shadow_round` 는 실행 상태 줄을 만들면 멈춘다(AssertionError). 그림자 기록은 원장과 다른 파일이라 실제 실행 기록과 섞이지 않는다.
-- 실행 명령: 예약 회차 0단계 맨 앞에서 ① 보관함을 원격 main 과 맞춤(`fetch` + `reset --hard origin/main`) ② `python dashboard/build.py` ③ `python dashboard/discover.py shadow ../ai-hq-inbox` ④ 보관함 두 파일만 커밋·푸시. 푸시가 거부되면 **로컬 커밋을 버리고**(①부터) 한 번 더, 또 거부되면 그 회차는 건너뜀(회차 누락은 지표에 드러남). 병합해서 올리지 않는다(두 회차 줄이 섞이면 원장 오류가 영구히 남음).
+- 실행 명령 (12-11 변경, 사용자 승인 '제한적 동결 예외' — 실행 환경 변경만이며 판정 알고리즘·`det_hash` 계산·합격 기준·평가 대상·예약 시각은 그대로): 예약 회차 0단계에서 **`reset --hard` 없이** 아래 스크립트를 임시 파일로 저장해 `bash` 로 한 번 실행한다.
+  `bash shadow_round.sh "$(git -C ../ai-hq-inbox remote get-url origin)" . "s$(TZ=Asia/Seoul date +%Y%m%d-%H)"` (ai-hq 폴더에서; 회차 id 모양은 `discover.shadow` 기본값과 같음). 이 한 번이 ① 보관함을 임시 얕은 복제(depth 1)로 받아 `python dashboard/discover.py shadow` 를 돌리고(분석) ② 새로 덧붙은 줄만 뽑아 두고 그 복제를 지운 뒤 ③ 새 복제에 그 줄만 덧붙여 커밋·푸시한다(쓰기). 분석 뒤 원격이 움직였거나 푸시가 거부되면 복제를 통째로 버리고 분석부터 **한 번만** 다시 하며, 그래도 안 되면 그 회차는 건너뛴다(종료 4, 회차 누락은 지표에 드러남). 병합·강제 푸시·reset 없음. 건너뛴 회차는 나중에 소급해 채우지 않는다. 종료 3 = 고정 파일 바뀜(기록 안 함). 기존 방식과의 동등성은 합성시험으로 확인함(같은 입력 9회차의 원장·그림자 기록·`judge` 출력이 글자 그대로 같음, 동시 경쟁 중복 0).
+  ```bash
+  #!/usr/bin/env bash
+  # A2 그림자 회차 실행 스크립트 (12-11 사용자 승인한 제한적 동결 예외: 실행 환경 변경만, 판정·det_hash·기준·대상 불변).
+  # 기준 문서(docs/AUTONOMY_A2_BASELINE.md 1절)의 "① 보관함을 원격 main 과 맞춤(reset --hard) … 푸시 거부면 로컬 커밋 버리고 ①부터 한 번 더" 를
+  # "회차마다 새 임시 복제 + 거부되면 복제를 통째로 버리고 새로" 로 바꾼다. 병합 안 함, 강제 푸시 안 함, reset 안 함.
+  #
+  # 사용: shadow_round_shallow.sh <보관함 원격 URL> <ai-hq 작업 폴더> <회차 id>
+  # 환경: SHADOW_CMD = "<명령> <보관함폴더> <회차id>" (기본: python3 <ai-hq>/dashboard/discover.py shadow)
+  # 종료 코드: 0 기록함(또는 이미 기록돼 있어 건너뜀) · 3 고정 파일 바뀜(기록 안 함) · 4 두 번 거부돼 이번 회차 건너뜀 · 1 그 밖의 실패
+  # 분리: A(분석) = 복제 1 에서 그림자 명령을 돌려 '새로 덧붙은 줄'만 뽑아 두고 복제를 지운다.
+  #       B(쓰기) = 새 복제 2 에서 A 때와 같은 원격 커밋인지 확인한 뒤 뽑아 둔 줄만 덧붙여 커밋·푸시. 다르면 A 부터 다시(중복·옛 판단 위에 쓰기 방지).
+  set -u -o pipefail
+  REMOTE="${1:?원격 URL}"; AIHQ="${2:?ai-hq 폴더}"; ROUND="${3:?회차 id}"
+  FILES=(agenda.jsonl agenda_shadow.jsonl)
+  T=$(mktemp -d) || exit 1
+  cleanup() { rm -rf "$T"; }
+  trap cleanup EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  shadow_cmd() { if [ -n "${SHADOW_CMD:-}" ]; then $SHADOW_CMD "$1" "$ROUND"; else python3 "$AIHQ/dashboard/discover.py" shadow "$1" "$ROUND"; fi; }
+
+  for try in 1 2; do
+    rm -rf "$T/a" "$T/b" "$T/stage"; mkdir "$T/stage" || exit 1
+    # ---- A: 분석 (복제는 읽기 전용으로만 쓰고 지움)
+    git clone -q --depth 1 --branch main "$REMOTE" "$T/a" || { echo "보관함 복제 실패"; exit 1; }
+    BASE=$(git -C "$T/a" rev-parse HEAD) || exit 1
+    for f in "${FILES[@]}"; do [ -f "$T/a/$f" ] && cp "$T/a/$f" "$T/stage/$f.before" || : > "$T/stage/$f.before"; done
+    OUT=$(shadow_cmd "$T/a" 2>&1); RC=$?
+    echo "$OUT"
+    [ "$RC" -eq 0 ] || exit "$RC"   # 3 = 고정 파일 바뀜 등. 기록 없이 종료
+    CHANGED=0
+    for f in "${FILES[@]}"; do
+      [ -f "$T/a/$f" ] || : > "$T/a/$f"
+      # 새로 덧붙은 줄 = 뒤쪽만 (앞부분이 그대로인지도 확인: 덧붙이기만 허용)
+      nb=$(wc -l < "$T/stage/$f.before")
+      head -n "$nb" "$T/a/$f" | cmp -s - "$T/stage/$f.before" || { echo "지난 줄이 바뀜($f) — 중단"; exit 1; }
+      tail -n +"$((nb+1))" "$T/a/$f" > "$T/stage/$f.new"
+      [ -s "$T/stage/$f.new" ] && CHANGED=1
+    done
+    rm -rf "$T/a"
+    [ "$CHANGED" -eq 1 ] || { echo "새로 쓸 줄 없음 (이미 기록됨)"; exit 0; }
+    # ---- B: 쓰기 (새 복제에 덧붙이기만)
+    git clone -q --depth 1 --branch main "$REMOTE" "$T/b" || { echo "보관함 복제 실패"; exit 1; }
+    if [ "$(git -C "$T/b" rev-parse HEAD)" != "$BASE" ]; then echo "분석 뒤 원격이 움직임 — 분석부터 다시 ($try/2)"; continue; fi
+    for f in "${FILES[@]}"; do [ -s "$T/stage/$f.new" ] && cat "$T/stage/$f.new" >> "$T/b/$f"; done
+    git -C "$T/b" add "${FILES[@]}" || exit 1
+    git -C "$T/b" diff --cached --quiet && { echo "쓸 것 없음"; exit 0; }
+    git -C "$T/b" -c user.name=hq-bot -c user.email=hq-bot@users.noreply.github.com commit -q -m "agenda: 그림자 회차 $ROUND" || { echo "commit 실패"; exit 1; }
+    MINE=$(git -C "$T/b" rev-parse HEAD)
+    if git -C "$T/b" push -q "$REMOTE" "$MINE":refs/heads/main; then
+      [ "$(git ls-remote "$REMOTE" refs/heads/main | cut -f1)" = "$MINE" ] && { echo "그림자 회차 기록함"; exit 0; }
+      echo "푸시 성공 응답이지만 원격에서 못 확인 — 이번 회차 건너뜀"; exit 1
+    fi
+    echo "푸시 거부 — 복제를 버리고 새로 ($try/2)"
+  done
+  echo "두 번 모두 막혀 이번 회차는 건너뜀 (회차 누락은 지표에 드러남)"; exit 4
+  ```
 - 기존 예약 회차가 하던 일(지시·승인·보고서 처리, heal 자동 복구)은 그대로다. 그림자 루프는 그것을 대신하지 않는다.
 - 예약 내용 변경과 워크플로 변경은 **사용자 명시 승인 범위에서만** 한다.
 
