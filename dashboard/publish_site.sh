@@ -9,13 +9,17 @@
 #  - 최신성: HQ_RUN_START_TS(이 실행의 첫 단계에서 찍은 시각)가 있어야 한다. 없거나 숫자가 아니면 중단.
 #    원격 main 의 마지막 커밋 시각이 그 시각보다 뒤(>)면 이 실행이 시작된 뒤 다른 게시가 이미 있었다는 뜻이므로 덮어쓰지 않고 건너뛴다(성공 0).
 #    같은 초는 덮어쓴다(그 게시는 이 실행의 자료보다 먼저 만들어진 것).
-# 실행: 저장소 루트에서 bash dashboard/publish_site.sh   (환경: HQ_DASHBOARD_TOKEN, HQ_RUN_START_TS. 시험용으로만 HQ_DASHBOARD_REMOTE_URL)
+# 실행: 저장소 루트에서 bash dashboard/publish_site.sh   (환경: HQ_DASHBOARD_TOKEN, HQ_RUN_START_TS, 선택 HQ_SITE_CNAME. 시험용으로만 HQ_DASHBOARD_REMOTE_URL)
 set -u -o pipefail
 die() { echo "게시 중단 — $*"; exit 1; }
 SITE_DIR="${SITE_DIR:-$(pwd)/site}"
 if [ -z "${HQ_DASHBOARD_TOKEN:-}" ] && [ -z "${HQ_DASHBOARD_REMOTE_URL:-}" ]; then die "HQ_DASHBOARD_TOKEN 없음"; fi
 case "${HQ_RUN_START_TS:-}" in ''|*[!0-9]*) die "HQ_RUN_START_TS(실행 시작 시각)가 없거나 숫자가 아님";; esac
 START_TS="$HQ_RUN_START_TS"
+SITE_CNAME="${HQ_SITE_CNAME:-}"
+# 도메인 한 개만, 소문자·숫자·하이픈·점, 점 1개 이상 (다른 글자가 섞이면 게시하지 않음 — 이상한 값이 공개 저장소에 올라가지 않게)
+CNAME_RE='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}$'   # 문자열 전체에 맞춤(grep -x 는 줄마다라 줄바꿈 낀 값을 통과시킴)
+if [ -n "$SITE_CNAME" ] && { [ "${#SITE_CNAME}" -gt 253 ] || ! [[ "$SITE_CNAME" =~ $CNAME_RE ]]; }; then die "HQ_SITE_CNAME 모양이 이상함"; fi
 [ -d "$SITE_DIR" ] || die "site 폴더 없음"
 [ -s "$SITE_DIR/index.html" ] || die "필수 산출물 site/index.html 이 없거나 비어 있음"
 URL="${HQ_DASHBOARD_REMOTE_URL:-https://x-access-token:${HQ_DASHBOARD_TOKEN:-}@github.com/lsyzxc123-tech/ai-hq-dashboard.git}"
@@ -43,6 +47,9 @@ for i in 1 2 3; do
   find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} + || die "옛 내용 지우기 실패"
   cp -a "$SITE_DIR"/. . || die "사이트 복사 실패"
   [ -s index.html ] && cmp -s "$SITE_DIR/index.html" index.html || die "복사 뒤 index.html 이 원본과 다름"
+  # 사용자 지정 도메인 (선택, 2026-12-12): 저장소 변수 HQ_SITE_CNAME 이 있을 때만 CNAME 파일을 남긴다.
+  # 위에서 옛 내용을 통째로 지우므로, 이 줄이 없으면 GitHub Pages 의 사용자 지정 도메인이 게시 때마다 풀린다. 비우면 지금과 같음(파일 없음).
+  if [ -n "$SITE_CNAME" ]; then printf '%s\n' "$SITE_CNAME" > CNAME || die "CNAME 쓰기 실패"; fi
   git add -A || die "git add 실패"
   git diff --cached --quiet --exit-code && { echo "게시 내용 변화 없음"; exit 0; }
   BEFORE=$(git rev-parse -q --verify HEAD 2>/dev/null || echo none)
