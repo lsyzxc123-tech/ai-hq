@@ -78,13 +78,34 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:14px/1.5 var
   const PAYLOAD = /*__PAYLOAD__*/null;
   const KEY = 'hq_dash_pw';
   const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  // 한 번 풀면 이 탭이 닫힐 때까지 기억 (2026-12-14 사용자 요청): 비밀번호 원문은 어디에도 저장하지 않고,
+  // 이 게시본의 salt 로 만든 AES 키만 sessionStorage(이 탭 전용, 탭 닫으면 사라짐)에 둔다. salt 가 바뀌면(새 비밀번호·새 게시 방식) 버린다.
+  // 앞단에 Cloudflare Access(본인 메일 OTP)가 있다. '잠금' 을 누르면 지운다.
+  const SKEY = 'hq_dash_k';
+  const decrypt = async (key) => {
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(PAYLOAD.iv) }, key, b64(PAYLOAD.ct));
+    return JSON.parse(new TextDecoder().decode(plain));
+  };
   const open = async (pw) => {
     const enc = new TextEncoder();
     const base = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveKey']);
     const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(PAYLOAD.salt), iterations: PAYLOAD.it, hash: 'SHA-256' },
-      base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(PAYLOAD.iv) }, key, b64(PAYLOAD.ct));
-    return JSON.parse(new TextDecoder().decode(plain));
+      base, { name: 'AES-GCM', length: 256 }, true, ['decrypt']);
+    const data = await decrypt(key);
+    try {
+      const raw = new Uint8Array(await crypto.subtle.exportKey('raw', key));
+      sessionStorage.setItem(SKEY, JSON.stringify({ salt: PAYLOAD.salt, it: PAYLOAD.it, k: btoa(String.fromCharCode(...raw)) }));
+    } catch (e) { /* 기억 못 해도 동작 */ }
+    return data;
+  };
+  const reopen = async () => {
+    let s = null;
+    try { s = JSON.parse(sessionStorage.getItem(SKEY) || 'null'); } catch (e) { s = null; }
+    if (!s || s.salt !== PAYLOAD.salt || s.it !== PAYLOAD.it || typeof s.k !== 'string') { try { sessionStorage.removeItem(SKEY); } catch (e) { /* 무시 */ } return null; }
+    try {
+      const key = await crypto.subtle.importKey('raw', b64(s.k), { name: 'AES-GCM' }, false, ['decrypt']);
+      return await decrypt(key);
+    } catch (e) { try { sessionStorage.removeItem(SKEY); } catch (x) { /* 무시 */ } return null; }
   };
   const gate = document.getElementById('gate'), app = document.getElementById('app'), err = document.getElementById('err');
   const PKEY = 'hq_orders_pending';
@@ -140,7 +161,7 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:14px/1.5 var
       if (!res) return { ok: false, link: LIST, unsure: true, why: '응답을 못 받음 — 접수됐을 수 있으니 이슈 목록에서 먼저 확인' };
       let j = {};
       try { j = await res.json(); } catch (e) { /* 본문 없음 */ }
-      if ((res.status === 201 || res.status === 200) && Number.isInteger(j.issue)) { forget(); return { ok: true, issue: j.issue }; }
+      if ((res.status === 201 || res.status === 200) && Number.isInteger(j.issue)) { forget(); return { ok: true, issue: j.issue, fire: typeof j.fire === 'string' ? j.fire.slice(0, 12) : '' }; }
       const why = String(j.error || ('응답 ' + res.status)).slice(0, 80);
       // Worker 가 없을 때(라우트 미연결: GitHub Pages 의 404·405)만 새 이슈 링크. Worker 가 거절했으면(상한·본인 확인·글) 링크로 우회하지 않음
       if ((res.status === 404 || res.status === 405) && !j.error) return { ok: false, link: fallback, why: '바로 보내기 꺼짐' };
@@ -157,7 +178,7 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:14px/1.5 var
       res = await fetch('/api/order/status?issue=' + issue, { method: 'GET', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
         headers: { 'X-HQ-Order': '1' } });
     } catch (e) { return null; }
-    if (!res || res.status !== 200) return { off: res && (res.status === 404 || res.status === 405 || res.status === 401 || res.status === 403) };
+    if (!res || res.status !== 200) return { off: !!res && [401, 403, 404, 405].includes(res.status), code: res ? res.status : 0 };
     let j = {};
     try { j = await res.json(); } catch (e) { return null; }
     if (j.issue !== issue) return null;
@@ -177,7 +198,8 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:14px/1.5 var
       err.textContent = (window.crypto && crypto.subtle) ? '비밀번호가 맞지 않습니다.' : '이 브라우저에서는 암호를 풀 수 없습니다. 다른 브라우저로 열어 주세요.';
     }
   });
-  document.getElementById('lock').addEventListener('click', () => { location.reload(); });
+  document.getElementById('lock').addEventListener('click', () => { try { sessionStorage.removeItem(SKEY); } catch (e) { /* 무시 */ } location.reload(); });
+  if (PAYLOAD && window.crypto && crypto.subtle) reopen().then((d) => { if (d) show(d); });
 }
 </script>
 </body>

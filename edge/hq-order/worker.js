@@ -217,8 +217,8 @@ export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now()
   if (cr.status !== 201) return json(502, { error: '이슈 만들기 실패' });
   const made = await cr.json();
   if (!made || !Number.isInteger(made.number)) return json(502, { error: '이슈 번호 모름' });
-  const fired = await fire(env, fetchImpl, made.number);
-  return json(201, { issue: made.number, fired });
+  const f = await fire(env, fetchImpl, made.number);
+  return json(201, { issue: made.number, fired: f === 'ok', fire: f });
 }
 
 // 즉시 처리 깨우기 (선택): 이슈를 새로 만든 직후 한 번, 그 Claude 예약 작업의 API 트리거(/fire)를 부른다.
@@ -227,22 +227,25 @@ export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now()
 // 실패해도 이슈는 이미 접수됨(정기 회차가 처리) → 다시 시도하지 않는다. 같은 요청 id 재전송(200)에서는 부르지 않는다.
 // 이 경로는 Claude 예약 작업 깨우기 1개뿐이고 모델 호출(종량제 Messages API)은 하지 않는다.
 export const FIRE_RE = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9]{10,40}\/fire$/;
+// 돌려주는 값(진단용, 비밀값 없음): ok | unset(시크릿 없음) | bad_url(주소 모양 다름) | HTTP 상태 숫자 문자열 | error(연결 실패)
 async function fire(env, fetchImpl, n) {
-  if (!env.FIRE_URL || !env.FIRE_TOKEN || !FIRE_RE.test(env.FIRE_URL)) return false;
+  const url = String(env.FIRE_URL || '').trim(), tok = String(env.FIRE_TOKEN || '').trim();
+  if (!url || !tok) return 'unset';
+  if (!FIRE_RE.test(url)) return 'bad_url';
   try {
-    const r = await fetchImpl(env.FIRE_URL, {
+    const r = await fetchImpl(url, {
       method: 'POST', redirect: 'error',
       headers: {
-        authorization: 'Bearer ' + env.FIRE_TOKEN,
+        authorization: 'Bearer ' + tok,
         'anthropic-beta': 'experimental-cc-routine-2026-04-01',
         'anthropic-version': '2023-06-01',
         'content-type': 'application/json',
       },
       body: JSON.stringify({ text: 'issue ' + n }),
     });
-    return r.ok;
+    return r.ok ? 'ok' : String(r.status);
   } catch (e) {
-    return false;
+    return 'error';
   }
 }
 
