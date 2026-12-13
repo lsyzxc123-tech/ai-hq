@@ -60,6 +60,15 @@ class Template(unittest.TestCase):
             self.assertNotIn(bad, body)
         self.assertIn("window.HQ_SAVE = async () => false;", TEMPLATE)  # 예전 저장 경로는 그대로 꺼져 있음 (효력 있는 저장 없음)
 
+    def test_request_list_is_local_read_only(self):
+        page = (HQ / "dashboard" / "page.html").read_text(encoding="utf-8")
+        st = page.index("const REQ_KEY")
+        body = page[st:page.index("// hq 사이트(window.HQ_DECIDE 있음)", st)]
+        self.assertNotIn("fetch(", body)  # 목록은 보내지 않고 이 브라우저 sessionStorage 만
+        self.assertIn("효력 없음", body)
+        self.assertIn("sessionStorage", body)
+        self.assertNotIn("localStorage", body)
+
     def test_workflow_does_not_pass_decision_token(self):
         wf = (HQ / ".github" / "workflows" / "hq-dashboard.yml").read_text(encoding="utf-8")
         self.assertNotIn("HQ_DECISION_TOKEN", wf)
