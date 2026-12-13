@@ -117,6 +117,11 @@ class DomainOrders(unittest.TestCase):
         orders.set_state("o20261213030000g00e", "막힘", "답: x\n추천: y\n변화: 없음", self.p)
         self.assertEqual(orders.issue_replies([issue(14, at="2026-12-14T00:00:00Z")], self.p), [])
 
+    def test_already_replied_marker(self):
+        oid = "o20261213030000g00d"
+        self.assertTrue(orders.already_replied([{"body": f"**완료** · `{oid}`\n\n답: x"}], oid))
+        self.assertFalse(orders.already_replied([{"body": "다른 글"}, "x", None], oid))
+
     def test_open_issue_count(self):
         self.assertEqual(orders.open_issue_orders([issue(1), issue(2, state="closed"), issue(3, login="x", assoc="NONE")]), 1)
 
@@ -152,15 +157,14 @@ class SiteViewOnly(unittest.TestCase):
     def setUp(self):
         self.t = (HQ / "dashboard" / "site_template.html").read_text(encoding="utf-8")
 
-    def test_order_opens_github_new_issue_only(self):
-        m = re.search(r"window\.HQ_ORDER = (.*?)\n  // ", self.t, re.S)
+    def test_order_goes_only_to_same_origin_worker_or_issue_link(self):
+        m = re.search(r"window\.HQ_ORDER = (.*?)\n  };\n", self.t, re.S)
         self.assertIsNotNone(m)
         body = m.group(1)
-        self.assertIn("https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/new", body)
-        for bad in ("fetch(", "XMLHttpRequest", "sendBeacon", "token", "Authorization", "method:"):
+        for bad in ("XMLHttpRequest", "sendBeacon", "token", "Authorization", "window.open("):
             self.assertNotIn(bad, body)
-        self.assertIn("window.open(", body)
-        self.assertIn("noopener", body)
+        self.assertEqual(body.count("fetch("), 1)
+        self.assertIn("redirect: 'error'", body)  # Access 로그인 화면으로 넘어가면 실패로 보고 링크로
 
     def test_approvals_stay_off(self):
         self.assertIn("window.HQ_SAVE = async () => false;", self.t)

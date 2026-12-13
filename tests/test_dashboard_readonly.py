@@ -29,13 +29,17 @@ class Template(unittest.TestCase):
 
     def test_buttons_send_nothing(self):
         self.assertIn("window.HQ_SAVE = async () => false;", TEMPLATE)
-        # 지시 (12-13): 사이트가 보내는 것은 여전히 없다. GitHub 이슈 새 글 화면을 새 탭으로 열 뿐(사용자가 GitHub 에서 직접 등록)
-        for bad in ("fetch(", "XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", "<form action", "method="):
+        # 지시 (12-13): 토큰 없음. 보내는 곳 = hq 자체 도메인의 같은 출처 '/api/order'(Access 뒤 Worker) 하나, 아니면 GitHub 새 이슈 링크
+        for bad in ("XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", "<form action", "method=", "authorization"):
             self.assertNotIn(bad, TEMPLATE)
+        self.assertEqual(TEMPLATE.count("fetch("), 1)
         start = TEMPLATE.index("window.HQ_ORDER = async (action, id, text) => {")
         body = TEMPLATE[start:TEMPLATE.index("\n  };\n", start)]
-        urls = set(__import__("re").findall(r"https://[^'\"\s]+", body))
-        self.assertEqual(urls, {"https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/new?labels=hq-order&title="})
+        self.assertIn("fetch('/api/order', {", body)  # 상대 주소 = 같은 출처만
+        self.assertIn("if (location.origin === HQ_ORIGIN) {", body)
+        self.assertIn("const HQ_ORIGIN = 'https://hq.leeyeomblockforge.dev';", TEMPLATE)
+        self.assertIn("const ISSUE_NEW = 'https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/new?title=';", TEMPLATE)
+        self.assertNotIn("https://", body)  # 주소는 위 두 상수만
         self.assertIn("if (action !== '보내기') return false;", body)  # 취소 등 다른 동작은 아무것도 안 함
 
     def test_workflow_does_not_pass_decision_token(self):

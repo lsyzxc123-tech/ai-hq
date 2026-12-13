@@ -1,0 +1,29 @@
+"""hq 지시 접수 Worker 시험을 CI 에서 부름 (node 가 없으면 건너뜀). python -m unittest tests.test_hq_order_worker"""
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+HQ = Path(__file__).resolve().parent.parent
+EDGE = HQ / "edge" / "hq-order"
+
+
+class Worker(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "node 없음")
+    def test_node_suite(self):
+        out = subprocess.run(["node", "--test", "test_worker.mjs"], cwd=EDGE, capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr[-2000:])
+
+    def test_config_has_no_secrets_and_no_bypass_routes(self):
+        toml = (EDGE / "wrangler.toml").read_text(encoding="utf-8")
+        self.assertIn("workers_dev = false", toml)
+        self.assertIn("preview_urls = false", toml)
+        for bad in ("GH_TOKEN =", "OWNER_EMAIL =", "POLICY_AUD =", "TEAM_DOMAIN =", "@gmail", "ghp_", "github_pat_"):
+            self.assertNotIn(bad, toml)
+        js = (EDGE / "worker.js").read_text(encoding="utf-8")
+        self.assertNotIn("api.anthropic.com", js)  # Claude API 직접 호출 금지(종량제)
+        self.assertEqual(js.count("fetchImpl('https://api.github.com/repos/' + env.INBOX_REPO"), 1)  # GitHub 은 보관함 하나만
+
+
+if __name__ == "__main__":
+    unittest.main()

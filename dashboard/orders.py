@@ -287,6 +287,11 @@ def issue_replies(open_issues, path=PATH, owner=OWNER):
     return out
 
 
+def already_replied(comments, oid):
+    """이슈 댓글 목록(gh api …/issues/N/comments)에 이 지시의 회신(`oid` 표시)이 이미 있는지. 댓글 뒤 닫기가 실패한 경우 두 번 달지 않으려고."""
+    return any(isinstance(c, dict) and f"`{oid}`" in str(c.get("body", "")) for c in comments or [])
+
+
 def open_issue_orders(issues, owner=OWNER):
     """precheck gate 용: 열린 도메인 지시 이슈 수 (계정 주인 것만). 처리 전·처리 중·회신 전 모두 포함."""
     return sum(1 for it in issues if is_owner_order(it, owner) and it.get("state") == "open")
@@ -360,6 +365,8 @@ def main(argv=None):
                 raise OrderError("입력이 JSON 이 아님")
             if not isinstance(issues, list):
                 raise OrderError("입력이 목록이 아님")
+            if len(issues) >= 100:
+                print("주의: 이슈 100개 이상 → 다음 쪽(page=2…)도 받아 다시 돌릴 것 (놓친 지시 방지)", file=sys.stderr)
             if a.cmd == "import-issues":
                 added, cancelled, blocked = import_issues(issues)
                 print(f"추가 {added} · 취소 반영 {cancelled} · 글 거부(막힘) {blocked}")
