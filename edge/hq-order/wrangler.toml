@@ -1,0 +1,18 @@
+# hq 지시 접수 Worker. 배포·토큰·라우트 연결은 S등급 = 사용자 승인 뒤에만 (README.md).
+# 비밀값·메일·Access AUD 는 여기 적지 않는다 → Worker 시크릿: GH_TOKEN, OWNER_EMAIL, TEAM_DOMAIN, POLICY_AUD
+name = "hq-order"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false      # *.workers.dev 주소 끔 (Access 를 안 거치는 길을 만들지 않음)
+preview_urls = false     # 미리보기 주소도 끔
+routes = [
+  { pattern = "hq.leeyeomblockforge.dev/api/order", zone_name = "leeyeomblockforge.dev" },
+]
+
+[vars]
+ALLOWED_ORIGIN = "https://hq.leeyeomblockforge.dev"
+INBOX_REPO = "lsyzxc123-tech/ai-hq-inbox"
+OWNER_LOGIN = "lsyzxc123-tech"
+
+[observability]
+enabled = false          # 요청 글이 로그에 남지 않게
