@@ -251,9 +251,47 @@ def kick(now=None):
         line = _isolated(f"{repo}/{wf}", lambda: _kick_engine(repo, wf, hm, days, now))
         if line:
             print(line)
+    line = _isolated(f"{HQ_REPO}/{DASHBOARD_WF}", lambda: _kick_dashboard(now))
+    if line:
+        print(line)
     line = _isolated(f"{HQ_REPO}/{WORKFLOW}", lambda: _kick_self(now))
     if line:
         print(line)
+
+
+# 대시보드 게시(hq-dashboard.yml, cron 7 0,9) 누락 우회 (12-13: 두 칸 연속 안 떠 18시간 멈춤). 입력이 없는 워크플로라 via 를 안 붙인다.
+# 두 예약 시각 중 지난 칸 이후 실행이 없으면 깨운다. 게시는 같은 내용 덮어쓰기라 중복돼도 안전(동시 실행 그룹 직렬화).
+DASHBOARD_WF = "hq-dashboard.yml"
+DASHBOARD_SLOTS = ("00:07", "09:07")
+DASHBOARD_GRACE_MIN = 5
+
+
+def _kick_dashboard(now):
+    runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{DASHBOARD_WF}/runs?per_page=1")
+    if runs is None:
+        return f"깨우기 확인 못 함(UNKNOWN, 조회 실패): {HQ_REPO}/{DASHBOARD_WF} — 이번 회차 안 깨움"
+    if not isinstance(runs, dict) or not isinstance(runs.get("workflow_runs", []), list):
+        raise TypeError("응답 모양이 다름")
+    wr = runs.get("workflow_runs")
+    if not wr:
+        return f"깨우기 건너뜀: 실행 기록 0건 — {HQ_REPO}/{DASHBOARD_WF} (사람이 확인)"
+    if not isinstance(wr[0], dict):
+        raise TypeError("실행 기록이 객체가 아님")
+    last = _created(wr[0])
+    # 매일(요일 제한 없음). 지난 칸 중 가장 늦은 것 하나만 본다 (그 칸 이후 실행이 있으면 앞 칸도 채워진 것)
+    for hm in sorted(DASHBOARD_SLOTS, reverse=True):
+        h, m = (int(x) for x in hm.split(":"))
+        due = now.replace(hour=h, minute=m, second=0, microsecond=0)
+        if now >= due + timedelta(minutes=DASHBOARD_GRACE_MIN):
+            if last >= due:
+                return None
+            return f"깨우기 {HQ_REPO}/{DASHBOARD_WF}: " + _kick_once(HQ_REPO, DASHBOARD_WF, via=False)
+    # 오늘 첫 칸 전: 어제 09:07 칸 이후 실행이 없으면 깨움
+    h, m = (int(x) for x in max(DASHBOARD_SLOTS).split(":"))
+    due = (now - timedelta(days=1)).replace(hour=h, minute=m, second=0, microsecond=0)
+    if last >= due:
+        return None
+    return f"깨우기 {HQ_REPO}/{DASHBOARD_WF}: " + _kick_once(HQ_REPO, DASHBOARD_WF, via=False)
 
 
 def _isolated(label, fn):

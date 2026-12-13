@@ -154,6 +154,27 @@ class GateNoRuns(unittest.TestCase):
             precheck.kick(now)
         self.assertIn(("earnings-ai-engine", "daily.yml"), sent)
 
+    def test_kick_dashboard_missed_slot(self):
+        """12-13: 대시보드 예약 두 칸 연속 누락 → 지난 칸 이후 실행이 없으면 깨우고(via 없이), 있으면 안 깨운다."""
+        sent = []
+        now = datetime(2026, 12, 13, 12, 13, tzinfo=timezone.utc)
+        disp = lambda repo, wf, via=True: sent.append((repo, wf, via)) or True  # noqa: E731
+        stale = {"workflow_runs": [{"created_at": "2026-12-12T14:35:14Z"}]}
+        with patch.object(precheck, "_dispatch", disp), patch.object(precheck, "_gh", lambda path, raw=False: stale):
+            line = precheck._kick_dashboard(now)
+        self.assertIn(("ai-hq", "hq-dashboard.yml", False), sent)
+        self.assertIn("호출함", line)
+        sent.clear()
+        fresh = {"workflow_runs": [{"created_at": "2026-12-13T09:30:00Z"}]}
+        with patch.object(precheck, "_dispatch", disp), patch.object(precheck, "_gh", lambda path, raw=False: fresh):
+            self.assertIsNone(precheck._kick_dashboard(now))
+        self.assertEqual(sent, [])
+        early = datetime(2026, 12, 13, 3, 0, tzinfo=timezone.utc)  # 오늘 00:07 칸 이후 실행 있음
+        with patch.object(precheck, "_dispatch", disp), \
+                patch.object(precheck, "_gh", lambda path, raw=False: {"workflow_runs": [{"created_at": "2026-12-13T00:20:00Z"}]}):
+            self.assertIsNone(precheck._kick_dashboard(early))
+        self.assertEqual(sent, [])
+
     def test_real_write_paths_are_only_in_precheck(self):
         """진짜 쓰기(POST·dispatch)는 precheck.py 두 함수에만 있다. 새 곳이 생기면 이 시험이 깨져 시험 격리를 다시 확인하게 한다."""
         import re
