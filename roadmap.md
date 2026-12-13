@@ -1047,11 +1047,12 @@
 - [ ] 위험 B1 발신자 인증·가짜 지시 차단 (보완 필요): 지시 줄 증거 묶음(workflow·actor·event·attempt·run 결론·원문 id·digest, 재사용 차단, fail closed) — S 승인 뒤
 
 ### 12. 자체 도메인 통합 인프라 (leeyeomblockforge.dev, 사용자 12-12 06:00)
-> 진행: `███░░░░░░░` 33% (2/6) · 남음 4
+> 진행: `██████░░░░` 57% (4/7) · 남음 3
 > 메모: 기존 인프라 재사용, 추가 월 운영비 $0, 1차는 hq 하나만(나머지 14개 보류·불필요). Access 인증은 본사 승인을 대체하지 않음. 설정 변경은 전부 사용자 승인 뒤.
 - [x] 읽기 전용 감사·Cloudflare 공식 문서 조사·설계 (12-12, 설정 변경 0, 비용 $0) — project-files infra/도메인_통합인프라_감사설계_2026-12-12.md
 - [x] 1단계 (방식 A, 12-12 23:04): 기존 GitHub Pages 앞 Cloudflare Access(본인 메일 1개)·hq 연결·GitHub 도메인 검증·Full(strict)·DNSSEC·2FA — Cloudflare 앱 권한 과다로 Pages Git 연결 대신. CNAME 보존 #246 머지 c1f79a7. 검증 7/9 PASS, 2 PARTIAL(GitHub IP 직접 요청 200 = 암호문 우회 잔여 위험, 정기 게시 관측 대기). 추가 비용 $0
-- [ ] 메일 사칭 차단 레코드 3개 (너: 나중에)
+- [x] 메일 사칭 차단 레코드 3개·hq OTP 만 (12-12 23:43, 재접속 PASS)
+- [x] 도메인 지시→회신 (12-13): hq 보내기 = 비공개 보관함 GitHub 이슈 → 회차 import·답 댓글·닫기, 토큰·Worker·DNS 0·$0. #254 머지 b6408ea, 게시 7496bce. 실사용 시험 지시 1건 확인 대기(NOT_RUN)
 - [ ] 2단계: 1주 정상 뒤 ai-hq-dashboard 비공개 전환(공개 암호문 제거) (너: 승인)
 - [ ] 3단계(조건부): A1 status Tunnel — C2 S2·A1 감시 운영 승인 뒤
 - [ ] 4단계(장기): 웹 승인 — 서명 키 등록 뒤 설계·GPT 검토
