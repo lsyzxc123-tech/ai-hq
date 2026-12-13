@@ -1362,7 +1362,8 @@ const pollOrder = (issue, msg) => {
   };
   const tick = async () => {
     const s = await window.HQ_ORDER_STATUS(issue);
-    if (!s || s.off) return;  // 상태 보기 꺼짐 → 기존 안내 그대로
+    if (!s) return;
+    if (s.off) { msg.append(document.createTextNode(' (상태 보기 안 됨: ' + s.code + ')')); return; }  // 상태 경로 꺼짐 → 기존 안내 + 코드
     // 결과는 이 지시 id 와 정확히 맞는 회신이 있을 때만(Worker 가 확인). 닫혔는데 회신이 없으면 완료로 보이지 않음
     if (s.result) { show(s); HQM.toast(s.result === '완료' ? '답이 왔어요' : '처리 끝: ' + s.result); return; }
     if (s.state === 'closed') { msg.textContent = '이슈 #' + issue + ' 닫힘 · 회신 없음 (취소됐거나 회신 실패). GitHub 이슈를 확인해 주세요.'; return; }
@@ -1385,7 +1386,8 @@ document.querySelectorAll('#ask').forEach((f) => f.addEventListener('submit', as
     if (r.ok && Number.isInteger(r.issue)) {
       HQM.done(btn); setTimeout(() => HQM.idle(btn, '보내기'), 1100);
       ta.value = '';
-      msg.textContent = '접수됨 (GitHub 이슈 #' + r.issue + '). Claude 가 그 이슈에 답합니다 (즉시 처리가 켜져 있으면 몇 분, 아니면 다음 회차 09:13·15:13·21:13 KST). 취소는 처리 전에 그 이슈를 닫기.';
+      const woke = r.fire === 'ok' ? '즉시 처리 깨움' : (r.fire ? '즉시 처리 못 깨움(' + r.fire + ') → 다음 회차 09:13·15:13·21:13 KST' : '');
+      msg.textContent = '접수됨 (GitHub 이슈 #' + r.issue + ')' + (woke ? ' · ' + woke : '') + '. Claude 가 그 이슈에 답합니다. 취소는 처리 전에 그 이슈를 닫기.';
       HQM.toast('지시를 보냈어요');
       pollOrder(r.issue, msg);
       return;
