@@ -54,3 +54,13 @@ jobs:
             git fetch -q origin main >/dev/null 2>&1; git reset -q --hard origin/main; sleep $((i*5))
           done
           echo "FAIL: 보관함에 못 씀"; exit 1
+      # 감시의 감시 (hq-watcher 는 GitHub 예약이 하루 1~2번만 돌아 12-10 뒤 3번 중 1~2번 누락): 매시 도는 이 실행에서도 읽기만 확인.
+      # Claude 예약 작업 기록이 지난 회차 2번 연속 없거나 확인을 못 하면 이 단계가 실패 → 실행이 빨갛게 끝나 기존 heal 알림이 잡는다. 쓰기·깨우기 없음.
+      - name: 예약 작업 회차 기록 확인 (읽기만)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.HQ_INBOX_TOKEN }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "읽기 토큰 없음"; exit 1; }
+          python ai-hq/dashboard/schedwatch.py watcher-check >/dev/null 2>&1 || { echo "예약 작업 회차 기록 2회 연속 없음 또는 확인 못 함"; exit 1; }
+          echo "정상"
