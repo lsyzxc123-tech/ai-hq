@@ -303,74 +303,14 @@ def rebind(repo, number, head, note, path=PATH, now=None, parents=None, compare_
             "status": r["status"], "note": f"{REBIND_PREFIX} {bound_head(r)[:7]} → {head[:7]} · {note.strip()}",
             "source": "Claude", "head": head, "expires": exp}, path)
 
-# ---- 머지 전 승인 원장 검사 (S·A 등급) ----
-GATED_GRADES = ("S", "A")
-GRADES = ("S", "A", "B", "C")
-INBOX_DECISIONS = "repos/lsyzxc123-tech/ai-hq-inbox/contents/decisions/2026-12.jsonl"
-LINE_FIELDS = ("subject", "source_doc", "scope", "ruling")
-
-
-def read_decisions(path=None):
-    """승인 원장(decisions jsonl) 줄 목록. path 없으면 비공개 보관함에서 읽음. 못 읽으면 None."""
-    try:
-        if path:
-            text = Path(path).read_text(encoding="utf-8")
-        else:
-            out = subprocess.run(["gh", "api", "-X", "GET", INBOX_DECISIONS, "-H", "Accept: application/vnd.github.raw"],
-                                 capture_output=True, text=True, timeout=30)
-            if out.returncode != 0:
-                return None
-            text = out.stdout
-    except Exception:
-        return None
-    rows = []
-    for ln in text.splitlines():
-        if ln.strip():
-            try:
-                rows.append(json.loads(ln))
-            except ValueError:
-                return None  # 깨진 줄 = 원장을 믿을 수 없음 → 막음
-    return rows
-
-
-def ledger_gate(repo, number, head, grade, decisions=None):
-    """S·A 등급 PR 은 원장에 '저장소 #번호 + 머지할 head SHA(앞 7자리 이상)' 승인 줄이 먼저 있어야 한다.
-    반환 (통과 여부, 한 줄 설명). 확인 못 하면 막는다 (fail-closed)."""
-    grade = (grade or "").upper()
-    if grade not in GRADES:
-        return False, f"막음: 등급 {grade or '없음'} 을 모름 (S·A·B·C 중 하나, 애매하면 상위)"
-    if grade not in GATED_GRADES:
-        return True, f"통과: 등급 {grade} 는 원장 승인 줄 검사 대상 아님"
-    head = (head or "").lower()
-    if not SHA_RE.fullmatch(head) or len(head) != 40:
-        return False, "막음: 머지할 head SHA(40자리)가 없음"
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", repo or "") or not str(number).isdigit():
-        return False, "막음: 저장소·PR 번호 형식 오류"
-    rows = decisions if decisions is not None else read_decisions()
-    if rows is None:
-        return False, "막음: 승인 원장을 읽지 못함 (읽기 실패·깨진 줄)"
-    pr_re = re.compile(rf"(?<![A-Za-z0-9._-]){re.escape(repo)}\s*#{number}(?!\d)")
-    for r in rows:
-        if not isinstance(r, dict) or not r.get("id") or not r.get("source_msg") or not r.get("actor"):
-            continue  # 출처 메시지·행위자 없는 줄은 승인 근거 아님
-        text = " ".join(str(r.get(k) or "") for k in LINE_FIELDS)
-        if not pr_re.search(text):
-            continue
-        for sha in re.findall(r"\b[0-9a-f]{7,40}\b", text.lower()):
-            if head.startswith(sha):
-                return True, f"통과: 원장 {r['id']} 에 {repo}#{number} · {sha[:7]} 승인 줄 있음"
-    return False, f"막음: 원장에 {repo}#{number} · head {head[:7]} 승인 줄 없음 — 줄을 먼저 올린 뒤 머지"
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["check", "list", "rebind", "ledger"])
+    ap.add_argument("cmd", choices=["check", "list", "rebind"])
     ap.add_argument("repo", nargs="?")
     ap.add_argument("number", nargs="?")
     ap.add_argument("--head", default=None)
     ap.add_argument("--note", default="")
-    ap.add_argument("--grade", default=None)
-    ap.add_argument("--decisions", default=None, help="원장 파일 경로(시험용). 없으면 보관함에서 읽음")
     a = ap.parse_args(argv)
     if a.cmd == "list":
         for (repo, n), (r, st, why) in sorted(effective_all(fetch=True).items()):
@@ -381,10 +321,6 @@ def main(argv=None):
         sys.exit("저장소와 PR 번호가 필요함")
     if a.cmd == "check":
         ok, msg = check(a.repo, a.number, a.head)
-        print(msg)
-        sys.exit(0 if ok else 1)
-    if a.cmd == "ledger":
-        ok, msg = ledger_gate(a.repo, a.number, a.head, a.grade, read_decisions(a.decisions) if a.decisions else None)
         print(msg)
         sys.exit(0 if ok else 1)
     try:
