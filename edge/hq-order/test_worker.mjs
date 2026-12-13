@@ -29,12 +29,13 @@ async function jwt(claims = {}, { kid = 'k1', alg = 'RS256', key = privateKey } 
   return h + '.' + p + '.' + sig;
 }
 
-function fakeFetch({ issues = [], createStatus = 201, certsOk = true } = {}) {
+function fakeFetch({ issues = [], open = null, createStatus = 201, certsOk = true } = {}) {
   const calls = [];
   const f = async (url, init = {}) => {
     calls.push({ url: String(url), init });
     const u = String(url);
     if (u === TEAM + '/cdn-cgi/access/certs') return new Response(JSON.stringify({ keys: [jwk] }), { status: certsOk ? 200 : 500 });
+    if (u.startsWith('https://api.github.com/repos/lsyzxc123-tech/ai-hq-inbox/issues?state=open')) return new Response(JSON.stringify(open ?? issues.filter((i) => i.state === 'open')), { status: 200 });
     if (u.startsWith('https://api.github.com/repos/lsyzxc123-tech/ai-hq-inbox/issues?')) return new Response(JSON.stringify(issues), { status: 200 });
     if (u === 'https://api.github.com/repos/lsyzxc123-tech/ai-hq-inbox/issues' && init.method === 'POST') {
       return new Response(JSON.stringify({ number: 87 }), { status: createStatus });
@@ -45,7 +46,7 @@ function fakeFetch({ issues = [], createStatus = 201, certsOk = true } = {}) {
   return f;
 }
 
-async function req({ token, origin = ENV.ALLOWED_ORIGIN, body = { text: '차트 AI 성적 정리해줘' }, headers = {}, method = 'POST', path = '/api/order' } = {}) {
+async function req({ token, origin = ENV.ALLOWED_ORIGIN, body = { text: '차트 AI 성적 정리해줘', rid: 'o20261213130000abcd' }, headers = {}, method = 'POST', path = '/api/order' } = {}) {
   const h = { 'content-type': 'application/json', 'x-hq-order': '1', origin, 'sec-fetch-site': 'same-origin', ...headers };
   if (token !== null) h['cf-access-jwt-assertion'] = token === undefined ? await jwt() : token;
   for (const k of Object.keys(h)) if (h[k] === undefined || h[k] === null) delete h[k];
@@ -59,7 +60,7 @@ test('정상: 본인 JWT·같은 출처 → 이슈 1개, 제목 [지시], 토큰
   assert.equal(r.status, 201);
   assert.deepEqual(await r.json(), { issue: 87 });
   const post = f.calls.find((c) => c.init.method === 'POST');
-  assert.deepEqual(JSON.parse(post.init.body), { title: '[지시] 차트 AI 성적 정리해줘', body: '차트 AI 성적 정리해줘' });
+  assert.deepEqual(JSON.parse(post.init.body), { title: '[지시] 차트 AI 성적 정리해줘', body: '차트 AI 성적 정리해줘\n\n요청 id: o20261213130000abcd' });
   for (const c of f.calls) {
     const auth = c.init.headers && c.init.headers.authorization;
     if (auth) assert.ok(c.url.startsWith('https://api.github.com/repos/lsyzxc123-tech/ai-hq-inbox/'));
@@ -146,7 +147,7 @@ test('상한: 1시간 5개·열린 지시 10개 넘으면 429 (주인 [지시] �
   assert.equal((await handle(await req(), ENV, fakeFetch({ issues: open }), NOW)).status, 429);
   const noise = [mk(30, 1, 'open', 'someone'), mk(31, 2, 'open', 'lsyzxc123-tech', '메모'), { ...mk(32, 3), pull_request: {} }];
   assert.equal((await handle(await req(), ENV, fakeFetch({ issues: noise }), NOW)).status, 201);
-  assert.deepEqual(countOrders(noise, 'lsyzxc123-tech', NOW), { open: 0, lastHour: 0 });
+  assert.deepEqual(countOrders(noise, noise, 'lsyzxc123-tech', NOW), { open: 0, lastHour: 0, dup: null, overflow: false });
   assert.equal(LIMITS.perHour, 5);
 });
 
@@ -157,4 +158,34 @@ test('GitHub 실패·인증서 실패는 오류로 끝나고 토큰을 안 내�
   assert.ok(!JSON.stringify(await r1.json()).includes('gh-test-token'));
   _test.reset();
   assert.equal((await handle(await req(), ENV, fakeFetch({ certsOk: false }), NOW)).status, 403);
+});
+
+test('같은 요청 id 다시 보냄 → 새 이슈 없이 같은 번호 (두 번 누름·응답 끊김)', async () => {
+  _test.reset();
+  const prev = { number: 90, title: '[지시] 차트 AI 성적 정리해줘', body: '차트 AI 성적 정리해줘\n\n요청 id: o20261213130000abcd', state: 'open', user: { login: 'lsyzxc123-tech' }, created_at: new Date(NOW - 60e3).toISOString() };
+  const f = fakeFetch({ issues: [prev] });
+  const r = await handle(await req(), ENV, f, NOW);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { issue: 90, again: true });
+  assert.ok(!f.calls.some((c) => c.init.method === 'POST'));
+  // 남이 쓴 같은 꼬리 글은 중복으로 안 봄
+  const fake = { ...prev, user: { login: 'someone' } };
+  assert.equal((await handle(await req(), ENV, fakeFetch({ issues: [fake] }), NOW)).status, 201);
+});
+
+test('목록이 넘치면(최근 50개가 다 1시간 안·열린 100개) 셀 수 없어 거절', async () => {
+  _test.reset();
+  const mk = (n, min, login = 'someone') => ({ number: n, title: 'x', state: 'closed', user: { login }, created_at: new Date(NOW - min * 60e3).toISOString() });
+  const full = Array.from({ length: 50 }, (_, i) => mk(i + 1, 1 + i * 0.5));
+  assert.equal((await handle(await req(), ENV, fakeFetch({ issues: full }), NOW)).status, 429);
+  const openFull = Array.from({ length: 100 }, (_, i) => ({ ...mk(i + 200, 600), state: 'open' }));
+  assert.equal((await handle(await req(), ENV, fakeFetch({ issues: [], open: openFull }), NOW)).status, 429);
+  const oldFull = Array.from({ length: 50 }, (_, i) => mk(i + 1, 120 + i));
+  assert.equal((await handle(await req(), ENV, fakeFetch({ issues: oldFull }), NOW)).status, 201);
+});
+
+test('열린 지시는 최근 50개 밖에 있어도 셈 (열린 목록 따로)', async () => {
+  _test.reset();
+  const open = Array.from({ length: 10 }, (_, i) => ({ number: i + 1, title: '[지시] x', state: 'open', user: { login: 'lsyzxc123-tech' }, created_at: '2026-11-01T00:00:00Z' }));
+  assert.equal((await handle(await req(), ENV, fakeFetch({ issues: [], open }), NOW)).status, 429);
 });

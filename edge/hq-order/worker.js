@@ -6,14 +6,18 @@
 // - Cloudflare Access 가 앞에서 막고, 이 Worker 도 요청마다 Access JWT 를 직접 검증한다 (서명 RS256·iss·aud·exp·nbf·본인 메일).
 //   Access 를 통과했다는 사실은 '접수 자격' 일 뿐 승인 근거가 아니다. 지시 글로 승인·돈·삭제·공개·비밀값은 안 된다 (지시처리.md 3절).
 // - CSRF: Origin 이 hq 주소와 같아야 하고, Sec-Fetch-Site 가 있으면 same-origin, Content-Type application/json, 사용자 정의 헤더 X-HQ-Order: 1.
-// - 상한: 최근 1시간에 만든 지시 이슈 수·열린 지시 이슈 수를 GitHub 에서 직접 세어 넘으면 429 (Cloudflare 저장소 안 씀, 전 세계 공통 기준).
+// - 상한: 최근 1시간에 만든 지시 이슈 수·열린 지시 이슈 수를 GitHub 에서 직접 세어 넘으면 429 (Cloudflare 저장소 안 씀). 목록이 넘치면 거절.
+//   읽고 만드는 사이가 원자적이지 않아 동시 요청은 상한을 조금 넘을 수 있다(근사치) → 시범은 한 번에 하나.
+// - 중복: 사이트가 보낸 요청 id(rid)를 본문 끝 줄에 남기고, 같은 rid 가 이미 있으면 새로 안 만들고 그 번호를 돌려준다.
 // - 토큰: 보관함 하나에 Issues 읽기·쓰기만 있는 fine-grained 토큰(만료 있음)을 Worker 시크릿 GH_TOKEN 에만 둔다. 응답·로그에 안 나온다.
 // - 글: 1~2000자, 제어 문자·보이지 않는 글자(제로폭·방향 제어·태그 문자) 거부. 이슈 본문 = 글 그대로.
 // - 이 Worker 는 읽기(목록)와 이슈 만들기 말고 GitHub 에 아무것도 안 한다. 댓글·닫기·머지·워크플로 실행 없음.
 //
 // 설정 (wrangler.toml vars + 시크릿): ALLOWED_ORIGIN, INBOX_REPO, OWNER_LOGIN / 시크릿 GH_TOKEN, OWNER_EMAIL, TEAM_DOMAIN, POLICY_AUD
 
-export const LIMITS = { maxText: 2000, maxBody: 8192, perHour: 5, maxOpen: 10, skewSec: 60, titleChars: 60 };
+export const LIMITS = { maxText: 2000, maxBody: 8192, perHour: 5, maxOpen: 10, skewSec: 60, titleChars: 60, recent: 50, openPage: 100 };
+export const REQ_RE = /^o[0-9]{14}[a-z0-9]{4}$/;  // 사이트가 만든 요청 id (같은 요청 다시 보내도 이슈 1개)
+export const reqMark = (rid) => '\n\n요청 id: ' + rid;
 const INVISIBLE = /[​-‏‪-‮⁠-⁤⁦-⁩﻿\u{e0000}-\u{e007f}]/u;
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/;
 
@@ -97,17 +101,24 @@ export function titleOf(text) {
   return '[지시] ' + (first.length > LIMITS.titleChars ? first.slice(0, LIMITS.titleChars) + '…' : first);
 }
 
-// 열린·최근 지시 이슈 세기 (계정 주인이 쓴 '[지시]' 이슈만, PR 제외). → {open, lastHour}
-export function countOrders(issues, owner, nowMs) {
-  let open = 0, lastHour = 0;
-  for (const it of Array.isArray(issues) ? issues : []) {
-    if (!it || it.pull_request || !it.user || it.user.login !== owner) continue;
-    if (!String(it.title || '').startsWith('[지시]')) continue;
-    if (it.state === 'open') open += 1;
-    const t = Date.parse(it.created_at);
+// 지시 이슈인지 (계정 주인이 쓴 '[지시]' 이슈, PR 제외)
+const isOrder = (it, owner) => !!it && !it.pull_request && !!it.user && it.user.login === owner && String(it.title || '').startsWith('[지시]');
+
+// 최근(1시간) 지시 수·같은 요청 id 이슈 찾기. recent = 만든 순 최근 목록, open = 열린 목록.
+// 목록이 꽉 찼는데 가장 오래된 것도 1시간 안이면(넘침) 셀 수 없음 → 거절(fail closed). 열린 목록이 꽉 차도 거절.
+export function countOrders(recent, open, owner, nowMs, rid = '') {
+  const r = Array.isArray(recent) ? recent : [];
+  const o = Array.isArray(open) ? open : [];
+  let lastHour = 0, dup = null, oldest = Infinity;
+  for (const it of r) {
+    const t = Date.parse(it && it.created_at);
+    if (Number.isFinite(t)) oldest = Math.min(oldest, t);
+    if (!isOrder(it, owner)) continue;
     if (Number.isFinite(t) && nowMs - t < 3600e3) lastHour += 1;
+    if (rid && dup === null && String(it.body || '').endsWith(reqMark(rid))) dup = it.number;
   }
-  return { open, lastHour };
+  const overflow = (r.length >= LIMITS.recent && nowMs - oldest < 3600e3) || o.length >= LIMITS.openPage;
+  return { open: o.filter((it) => isOrder(it, owner)).length, lastHour, dup, overflow };
 }
 
 const gh = (env, fetchImpl, path, init = {}) => fetchImpl('https://api.github.com/repos/' + env.INBOX_REPO + path, {
@@ -144,14 +155,19 @@ export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now()
   try { body = JSON.parse(raw); } catch (e) { return json(400, { error: 'JSON 이 아님' }); }
   const text = cleanText(body && body.text);
   if (!text) return json(400, { error: '글 거부 (빈 글·2000자 초과·보이지 않는 글자)' });
-  // 상한 (GitHub 기준, 최근 50개)
-  const lr = await gh(env, fetchImpl, '/issues?state=all&sort=created&direction=desc&per_page=50');
-  if (!lr.ok) return json(502, { error: '보관함 조회 실패' });
-  const { open, lastHour } = countOrders(await lr.json(), env.OWNER_LOGIN, nowMs);
-  if (lastHour >= LIMITS.perHour) return json(429, { error: `1시간에 ${LIMITS.perHour}개까지` });
-  if (open >= LIMITS.maxOpen) return json(429, { error: `처리 안 된 지시 ${LIMITS.maxOpen}개 이상` });
-  // 이슈 만들기
-  const cr = await gh(env, fetchImpl, '/issues', { method: 'POST', body: JSON.stringify({ title: titleOf(text), body: text }) });
+  const rid = body && body.rid;
+  if (typeof rid !== 'string' || !REQ_RE.test(rid)) return json(400, { error: '요청 id 없음' });
+  // 같은 요청이면 이미 만든 이슈를 돌려줌(두 번 누름·응답 끊김 뒤 다시 보냄). 상한은 GitHub 기준 근사치 — 동시 요청은 시범에서 한 번에 하나만
+  const lr = await gh(env, fetchImpl, '/issues?state=all&sort=created&direction=desc&per_page=' + LIMITS.recent);
+  const or = await gh(env, fetchImpl, '/issues?state=open&per_page=' + LIMITS.openPage);
+  if (!lr.ok || !or.ok) return json(502, { error: '보관함 조회 실패' });
+  const c = countOrders(await lr.json(), await or.json(), env.OWNER_LOGIN, nowMs, rid);
+  if (c.dup !== null) return json(200, { issue: c.dup, again: true });
+  if (c.overflow) return json(429, { error: '최근 이슈가 너무 많아 셀 수 없음' });
+  if (c.lastHour >= LIMITS.perHour) return json(429, { error: `1시간에 ${LIMITS.perHour}개까지` });
+  if (c.open >= LIMITS.maxOpen) return json(429, { error: `처리 안 된 지시 ${LIMITS.maxOpen}개 이상` });
+  // 이슈 만들기 (본문 끝에 요청 id 한 줄 — 처리 쪽은 이 줄을 빼고 읽음)
+  const cr = await gh(env, fetchImpl, '/issues', { method: 'POST', body: JSON.stringify({ title: titleOf(text), body: text + reqMark(rid) }) });
   if (cr.status !== 201) return json(502, { error: '이슈 만들기 실패' });
   const made = await cr.json();
   if (!made || !Number.isInteger(made.number)) return json(502, { error: '이슈 번호 모름' });

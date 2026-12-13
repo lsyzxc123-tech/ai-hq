@@ -1372,7 +1372,7 @@ document.querySelectorAll('#ask').forEach((f) => f.addEventListener('submit', as
     msg.replaceChildren(document.createTextNode('바로 보내지 못함: ' + String(r.why || '알 수 없음') + '. '));
     if (r.link) {
       const a = document.createElement('a'); a.href = r.link; a.target = '_blank'; a.rel = 'noopener noreferrer';
-      a.textContent = 'GitHub 로 보내기 (새 탭에서 Submit new issue)'; msg.append(a);
+      a.textContent = r.unsure ? 'GitHub 이슈 목록에서 확인' : 'GitHub 로 보내기 (새 탭에서 Submit new issue)'; msg.append(a);
     } else msg.append(document.createTextNode('글을 줄여 다시 보내 주세요.'));
     return;
   }

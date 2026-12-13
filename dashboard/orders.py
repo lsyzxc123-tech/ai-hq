@@ -17,7 +17,7 @@ ai-hq 는 공개 저장소라 지시·답 글을 여기에 두지 않는다. 보
   python dashboard/orders.py show             # 현재 상태 전부 (JSON)
   python dashboard/orders.py import-claude < docs.json   # claude.ai 쪽 지시 목록([{id,at,text,status,answer}])을 보관함으로 합침 (없는 것 추가, 취소 반영)
   gh api "repos/<주인>/ai-hq-inbox/issues?state=all&per_page=100" | python dashboard/orders.py import-issues   # 도메인 지시(이슈)를 보관함으로 합침
-  gh api "repos/<주인>/ai-hq-inbox/issues?state=open&per_page=100" | python dashboard/orders.py issue-replies   # 끝난 지시의 이슈 회신 [{issue, body}] — 예약 작업이 gh 로 댓글·닫기
+  python dashboard/issue_reply.py import | reply   # 위 두 단계를 셸 없이 쪽 넘김까지 (이슈 받아 합치기 / 끝난 지시 회신 댓글·닫기)
   python dashboard/orders.py reap             # 처리 중이 30분 넘은 지시를 대기로 되돌림 (2번 되돌린 뒤에도 멈추면 막힘). 회차 맨 처음에 돌림
   python dashboard/orders.py start <id>
   python dashboard/orders.py done|need|block <id> --reply "답(1~3줄)" --rec "추천(1줄)" --change "변한 것(1~2줄)" [--link https://...]
@@ -227,7 +227,7 @@ def issue_text(issue):
     title = str(issue.get("title", "")).strip()
     if title.startswith(ISSUE_PREFIX):
         title = title[len(ISSUE_PREFIX):].strip()
-    body = str(issue.get("body") or "").strip()
+    body = re.sub(r"\n*요청 id: o[0-9]{14}[a-z0-9]{4}\s*$", "", str(issue.get("body") or "").replace("\r\n", "\n")).strip()  # Worker 가 붙인 중복 방지 줄
     if body and title and body.replace("\r\n", "\n").split("\n", 1)[0].strip().startswith(title.rstrip("…")):
         return body  # 사이트가 만든 이슈: 제목 = 본문 첫 줄 앞부분 → 본문만
     return "\n".join(x for x in (title, body) if x)
@@ -283,13 +283,20 @@ def issue_replies(open_issues, path=PATH, owner=OWNER):
         if not o or issue_order_id(it) != o["id"]:
             continue
         body = f"**{o['status']}** · `{o['id']}`\n\n" + (o.get("answer") or "(답 없음)") + "\n\n— 본사 예약 회차 자동 회신"
-        out.append({"issue": o["issue"], "body": body})
+        out.append({"issue": o["issue"], "id": o["id"], "status": o["status"], "body": body})
     return out
 
 
-def already_replied(comments, oid):
-    """이슈 댓글 목록(gh api …/issues/N/comments)에 이 지시의 회신(`oid` 표시)이 이미 있는지. 댓글 뒤 닫기가 실패한 경우 두 번 달지 않으려고."""
-    return any(isinstance(c, dict) and f"`{oid}`" in str(c.get("body", "")) for c in comments or [])
+def already_replied(comments, oid, owner=OWNER):
+    """이슈 댓글 목록에 이 지시의 회신이 이미 있는지. 계정 주인이 쓴 댓글이고 첫 줄이 `**<상태>** · \`<id>\`` 모양일 때만 인정
+    (다른 사람이 id 만 적은 댓글로 회신을 막지 못하게). 댓글 뒤 닫기가 실패한 경우 두 번 달지 않으려고."""
+    pat = re.compile(r"^\*\*(" + "|".join(map(re.escape, STATES - OPEN)) + r")\*\* · `" + re.escape(oid) + r"`\n")
+    for c in comments or []:
+        if not isinstance(c, dict) or not isinstance(c.get("user"), dict) or c["user"].get("login") != owner:
+            continue
+        if pat.match(str(c.get("body", ""))):
+            return True
+    return False
 
 
 def open_issue_orders(issues, owner=OWNER):

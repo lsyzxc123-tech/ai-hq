@@ -39,7 +39,7 @@ class Template(unittest.TestCase):
         self.assertIn("if (location.origin === HQ_ORIGIN) {", body)
         self.assertIn("const HQ_ORIGIN = 'https://hq.leeyeomblockforge.dev';", TEMPLATE)
         self.assertIn("const ISSUE_NEW = 'https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/new?title=';", TEMPLATE)
-        self.assertNotIn("https://", body)  # 주소는 위 두 상수만
+        self.assertEqual(set(__import__("re").findall(r"https://[^'\"\s]+", body)), {"https://github.com/lsyzxc123-tech/ai-hq-inbox/issues"})  # 그 밖엔 위 두 상수만
         self.assertIn("if (action !== '보내기') return false;", body)  # 취소 등 다른 동작은 아무것도 안 함
 
     def test_workflow_does_not_pass_decision_token(self):

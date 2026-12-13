@@ -183,7 +183,11 @@ class GateNoRuns(unittest.TestCase):
             src = f.read_text(encoding="utf-8")
             if re.search(r'"-X",\s*"(POST|PUT|PATCH|DELETE)"|/dispatches', src):
                 hits.add(f.name)
-        self.assertEqual(hits, {"precheck.py", "heal.py"})  # heal.py 는 경로 문자열만, 전송은 주입된 precheck._post
+        # heal.py 는 경로 문자열만, 전송은 주입된 precheck._post. issue_reply.py(12-13) 는 이슈 댓글·닫기만, 시험은 call 주입(test_domain_orders.ReplyStep)
+        self.assertEqual(hits, {"precheck.py", "heal.py", "issue_reply.py"})
+        ir = (Path(__file__).resolve().parent.parent / "dashboard" / "issue_reply.py").read_text(encoding="utf-8")
+        self.assertEqual(ir.count('"-X", "POST"') + ir.count('"-X", "PATCH"'), 2)  # 댓글 1 · 닫기 1 만
+        self.assertNotIn("/dispatches", ir)
         src = (Path(__file__).resolve().parent.parent / "dashboard" / "precheck.py").read_text(encoding="utf-8")
         self.assertEqual(src.count('"-X", "POST"'), 2)  # _dispatch · _post 만
 

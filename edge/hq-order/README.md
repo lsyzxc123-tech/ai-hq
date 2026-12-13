@@ -10,7 +10,7 @@ hq 사이트의 **보내기** → `POST /api/order` (같은 출처, Cloudflare A
 
 ## 비용 (Cloudflare Workers Free, 공식 문서 12-13 확인)
 - 하루 10만 요청·요청당 CPU 10ms·하위 요청 50. 넘으면 **1027 오류**(라우트 fail closed 면 오류 화면), Free 플랜엔 사용량 과금 항목이 없다.
-- 이 Worker 는 요청당 하위 요청 최대 3번(인증서 1시간 캐시·목록 1·생성 1).
+- 이 Worker 는 요청당 하위 요청 최대 4번(인증서 1시간 캐시·최근 목록 1·열린 목록 1·생성 1).
 - KV·D1·R2·Durable Objects·Rate Limiting 바인딩 안 씀(상한은 GitHub 목록으로 셈 = 전 세계 공통).
 
 ## 설정 (승인 뒤 사용자가 Cloudflare 화면에서, wrangler 토큰 발급 없음)

@@ -96,6 +96,10 @@ class DomainOrders(unittest.TestCase):
         self.assertEqual(orders.issue_text(issue(1, title="[지시] 제목만", body="")), "제목만")
         self.assertEqual(orders.issue_text(issue(1, title="손으로 쓴 제목", body="자세한 내용")), "손으로 쓴 제목\n자세한 내용")
 
+    def test_worker_request_id_line_is_stripped(self):
+        self.assertEqual(orders.issue_text(issue(1, title="[지시] 보고", body="보고\n\n요청 id: o20261213130000abcd")), "보고")
+        self.assertEqual(orders.issue_text(issue(1, title="[지시] 보고", body="보고\r\n\r\n요청 id: o20261213130000abcd\n")), "보고")
+
     def test_reply_after_done_then_not_again(self):
         orders.import_issues([issue(13)], self.p)
         oid = "o20261213030000g00d"
@@ -119,7 +123,11 @@ class DomainOrders(unittest.TestCase):
 
     def test_already_replied_marker(self):
         oid = "o20261213030000g00d"
-        self.assertTrue(orders.already_replied([{"body": f"**완료** · `{oid}`\n\n답: x"}], oid))
+        good = {"user": {"login": OWNER}, "body": f"**완료** · `{oid}`\n\n답: x"}
+        self.assertTrue(orders.already_replied([good], oid))
+        self.assertFalse(orders.already_replied([{**good, "user": {"login": "someone"}}], oid))   # 남이 쓴 표시
+        self.assertFalse(orders.already_replied([{"user": {"login": OWNER}, "body": f"참고 `{oid}`"}], oid))  # 모양 다름
+        self.assertFalse(orders.already_replied([{"user": {"login": OWNER}, "body": f"**대기** · `{oid}`\n"}], oid))  # 끝난 상태 아님
         self.assertFalse(orders.already_replied([{"body": "다른 글"}, "x", None], oid))
 
     def test_open_issue_count(self):
@@ -131,6 +139,75 @@ class DomainOrders(unittest.TestCase):
         for cmd, data in (("import-issues", "not json"), ("issue-replies", "{}")):
             with patch("sys.stdin", io.StringIO(data)), self.assertRaises(SystemExit):
                 orders.main([cmd])
+
+
+class ReplyStep(unittest.TestCase):
+    """issue_reply.run: 셸 없이 gh 인자 목록, 쪽 넘김, 이미 회신이면 닫기만, 댓글·닫기 말고 쓰기 없음."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = Path(self.tmp.name) / "orders.jsonl"
+        import issue_reply
+        self.ir = issue_reply
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def fake(self, open_issues, comments):
+        calls = []
+
+        def call(args, payload=None):
+            calls.append((args, payload))
+            path = args[2]
+            if args[1] == "GET":
+                page = int(path.rsplit("page=", 1)[1])
+                src = comments.get(int(path.split("/issues/")[1].split("/")[0]), []) if "/comments" in path else open_issues
+                return src[(page - 1) * 100: page * 100]
+            return {}
+        return call, calls
+
+    def done(self, n):
+        orders.import_issues([issue(n)], self.p)
+        oid = orders.issue_order_id(issue(n))
+        orders.set_state(oid, "처리 중", "", self.p)
+        orders.set_state(oid, "완료", "답: x\n추천: y\n변화: 없음", self.p)
+        return oid
+
+    def test_comment_then_close_once(self):
+        oid = self.done(20)
+        filler = [issue(1000 + i, login="someone", assoc="NONE") for i in range(150)]  # 2쪽 넘김
+        call, calls = self.fake(filler + [issue(20)], {})
+        out = self.ir.run(call, self.p)
+        self.assertEqual(out, [(20, oid, "댓글+닫기")])
+        writes = [(a[1], a[2], p) for a, p in calls if a[1] != "GET"]
+        self.assertEqual([w[:2] for w in writes], [("POST", "repos/lsyzxc123-tech/ai-hq-inbox/issues/20/comments"),
+                                                   ("PATCH", "repos/lsyzxc123-tech/ai-hq-inbox/issues/20")])
+        self.assertEqual(writes[1][2], {"state": "closed"})
+        for a, _ in calls:
+            self.assertTrue(all(isinstance(x, str) for x in a))
+
+    def test_already_replied_only_closes(self):
+        oid = self.done(21)
+        prev = [{"user": {"login": OWNER}, "body": f"**완료** · `{oid}`\n\n답: x"}]
+        call, calls = self.fake([issue(21)], {21: prev})
+        self.assertEqual(self.ir.run(call, self.p), [(21, oid, "닫기만(이미 회신)")])
+        self.assertEqual([a[1] for a, _ in calls if a[1] != "GET"], ["PATCH"])
+
+    def test_dry_run_writes_nothing(self):
+        self.done(22)
+        call, calls = self.fake([issue(22)], {})
+        self.ir.run(call, self.p, dry=True)
+        self.assertTrue(all(a[1] == "GET" for a, _ in calls))
+
+    def test_import_all_pages(self):
+        filler = [issue(3000 + i, login="x", assoc="NONE", state="closed") for i in range(120)]
+        call, _ = self.fake(filler + [issue(30)], {})
+        self.assertEqual(self.ir.import_all(call, self.p), (1, 0, 0))
+
+    def test_too_many_pages_stops(self):
+        call, _ = self.fake([issue(5000 + i, login="x", assoc="NONE") for i in range(1000)], {})
+        with self.assertRaises(self.ir.ReplyError):
+            self.ir.run(call, self.p)
 
 
 class GateMerge(unittest.TestCase):
@@ -164,6 +241,7 @@ class SiteViewOnly(unittest.TestCase):
         for bad in ("XMLHttpRequest", "sendBeacon", "token", "Authorization", "window.open("):
             self.assertNotIn(bad, body)
         self.assertEqual(body.count("fetch("), 1)
+        self.assertIn("rid: id", body)  # 다시 보내도 같은 요청 id
         self.assertIn("redirect: 'error'", body)  # Access 로그인 화면으로 넘어가면 실패로 보고 링크로
 
     def test_approvals_stay_off(self):
