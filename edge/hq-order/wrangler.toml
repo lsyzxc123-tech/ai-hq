@@ -7,6 +7,7 @@ workers_dev = false      # *.workers.dev 주소 끔 (Access 를 안 거치는 �
 preview_urls = false     # 미리보기 주소도 끔
 routes = [
   { pattern = "hq.leeyeomblockforge.dev/api/order", zone_name = "leeyeomblockforge.dev" },
+  { pattern = "hq.leeyeomblockforge.dev/api/order/status", zone_name = "leeyeomblockforge.dev" },  # 보낸 이슈 하나의 상태·답 읽기만 (와일드카드 안 씀)
 ]
 
 [vars]

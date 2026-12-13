@@ -18,6 +18,8 @@ class Worker(unittest.TestCase):
         toml = (EDGE / "wrangler.toml").read_text(encoding="utf-8")
         self.assertIn("workers_dev = false", toml)
         self.assertIn("preview_urls = false", toml)
+        pats = __import__("re").findall(r'pattern = "([^"]+)"', toml)
+        self.assertEqual(pats, ["hq.leeyeomblockforge.dev/api/order", "hq.leeyeomblockforge.dev/api/order/status"])  # 정확한 두 경로만, 와일드카드 없음
         for bad in ("GH_TOKEN =", "OWNER_EMAIL =", "POLICY_AUD =", "TEAM_DOMAIN =", "@gmail", "ghp_", "github_pat_"):
             self.assertNotIn(bad, toml)
         js = (EDGE / "worker.js").read_text(encoding="utf-8")

@@ -288,7 +288,7 @@ def issue_replies(open_issues, path=PATH, owner=OWNER):
 
 
 def already_replied(comments, oid, owner=OWNER):
-    """이슈 댓글 목록에 이 지시의 회신이 이미 있는지. 계정 주인이 쓴 댓글이고 첫 줄이 `**<상태>** · \`<id>\`` 모양일 때만 인정
+    """이슈 댓글 목록에 이 지시의 회신이 이미 있는지. 계정 주인이 쓴 댓글이고 첫 줄이 '**<상태>** · `<id>`' 모양일 때만 인정
     (다른 사람이 id 만 적은 댓글로 회신을 막지 못하게). 댓글 뒤 닫기가 실패한 경우 두 번 달지 않으려고."""
     pat = re.compile(r"^\*\*(" + "|".join(map(re.escape, STATES - OPEN)) + r")\*\* · `" + re.escape(oid) + r"`\n")
     for c in comments or []:

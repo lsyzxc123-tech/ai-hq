@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
-import { handle, verifyAccess, cleanText, titleOf, countOrders, LIMITS, _test } from './worker.js';
+import { handle, verifyAccess, cleanText, titleOf, countOrders, LIMITS, STATUS_RE, _test } from './worker.js';
 
 const subtle = webcrypto.subtle;
 const TEAM = 'https://team-example.cloudflareaccess.com';
@@ -188,4 +188,63 @@ test('열린 지시는 최근 50개 밖에 있어도 셈 (열린 목록 따로)'
   _test.reset();
   const open = Array.from({ length: 10 }, (_, i) => ({ number: i + 1, title: '[지시] x', state: 'open', user: { login: 'lsyzxc123-tech' }, created_at: '2026-11-01T00:00:00Z' }));
   assert.equal((await handle(await req(), ENV, fakeFetch({ issues: [], open }), NOW)).status, 429);
+});
+
+function statusFetch(issueObj, comments) {
+  const calls = [];
+  const f = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    const u = String(url);
+    if (u === TEAM + '/cdn-cgi/access/certs') return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    if (u.endsWith('/comments?per_page=100')) return new Response(JSON.stringify(comments), { status: 200 });
+    if (/\/issues\/\d+$/.test(u)) return issueObj ? new Response(JSON.stringify(issueObj), { status: 200 }) : new Response('{}', { status: 404 });
+    return new Response('{}', { status: 404 });
+  };
+  f.calls = calls;
+  return f;
+}
+async function sreq({ token, n = '87', headers = {}, method = 'GET' } = {}) {
+  const h = { 'x-hq-order': '1', 'sec-fetch-site': 'same-origin', ...headers };
+  if (token !== null) h['cf-access-jwt-assertion'] = token === undefined ? await jwt() : token;
+  for (const k of Object.keys(h)) if (h[k] === undefined || h[k] === null) delete h[k];
+  return new Request('https://hq.leeyeomblockforge.dev/api/order/status?issue=' + n, { method, headers: h });
+}
+const OWN = { number: 87, title: '[지시] 시험', state: 'closed', comments: 1, user: { login: 'lsyzxc123-tech' } };
+const REPLY = { user: { login: 'lsyzxc123-tech' }, body: '**완료** · `o20261213144954g02f`\n\n답: 열린 PR 25개\n추천: x\n변화: 없음\n\n— 본사 예약 회차 자동 회신' };
+
+test('상태 조회: 끝난 지시 → 결과·답, 쓰기 0', async () => {
+  _test.reset();
+  const f = statusFetch(OWN, [{ user: { login: 'someone' }, body: '**완료** · `o20261213144954g02f`\n\n가짜 답' }, REPLY]);
+  const r = await handle(await sreq(), ENV, f, NOW);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { issue: 87, state: 'closed', result: '완료', answer: '답: 열린 PR 25개\n추천: x\n변화: 없음' });
+  assert.ok(f.calls.every((c) => !c.init.method || c.init.method === 'GET'));
+});
+
+test('상태 조회: 처리 전(댓글 0) → open·답 없음, 댓글 조회 안 함', async () => {
+  _test.reset();
+  const f = statusFetch({ ...OWN, state: 'open', comments: 0 }, []);
+  assert.deepEqual(await (await handle(await sreq(), ENV, f, NOW)).json(), { issue: 87, state: 'open', result: '', answer: '' });
+  assert.ok(!f.calls.some((c) => c.url.includes('/comments')));
+});
+
+test('상태 조회: 지시 아닌 이슈·남의 이슈·없는 이슈 → 404, 번호 이상 → 400', async () => {
+  _test.reset();
+  for (const it of [{ ...OWN, title: '메모' }, { ...OWN, user: { login: 'x' } }, { ...OWN, pull_request: {} }, null]) {
+    assert.equal((await handle(await sreq(), ENV, statusFetch(it, [REPLY]), NOW)).status, 404);
+  }
+  for (const n of ['0', '-1', 'abc', '1.5', '99999999']) assert.equal((await handle(await sreq({ n }), ENV, statusFetch(OWN, []), NOW)).status, 400);
+});
+
+test('상태 조회: JWT 없음·남의 메일·cross-site·헤더 없음·다른 Origin·POST → 거부, GitHub 호출 0', async () => {
+  _test.reset();
+  const cases = [{ token: null }, { token: await jwt({ email: 'x@example.com' }) }, { headers: { 'sec-fetch-site': 'cross-site' } },
+    { headers: { 'sec-fetch-site': null } }, { headers: { 'x-hq-order': null } }, { headers: { origin: 'https://evil.example' } }, { method: 'POST' }];
+  for (const c of cases) {
+    const f = statusFetch(OWN, [REPLY]);
+    const r = await handle(await sreq(c), ENV, f, NOW);
+    assert.ok([403, 405].includes(r.status), JSON.stringify(c));
+    assert.ok(!f.calls.some((x) => x.url.startsWith('https://api.github.com')));
+  }
+  assert.ok(STATUS_RE.test(REPLY.body));
 });
