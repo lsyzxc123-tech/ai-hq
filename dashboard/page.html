@@ -546,7 +546,7 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 
 <section class='hq-view' data-view='orders'>
 <section class='hq-card' id='orders'>
-  <div class='hq-h'><h2>본사에 지시</h2><p class='hq-small'>매시 13분마다 Claude 가 처리 · 답은 여기와 프로젝트 채팅에</p></div>
+  <div class='hq-h'><h2>본사에 지시</h2><p class='hq-small'>하루 3번(09:13·15:13·21:13 KST) Claude 가 처리 · 답은 여기·GitHub 이슈·프로젝트 채팅에</p></div>
   <form class='hq-ask' id='ask'>
     <div class='hq-pills hq-tpl' role='group' aria-label='자주 쓰는 지시' data-draw='tplBtns' data-source='templates'></div>
     <textarea id='askText' maxlength='2000' placeholder='예: 차트 AI 이번 주 성적 정리해줘' aria-label='지시 내용'></textarea>
@@ -568,7 +568,7 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
   <div class='hq-scroll'><table class='stack prt'><thead><tr><th>PR</th><th>부서</th><th>대기</th><th>결정</th></tr></thead><tbody data-draw='prWait' data-source='prs units'></tbody></table></div>
 </section>
 <section class='hq-card' id='todos'>
-    <div class='hq-h'><h2>내가 할 일</h2><p class='hq-small'>승인·보류를 누르면 Claude 가 매시 13분에 처리합니다</p></div>
+    <div class='hq-h'><h2>내가 할 일</h2><p class='hq-small'>승인·보류를 누르면 Claude 가 다음 회차(09:13·15:13·21:13 KST)에 처리합니다</p></div>
     <p class='hq-small' id='unsaved' hidden>저장되지 않았습니다. 다시 눌러 주세요.</p>
     <div class='hq-todo' data-draw='todo' data-source='todos'></div>
   </section>
@@ -1312,7 +1312,7 @@ const drawOrders = (el) => {
   const d = dash.data('orders');
   if (window.DS) {
     const b = window.DS.built && window.DS.built[0];
-    const off = window.DS.orders_off ? '이 사이트는 보기 전용 — 지시는 claude.ai 대시보드에서' : (b && b.orders_ready === false ? '비공개 보관함 토큰(HQ_INBOX_TOKEN) 없음' : '');
+    const off = window.DS.orders_via === 'github-issue' ? '' : window.DS.orders_off ? '이 사이트는 보기 전용 — 지시는 claude.ai 대시보드에서' : (b && b.orders_ready === false ? '비공개 보관함 토큰(HQ_INBOX_TOKEN) 없음' : '');
     document.querySelectorAll('#ask').forEach((f) => { f.hidden = !!off; });
     if (off) { el.replaceChildren(mk('li', 'hq-small', '지시 칸이 꺼져 있습니다 (' + off + ').')); return; }
   }
@@ -1331,7 +1331,12 @@ const drawOrders = (el) => {
     tag.dataset.source = 'orders'; tag.dataset.field = 'status'; tag.dataset.where = 'id=' + encodeURIComponent(String(o.id));
     if (HQM.isNew(o)) tag.classList.add('newdot');
     top.append(tag, mk('span', 'hq-small', fmtT(o.at) + ' 보냄' + (o.updated && st !== '대기' ? ' · ' + fmtT(o.updated) + ' ' + st : '')));
-    if (st === '대기' && !o.note) {
+    const viaIssue = window.DS && window.DS.orders_via === 'github-issue';
+    if (Number.isInteger(o.issue) && o.issue > 0) {  // 도메인 지시: 원래 이슈로 (취소 = 처리 전에 이슈 닫기, 답도 이슈에 달림)
+      const a = mk('a', 'hq-small', 'GitHub 이슈 #' + o.issue); a.href = 'https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/' + o.issue; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      top.append(a);
+    }
+    if (st === '대기' && !o.note && !viaIssue) {
       const c = mk('button', 'hq-btn ghost', '취소'); c.type = 'button';
       c.onclick = async () => { HQM.busy(c); if (await sendOrder('취소', String(o.id), '', o)) HQM.toast('지시를 취소했어요'); else HQM.idle(c, '취소 실패, 다시'); };
       top.append(c);
@@ -1346,6 +1351,27 @@ const drawOrders = (el) => {
   HQM.watch(el, rows.filter((o) => o.answer).map((o) => String(o.id)));
 };
 dash.draw('orderList', drawOrders);
+// 즉시 답 보기 (B단계): 보낸 이슈 하나만 5초 간격으로 상태를 묻고, 닫히거나 답이 오면 멈춘다. 상태 Worker 가 없으면 바로 멈춤 (최대 15분)
+const pollOrder = (issue, msg) => {
+  if (!window.HQ_ORDER_STATUS) return;
+  const t0 = Date.now(), LIMIT = 15 * 60 * 1000, EVERY = 5000;
+  const show = (s) => {
+    const sec = Math.round((Date.now() - t0) / 1000);
+    msg.replaceChildren(document.createTextNode(s.result + ' · 이슈 #' + issue + ' · ' + sec + '초'));
+    if (s.answer) msg.append(answerBox(s.answer));
+  };
+  const tick = async () => {
+    const s = await window.HQ_ORDER_STATUS(issue);
+    if (!s || s.off) return;  // 상태 보기 꺼짐 → 기존 안내 그대로
+    // 결과는 이 지시 id 와 정확히 맞는 회신이 있을 때만(Worker 가 확인). 닫혔는데 회신이 없으면 완료로 보이지 않음
+    if (s.result) { show(s); HQM.toast(s.result === '완료' ? '답이 왔어요' : '처리 끝: ' + s.result); return; }
+    if (s.state === 'closed') { msg.textContent = '이슈 #' + issue + ' 닫힘 · 회신 없음 (취소됐거나 회신 실패). GitHub 이슈를 확인해 주세요.'; return; }
+    msg.textContent = '처리 중 (GitHub 이슈 #' + issue + ', ' + Math.round((Date.now() - t0) / 1000) + '초 경과). 답이 오면 여기에 바로 보입니다.';
+    if (Date.now() - t0 < LIMIT) setTimeout(tick, EVERY);
+    else msg.textContent = '15분 안에 답이 없음 (GitHub 이슈 #' + issue + '). 다음 회차 09:13·15:13·21:13 KST 에 처리됩니다.';
+  };
+  setTimeout(tick, EVERY);
+};
 document.querySelectorAll('#ask').forEach((f) => f.addEventListener('submit', async (e) => {
   e.preventDefault();
   const ta = f.querySelector('#askText'), btn = f.querySelector('#askBtn'), msg = f.querySelector('#askMsg');
@@ -1354,6 +1380,24 @@ document.querySelectorAll('#ask').forEach((f) => f.addEventListener('submit', as
   const oid = newOrderId();
   HQM.busy(btn);
   const ok = await sendOrder('보내기', oid, text);
+  if (window.DS && window.DS.orders_via === 'github-issue') {  // hq 사이트: 바로 보내기(Worker) → 안 되면 GitHub 이슈 링크
+    const r = ok || {};
+    if (r.ok && Number.isInteger(r.issue)) {
+      HQM.done(btn); setTimeout(() => HQM.idle(btn, '보내기'), 1100);
+      ta.value = '';
+      msg.textContent = '접수됨 (GitHub 이슈 #' + r.issue + '). Claude 가 그 이슈에 답합니다 (즉시 처리가 켜져 있으면 몇 분, 아니면 다음 회차 09:13·15:13·21:13 KST). 취소는 처리 전에 그 이슈를 닫기.';
+      HQM.toast('지시를 보냈어요');
+      pollOrder(r.issue, msg);
+      return;
+    }
+    HQM.idle(btn, '보내기');
+    msg.replaceChildren(document.createTextNode('바로 보내지 못함: ' + String(r.why || '알 수 없음') + '. '));
+    if (r.link) {
+      const a = document.createElement('a'); a.href = r.link; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.textContent = r.unsure ? 'GitHub 이슈 목록에서 확인' : 'GitHub 로 보내기 (새 탭에서 Submit new issue)'; msg.append(a);
+    } else msg.append(document.createTextNode('거절된 이유를 고친 뒤 다시 보내 주세요 (상한이면 잠시 뒤).'));
+    return;
+  }
   if (ok) {
     HQM.done(btn); setTimeout(() => HQM.idle(btn, '보내기'), 1100);
     ta.value = ''; msg.textContent = '받았습니다. 다음 처리 시각에 Claude 가 답합니다.';

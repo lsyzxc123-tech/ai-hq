@@ -29,7 +29,25 @@ class Template(unittest.TestCase):
 
     def test_buttons_send_nothing(self):
         self.assertIn("window.HQ_SAVE = async () => false;", TEMPLATE)
-        self.assertIn("window.HQ_ORDER = async () => false;", TEMPLATE)
+        # 지시 (12-13): 토큰 없음. 보내는 곳 = hq 자체 도메인의 같은 출처 '/api/order'(Access 뒤 Worker) 하나, 아니면 GitHub 새 이슈 링크
+        for bad in ("XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", "<form action", "method=", "authorization"):
+            self.assertNotIn(bad, TEMPLATE)
+        self.assertEqual(TEMPLATE.count("fetch("), 2)  # 보내기 POST 1 + 그 이슈 상태 읽기 GET 1
+        st = TEMPLATE.index("window.HQ_ORDER_STATUS = async (issue) => {")
+        sbody = TEMPLATE[st:TEMPLATE.index("\n  };\n", st)]
+        self.assertIn("if (location.origin !== HQ_ORIGIN || !Number.isInteger(issue) || issue < 1) return null;", sbody)
+        self.assertIn("fetch('/api/order/status?issue=' + issue, { method: 'GET',", sbody)  # 같은 출처·읽기만·정수 이슈 번호만
+        self.assertIn("redirect: 'error'", sbody)
+        self.assertNotIn("https://", sbody)
+        self.assertNotIn("body:", sbody)
+        start = TEMPLATE.index("window.HQ_ORDER = async (action, id, text) => {")
+        body = TEMPLATE[start:TEMPLATE.index("\n  };\n", start)]
+        self.assertIn("fetch('/api/order', {", body)  # 상대 주소 = 같은 출처만
+        self.assertIn("if (location.origin === HQ_ORIGIN) {", body)
+        self.assertIn("const HQ_ORIGIN = 'https://hq.leeyeomblockforge.dev';", TEMPLATE)
+        self.assertIn("const ISSUE_NEW = 'https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/new?title=';", TEMPLATE)
+        self.assertEqual(set(__import__("re").findall(r"https://[^'\"\s]+", body)), {"https://github.com/lsyzxc123-tech/ai-hq-inbox/issues"})  # 그 밖엔 위 두 상수만
+        self.assertIn("if (action !== '보내기') return false;", body)  # 취소 등 다른 동작은 아무것도 안 함
 
     def test_workflow_does_not_pass_decision_token(self):
         wf = (HQ / ".github" / "workflows" / "hq-dashboard.yml").read_text(encoding="utf-8")

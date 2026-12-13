@@ -13,6 +13,7 @@ claude.ai 대시보드 저장 칸은 Actions 가 못 읽으므로 예약 작업�
 - 사전 점검의 가장 최근 실행이 성공으로 끝났고(진행 중·실패·PARTIAL·조회 불가면 전체 확인) 100분 안이며, 기록판 OK, 세 수가 모두 0 이면 "처리할 것 없음" (종료 코드 0)
 - 아니면 "할 일 있음 …" 또는 "사전 점검 없음/오래됨 → 전체 확인" (종료 코드 10) — 원래 순서대로 전부 본다
 - 사전 점검이 못 읽은 저장소(보관함 포함)가 있으면 전체 확인 (놓치지 않는 쪽)
+- 도메인 지시(보관함 GitHub 이슈)는 gate 가 직접 1번 더 센다 (`with_issue_orders`). 열린 것이 있거나 조회 실패면 전체 확인
 
 실행:
   python dashboard/precheck.py count            # 세 수 JSON 출력 (Actions)
@@ -161,6 +162,18 @@ def decide(flag, run, now=None):
     return False, f"할 일 있음: 지시 {flag['orders']} · 보고서 {flag['reports']} · 승인 {flag['decisions']}"
 
 
+def with_issue_orders(ok, line, n):
+    """도메인 지시(보관함 GitHub 이슈, 계정 주인 것) 수를 gate 판정에 합친다. n=None(조회 실패)이면 전체 확인 (놓치지 않는 쪽).
+    Actions 사전 점검은 이슈를 세지 않으므로(공개 로그에 비공개 이슈 수를 남기지 않음) 예약 작업 gate 가 직접 1번 GET 한다."""
+    if n is None:
+        return False, (f"{line} · " if not ok else "") + "도메인 지시(이슈) 조회 불가 → 전체 확인"
+    if n == 0:
+        return ok, line
+    if ok:
+        return False, f"할 일 있음: 도메인 지시 {n}"
+    return False, f"{line} · 도메인 지시 {n}"
+
+
 def gate():
     try:  # 신호등 빨강·노랑 자동 복구 (heal.py). 실패해도 아래 점검은 계속
         heal_round()
@@ -198,6 +211,8 @@ def gate():
             except json.JSONDecodeError:
                 flag = None
         ok, line = decide(flag, run)
+        iss = _gh(f"repos/{OWNER}/{reports.INBOX_REPO}/issues?state=open&per_page=100")
+        ok, line = with_issue_orders(ok, line, orders.open_issue_orders(iss) if isinstance(iss, list) else None)
     except Exception as e:  # noqa: BLE001
         ok, line = False, f"사전 점검 조회 오류 ({type(e).__name__}) → 전체 확인"
     print(line)
@@ -251,9 +266,47 @@ def kick(now=None):
         line = _isolated(f"{repo}/{wf}", lambda: _kick_engine(repo, wf, hm, days, now))
         if line:
             print(line)
+    line = _isolated(f"{HQ_REPO}/{DASHBOARD_WF}", lambda: _kick_dashboard(now))
+    if line:
+        print(line)
     line = _isolated(f"{HQ_REPO}/{WORKFLOW}", lambda: _kick_self(now))
     if line:
         print(line)
+
+
+# 대시보드 게시(hq-dashboard.yml, cron 7 0,9) 누락 우회 (12-13: 두 칸 연속 안 떠 18시간 멈춤). 입력이 없는 워크플로라 via 를 안 붙인다.
+# 두 예약 시각 중 지난 칸 이후 실행이 없으면 깨운다. 게시는 같은 내용 덮어쓰기라 중복돼도 안전(동시 실행 그룹 직렬화).
+DASHBOARD_WF = "hq-dashboard.yml"
+DASHBOARD_SLOTS = ("00:07", "09:07")
+DASHBOARD_GRACE_MIN = 5
+
+
+def _kick_dashboard(now):
+    runs = _gh(f"repos/{OWNER}/{HQ_REPO}/actions/workflows/{DASHBOARD_WF}/runs?per_page=1")
+    if runs is None:
+        return f"깨우기 확인 못 함(UNKNOWN, 조회 실패): {HQ_REPO}/{DASHBOARD_WF} — 이번 회차 안 깨움"
+    if not isinstance(runs, dict) or not isinstance(runs.get("workflow_runs", []), list):
+        raise TypeError("응답 모양이 다름")
+    wr = runs.get("workflow_runs")
+    if not wr:
+        return f"깨우기 건너뜀: 실행 기록 0건 — {HQ_REPO}/{DASHBOARD_WF} (사람이 확인)"
+    if not isinstance(wr[0], dict):
+        raise TypeError("실행 기록이 객체가 아님")
+    last = _created(wr[0])
+    # 매일(요일 제한 없음). 지난 칸 중 가장 늦은 것 하나만 본다 (그 칸 이후 실행이 있으면 앞 칸도 채워진 것)
+    for hm in sorted(DASHBOARD_SLOTS, reverse=True):
+        h, m = (int(x) for x in hm.split(":"))
+        due = now.replace(hour=h, minute=m, second=0, microsecond=0)
+        if now >= due + timedelta(minutes=DASHBOARD_GRACE_MIN):
+            if last >= due:
+                return None
+            return f"깨우기 {HQ_REPO}/{DASHBOARD_WF}: " + _kick_once(HQ_REPO, DASHBOARD_WF, via=False)
+    # 오늘 첫 칸 전: 어제 09:07 칸 이후 실행이 없으면 깨움
+    h, m = (int(x) for x in max(DASHBOARD_SLOTS).split(":"))
+    due = (now - timedelta(days=1)).replace(hour=h, minute=m, second=0, microsecond=0)
+    if last >= due:
+        return None
+    return f"깨우기 {HQ_REPO}/{DASHBOARD_WF}: " + _kick_once(HQ_REPO, DASHBOARD_WF, via=False)
 
 
 def _isolated(label, fn):

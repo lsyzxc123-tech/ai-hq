@@ -42,7 +42,7 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:14px/1.5 var
   </form>
   <div id="app" hidden>
     <div class="bar">
-      <span>보기 전용 · 승인·지시는 <a href="https://claude.ai/artifact/DFw8yjwhbkgVBeTmih2FT2">claude.ai 대시보드</a>에서</span>
+      <span>보기 전용 · 승인은 <a href="https://claude.ai/artifact/DFw8yjwhbkgVBeTmih2FT2">claude.ai 대시보드</a>에서 · 지시는 여기서 보내기</span>
       <button type="button" id="lock">잠그기</button>
     </div>
     <script>
@@ -93,7 +93,7 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:14px/1.5 var
   const show = (data) => {
     // 보기 전용: 이 사이트는 실행·승인 토큰을 받지 않는다. 혹시 자료에 토큰 칸이 있어도 쓰지 않고 지운다
     for (const k of Object.keys(data)) if (/(^|_)token$/i.test(k)) delete data[k];
-    delete data.decisions; data.orders_off = true;
+    delete data.decisions; data.orders_via = 'github-issue';  // 지시는 GitHub 이슈 새 글 화면으로만 (아래 HQ_ORDER)
     // 방금 보낸 지시는 사이트가 다시 게시될 때까지(1~3분) 자료에 없다 → 이 탭의 sessionStorage 에 둔 것을 합쳐 새로고침해도 보이게 한다
     data.orders = (data.orders || []).slice();
     const pend = readPending();
@@ -109,7 +109,61 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:14px/1.5 var
   };
   // 보기 전용 (2026-12-06): 승인·보류·지시 버튼은 아무것도 보내지 않는다. 승인·지시는 로그인한 본인만 쓰는 claude.ai 대시보드에서.
   window.HQ_SAVE = async () => false;
-  window.HQ_ORDER = async () => false;
+  // 지시 (2026-12-13): 이 사이트는 토큰을 갖지 않는다. 보내는 곳은 두 가지뿐.
+  // 1) hq 자체 도메인에서만: 같은 출처 '/api/order' (Cloudflare Access 뒤 Worker, edge/hq-order) → 보관함에 '[지시]' 이슈 1개. Worker 가 Access JWT·본인 메일·출처를 다시 확인한다.
+  // 2) 1 이 안 되면(다른 주소·Worker 없음·Access 만료): 보관함 GitHub 이슈 새 글 주소를 돌려줘 사용자가 눌러 직접 등록 (GitHub 로그인 = 계정 주인).
+  // 어느 쪽도 승인 근거가 아니다 (Access 로그인·사이트 비밀번호 모두). 처리·회신은 예약 회차가 orders.py import-issues 로 한다.
+  const HQ_ORIGIN = 'https://hq.leeyeomblockforge.dev';
+  const ISSUE_NEW = 'https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/new?title=';
+  window.HQ_ORDER = async (action, id, text) => {
+    if (action !== '보내기') return false;
+    const t = String(text || '').trim();
+    if (!t || t.length > 2000) return { ok: false, why: '글이 비었거나 2000자 넘음' };
+    const first = t.split('\n')[0];
+    const title = '[지시] ' + (first.length > 60 ? first.slice(0, 60) + '…' : first);
+    const link = ISSUE_NEW + encodeURIComponent(title) + '&body=' + encodeURIComponent(t);
+    const fallback = link.length <= 7000 ? link : '';  // 너무 긴 주소는 GitHub 가 잘라 받을 수 있어 링크를 안 줌 (줄여서 다시)
+    if (location.origin === HQ_ORIGIN) {
+      const LIST = 'https://github.com/lsyzxc123-tech/ai-hq-inbox/issues';
+      // 같은 글을 다시 누르면 같은 요청 id (성공할 때까지 이 탭에 보관) → Worker 가 이슈 1개로 묶음
+      const RKEY = 'hq_order_rid';
+      let rids = {};
+      try { rids = JSON.parse(sessionStorage.getItem(RKEY) || '{}') || {}; } catch (e) { rids = {}; }
+      const rid = typeof rids[t] === 'string' && /^o[0-9]{14}[a-z0-9]{4}$/.test(rids[t]) ? rids[t] : id;
+      rids[t] = rid;
+      try { sessionStorage.setItem(RKEY, JSON.stringify(rids)); } catch (e) { /* 못 저장해도 동작 */ }
+      const forget = () => { delete rids[t]; try { sessionStorage.setItem(RKEY, JSON.stringify(rids)); } catch (e) { /* 무시 */ } };
+      const send = () => fetch('/api/order', { method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'X-HQ-Order': '1' }, body: JSON.stringify({ text: t, rid }) });
+      let res = null;
+      try { res = await send(); } catch (e) { res = null; }  // 자동 재시도 없음 (끊긴 요청이 서버에서 이미 만들었을 수 있음)
+      if (!res) return { ok: false, link: LIST, unsure: true, why: '응답을 못 받음 — 접수됐을 수 있으니 이슈 목록에서 먼저 확인' };
+      let j = {};
+      try { j = await res.json(); } catch (e) { /* 본문 없음 */ }
+      if ((res.status === 201 || res.status === 200) && Number.isInteger(j.issue)) { forget(); return { ok: true, issue: j.issue }; }
+      const why = String(j.error || ('응답 ' + res.status)).slice(0, 80);
+      // Worker 가 없을 때(라우트 미연결: GitHub Pages 의 404·405)만 새 이슈 링크. Worker 가 거절했으면(상한·본인 확인·글) 링크로 우회하지 않음
+      if ((res.status === 404 || res.status === 405) && !j.error) return { ok: false, link: fallback, why: '바로 보내기 꺼짐' };
+      if (res.status >= 400 && res.status < 500) return { ok: false, link: '', why };
+      return { ok: false, link: LIST, unsure: true, why };
+    }
+    return { ok: false, link: fallback, why: '이 주소에서는 바로 보내기 없음' };
+  };
+  // 상태 보기 (B단계): hq 도메인에서만, 방금 보낸 이슈 하나의 상태·답을 같은 출처 Worker 에 묻는다 (읽기만). 없거나 꺼져 있으면 null
+  window.HQ_ORDER_STATUS = async (issue) => {
+    if (location.origin !== HQ_ORIGIN || !Number.isInteger(issue) || issue < 1) return null;
+    let res = null;
+    try {
+      res = await fetch('/api/order/status?issue=' + issue, { method: 'GET', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+        headers: { 'X-HQ-Order': '1' } });
+    } catch (e) { return null; }
+    if (!res || res.status !== 200) return { off: res && (res.status === 404 || res.status === 405 || res.status === 401 || res.status === 403) };
+    let j = {};
+    try { j = await res.json(); } catch (e) { return null; }
+    if (j.issue !== issue) return null;
+    return { state: j.state === 'closed' ? 'closed' : 'open', result: typeof j.result === 'string' ? j.result.slice(0, 20) : '',
+      answer: typeof j.answer === 'string' ? j.answer.slice(0, 4000) : '' };
+  };
   // 예전 '기억하기'가 이 기기에 평문으로 남긴 비밀번호를 지운다 (같은 주소의 다른 Pages 사이트도 읽을 수 있던 자리). 새로 저장하지 않는다
   try { window.localStorage.removeItem(KEY); } catch (e) { /* 저장소를 못 쓰는 브라우저 */ }
   gate.addEventListener('submit', async (e) => {
