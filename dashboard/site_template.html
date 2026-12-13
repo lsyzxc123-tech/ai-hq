@@ -149,6 +149,21 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:14px/1.5 var
     }
     return { ok: false, link: fallback, why: '이 주소에서는 바로 보내기 없음' };
   };
+  // 상태 보기 (B단계): hq 도메인에서만, 방금 보낸 이슈 하나의 상태·답을 같은 출처 Worker 에 묻는다 (읽기만). 없거나 꺼져 있으면 null
+  window.HQ_ORDER_STATUS = async (issue) => {
+    if (location.origin !== HQ_ORIGIN || !Number.isInteger(issue) || issue < 1) return null;
+    let res = null;
+    try {
+      res = await fetch('/api/order/status?issue=' + issue, { method: 'GET', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+        headers: { 'X-HQ-Order': '1' } });
+    } catch (e) { return null; }
+    if (!res || res.status !== 200) return { off: res && (res.status === 404 || res.status === 405 || res.status === 401 || res.status === 403) };
+    let j = {};
+    try { j = await res.json(); } catch (e) { return null; }
+    if (j.issue !== issue) return null;
+    return { state: j.state === 'closed' ? 'closed' : 'open', result: typeof j.result === 'string' ? j.result.slice(0, 20) : '',
+      answer: typeof j.answer === 'string' ? j.answer.slice(0, 4000) : '' };
+  };
   // 예전 '기억하기'가 이 기기에 평문으로 남긴 비밀번호를 지운다 (같은 주소의 다른 Pages 사이트도 읽을 수 있던 자리). 새로 저장하지 않는다
   try { window.localStorage.removeItem(KEY); } catch (e) { /* 저장소를 못 쓰는 브라우저 */ }
   gate.addEventListener('submit', async (e) => {

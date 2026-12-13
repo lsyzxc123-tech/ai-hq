@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
-import { handle, verifyAccess, cleanText, titleOf, countOrders, LIMITS, _test } from './worker.js';
+import { handle, orderIdOf, verifyAccess, cleanText, titleOf, countOrders, LIMITS, STATUS_RE, _test } from './worker.js';
 
 const subtle = webcrypto.subtle;
 const TEAM = 'https://team-example.cloudflareaccess.com';
@@ -29,7 +29,8 @@ async function jwt(claims = {}, { kid = 'k1', alg = 'RS256', key = privateKey } 
   return h + '.' + p + '.' + sig;
 }
 
-function fakeFetch({ issues = [], open = null, createStatus = 201, certsOk = true } = {}) {
+const FIRE = 'https://api.anthropic.com/v1/claude_code/routines/trig_01DTkJtB9t7Kd5vSrZ1otoMb/fire';
+function fakeFetch({ issues = [], open = null, createStatus = 201, certsOk = true, fireStatus = 200 } = {}) {
   const calls = [];
   const f = async (url, init = {}) => {
     calls.push({ url: String(url), init });
@@ -37,6 +38,7 @@ function fakeFetch({ issues = [], open = null, createStatus = 201, certsOk = tru
     if (u === TEAM + '/cdn-cgi/access/certs') return new Response(JSON.stringify({ keys: [jwk] }), { status: certsOk ? 200 : 500 });
     if (u.startsWith('https://api.github.com/repos/lsyzxc123-tech/ai-hq-inbox/issues?state=open')) return new Response(JSON.stringify(open ?? issues.filter((i) => i.state === 'open')), { status: 200 });
     if (u.startsWith('https://api.github.com/repos/lsyzxc123-tech/ai-hq-inbox/issues?')) return new Response(JSON.stringify(issues), { status: 200 });
+    if (u === FIRE && init.method === 'POST') return new Response('{}', { status: fireStatus });
     if (u === 'https://api.github.com/repos/lsyzxc123-tech/ai-hq-inbox/issues' && init.method === 'POST') {
       return new Response(JSON.stringify({ number: 87 }), { status: createStatus });
     }
@@ -58,7 +60,7 @@ test('정상: 본인 JWT·같은 출처 → 이슈 1개, 제목 [지시], 토큰
   const f = fakeFetch();
   const r = await handle(await req(), ENV, f, NOW);
   assert.equal(r.status, 201);
-  assert.deepEqual(await r.json(), { issue: 87 });
+  assert.deepEqual(await r.json(), { issue: 87, fired: false });  // FIRE_* 없으면 깨우기 안 함
   const post = f.calls.find((c) => c.init.method === 'POST');
   assert.deepEqual(JSON.parse(post.init.body), { title: '[지시] 차트 AI 성적 정리해줘', body: '차트 AI 성적 정리해줘\n\n요청 id: o20261213130000abcd' });
   for (const c of f.calls) {
@@ -188,4 +190,106 @@ test('열린 지시는 최근 50개 밖에 있어도 셈 (열린 목록 따로)'
   _test.reset();
   const open = Array.from({ length: 10 }, (_, i) => ({ number: i + 1, title: '[지시] x', state: 'open', user: { login: 'lsyzxc123-tech' }, created_at: '2026-11-01T00:00:00Z' }));
   assert.equal((await handle(await req(), ENV, fakeFetch({ issues: [], open }), NOW)).status, 429);
+});
+
+function statusFetch(issueObj, comments) {
+  const calls = [];
+  const f = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    const u = String(url);
+    if (u === TEAM + '/cdn-cgi/access/certs') return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    if (u.endsWith('/comments?per_page=100')) return new Response(JSON.stringify(comments), { status: 200 });
+    if (/\/issues\/\d+$/.test(u)) return issueObj ? new Response(JSON.stringify(issueObj), { status: 200 }) : new Response('{}', { status: 404 });
+    return new Response('{}', { status: 404 });
+  };
+  f.calls = calls;
+  return f;
+}
+async function sreq({ token, n = '87', headers = {}, method = 'GET' } = {}) {
+  const h = { 'x-hq-order': '1', 'sec-fetch-site': 'same-origin', ...headers };
+  if (token !== null) h['cf-access-jwt-assertion'] = token === undefined ? await jwt() : token;
+  for (const k of Object.keys(h)) if (h[k] === undefined || h[k] === null) delete h[k];
+  return new Request('https://hq.leeyeomblockforge.dev/api/order/status?issue=' + n, { method, headers: h });
+}
+const OWN = { number: 87, title: '[지시] 시험', state: 'closed', comments: 1, created_at: '2026-12-13T14:49:54Z', user: { login: 'lsyzxc123-tech' } };
+const REPLY = { user: { login: 'lsyzxc123-tech' }, body: '**완료** · `o20261213144954g02f`\n\n답: 열린 PR 25개\n추천: x\n변화: 없음\n\n— 본사 예약 회차 자동 회신' };
+
+test('상태 조회: 끝난 지시 → 결과·답, 쓰기 0', async () => {
+  _test.reset();
+  const f = statusFetch(OWN, [{ user: { login: 'someone' }, body: '**완료** · `o20261213144954g02f`\n\n가짜 답' }, REPLY]);
+  const r = await handle(await sreq(), ENV, f, NOW);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { issue: 87, state: 'closed', result: '완료', answer: '답: 열린 PR 25개\n추천: x\n변화: 없음' });
+  assert.ok(f.calls.every((c) => !c.init.method || c.init.method === 'GET'));
+});
+
+test('상태 조회: 다른 지시 id 회신·모양만 비슷한 글은 무시 → 닫혔어도 결과 없음 (취소·무응답을 완료로 안 보임)', async () => {
+  _test.reset();
+  assert.equal(orderIdOf(OWN), 'o20261213144954g02f');
+  const other = { user: { login: 'lsyzxc123-tech' }, body: '**완료** · `o20261213144954g02g`\n\n남의 답' };
+  const loose = { user: { login: 'lsyzxc123-tech' }, body: '**완료** · `o20261213144954g02f` 뒤에 글\n\n x' };
+  const r = await handle(await sreq(), ENV, statusFetch({ ...OWN, comments: 2 }, [other, loose]), NOW);
+  assert.deepEqual(await r.json(), { issue: 87, state: 'closed', result: '', answer: '' });
+  const cancel = { user: { login: 'lsyzxc123-tech' }, body: '**취소** · `o20261213144954g02f`\n\n사용자가 취소' };
+  const r2 = await handle(await sreq(), ENV, statusFetch(OWN, [cancel]), NOW);
+  assert.equal((await r2.json()).result, '취소');
+  for (const bad of [{ ...OWN, created_at: 'x' }, { ...OWN, number: 46656 }]) assert.equal(orderIdOf(bad), null);
+});
+
+test('상태 조회: 처리 전(댓글 0) → open·답 없음, 댓글 조회 안 함', async () => {
+  _test.reset();
+  const f = statusFetch({ ...OWN, state: 'open', comments: 0 }, []);
+  assert.deepEqual(await (await handle(await sreq(), ENV, f, NOW)).json(), { issue: 87, state: 'open', result: '', answer: '' });
+  assert.ok(!f.calls.some((c) => c.url.includes('/comments')));
+});
+
+test('상태 조회: 지시 아닌 이슈·남의 이슈·없는 이슈 → 404, 번호 이상 → 400', async () => {
+  _test.reset();
+  for (const it of [{ ...OWN, title: '메모' }, { ...OWN, user: { login: 'x' } }, { ...OWN, pull_request: {} }, null]) {
+    assert.equal((await handle(await sreq(), ENV, statusFetch(it, [REPLY]), NOW)).status, 404);
+  }
+  for (const n of ['0', '-1', 'abc', '1.5', '99999999']) assert.equal((await handle(await sreq({ n }), ENV, statusFetch(OWN, []), NOW)).status, 400);
+});
+
+test('상태 조회: JWT 없음·남의 메일·cross-site·헤더 없음·다른 Origin·POST → 거부, GitHub 호출 0', async () => {
+  _test.reset();
+  const cases = [{ token: null }, { token: await jwt({ email: 'x@example.com' }) }, { headers: { 'sec-fetch-site': 'cross-site' } },
+    { headers: { 'sec-fetch-site': null } }, { headers: { 'x-hq-order': null } }, { headers: { origin: 'https://evil.example' } }, { method: 'POST' }];
+  for (const c of cases) {
+    const f = statusFetch(OWN, [REPLY]);
+    const r = await handle(await sreq(c), ENV, f, NOW);
+    assert.ok([403, 405].includes(r.status), JSON.stringify(c));
+    assert.ok(!f.calls.some((x) => x.url.startsWith('https://api.github.com')));
+  }
+  assert.ok(STATUS_RE.test(REPLY.body));
+});
+
+test('깨우기: 새 이슈 뒤 /fire 1번, 글은 이슈 번호만, 토큰은 그 주소로만 · 재전송·실패·잘못된 주소는 안 부름', async () => {
+  _test.reset();
+  const env = { ...ENV, FIRE_URL: FIRE, FIRE_TOKEN: 'fire-test-token' };
+  let f = fakeFetch();
+  let r = await handle(await req(), env, f, NOW);
+  assert.equal(r.status, 201);
+  assert.deepEqual(await r.json(), { issue: 87, fired: true });
+  const fires = f.calls.filter((c) => c.url === FIRE);
+  assert.equal(fires.length, 1);
+  assert.deepEqual(JSON.parse(fires[0].init.body), { text: 'issue 87' });
+  assert.equal(fires[0].init.headers.authorization, 'Bearer fire-test-token');
+  for (const c of f.calls) if (c.url !== FIRE && c.init.headers) assert.notEqual(c.init.headers.authorization, 'Bearer fire-test-token');
+  // 실패해도 접수는 성공
+  r = await handle(await req(), env, fakeFetch({ fireStatus: 500 }), NOW);
+  assert.deepEqual(await r.json(), { issue: 87, fired: false });
+  // 같은 요청 id 재전송 → 깨우지 않음
+  const dupe = { number: 5, state: 'open', title: '[지시] x', body: 'x\n\n요청 id: o20261213130000abcd', created_at: '2026-12-13T12:59:00Z', user: { login: 'lsyzxc123-tech', type: 'User' }, author_association: 'OWNER' };
+  f = fakeFetch({ issues: [dupe] });
+  r = await handle(await req(), env, f, NOW);
+  assert.equal(r.status, 200);
+  assert.equal(f.calls.filter((c) => c.url === FIRE).length, 0);
+  // 다른 주소(모델 호출 등)는 거부
+  for (const bad of ['https://api.anthropic.com/v1/messages', 'https://evil.example/v1/claude_code/routines/trig_01DTkJtB9t7Kd5vSrZ1otoMb/fire', FIRE + '?x=1']) {
+    f = fakeFetch();
+    r = await handle(await req(), { ...env, FIRE_URL: bad }, f, NOW);
+    assert.deepEqual(await r.json(), { issue: 87, fired: false });
+    assert.equal(f.calls.filter((c) => c.url === bad).length, 0);
+  }
 });

@@ -11,7 +11,7 @@
 // - 중복: 사이트가 보낸 요청 id(rid)를 본문 끝 줄에 남기고, 같은 rid 가 이미 있으면 새로 안 만들고 그 번호를 돌려준다.
 // - 토큰: 보관함 하나에 Issues 읽기·쓰기만 있는 fine-grained 토큰(만료 있음)을 Worker 시크릿 GH_TOKEN 에만 둔다. 응답·로그에 안 나온다.
 // - 글: 1~2000자, 제어 문자·보이지 않는 글자(제로폭·방향 제어·태그 문자) 거부. 이슈 본문 = 글 그대로.
-// - 이 Worker 는 읽기(목록)와 이슈 만들기 말고 GitHub 에 아무것도 안 한다. 댓글·닫기·머지·워크플로 실행 없음.
+// - 이 Worker 는 읽기(목록·이슈 하나·그 댓글)와 이슈 만들기 말고 GitHub 에 아무것도 안 한다. 댓글·닫기·머지·워크플로 실행 없음.
 //
 // 설정 (wrangler.toml vars + 시크릿): ALLOWED_ORIGIN, INBOX_REPO, OWNER_LOGIN / 시크릿 GH_TOKEN, OWNER_EMAIL, TEAM_DOMAIN, POLICY_AUD
 
@@ -132,13 +132,59 @@ const gh = (env, fetchImpl, path, init = {}) => fetchImpl('https://api.github.co
   },
 });
 
+const configured = (env) => ['ALLOWED_ORIGIN', 'INBOX_REPO', 'OWNER_LOGIN', 'GH_TOKEN', 'OWNER_EMAIL', 'TEAM_DOMAIN', 'POLICY_AUD'].every((k) => env[k]);
+
+// 상태 조회 (GET /api/order/status?issue=N): hq 화면이 보낸 지시 하나의 상태·답만 몇 초 간격으로 읽는다.
+// 같은 Access JWT·본인 메일 검사, 같은 출처(Sec-Fetch-Site same-origin 필수)·사용자 헤더. 계정 주인의 '[지시]' 이슈만,
+// 답은 계정 주인이 쓴 회신 댓글(첫 줄 '**상태** · `id`') 하나만 돌려준다. GitHub 에는 읽기 2번뿐(이슈·댓글), 쓰기 없음.
+// 이슈 → 지시 id (dashboard/orders.py issue_order_id 와 같은 규칙: o + 작성 시각 14자리 + g + 번호 36진수 3자리)
+export function orderIdOf(it) {
+  const n = it && it.number, at = String((it && it.created_at) || '');
+  if (!Number.isInteger(n) || n <= 0 || n > 46655 || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(at)) return null;
+  return 'o' + at.replace(/\D/g, '') + 'g' + n.toString(36).padStart(3, '0');
+}
+export const STATUS_RE = /^\*\*(완료|승인 필요|막힘|취소)\*\* · `o[0-9]{14}[a-z0-9]{4}`\n/;
+async function status(request, env, fetchImpl, nowMs, url) {
+  if (request.method !== 'GET') return json(405, { error: 'GET 만' });
+  if (!configured(env)) return json(503, { error: '설정 빠짐' });
+  if (request.headers.get('sec-fetch-site') !== 'same-origin') return json(403, { error: '출처 거부' });
+  const origin = request.headers.get('origin');
+  if (origin && origin !== env.ALLOWED_ORIGIN) return json(403, { error: '출처 거부' });
+  if (request.headers.get('x-hq-order') !== '1') return json(403, { error: '헤더 없음' });
+  const email = await verifyAccess(request.headers.get('cf-access-jwt-assertion'), env, fetchImpl, Math.floor(nowMs / 1000));
+  if (!email) return json(403, { error: '본인 확인 실패' });
+  const n = Number(url.searchParams.get('issue'));
+  if (!Number.isInteger(n) || n <= 0 || n > 1e7) return json(400, { error: '이슈 번호 이상' });
+  const ir = await gh(env, fetchImpl, '/issues/' + n);
+  if (!ir.ok) return json(404, { error: '이슈 없음' });
+  const it = await ir.json();
+  if (!isOrder(it, env.OWNER_LOGIN)) return json(404, { error: '이슈 없음' });  // 지시 이슈가 아니면 내용을 안 보여 줌
+  let answer = '', result = '';
+  if ((it.comments || 0) > 0) {
+    const cr = await gh(env, fetchImpl, '/issues/' + n + '/comments?per_page=100');
+    if (!cr.ok) return json(502, { error: '댓글 조회 실패' });
+    const list = await cr.json();
+    const oid = orderIdOf(it);  // 이 이슈로 계산한 지시 id 와 정확히 같은 회신만 (다른 지시 id 댓글은 무시)
+    const mine = (Array.isArray(list) ? list : []).filter((c) => {
+      if (!oid || !c || !c.user || c.user.login !== env.OWNER_LOGIN) return false;
+      const m = String(c.body || '').match(STATUS_RE);
+      return !!m && m[0].slice(m[0].indexOf('`') + 1, -2) === oid;
+    });
+    if (mine.length) {
+      const body = String(mine[mine.length - 1].body);
+      result = body.match(STATUS_RE)[1];
+      answer = body.split('\n\n').slice(1).join('\n\n').replace(/\n\n— 본사 예약 회차 자동 회신\s*$/, '').slice(0, 4000);
+    }
+  }
+  return json(200, { issue: n, state: it.state === 'closed' ? 'closed' : 'open', result, answer });
+}
+
 export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now()) {
   const url = new URL(request.url);
+  if (url.pathname === '/api/order/status') return status(request, env, fetchImpl, nowMs, url);
   if (url.pathname !== '/api/order') return json(404, { error: '없는 주소' });
   if (request.method !== 'POST') return json(405, { error: 'POST 만' });
-  for (const k of ['ALLOWED_ORIGIN', 'INBOX_REPO', 'OWNER_LOGIN', 'GH_TOKEN', 'OWNER_EMAIL', 'TEAM_DOMAIN', 'POLICY_AUD']) {
-    if (!env[k]) return json(503, { error: '설정 빠짐' });  // 어떤 값이 빠졌는지도 밖에 안 알림
-  }
+  if (!configured(env)) return json(503, { error: '설정 빠짐' });  // 어떤 값이 빠졌는지도 밖에 안 알림
   // CSRF
   if (request.headers.get('origin') !== env.ALLOWED_ORIGIN) return json(403, { error: '출처 거부' });
   const site = request.headers.get('sec-fetch-site');
@@ -171,7 +217,33 @@ export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now()
   if (cr.status !== 201) return json(502, { error: '이슈 만들기 실패' });
   const made = await cr.json();
   if (!made || !Number.isInteger(made.number)) return json(502, { error: '이슈 번호 모름' });
-  return json(201, { issue: made.number });
+  const fired = await fire(env, fetchImpl, made.number);
+  return json(201, { issue: made.number, fired });
+}
+
+// 즉시 처리 깨우기 (선택): 이슈를 새로 만든 직후 한 번, 그 Claude 예약 작업의 API 트리거(/fire)를 부른다.
+// GitHub 이벤트 전달이 안 와서(12-14 시험 #87·#88 실행 0) 쓰는 길. 토큰은 '이 작업 하나 깨우기' 전용(Worker 시크릿 FIRE_TOKEN).
+// 보내는 글은 이슈 번호 한 줄뿐 — 지시 글은 보내지 않는다. 작업은 이슈를 GitHub 에서 다시 읽어 주인·[지시]·열림을 확인한다.
+// 실패해도 이슈는 이미 접수됨(정기 회차가 처리) → 다시 시도하지 않는다. 같은 요청 id 재전송(200)에서는 부르지 않는다.
+// 이 경로는 Claude 예약 작업 깨우기 1개뿐이고 모델 호출(종량제 Messages API)은 하지 않는다.
+export const FIRE_RE = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9]{10,40}\/fire$/;
+async function fire(env, fetchImpl, n) {
+  if (!env.FIRE_URL || !env.FIRE_TOKEN || !FIRE_RE.test(env.FIRE_URL)) return false;
+  try {
+    const r = await fetchImpl(env.FIRE_URL, {
+      method: 'POST', redirect: 'error',
+      headers: {
+        authorization: 'Bearer ' + env.FIRE_TOKEN,
+        'anthropic-beta': 'experimental-cc-routine-2026-04-01',
+        'anthropic-version': '2023-06-01',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ text: 'issue ' + n }),
+    });
+    return r.ok;
+  } catch (e) {
+    return false;
+  }
 }
 
 export default {
