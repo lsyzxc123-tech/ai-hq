@@ -137,6 +137,12 @@ const configured = (env) => ['ALLOWED_ORIGIN', 'INBOX_REPO', 'OWNER_LOGIN', 'GH_
 // 상태 조회 (GET /api/order/status?issue=N): hq 화면이 보낸 지시 하나의 상태·답만 몇 초 간격으로 읽는다.
 // 같은 Access JWT·본인 메일 검사, 같은 출처(Sec-Fetch-Site same-origin 필수)·사용자 헤더. 계정 주인의 '[지시]' 이슈만,
 // 답은 계정 주인이 쓴 회신 댓글(첫 줄 '**상태** · `id`') 하나만 돌려준다. GitHub 에는 읽기 2번뿐(이슈·댓글), 쓰기 없음.
+// 이슈 → 지시 id (dashboard/orders.py issue_order_id 와 같은 규칙: o + 작성 시각 14자리 + g + 번호 36진수 3자리)
+export function orderIdOf(it) {
+  const n = it && it.number, at = String((it && it.created_at) || '');
+  if (!Number.isInteger(n) || n <= 0 || n > 46655 || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(at)) return null;
+  return 'o' + at.replace(/\D/g, '') + 'g' + n.toString(36).padStart(3, '0');
+}
 export const STATUS_RE = /^\*\*(완료|승인 필요|막힘|취소)\*\* · `o[0-9]{14}[a-z0-9]{4}`\n/;
 async function status(request, env, fetchImpl, nowMs, url) {
   if (request.method !== 'GET') return json(405, { error: 'GET 만' });
@@ -158,7 +164,12 @@ async function status(request, env, fetchImpl, nowMs, url) {
     const cr = await gh(env, fetchImpl, '/issues/' + n + '/comments?per_page=100');
     if (!cr.ok) return json(502, { error: '댓글 조회 실패' });
     const list = await cr.json();
-    const mine = (Array.isArray(list) ? list : []).filter((c) => c && c.user && c.user.login === env.OWNER_LOGIN && STATUS_RE.test(String(c.body || '')));
+    const oid = orderIdOf(it);  // 이 이슈로 계산한 지시 id 와 정확히 같은 회신만 (다른 지시 id 댓글은 무시)
+    const mine = (Array.isArray(list) ? list : []).filter((c) => {
+      if (!oid || !c || !c.user || c.user.login !== env.OWNER_LOGIN) return false;
+      const m = String(c.body || '').match(STATUS_RE);
+      return !!m && m[0].slice(m[0].indexOf('`') + 1, -2) === oid;
+    });
     if (mine.length) {
       const body = String(mine[mine.length - 1].body);
       result = body.match(STATUS_RE)[1];

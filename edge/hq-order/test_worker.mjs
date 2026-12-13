@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
-import { handle, verifyAccess, cleanText, titleOf, countOrders, LIMITS, STATUS_RE, _test } from './worker.js';
+import { handle, orderIdOf, verifyAccess, cleanText, titleOf, countOrders, LIMITS, STATUS_RE, _test } from './worker.js';
 
 const subtle = webcrypto.subtle;
 const TEAM = 'https://team-example.cloudflareaccess.com';
@@ -211,7 +211,7 @@ async function sreq({ token, n = '87', headers = {}, method = 'GET' } = {}) {
   for (const k of Object.keys(h)) if (h[k] === undefined || h[k] === null) delete h[k];
   return new Request('https://hq.leeyeomblockforge.dev/api/order/status?issue=' + n, { method, headers: h });
 }
-const OWN = { number: 87, title: '[지시] 시험', state: 'closed', comments: 1, user: { login: 'lsyzxc123-tech' } };
+const OWN = { number: 87, title: '[지시] 시험', state: 'closed', comments: 1, created_at: '2026-12-13T14:49:54Z', user: { login: 'lsyzxc123-tech' } };
 const REPLY = { user: { login: 'lsyzxc123-tech' }, body: '**완료** · `o20261213144954g02f`\n\n답: 열린 PR 25개\n추천: x\n변화: 없음\n\n— 본사 예약 회차 자동 회신' };
 
 test('상태 조회: 끝난 지시 → 결과·답, 쓰기 0', async () => {
@@ -221,6 +221,19 @@ test('상태 조회: 끝난 지시 → 결과·답, 쓰기 0', async () => {
   assert.equal(r.status, 200);
   assert.deepEqual(await r.json(), { issue: 87, state: 'closed', result: '완료', answer: '답: 열린 PR 25개\n추천: x\n변화: 없음' });
   assert.ok(f.calls.every((c) => !c.init.method || c.init.method === 'GET'));
+});
+
+test('상태 조회: 다른 지시 id 회신·모양만 비슷한 글은 무시 → 닫혔어도 결과 없음 (취소·무응답을 완료로 안 보임)', async () => {
+  _test.reset();
+  assert.equal(orderIdOf(OWN), 'o20261213144954g02f');
+  const other = { user: { login: 'lsyzxc123-tech' }, body: '**완료** · `o20261213144954g02g`\n\n남의 답' };
+  const loose = { user: { login: 'lsyzxc123-tech' }, body: '**완료** · `o20261213144954g02f` 뒤에 글\n\n x' };
+  const r = await handle(await sreq(), ENV, statusFetch({ ...OWN, comments: 2 }, [other, loose]), NOW);
+  assert.deepEqual(await r.json(), { issue: 87, state: 'closed', result: '', answer: '' });
+  const cancel = { user: { login: 'lsyzxc123-tech' }, body: '**취소** · `o20261213144954g02f`\n\n사용자가 취소' };
+  const r2 = await handle(await sreq(), ENV, statusFetch(OWN, [cancel]), NOW);
+  assert.equal((await r2.json()).result, '취소');
+  for (const bad of [{ ...OWN, created_at: 'x' }, { ...OWN, number: 46656 }]) assert.equal(orderIdOf(bad), null);
 });
 
 test('상태 조회: 처리 전(댓글 0) → open·답 없음, 댓글 조회 안 함', async () => {
