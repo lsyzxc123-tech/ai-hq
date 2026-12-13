@@ -234,7 +234,7 @@ async function fire(env, fetchImpl, n) {
   if (!FIRE_RE.test(url)) return 'bad_url';
   try {
     const r = await fetchImpl(url, {
-      method: 'POST', redirect: 'error',
+      method: 'POST', redirect: 'manual',  // Workers 는 'error' 를 안 받음(예외) → manual: 넘김 응답(3xx)은 성공으로 안 침
       headers: {
         authorization: 'Bearer ' + tok,
         'anthropic-beta': 'experimental-cc-routine-2026-04-01',

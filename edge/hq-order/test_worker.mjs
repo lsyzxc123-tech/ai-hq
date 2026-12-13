@@ -275,6 +275,7 @@ test('깨우기: 새 이슈 뒤 /fire 1번, 글은 이슈 번호만, 토큰은 �
   assert.equal(fires.length, 1);
   assert.deepEqual(JSON.parse(fires[0].init.body), { text: 'issue 87' });
   assert.equal(fires[0].init.headers.authorization, 'Bearer fire-test-token');
+  assert.equal(fires[0].init.redirect, 'manual');  // Cloudflare Workers fetch 는 redirect 'error' 를 거부(예외)
   for (const c of f.calls) if (c.url !== FIRE && c.init.headers) assert.notEqual(c.init.headers.authorization, 'Bearer fire-test-token');
   // 실패해도 접수는 성공
   r = await handle(await req(), env, fakeFetch({ fireStatus: 401 }), NOW);
