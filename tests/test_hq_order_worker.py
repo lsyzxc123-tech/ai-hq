@@ -23,7 +23,13 @@ class Worker(unittest.TestCase):
         for bad in ("GH_TOKEN =", "OWNER_EMAIL =", "POLICY_AUD =", "TEAM_DOMAIN =", "@gmail", "ghp_", "github_pat_"):
             self.assertNotIn(bad, toml)
         js = (EDGE / "worker.js").read_text(encoding="utf-8")
-        self.assertNotIn("api.anthropic.com", js)  # Claude API 직접 호출 금지(종량제)
+        # Claude 모델 호출(종량제 Messages API) 금지. 허용은 예약 작업 깨우기(/fire) 주소 모양 하나뿐
+        self.assertEqual(js.count("api\\.anthropic\\.com"), 1)
+        self.assertNotIn("api.anthropic.com", js.replace("api\\.anthropic\\.com", ""))
+        self.assertNotIn("/v1/messages", js)
+        self.assertIn("routines\\/trig_[A-Za-z0-9]{10,40}\\/fire$/", js)
+        for bad in ("FIRE_TOKEN =", "FIRE_URL =", "sk-ant-"):
+            self.assertNotIn(bad, toml)
         self.assertEqual(js.count("fetchImpl('https://api.github.com/repos/' + env.INBOX_REPO"), 1)  # GitHub 은 보관함 하나만
 
 

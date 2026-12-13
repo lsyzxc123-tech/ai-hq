@@ -206,7 +206,33 @@ export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now()
   if (cr.status !== 201) return json(502, { error: '이슈 만들기 실패' });
   const made = await cr.json();
   if (!made || !Number.isInteger(made.number)) return json(502, { error: '이슈 번호 모름' });
-  return json(201, { issue: made.number });
+  const fired = await fire(env, fetchImpl, made.number);
+  return json(201, { issue: made.number, fired });
+}
+
+// 즉시 처리 깨우기 (선택): 이슈를 새로 만든 직후 한 번, 그 Claude 예약 작업의 API 트리거(/fire)를 부른다.
+// GitHub 이벤트 전달이 안 와서(12-14 시험 #87·#88 실행 0) 쓰는 길. 토큰은 '이 작업 하나 깨우기' 전용(Worker 시크릿 FIRE_TOKEN).
+// 보내는 글은 이슈 번호 한 줄뿐 — 지시 글은 보내지 않는다. 작업은 이슈를 GitHub 에서 다시 읽어 주인·[지시]·열림을 확인한다.
+// 실패해도 이슈는 이미 접수됨(정기 회차가 처리) → 다시 시도하지 않는다. 같은 요청 id 재전송(200)에서는 부르지 않는다.
+// 이 경로는 Claude 예약 작업 깨우기 1개뿐이고 모델 호출(종량제 Messages API)은 하지 않는다.
+export const FIRE_RE = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9]{10,40}\/fire$/;
+async function fire(env, fetchImpl, n) {
+  if (!env.FIRE_URL || !env.FIRE_TOKEN || !FIRE_RE.test(env.FIRE_URL)) return false;
+  try {
+    const r = await fetchImpl(env.FIRE_URL, {
+      method: 'POST', redirect: 'error',
+      headers: {
+        authorization: 'Bearer ' + env.FIRE_TOKEN,
+        'anthropic-beta': 'experimental-cc-routine-2026-04-01',
+        'anthropic-version': '2023-06-01',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ text: 'issue ' + n }),
+    });
+    return r.ok;
+  } catch (e) {
+    return false;
+  }
 }
 
 export default {
