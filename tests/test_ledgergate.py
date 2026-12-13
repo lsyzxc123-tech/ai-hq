@@ -50,12 +50,14 @@ class LedgerGate(unittest.TestCase):
         self.assertFalse(self.gate([], grade="Z")[0])
 
     def test_deny_rulings_block(self):
-        for w in ("거절", "보류", "철회", "승인 취소", "미승인"):
+        for w in ("거절", "보류", "철회", "승인 취소", "미승인", "승인 대기", "승인 필요", "승인 아님", "승인 전에"):
             self.assertFalse(self.gate([self.line(ruling="머지 " + w)])[0], w)
         self.assertFalse(self.gate([self.line(ruling="")])[0])
 
     def test_corrected_line_blocks(self):
         rows = [self.line(), self.line(id="D-2", subject="정정", correction_of="D-1")]
+        self.assertFalse(self.gate(rows)[0])
+        rows = [self.line(id="D-2", correction_of="D-0")]
         self.assertFalse(self.gate(rows)[0])
         rows = [self.line(), self.line(id="D-2", subject="정정", correction_of=["D-1"])]
         self.assertFalse(self.gate(rows)[0])

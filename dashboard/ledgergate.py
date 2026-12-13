@@ -12,7 +12,7 @@ SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 GATED_GRADES = ("S", "A")
 GRADES = GATED_GRADES + ("B", "C")
 MSG_RE = re.compile(r"^cmsg_[A-Za-z0-9]+$")
-DENY_WORDS = ("거절", "거부", "보류", "철회", "반려", "취소", "불승인", "미승인")
+DENY_WORDS = ("거절", "거부", "보류", "철회", "반려", "취소", "불승인", "미승인", "승인 대기", "승인 필요", "승인 전", "승인 아님", "승인 안", "승인하지")
 INBOX_DECISIONS = "repos/lsyzxc123-tech/ai-hq-inbox/contents/decisions/2026-12.jsonl"
 LINE_FIELDS = ("subject", "source_doc", "scope", "ruling")
 
@@ -67,8 +67,8 @@ def ledger_gate(repo, number, head, grade, decisions=None):
             c = r.get("correction_of")
             corrected.update([c] if isinstance(c, str) else [x for x in (c or []) if isinstance(x, str)])
     for r in rows:
-        if not isinstance(r, dict) or not r.get("id") or r["id"] in corrected:
-            continue  # 정정으로 무효가 된 원 줄은 근거 아님
+        if not isinstance(r, dict) or not r.get("id") or r["id"] in corrected or r.get("correction_of"):
+            continue  # 정정된 원 줄·정정 줄 자체는 승인 근거 아님
         if not MSG_RE.match(str(r.get("source_msg") or "")) or not str(r.get("actor") or "").startswith("사용자"):
             continue  # 사용자 원문 메시지에서 온 줄만 (Claude 가 쓴 줄은 승인 아님)
         ruling = str(r.get("ruling") or "")
