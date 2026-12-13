@@ -32,7 +32,7 @@ class Template(unittest.TestCase):
         # 지시 (12-13): 토큰 없음. 보내는 곳 = hq 자체 도메인의 같은 출처 '/api/order'(Access 뒤 Worker) 하나, 아니면 GitHub 새 이슈 링크
         for bad in ("XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", "<form action", "method=", "authorization"):
             self.assertNotIn(bad, TEMPLATE)
-        self.assertEqual(TEMPLATE.count("fetch("), 2)  # 보내기 POST 1 + 그 이슈 상태 읽기 GET 1
+        self.assertEqual(TEMPLATE.count("fetch("), 3)  # 보내기 POST 1 + 그 이슈 상태 읽기 GET 1 + 결정 요청 POST 1(효력 0)
         st = TEMPLATE.index("window.HQ_ORDER_STATUS = async (issue) => {")
         sbody = TEMPLATE[st:TEMPLATE.index("\n  };\n", st)]
         self.assertIn("if (location.origin !== HQ_ORIGIN || !Number.isInteger(issue) || issue < 1) return null;", sbody)
@@ -48,6 +48,17 @@ class Template(unittest.TestCase):
         self.assertIn("const ISSUE_NEW = 'https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/new?title=';", TEMPLATE)
         self.assertEqual(set(__import__("re").findall(r"https://[^'\"\s]+", body)), {"https://github.com/lsyzxc123-tech/ai-hq-inbox/issues"})  # 그 밖엔 위 두 상수만
         self.assertIn("if (action !== '보내기') return false;", body)  # 취소 등 다른 동작은 아무것도 안 함
+
+    def test_decide_is_request_only_same_origin(self):
+        st = TEMPLATE.index("window.HQ_DECIDE = async (repo, number, decision, head) => {")
+        body = TEMPLATE[st:TEMPLATE.index("\n  };\n", st)]
+        self.assertIn("if (location.origin !== HQ_ORIGIN)", body)
+        self.assertIn("fetch('/api/decision', { method: 'POST'", body)  # 같은 출처 상대 주소 하나
+        self.assertIn("redirect: 'error'", body)
+        self.assertNotIn("https://", body)
+        for bad in ("token", "Authorization", "decisions.csv", "HQ_SAVE", "merge"):
+            self.assertNotIn(bad, body)
+        self.assertIn("window.HQ_SAVE = async () => false;", TEMPLATE)  # 예전 저장 경로는 그대로 꺼져 있음 (효력 있는 저장 없음)
 
     def test_workflow_does_not_pass_decision_token(self):
         wf = (HQ / ".github" / "workflows" / "hq-dashboard.yml").read_text(encoding="utf-8")

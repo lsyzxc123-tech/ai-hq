@@ -13,6 +13,8 @@
 // - 글: 1~2000자, 제어 문자·보이지 않는 글자(제로폭·방향 제어·태그 문자) 거부. 이슈 본문 = 글 그대로.
 // - 이 Worker 는 읽기(목록·이슈 하나·그 댓글)와 이슈 만들기 말고 GitHub 에 아무것도 안 한다. 댓글·닫기·머지·워크플로 실행 없음.
 //
+// 결정 버튼(승인·거절·보류·취소)은 /api/decision 으로 같은 방식의 '[결정]' 이슈만 만든다 (아래 decision 주석).
+//
 // 설정 (wrangler.toml vars + 시크릿): ALLOWED_ORIGIN, INBOX_REPO, OWNER_LOGIN / 시크릿 GH_TOKEN, OWNER_EMAIL, TEAM_DOMAIN, POLICY_AUD
 
 export const LIMITS = { maxText: 2000, maxBody: 8192, perHour: 5, maxOpen: 10, skewSec: 60, titleChars: 60, recent: 50, openPage: 100 };
@@ -102,23 +104,23 @@ export function titleOf(text) {
 }
 
 // 지시 이슈인지 (계정 주인이 쓴 '[지시]' 이슈, PR 제외)
-const isOrder = (it, owner) => !!it && !it.pull_request && !!it.user && it.user.login === owner && String(it.title || '').startsWith('[지시]');
+const isOrder = (it, owner, prefix = '[지시]') => !!it && !it.pull_request && !!it.user && it.user.login === owner && String(it.title || '').startsWith(prefix);
 
 // 최근(1시간) 지시 수·같은 요청 id 이슈 찾기. recent = 만든 순 최근 목록, open = 열린 목록.
 // 목록이 꽉 찼는데 가장 오래된 것도 1시간 안이면(넘침) 셀 수 없음 → 거절(fail closed). 열린 목록이 꽉 차도 거절.
-export function countOrders(recent, open, owner, nowMs, rid = '') {
+export function countOrders(recent, open, owner, nowMs, rid = '', prefix = '[지시]') {
   const r = Array.isArray(recent) ? recent : [];
   const o = Array.isArray(open) ? open : [];
   let lastHour = 0, dup = null, oldest = Infinity;
   for (const it of r) {
     const t = Date.parse(it && it.created_at);
     if (Number.isFinite(t)) oldest = Math.min(oldest, t);
-    if (!isOrder(it, owner)) continue;
+    if (!isOrder(it, owner, prefix)) continue;
     if (Number.isFinite(t) && nowMs - t < 3600e3) lastHour += 1;
     if (rid && dup === null && String(it.body || '').endsWith(reqMark(rid))) dup = it.number;
   }
   const overflow = (r.length >= LIMITS.recent && nowMs - oldest < 3600e3) || o.length >= LIMITS.openPage;
-  return { open: o.filter((it) => isOrder(it, owner)).length, lastHour, dup, overflow };
+  return { open: o.filter((it) => isOrder(it, owner, prefix)).length, lastHour, dup, overflow };
 }
 
 const gh = (env, fetchImpl, path, init = {}) => fetchImpl('https://api.github.com/repos/' + env.INBOX_REPO + path, {
@@ -182,6 +184,7 @@ async function status(request, env, fetchImpl, nowMs, url) {
 export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now()) {
   const url = new URL(request.url);
   if (url.pathname === '/api/order/status') return status(request, env, fetchImpl, nowMs, url);
+  if (url.pathname === '/api/decision') return decision(request, env, fetchImpl, nowMs);
   if (url.pathname !== '/api/order') return json(404, { error: '없는 주소' });
   if (request.method !== 'POST') return json(405, { error: 'POST 만' });
   if (!configured(env)) return json(503, { error: '설정 빠짐' });  // 어떤 값이 빠졌는지도 밖에 안 알림
@@ -219,6 +222,56 @@ export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now()
   if (!made || !Number.isInteger(made.number)) return json(502, { error: '이슈 번호 모름' });
   const f = await fire(env, fetchImpl, made.number);
   return json(201, { issue: made.number, fired: f === 'ok', fire: f });
+}
+
+// 결정 요청 접수 (POST /api/decision): 화면의 승인 요청·거절·보류·취소 버튼 → 보관함에 '[결정] 저장소#번호 결정' 이슈 1개.
+// **효력 0**: 이 이슈는 '요청 카드' 일 뿐이다. 머지·원장 줄·decisions.csv 줄을 만들지 않고 만들 수도 없다 (Access 통과 ≠ 승인 근거, 지시와 같다).
+// 지금 효력 있는 승인은 채팅 결정 카드 → 원장 chat_cited 뿐이고, 화면 버튼의 효력은 A1·서명 키 등록 뒤 서명 경로로만 (dashboard/decisions_web.py 머리말).
+// 요청은 PR 의 head 40자리에 묶인다 (취소만 head 없이 가능). 접수 id 는 지시와 같은 o… 한 가지, 같은 id 는 이슈 1개, 상한은 지시와 따로 센다.
+export const DECISIONS = ['승인', '거절', '보류', '취소'];
+export const REPO_RE = /^[A-Za-z0-9._-]{1,60}$/;
+export const decLimits = { perHour: 20, maxOpen: 30 };
+export const decisionBody = (d) => `결정: ${d.decision}\n저장소: ${d.repo}\nPR: ${d.number}\nhead: ${d.head || '-'}` + reqMark(d.rid);
+export function cleanDecision(b) {
+  if (!b || typeof b !== 'object') return null;
+  const { repo, number, decision, rid } = b;
+  const head = typeof b.head === 'string' ? b.head.trim().toLowerCase() : '';
+  if (typeof repo !== 'string' || !REPO_RE.test(repo) || repo === '.' || repo === '..') return null;
+  if (!Number.isInteger(number) || number < 1 || number > 999999) return null;
+  if (!DECISIONS.includes(decision)) return null;
+  if (typeof rid !== 'string' || !REQ_RE.test(rid)) return null;
+  if (decision === '취소') { if (head && !/^[0-9a-f]{40}$/.test(head)) return null; } else if (!/^[0-9a-f]{40}$/.test(head)) return null;  // 승인·거절·보류는 묶을 버전 필수
+  return { repo, number, decision, head, rid };
+}
+async function decision(request, env, fetchImpl, nowMs) {
+  if (request.method !== 'POST') return json(405, { error: 'POST 만' });
+  if (!configured(env)) return json(503, { error: '설정 빠짐' });
+  if (request.headers.get('origin') !== env.ALLOWED_ORIGIN) return json(403, { error: '출처 거부' });
+  const site = request.headers.get('sec-fetch-site');
+  if (site && site !== 'same-origin') return json(403, { error: '출처 거부' });
+  if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return json(415, { error: 'JSON 만' });
+  if (request.headers.get('x-hq-order') !== '1') return json(403, { error: '헤더 없음' });
+  const email = await verifyAccess(request.headers.get('cf-access-jwt-assertion'), env, fetchImpl, Math.floor(nowMs / 1000));
+  if (!email) return json(403, { error: '본인 확인 실패' });
+  const raw = await request.text();
+  if (raw.length > 1024) return json(413, { error: '너무 큼' });
+  let body;
+  try { body = JSON.parse(raw); } catch (e) { return json(400, { error: 'JSON 이 아님' }); }
+  const d = cleanDecision(body);
+  if (!d) return json(400, { error: '결정 값 거부 (저장소·번호·결정·head 40자리·요청 id)' });
+  const lr = await gh(env, fetchImpl, '/issues?state=all&sort=created&direction=desc&per_page=' + LIMITS.recent);
+  const or = await gh(env, fetchImpl, '/issues?state=open&per_page=' + LIMITS.openPage);
+  if (!lr.ok || !or.ok) return json(502, { error: '보관함 조회 실패' });
+  const c = countOrders(await lr.json(), await or.json(), env.OWNER_LOGIN, nowMs, d.rid, '[결정]');
+  if (c.dup !== null) return json(200, { issue: c.dup, again: true });
+  if (c.overflow) return json(429, { error: '최근 이슈가 너무 많아 셀 수 없음' });
+  if (c.lastHour >= decLimits.perHour) return json(429, { error: `1시간에 ${decLimits.perHour}개까지` });
+  if (c.open >= decLimits.maxOpen) return json(429, { error: `처리 안 된 결정 ${decLimits.maxOpen}개 이상` });
+  const cr = await gh(env, fetchImpl, '/issues', { method: 'POST', body: JSON.stringify({ title: `[결정] ${d.repo}#${d.number} ${d.decision}`, body: decisionBody(d) }) });
+  if (cr.status !== 201) return json(502, { error: '이슈 만들기 실패' });
+  const made = await cr.json();
+  if (!made || !Number.isInteger(made.number)) return json(502, { error: '이슈 번호 모름' });
+  return json(201, { issue: made.number });  // 깨우기·머지 없음: 다음 예약 회차가 검사 뒤 기록
 }
 
 // 즉시 처리 깨우기 (선택): 이슈를 새로 만든 직후 한 번, 그 Claude 예약 작업의 API 트리거(/fire)를 부른다.
