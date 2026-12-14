@@ -1,0 +1,118 @@
+"""지시 진행·결과 통합 목록 (읽기 모델). 읽기만 하고 아무것도 쓰지 않는다.
+
+orders.jsonl(지시 큐) + ledger.jsonl(작업 기록판)을 지시 id(o…) 하나로 묶어 화면 한 목록으로 만든다.
+- 이슈 번호는 지시 id 끝 4자('g'+36진수 3자리)에서 되살린다 → 이슈 번호·o… id·원장 ref 가 한 id 로 맞물림(G4).
+- 답은 '답/추천/변화' 세 칸으로 풀고, 승인 필요 지시는 구조화된 approval 칸으로 내린다(G5).
+- approval.effect 는 항상 "none": 이 목록의 어떤 칸도 승인·실행의 근거가 아니다(승인 효력은 채팅 결정 카드·서명 경로뿐).
+- 원장 마지막 상태와 지시 큐 상태가 다르면 drift 로 표시한다(지어내지 않고 어긋남을 그대로 보임).
+
+실행:
+  python dashboard/orders_view.py            # 최근 지시 목록 (JSON, 보관함은 HQ_INBOX 또는 옆 폴더 ai-hq-inbox)
+  python dashboard/orders_view.py --all      # 끝난 지시 숨김(24시간) 해제
+"""
+import argparse
+import json
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import ledger  # noqa: E402
+import orders  # noqa: E402
+
+ANSWER_RE = re.compile(r"^(답|추천|변화)\s*:\s*(.*)$")
+FIELD = {"답": "reply", "추천": "rec", "변화": "change"}
+TITLE_MAX = 60
+# 같은 초에 찍힌 줄은 원장이 키 해시순으로 덧붙여 순서가 뒤집힐 수 있음(실측 3건) → 같은 시각이면 진행 순서로 정렬
+RANK = {"RECEIVED": 0, "QUEUED": 1, "RUNNING": 2, "AWAITING_APPROVAL": 3, "BLOCKED": 3, "COMPLETED": 3, "CANCELLED": 3}
+
+
+def issue_of(oid):
+    """지시 id 끝 4자가 'g'+36진수 3자리면 이슈 번호, 아니면 None."""
+    if not isinstance(oid, str) or not orders.ID_RE.match(oid) or oid[-4] != "g":
+        return None
+    try:
+        n = int(oid[-3:], 36)
+    except ValueError:
+        return None
+    return n if n > 0 else None
+
+
+def parse_answer(answer):
+    """'답: …\\n추천: …\\n변화: …' → {reply, rec, change, link}. 칸 머리말이 없으면 전체를 reply 로."""
+    out = {"reply": "", "rec": "", "change": "", "link": ""}
+    cur = None
+    for line in str(answer or "").splitlines():
+        m = ANSWER_RE.match(line.strip())
+        if m:
+            cur = FIELD[m.group(1)]
+            out[cur] = m.group(2).strip()
+        elif cur and line.strip():
+            out[cur] = (out[cur] + " " + line.strip()).strip()
+    if not any(out[k] for k in ("reply", "rec", "change")) and str(answer or "").strip():
+        out["reply"] = str(answer).strip()
+    m = ledger.URL_RE.search(str(answer or ""))
+    if m:
+        out["link"] = m.group(0)
+    return out
+
+
+def _approval(order, ans):
+    """승인 필요 지시만. 효력 0: 요청을 보여 줄 뿐 승인하지 않는다."""
+    if order["status"] != "승인 필요":
+        return None
+    return {"required": True, "effect": "none", "where": "채팅 결정 카드", "what": ans["reply"], "recommend": ans["rec"],
+            "impact": ans["change"], "link": ans["link"]}
+
+
+def build(order_rows, ledger_rows):
+    """order_rows = orders.current(), ledger_rows = ledger.read() 중 정상 줄. → 최신순 목록"""
+    by_ref = {}
+    for r in ledger_rows:
+        if r.get("kind") == "지시" and isinstance(r.get("ref"), str):
+            by_ref.setdefault(r["ref"], []).append(r)
+    items = []
+    for o in order_rows:
+        oid = o["id"]
+        tl = sorted(by_ref.get(oid, []), key=lambda r: (r.get("at", ""), RANK.get(r.get("state"), 9), r.get("seq", 0)))
+        ans = parse_answer(o.get("answer"))
+        want = ledger.ORDER_STATE.get(o["status"])
+        last = tl[-1]["state"] if tl else None
+        n_issue = issue_of(oid)
+        flags = []
+        if last is not None and last != want:
+            flags.append("drift")  # 원장 마지막 상태 ≠ 지시 큐 상태 (원장 동기화 전일 수 있음)
+        if not tl:
+            flags.append("no_ledger")
+        if n_issue is not None and isinstance(o.get("issue"), int) and o["issue"] != n_issue:
+            flags.append("issue_mismatch")
+        title = " ".join(str(o.get("text") or "").split())[:TITLE_MAX]
+        items.append({"id": oid, "issue": o.get("issue", n_issue), "title": title, "status": o["status"], "state": want,
+                      "at": o.get("at", ""), "updated": o.get("updated", ""), "source": o.get("source", ""),
+                      "timeline": [{"at": r.get("at", ""), "state": r.get("state", ""), "seq": r.get("seq")} for r in tl],
+                      "answer": ans, "approval": _approval(o, ans), "flags": flags})
+    return items
+
+
+def load(show_all=False, orders_path=None, ledger_path=None, now=None):
+    op, lp = orders_path or orders.PATH, ledger_path or ledger.PATH
+    rows = orders.current(op)
+    if not show_all:
+        rows = orders.visible(rows, now=now)
+    lrows = [r for r in ledger.read(lp) if "_bad" not in r] if Path(lp).exists() else []
+    return {"at": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"), "items": build(rows, lrows),
+            "note": "읽기 전용 목록. 승인·실행의 근거가 아님"}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--all", action="store_true")
+    a = ap.parse_args(argv)
+    print(json.dumps(load(a.all), ensure_ascii=False, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
