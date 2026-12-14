@@ -93,6 +93,14 @@ class OrdersView(unittest.TestCase):
         self.assertEqual([t["state"] for t in it["timeline"]], ["RECEIVED", "RUNNING", "COMPLETED"])
         self.assertEqual(it["flags"], [])
 
+    def test_chat_orders_only_in_ledger_are_listed(self):
+        rows = [{"kind": "지시", "ref": "a1-ssh-1210", "at": "2026-12-10T01:00:00Z", "state": "RECEIVED", "label": "채팅", "note": "A1 접속", "seq": 5}]
+        its = orders_view.build(orders.current(self.op), rows)
+        chat = [i for i in its if i["id"] == "a1-ssh-1210"]
+        self.assertEqual(len(chat), 1)
+        self.assertEqual(chat[0]["source"], "채팅(원장)")
+        self.assertEqual(len(its), 2)
+
     def test_read_only(self):
         self.sync()
         before = (self.op.read_bytes(), self.lp.read_bytes())

@@ -93,6 +93,18 @@ def build(order_rows, ledger_rows):
                       "at": o.get("at", ""), "updated": o.get("updated", ""), "source": o.get("source", ""),
                       "timeline": [{"at": r.get("at", ""), "state": r.get("state", ""), "seq": r.get("seq")} for r in tl],
                       "answer": ans, "approval": _approval(o, ans), "flags": flags})
+    known = {o["id"] for o in order_rows}
+    for ref, tl in by_ref.items():  # 채팅으로 낸 지시는 지시 큐에 없고 원장에만 있음 → 같은 목록에 '채팅(원장)'으로 보임
+        if ref in known:
+            continue
+        tl = sorted(tl, key=lambda r: (r.get("at", ""), RANK.get(r.get("state"), 9), r.get("seq", 0)))
+        last = tl[-1]
+        items.append({"id": ref, "issue": None, "title": str(tl[0].get("note", ""))[:TITLE_MAX], "status": last.get("label", ""),
+                      "state": last.get("state", ""), "at": tl[0].get("at", ""), "updated": last.get("at", ""),
+                      "source": "채팅(원장)", "timeline": [{"at": r.get("at", ""), "state": r.get("state", ""), "seq": r.get("seq")} for r in tl],
+                      "answer": parse_answer(last.get("note")) if last.get("state") != "RECEIVED" else parse_answer(""),
+                      "approval": None, "flags": []})
+    items.sort(key=lambda i: i["at"], reverse=True)
     return items
 
 
