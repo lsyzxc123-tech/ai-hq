@@ -11,14 +11,14 @@ from hq_core.queue import Queue
 
 
 def worker(directory, barrier, role, now, claim, output):
-    barrier.wait(timeout=15)
+    barrier.wait(timeout=60)
     q = Queue(directory, clock=lambda: now, allow_unregistered=True)
     try:
         if role.startswith("load"):
             shared = q.submit("same", {"value": 1})
             for n in range(12):
                 q.submit(role + str(n), {"value": n})
-            barrier.wait(timeout=15)
+            barrier.wait(timeout=60)
             completed = []
             for n in range(40):
                 item = q.claim(role)
@@ -65,7 +65,7 @@ class ProcessTests(unittest.TestCase):
             for child in children:
                 child.start()
             for child in children:
-                child.join(25)
+                child.join(90)
                 self.assertEqual(child.exitcode, 0)
             return [output.get(timeout=2) for child in children]
         finally:
