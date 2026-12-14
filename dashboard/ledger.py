@@ -126,7 +126,7 @@ def derive(order_rows, decision_rows, now=None, heads=None):
     out, first = [], set()
     for r in order_rows:
         oid = r.get("id")
-        if not isinstance(oid, str) or not orders.ID_RE.match(oid) or r.get("status") not in ORDER_STATE:
+        if not isinstance(oid, str) or not orders.ID_RE.match(oid) or not isinstance(r.get("status"), str) or r["status"] not in ORDER_STATE:
             continue
         status = r["status"]
         if oid not in first:

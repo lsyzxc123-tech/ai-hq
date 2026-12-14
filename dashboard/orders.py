@@ -77,9 +77,14 @@ def read(path=PATH):
             if not line.strip():
                 continue
             try:
-                rows.append(json.loads(line))
+                row = json.loads(line)
             except json.JSONDecodeError:
                 print(f"orders.jsonl {n}번째 줄을 읽지 못해 건너뜀", file=sys.stderr)
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+            else:
+                print(f"orders.jsonl {n}번째 줄이 객체가 아니라 건너뜀", file=sys.stderr)  # [] 나 숫자 한 줄이 회차 전체를 죽이지 않게
     return rows
 
 
@@ -88,7 +93,7 @@ def current(path=PATH):
     first, last = {}, {}
     for r in read(path):
         oid = r.get("id")
-        if not isinstance(oid, str) or not ID_RE.match(oid) or r.get("status") not in STATES:
+        if not isinstance(oid, str) or not ID_RE.match(oid) or not isinstance(r.get("status"), str) or r["status"] not in STATES:
             continue
         first.setdefault(oid, r)
         last[oid] = r
