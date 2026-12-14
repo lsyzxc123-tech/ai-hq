@@ -173,5 +173,59 @@ class BadRows(unittest.TestCase):
             self.assertEqual(len(orders_view.load(True, op, lp)["items"]), 1)
 
 
+class LedgerTrust(unittest.TestCase):
+    """GPT 12-15 SYS-06: 읽기 모델이 원장 사슬을 같은 스냅샷으로 검증하고, 미검증이면 원장 기반 상태를 안 보인다."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        self.op, self.lp = d / "o.jsonl", d / "l.jsonl"
+        orders._append({"id": "o20261213174833g02l", "at": "2026-12-13T17:48:33Z", "status": "완료", "text": "t", "answer": "답: a\n추천: b\n변화: c", "source": "s"}, self.op)
+        orders._append({"id": "o20261213180000g02m", "at": "2026-12-13T18:00:00Z", "status": "대기", "text": "u", "answer": "", "source": "s"}, self.op)
+        ledger.sync(self.lp, order_rows=orders.read(self.op), decision_rows=[])
+        self.now = datetime(2026, 12, 14, tzinfo=timezone.utc)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def load(self):
+        return orders_view.load(True, self.op, self.lp, now=self.now)
+
+    def test_ok(self):
+        r = self.load()
+        self.assertEqual(r["ledger"], {"status": "OK", "broken_at": 0})
+        self.assertTrue(all(i["timeline"] and "ledger_unverified" not in i["flags"] for i in r["items"]))
+
+    def test_tampered_row_with_valid_shape_is_broken(self):
+        lines = self.lp.read_text().splitlines()
+        row = json.loads(lines[1])
+        row["state"] = "COMPLETED"  # 해시 안 고치고 값만 변조
+        lines[1] = json.dumps(row, ensure_ascii=False)
+        self.lp.write_text("\n".join(lines) + "\n")
+        before = self.lp.read_bytes()
+        r = self.load()
+        self.assertEqual((r["ledger"]["status"], r["ledger"]["broken_at"]), ("BROKEN", 2))
+        for i in r["items"]:
+            self.assertEqual(i["timeline"], [])  # 원장 기반 칸 비움
+            self.assertIn("ledger_unverified", i["flags"])
+            self.assertEqual(i["source"], "s")   # 지시 큐 원본은 출처와 함께 그대로
+        self.assertEqual(self.lp.read_bytes(), before)  # 원장 바이트 불변
+
+    def test_missing_empty_unreadable(self):
+        self.lp.unlink()
+        self.assertEqual(self.load()["ledger"]["status"], "MISSING")
+        self.assertTrue(all("ledger_unverified" in i["flags"] for i in self.load()["items"]))
+        self.lp.write_text("")
+        self.assertEqual(self.load()["ledger"]["status"], "EMPTY")
+        self.lp.write_bytes(b"\xff\xfe\n")
+        self.assertEqual(self.load()["ledger"]["status"], "BROKEN")
+
+    def test_chat_only_items_not_shown_when_ledger_broken(self):
+        lines = self.lp.read_text().splitlines()
+        lines[0] = lines[0].replace("COMPLETED", "RUNNING") if "COMPLETED" in lines[0] else lines[0].replace("RECEIVED", "RUNNING")
+        self.lp.write_text("\n".join(lines) + "\n")
+        ids = [i["id"] for i in self.load()["items"]]
+        self.assertEqual(sorted(ids), ["o20261213174833g02l", "o20261213180000g02m"])
+
+
 if __name__ == "__main__":
     unittest.main()

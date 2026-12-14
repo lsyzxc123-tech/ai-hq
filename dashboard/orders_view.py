@@ -123,13 +123,33 @@ def _visible(items, now):
     return sorted(live + orders.visible(ended, now=now), key=lambda i: i["at"], reverse=True)
 
 
+def ledger_snapshot(lp):
+    """원장을 한 번 읽어 같은 줄들로 사슬을 검증한다. → (정상 줄들, {"status": OK|EMPTY|MISSING|BROKEN|UNREADABLE, "broken_at": 줄 번호})
+    정상(OK·EMPTY)이 아니면 정상 줄들은 빈 목록: 손상된 원장의 줄을 정상처럼 보이지 않게 한다. 원장은 읽기만(재정렬·수정 0)."""
+    if not Path(lp).exists():
+        return [], {"status": "MISSING", "broken_at": 0}
+    try:
+        rows = ledger.read(lp)
+    except OSError:
+        return [], {"status": "UNREADABLE", "broken_at": 0}
+    if not rows:
+        return [], {"status": "EMPTY", "broken_at": 0}
+    ok, _, _, bad = ledger._verify_rows(rows)
+    if not ok:
+        return [], {"status": "BROKEN", "broken_at": bad}
+    return rows, {"status": "OK", "broken_at": 0}
+
+
 def load(show_all=False, orders_path=None, ledger_path=None, now=None):
     op, lp = orders_path or orders.PATH, ledger_path or ledger.PATH
-    lrows = [r for r in ledger.read(lp) if "_bad" not in r] if Path(lp).exists() else []
+    lrows, lstat = ledger_snapshot(lp)
     items = build(orders.current(op), lrows)
+    if lstat["status"] not in ("OK", "EMPTY"):  # 원장 미검증: 지시 큐 데이터는 출처와 함께 보이되 원장 기반 상태·완료 확정은 안 함
+        for i in items:
+            i["flags"] = i["flags"] + ["ledger_unverified"]
     if not show_all:
         items = _visible(items, now)
-    return {"at": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"), "items": items,
+    return {"at": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"), "items": items, "ledger": lstat,
             "note": "읽기 전용 목록. 승인·실행의 근거가 아님"}
 
 
