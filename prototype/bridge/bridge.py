@@ -203,8 +203,8 @@ def judge(text, path, *, seen=None, now=None, heads=None, today_count=0, round_c
 def _check_links(m, kind, frm, targets, known):
     """자동 모드: reply_to·correction_of 를 알려진 요청에 불변 참조로 묶는다. 문제면 (판정, 이유), 없으면 None."""
     rt = m.get("reply_to", "")
-    if kind in ("review", "correction") and (not rt or rt == "none"):
-        return HOLD, [f"{kind} 는 reply_to 필수"]
+    if kind == "review" and (not rt or rt == "none"):
+        return HOLD, ["review 는 reply_to 필수"]  # correction 은 correction_of 로 묶음(아래)
     if rt and rt != "none":
         orig = known.get(rt)
         if not orig:
@@ -214,22 +214,33 @@ def _check_links(m, kind, frm, targets, known):
             return HOLD, ["reply_to_ref @blob40 이 요청 원문과 다름·없음"]
         if kind != "correction" and not (orig.get("from") == m["to"] and orig.get("to") == frm):
             return HOLD, ["방향 틀림 — 요청 받은 쪽이 요청한 쪽에 회신해야 함"]
-        otg = {t for t in orig.get("targets", ()) if t}
-        if otg and not set(targets) <= otg:
-            return HOLD, ["요청 대상 밖 targets"]
+        otg = {_tkey(t) for t in orig.get("targets", ()) if t}
+        if otg and not {_tkey(t) for t in targets} <= otg:
+            return HOLD, ["요청 대상 밖 targets (저장소#PR 기준, 버전 핀은 HEAD 검사가 따로 봄)"]
     if kind == "correction":
         co = m.get("correction_of", "")
         orig = known.get(co)
-        if not orig or orig.get("from") != frm:
-            return HOLD, ["correction_of 가 같은 발신자의 알려진 id 가 아님"]
+        if not co or co == m["id"]:
+            return HOLD, ["correction 은 새 id + correction_of(부모 id) 필수"]
+        if not orig or orig.get("from") != frm or orig.get("to") != m["to"]:
+            return HOLD, ["correction_of 가 같은 발신자·같은 수신자의 알려진 id 가 아님"]
         pin = PIN_RE.search(m.get("correction_of_ref", ""))
         if not pin or pin.group(1) != orig.get("blob"):
             return HOLD, ["correction_of_ref @blob40 이 정정 대상 원문과 다름·없음"]
+        otg = {_tkey(t) for t in orig.get("targets", ()) if t}
+        if otg and not {_tkey(t) for t in targets} <= otg:
+            return HOLD, ["정정이 부모 대상 밖으로 넓힘"]
     return None
 
 
+def _tkey(t):
+    """대상 식별자(저장소#PR·저장소:경로)만 — 버전 핀(@sha) 은 뺌."""
+    return t.rsplit("@", 1)[0]
+
+
 def known_from(folder):
-    """보관함 폴더 reports/ 의 브리지 파일 → {id: {from,to,targets,blob}}. 같은 id 여러 개면 그 id 는 뺌(모호)."""
+    """보관함 폴더 reports/ 의 브리지 파일 → ({id: {from,to,targets,blob,path}}, {같은 id 가 여러 파일인 id}).
+    같은 id 여러 개면 모호 → known 에서 빼고 dup 으로 돌려줌(그 id 를 단 파일은 자동 처리 안 함)."""
     out, dup = {}, set()
     for f in sorted((Path(folder) / "reports").glob("*.md")):
         data = f.read_bytes()
@@ -239,15 +250,16 @@ def known_from(folder):
         i = m["id"]
         if i in out:
             dup.add(i)
-        out[i] = {"from": m.get("from"), "to": m.get("to"), "blob": blob_sha(data),
+        out[i] = {"from": m.get("from"), "to": m.get("to"), "blob": blob_sha(data), "path": f"reports/{f.name}",
                   "targets": [t.strip() for t in m.get("targets", "").split(",") if t.strip()]}
     for i in dup:
         out.pop(i, None)
-    return out
+    return out, dup
 
 
 def seen_from(seen_file, now):
-    """reports_seen.jsonl → ({id 대신 경로: blob}, 오늘(UTC) claim 수, 줄 목록). 깨진 줄이 있으면 None (fail closed)."""
+    """reports_seen.jsonl → ({경로: blob}, (오늘 UTC claim 수, 최근 60분 claim 수), 줄 목록). 깨진 줄이 있으면 None (fail closed).
+    이벤트 처리에는 정기 '회차'가 없으므로 회차 상한(PER_ROUND)은 최근 60분 claim 수로 센다."""
     rows = []
     try:
         for ln in Path(seen_file).read_text(encoding="utf-8").splitlines():
@@ -257,14 +269,23 @@ def seen_from(seen_file, now):
         return None
     by_path = {r.get("path"): r.get("sha") for r in rows if isinstance(r, dict)}
     today = now.strftime("%Y-%m-%d")
-    count = sum(1 for r in rows if isinstance(r, dict) and r.get("claim") == "bridge" and str(r.get("at", "")).startswith(today))
-    return by_path, count, rows
+    claims = [r for r in rows if isinstance(r, dict) and r.get("claim") == "bridge"]
+    count = sum(1 for r in claims if str(r.get("at", "")).startswith(today))
+    recent = 0
+    for r in claims:
+        t = _time(str(r.get("at", "")).replace("Z", "+00:00"))
+        if t and 0 <= (now - t).total_seconds() < 3600:
+            recent += 1
+    return by_path, (count, recent), rows
 
 
-def claim_line(path, blob, bid, now):
-    """한 건 한 처리 claim 줄. 이 줄을 덧붙인 커밋의 push 가 성공한 세션만 처리한다(non-force push = 원자적 선점)."""
+def claim_line(path, blob, bid, now, nonce=None):
+    """한 건 한 처리 claim 줄. 이 줄을 덧붙인 커밋의 push 가 성공한 세션만 처리한다(non-force push = 원자적 선점).
+    nonce 는 세션마다 다르게: 같은 초·같은 내용이면 두 세션의 커밋 SHA 가 똑같아져 둘 다 push '성공'으로 보이는 것을 막는다."""
+    import uuid
     return json.dumps({"repo": "ai-hq-inbox", "path": path, "sha": blob, "summary": f"bridge claim {bid}"[:200],
-                       "claim": "bridge", "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}, ensure_ascii=False)
+                       "claim": "bridge", "nonce": nonce or uuid.uuid4().hex,
+                       "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}, ensure_ascii=False)
 
 
 def stale_claims(rows, now):
@@ -292,18 +313,29 @@ def check_pr_files(files):
 
 
 def heads_from_gh(targets):
-    """targets 의 저장소#PR → 지금 head40 (gh api). 조회 실패한 것은 빠짐 → 자동 판정이 HOLD."""
+    """targets → {대상 식별자: 지금 버전40}. PR = head sha, 파일(저장소:경로) = main 의 blob sha.
+    조회 실패·시간 초과·모양 이상은 빠짐 → 자동 판정이 HOLD (fail closed)."""
     import subprocess
     out = {}
     for t in targets:
-        key = t.rsplit("@", 1)[0]
-        mm = re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", key)
-        if not mm or key in out:
+        key = _tkey(t)
+        if key in out:
             continue
-        r = subprocess.run(["gh", "api", f"repos/{mm.group(1)}/pulls/{mm.group(2)}", "--jq", ".head.sha"],
-                           capture_output=True, text=True, timeout=30)
-        if r.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", r.stdout.strip()):
-            out[key] = r.stdout.strip()
+        pr = re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", key)
+        fl = re.fullmatch(r"([\w.-]+/[\w.-]+):([\w./-]+)", key)
+        if pr:
+            args = ["gh", "api", f"repos/{pr.group(1)}/pulls/{pr.group(2)}", "--jq", ".head.sha"]
+        elif fl and ".." not in fl.group(2):
+            args = ["gh", "api", f"repos/{fl.group(1)}/contents/{fl.group(2)}?ref=main", "--jq", ".sha"]
+        else:
+            continue
+        try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        v = (r.stdout or "").strip()
+        if r.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", v):
+            out[key] = v
     return out
 
 
@@ -319,18 +351,25 @@ def auto_judge(folder, path, now=None, heads_fn=heads_from_gh):
     sf = seen_from(Path(folder) / "reports_seen.jsonl", now)
     if sf is None:
         return HOLD, ["reports_seen.jsonl 못 읽음·깨짐"]
-    by_path, today, _ = sf
+    by_path, (today, recent), rows = sf
     if path in by_path:
         return DUPLICATE, ["이미 claim·처리된 경로"]
-    known = known_from(folder)
+    known, dup = known_from(folder)
     m = parse(text) or {}
-    seen = {}
-    if m.get("id") in known and known[m["id"]]["blob"] != blob_sha(data):
-        seen[m["id"]] = known[m["id"]]["blob"]  # 같은 id 다른 파일 → correction 만
+    bid = m.get("id")
+    if bid in dup:
+        return HOLD, [f"같은 id {bid} 를 단 파일이 여럿 — 재전송·다른 경로·변조 의심, 자동 처리 안 함"]
+    if bid in known and known[bid]["path"] != path:
+        return HOLD, [f"같은 id {bid} 가 다른 경로에 있음"]
+    blob = blob_sha(data)
+    seen_ids = {r.get("summary", "").split()[-1] for r in rows
+                if isinstance(r, dict) and r.get("claim") == "bridge" and r.get("summary", "").startswith("bridge claim ")}
+    if bid and bid in seen_ids:
+        return DUPLICATE, [f"id {bid} 이미 claim 됨(다른 경로·내용이어도 다시 처리 안 함)"]
     targets = [t.strip() for t in m.get("targets", "").split(",") if t.strip()]
     heads = heads_fn(targets)
-    return judge(text, path, seen=seen, now=now, heads=heads, today_count=today, auto=True,
-                 known={k: v for k, v in known.items() if k != m.get("id")})
+    return judge(text, path, seen={}, now=now, heads=heads, today_count=today, round_count=recent, auto=True,
+                 known={k: v for k, v in known.items() if k != bid})
 
 
 def main(argv=None):
@@ -356,12 +395,30 @@ def main(argv=None):
     if v not in (READONLY_OK, RECORD_ONLY):  # claim: 처리할 것만 선점
         print(json.dumps({"verdict": v, "why": why, "claimed": False}, ensure_ascii=False))
         return 1
-    data = (Path(a.folder) / a.path).read_bytes()
+    ok, msg = claim_push(a.folder, a.path, now)
+    print(json.dumps({"verdict": v, "claimed": ok, "why": msg}, ensure_ascii=False))
+    return 0 if ok else 1
+
+
+def claim_push(folder, path, now, git="git"):
+    """claim 줄 덧붙임 → 커밋 → non-force push. push 성공이면 (True, ..) — 이 세션만 처리.
+    거절·실패면 로컬 커밋을 되돌리고 (False, ..) — 다른 세션·회차가 선점, 재시도 안 함."""
+    import subprocess
+    folder = Path(folder)
+    data = (folder / path).read_bytes()
     bid = (parse(data.decode("utf-8", "replace")) or {}).get("id", "")
-    with open(Path(a.folder) / "reports_seen.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(claim_line(a.path, blob_sha(data), bid, now) + "\n")
-    print(json.dumps({"verdict": v, "claimed": True, "next": "커밋·push 성공한 뒤에만 처리, 거절이면 끝"}, ensure_ascii=False))
-    return 0
+    run = lambda *a: subprocess.run([git, "-C", str(folder), *a], capture_output=True, text=True, timeout=60)
+    base = run("rev-parse", "HEAD").stdout.strip()
+    with open(folder / "reports_seen.jsonl", "a", encoding="utf-8", newline="\n") as fh:
+        fh.write(claim_line(path, blob_sha(data), bid, now) + "\n")
+    if run("add", "reports_seen.jsonl").returncode or run("commit", "-q", "-m", f"bridge claim {bid}").returncode:
+        run("reset", "-q", "--hard", base)
+        return False, "커밋 실패"
+    p = run("push", "-q", "--porcelain", "origin", "HEAD:main")
+    if p.returncode != 0 or "[up to date]" in p.stdout:  # 이미 같은 커밋이 있으면 내 선점이 아님
+        run("reset", "-q", "--hard", base)
+        return False, "push 거절·실패 — 다른 세션이 먼저 잡았을 수 있음, 처리 안 함"
+    return True, "선점 성공 — 처리 진행"
 
 
 if __name__ == "__main__":

@@ -240,6 +240,21 @@ class AutoB(unittest.TestCase):
         other = {**mine, "F0-GPT-REVIEW-20261214-01": {**mine["F0-GPT-REVIEW-20261214-01"], "from": "claude"}}
         self.assertEqual(auto(ok, known=other), b.HOLD)                                   # 남의 것 정정
         self.assertEqual(auto(review(kind="correction")), b.HOLD)                          # correction_of 없음
+        self.assertEqual(auto(ok.replace("correction_of: F0-GPT-REVIEW-20261214-01", "correction_of: F0-GPT-REVIEW-20261214-02"), known=mine), b.HOLD)  # 자기 자신
+
+    def test_correction_without_reply_to_and_new_version_ok(self):
+        """#106 모양 재생: correction 은 reply_to 없이 correction_of 로 묶이고, 대상 PR 의 새 HEAD 로 바꿀 수 있다."""
+        parent = {"F0-CLAUDE-TASK-20261214-02": {"from": "claude", "to": "gpt", "blob": "e" * 40, "targets": ["o/r#1@" + "1" * 40]}}
+        corr = doc(id="F0-CLAUDE-CORR-20261214-03", kind="correction", **{"from": "claude", "to": "gpt"}, category="review",
+                   round="2", expires="2026-12-20T00:00+00:00", targets="o/r#1@" + HEAD,
+                   correction_of="F0-CLAUDE-TASK-20261214-02", correction_of_ref="x@" + "e" * 40)
+        self.assertEqual(judge(corr, CLAUDE_PATH, auto=True, heads={"o/r#1": HEAD}, seen={}, known=parent), b.READONLY_OK)
+        wider = corr.replace("targets: o/r#1@" + HEAD, "targets: o/r#2@" + HEAD)
+        self.assertEqual(judge(wider, CLAUDE_PATH, auto=True, heads={"o/r#2": HEAD}, seen={}, known=parent), b.HOLD)
+
+    def test_review_of_new_head_of_same_pr_ok(self):
+        old = {"F0-CLAUDE-TASK-20261214-01": {**KNOWN["F0-CLAUDE-TASK-20261214-01"], "targets": ["o/r#1@" + "1" * 40]}}
+        self.assertEqual(auto(review(), known=old), b.READONLY_OK)
 
     def test_legacy_reply_record_only(self):
         self.assertEqual(auto(doc(kind="reply")), b.RECORD_ONLY)
@@ -287,9 +302,69 @@ class AutoC(unittest.TestCase):
         (self.dir / "reports_seen.jsonl").write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
         self.assertEqual(self.aj(), b.HOLD)
 
+    def test_round_cap_from_recent_claims(self):
+        lines = [b.claim_line(f"reports/2026-12-13-gpt-r{i}.md", "a" * 40, "X", NOW) for i in range(b.PER_ROUND)]
+        (self.dir / "reports_seen.jsonl").write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+        self.assertEqual(self.aj(), b.HOLD)
+
+    def test_same_id_two_files_hold(self):
+        (self.dir / "reports/2026-12-14-gpt-rev-copy.md").write_bytes((self.rev + "변조\n").encode("utf-8"))
+        self.assertEqual(self.aj(), b.HOLD)
+        self.assertEqual(b.auto_judge(self.dir, "reports/2026-12-14-gpt-rev-copy.md", NOW, self.heads)[0], b.HOLD)
+
+    def test_same_id_claimed_elsewhere_duplicate(self):
+        line = b.claim_line("reports/2026-12-13-gpt-old.md", "c" * 40, "F0-GPT-REVIEW-20261214-01", NOW)
+        (self.dir / "reports_seen.jsonl").write_bytes((line + "\n").encode("utf-8"))
+        self.assertEqual(self.aj(), b.DUPLICATE)
+
     def test_stale_claims(self):
         from datetime import timedelta
         old = b.claim_line("reports/a.md", "a" * 40, "X", NOW - timedelta(minutes=45))
         done = b.claim_line("reports/b.md", "a" * 40, "X", NOW - timedelta(minutes=45))
         rows = [json.loads(old), json.loads(done), {"path": "reports/b.md", "sha": "a" * 40}]
         self.assertEqual(b.stale_claims(rows, NOW), ["reports/a.md"])
+
+
+class ClaimRace(unittest.TestCase):
+    """claim = non-force push 선점. 두 세션이 같은 건을 잡으면 먼저 push 한 쪽만 True (실제 git, 로컬 bare 저장소)."""
+
+    def setUp(self):
+        import shutil
+        import subprocess
+        import tempfile
+        if not shutil.which("git"):
+            self.skipTest("git 없음")
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.g = lambda *a, cwd=None: subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, check=True)
+        self.g("init", "-q", "--bare", "-b", "main", str(root / "remote.git"))
+        seed = root / "seed"
+        self.g("clone", "-q", str(root / "remote.git"), str(seed))
+        for k, v in (("user.email", "t@example.com"), ("user.name", "t")):
+            self.g("config", k, v, cwd=seed)
+        (seed / "reports").mkdir()
+        self.rev = review()
+        (seed / "reports/2026-12-14-gpt-rev.md").write_bytes(self.rev.encode("utf-8"))
+        (seed / "reports_seen.jsonl").write_bytes(b"")
+        self.g("add", "-A", cwd=seed)
+        self.g("commit", "-q", "-m", "seed", cwd=seed)
+        self.g("push", "-q", "origin", "HEAD:main", cwd=seed)
+        self.a, self.b_ = root / "a", root / "b"
+        for d in (self.a, self.b_):
+            self.g("clone", "-q", str(root / "remote.git"), str(d))
+            for k, v in (("user.email", "t@example.com"), ("user.name", "t")):
+                self.g("config", k, v, cwd=d)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_only_first_push_wins(self):
+        p = "reports/2026-12-14-gpt-rev.md"
+        ok_a, _ = b.claim_push(self.a, p, NOW)
+        ok_b, _ = b.claim_push(self.b_, p, NOW)  # b 는 a 의 claim 을 모르는 채로 같은 건을 잡으려 함
+        self.assertTrue(ok_a)
+        self.assertFalse(ok_b)
+        self.assertEqual((self.b_ / "reports_seen.jsonl").read_bytes(), b"")  # 실패한 쪽은 로컬도 되돌림
+        self.g("pull", "-q", "--ff-only", cwd=self.b_)
+        seen = b.seen_from(self.b_ / "reports_seen.jsonl", NOW)
+        self.assertIn(p, seen[0])  # 재시작·정기 회차는 이제 DUPLICATE 로 봄
