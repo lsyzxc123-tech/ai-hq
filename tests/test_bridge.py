@@ -317,6 +317,19 @@ class AutoC(unittest.TestCase):
         (self.dir / "reports_seen.jsonl").write_bytes((line + "\n").encode("utf-8"))
         self.assertEqual(self.aj(), b.DUPLICATE)
 
+    def test_pending_lists_unseen_gpt_only(self):
+        (self.dir / "reports/2026-12-14-gpt-Bad_Name.md").write_bytes(b"x")  # 이름 규칙 밖 = 목록 X
+        new, stale = b.pending_from(self.dir, NOW)
+        self.assertEqual(new, ["reports/2026-12-14-gpt-rev.md"])  # claude 파일·규칙 밖 이름 제외
+        self.assertEqual(stale, [])
+        line = b.claim_line("reports/2026-12-14-gpt-rev.md", "a" * 40, "X", NOW)
+        (self.dir / "reports_seen.jsonl").write_bytes((line + "\n").encode("utf-8"))
+        self.assertEqual(b.pending_from(self.dir, NOW)[0], [])  # claim 된 건은 정기 회차가 다시 안 잡음
+
+    def test_pending_broken_seen_none(self):
+        (self.dir / "reports_seen.jsonl").write_bytes(("{깨짐\n").encode("utf-8"))
+        self.assertIsNone(b.pending_from(self.dir, NOW))
+
     def test_stale_claims(self):
         from datetime import timedelta
         old = b.claim_line("reports/a.md", "a" * 40, "X", NOW - timedelta(minutes=45))

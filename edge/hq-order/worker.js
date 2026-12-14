@@ -181,10 +181,10 @@ async function status(request, env, fetchImpl, nowMs, url) {
   return json(200, { issue: n, state: it.state === 'closed' ? 'closed' : 'open', result, answer });
 }
 
-export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now()) {
+export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now(), cache = globalThis.caches && globalThis.caches.default) {
   const url = new URL(request.url);
   if (url.pathname === '/api/order/status') return status(request, env, fetchImpl, nowMs, url);
-  if (url.pathname === '/api/gh-hook') return ghHook(request, env, fetchImpl);
+  if (url.pathname === '/api/gh-hook') return ghHook(request, env, fetchImpl, cache);
   if (url.pathname === '/api/decision') return decision(request, env, fetchImpl, nowMs);
   if (url.pathname !== '/api/order') return json(404, { error: '없는 주소' });
   if (request.method !== 'POST') return json(405, { error: 'POST 만' });
@@ -309,8 +309,9 @@ async function fire(env, fetchImpl, n, text = 'issue ' + n) {
 //   시크릿이 없으면 503(꺼짐). wrangler.toml 에 이 경로를 아직 넣지 않는다 → 배포해도 연결 0.
 // - 이벤트 글은 데이터. 깨우는 글은 'bridge push <sha40>' / 'bridge pr <번호>' 한 줄뿐이고, 작업이 GitHub 에서 다시 읽어 검사기(F0-2)로 판정한다.
 // - 깨우는 경우: 보관함 main 에 reports/YYYY-MM-DD-gpt-*.md 가 '추가'된 push, 또는 head gpt/·제목 [hq-bridge] PR opened. 나머지는 200 무시.
-// - 재전송·폭주: 저장소를 안 쓰므로 delivery id 중복은 여기서 못 막는다 → 작업 쪽 reports_seen 이 중복 처리를 막고, 예약 작업 시간당 상한이 남용을 끊는다.
-export const GPT_REPORT_RE = /^reports\/\d{4}-\d{2}-\d{2}-gpt-[A-Za-z0-9._-]{1,80}\.md$/;
+// - 재전송·폭주: 같은 깨우는 글(같은 sha·같은 PR)은 깨우기 성공 뒤 1시간 동안 Cache API 로 한 번만(최선 노력 — 데이터센터별·
+//   비울 수 있음, 실패하면 그냥 깨움). 처리 중복은 작업 쪽 claim(reports_seen push 선점)이 최종으로 막고, 예약 작업 시간당 상한이 남용을 끊는다.
+export const GPT_REPORT_RE = /^reports\/\d{4}-\d{2}-\d{2}-gpt-[a-z0-9-]{1,80}\.md$/;  // 검사기 PATH_RE 와 같은 모양(규칙 밖 이름은 깨우지 않음)
 const SIG_RE = /^sha256=[0-9a-f]{64}$/;
 async function hmacHex(secret, raw) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -339,7 +340,11 @@ export function hookTarget(event, p, repo) {
   }
   return null;
 }
-async function ghHook(request, env, fetchImpl) {
+export const HOOK_DEDUPE_SEC = 3600;
+function dedupeKey(request, text) {
+  return new Request(new URL('/__hook-dedupe/' + encodeURIComponent(text), request.url).toString());
+}
+async function ghHook(request, env, fetchImpl, cache) {
   if (request.method !== 'POST') return json(405, { error: 'POST 만' });
   const secret = String(env.GH_HOOK_SECRET || '');
   if (!secret || !env.INBOX_REPO) return json(503, { error: '꺼짐' });
@@ -353,7 +358,16 @@ async function ghHook(request, env, fetchImpl) {
   try { p = JSON.parse(raw); } catch (e) { return json(400, { error: 'JSON 이 아님' }); }
   const text = hookTarget(event, p, env.INBOX_REPO);
   if (!text) return json(200, { ignored: true });
+  const key = dedupeKey(request, text);
+  try {
+    if (cache && (await cache.match(key))) return json(200, { duplicate: true });
+  } catch (e) { /* 캐시 실패 = 그냥 깨움 (처리 중복은 claim 이 막음) */ }
   const f = await fire(env, fetchImpl, 0, text);
+  if (f === 'ok' && cache) {
+    try {
+      await cache.put(key, new Response('1', { headers: { 'cache-control': 'max-age=' + HOOK_DEDUPE_SEC } }));
+    } catch (e) { /* 무시 */ }
+  }
   return json(200, { fired: f === 'ok', fire: f });
 }
 

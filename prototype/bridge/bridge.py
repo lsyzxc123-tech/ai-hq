@@ -316,6 +316,19 @@ def stale_claims(rows, now):
     return out
 
 
+def pending_from(folder, now):
+    """정기 회차용 목록: (아직 처리 기록이 없는 GPT 보고서 경로들, 30분 넘은 미완료 claim 경로들). seen 이 깨지면 None.
+    정기 회차도 이 목록의 건마다 claim 을 먼저 해야 웹훅 깨우기 세션과 같은 건을 이중 처리하지 않는다."""
+    folder = Path(folder)
+    s = seen_from(folder / "reports_seen.jsonl", now)
+    if s is None:
+        return None
+    by_path, _, rows = s
+    new = sorted(f"reports/{f.name}" for f in (folder / "reports").glob("*-gpt-*.md")
+                 if PATH_RE["gpt"].match(f"reports/{f.name}") and f"reports/{f.name}" not in by_path)
+    return new, stale_claims(rows, now)
+
+
 def check_pr_files(files):
     """GPT 가 연 PR 의 바뀐 파일 [{filename, status}] 검사 → (ok, 이유)."""
     if not files or len(files) > MAX_FILES_PER_PR:
@@ -396,7 +409,15 @@ def main(argv=None):
         x = sub.add_parser(name)
         x.add_argument("folder")
         x.add_argument("--path", required=True)
+    sub.add_parser("pending").add_argument("folder")
     a = ap.parse_args(argv)
+    if a.cmd == "pending":
+        r = pending_from(a.folder, datetime.now(timezone.utc))
+        if r is None:
+            print(json.dumps({"verdict": HOLD, "why": ["reports_seen.jsonl 깨짐·못 읽음"]}, ensure_ascii=False))
+            return 1
+        print(json.dumps({"new": r[0], "stale_claims": r[1]}, ensure_ascii=False))
+        return 0
     if a.cmd == "check":
         v, why = judge(Path(a.file).read_text(encoding="utf-8"), a.path)
         print(json.dumps({"verdict": v, "why": why}, ensure_ascii=False))

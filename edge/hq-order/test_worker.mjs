@@ -347,6 +347,7 @@ test('웹훅: 서명 없음·틀림·다른 비밀값·시크릿 없음·GET 은
 test('웹훅 대상 판정: GPT 보고서 추가·gpt/ [hq-bridge] PR 만, 나머지 무시', () => {
   const repo = REPO.full_name;
   assert.equal(hookTarget('push', pushP(['reports/2026-12-14-gpt-x.md']), repo), 'bridge push ' + SHA);
+  assert.equal(hookTarget('push', pushP(['reports/2026-12-14-gpt-Bad_Name.md']), repo), null);  // 검사기 이름 규칙 밖
   assert.equal(hookTarget('push', pushP(['reports/2026-12-14-claude-x.md']), repo), null);  // Claude 자기 파일 → 서로 반응 루프 방지
   assert.equal(hookTarget('push', pushP(['orders.jsonl', 'reports/x-gpt-y.md']), repo), null);
   assert.equal(hookTarget('push', pushP(['reports/2026-12-14-gpt-x.md'], { ref: 'refs/heads/gpt/x' }), repo), null);
@@ -371,6 +372,40 @@ test('웹훅: ping 은 200·깨우기 0, 대상 아님은 200 ignored', async ()
   r = await handle(await hookReq('push', pushP(['reports/2026-12-14-claude-x.md'])), env, f, NOW);
   assert.deepEqual(await r.json(), { ignored: true });
   assert.equal(f.calls.length, 0);
+});
+
+function fakeCache({ broken = false } = {}) {
+  const m = new Map();
+  return {
+    m,
+    async match(req) { if (broken) throw new Error('x'); return m.has(req.url) ? new Response('1') : undefined; },
+    async put(req, res) { if (broken) throw new Error('x'); m.set(req.url, res); },
+  };
+}
+
+test('웹훅: 같은 깨우는 글 재전송은 1시간 캐시로 한 번만 깨움, 다른 sha 는 따로', async () => {
+  const env = { ...ENV, GH_HOOK_SECRET: 'hook-secret', FIRE_URL: FIRE, FIRE_TOKEN: 'fire-test-token' };
+  const c = fakeCache();
+  const f = fakeFetch();
+  const p = pushP(['reports/2026-12-14-gpt-review-257.md']);
+  assert.equal((await (await handle(await hookReq('push', p), env, f, NOW, c)).json()).fired, true);
+  assert.deepEqual(await (await handle(await hookReq('push', p), env, f, NOW, c)).json(), { duplicate: true });
+  assert.equal(f.calls.filter((x) => x.url === FIRE).length, 1);
+  const p2 = pushP(['reports/2026-12-14-gpt-review-258.md'], { after: 'b'.repeat(40) });
+  assert.equal((await (await handle(await hookReq('push', p2), env, f, NOW, c)).json()).fired, true);
+  assert.equal(f.calls.filter((x) => x.url === FIRE).length, 2);
+});
+
+test('웹훅: 캐시 고장이면 그냥 깨움(fail open, 처리 중복은 claim 이 막음), 깨우기 실패는 캐시에 안 넣음', async () => {
+  const env = { ...ENV, GH_HOOK_SECRET: 'hook-secret', FIRE_URL: FIRE, FIRE_TOKEN: 'fire-test-token' };
+  const p = pushP(['reports/2026-12-14-gpt-review-257.md']);
+  const f = fakeFetch();
+  assert.equal((await (await handle(await hookReq('push', p), env, f, NOW, fakeCache({ broken: true }))).json()).fired, true);
+  const c = fakeCache();
+  const bad = { ...env, FIRE_TOKEN: '' };
+  const r = await (await handle(await hookReq('push', p), bad, fakeFetch(), NOW, c)).json();
+  assert.equal(r.fired, false);
+  assert.equal(c.m.size, 0);  // 실패는 재전송으로 다시 깨울 수 있어야 함
 });
 
 // ---- 결정 버튼 (/api/decision) ----
