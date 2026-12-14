@@ -181,9 +181,10 @@ async function status(request, env, fetchImpl, nowMs, url) {
   return json(200, { issue: n, state: it.state === 'closed' ? 'closed' : 'open', result, answer });
 }
 
-export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now()) {
+export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now(), cache = globalThis.caches && globalThis.caches.default) {
   const url = new URL(request.url);
   if (url.pathname === '/api/order/status') return status(request, env, fetchImpl, nowMs, url);
+  if (url.pathname === '/api/gh-hook') return ghHook(request, env, fetchImpl, cache);
   if (url.pathname === '/api/decision') return decision(request, env, fetchImpl, nowMs);
   if (url.pathname !== '/api/order') return json(404, { error: '없는 주소' });
   if (request.method !== 'POST') return json(405, { error: 'POST 만' });
@@ -282,7 +283,7 @@ async function decision(request, env, fetchImpl, nowMs) {
 // 이 경로는 Claude 예약 작업 깨우기 1개뿐이고 모델 호출(종량제 Messages API)은 하지 않는다.
 export const FIRE_RE = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9]{10,40}\/fire$/;
 // 돌려주는 값(진단용, 비밀값 없음): ok | unset(시크릿 없음) | bad_url(주소 모양 다름) | HTTP 상태 숫자 문자열 | error(연결 실패)
-async function fire(env, fetchImpl, n) {
+async function fire(env, fetchImpl, n, text = 'issue ' + n) {
   const url = String(env.FIRE_URL || '').trim(), tok = String(env.FIRE_TOKEN || '').trim();
   if (!url || !tok) return 'unset';
   if (!FIRE_RE.test(url)) return 'bad_url';
@@ -295,12 +296,79 @@ async function fire(env, fetchImpl, n) {
         'anthropic-version': '2023-06-01',
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ text: 'issue ' + n }),
+      body: JSON.stringify({ text }),
     });
     return r.ok ? 'ok' : String(r.status);
   } catch (e) {
     return 'error';
   }
+}
+
+// F0-3 GPT → Claude 깨우기 (초안, 연결 = S 승인 뒤): 보관함 저장소 웹훅 → POST /api/gh-hook → 서명 확인 → 같은 /fire 1번.
+// - 이 경로는 Access 를 거치지 않으므로(GitHub 는 Access 로그인 불가) 웹훅 비밀값 GH_HOOK_SECRET 의 HMAC-SHA256(X-Hub-Signature-256)이 유일한 문.
+//   시크릿이 없으면 503(꺼짐). wrangler.toml 에 이 경로를 아직 넣지 않는다 → 배포해도 연결 0.
+// - 이벤트 글은 데이터. 깨우는 글은 'bridge push <sha40>' / 'bridge pr <번호>' 한 줄뿐이고, 작업이 GitHub 에서 다시 읽어 검사기(F0-2)로 판정한다.
+// - 깨우는 경우: 보관함 main 에 reports/YYYY-MM-DD-gpt-*.md 가 '추가'된 push, 또는 head gpt/·제목 [hq-bridge] PR opened. 나머지는 200 무시.
+// - 재전송·폭주: 같은 깨우는 글(같은 sha·같은 PR)은 깨우기 성공 뒤 1시간 동안 Cache API 로 한 번만(최선 노력 — 데이터센터별·
+//   비울 수 있음, 실패하면 그냥 깨움). 처리 중복은 작업 쪽 claim(reports_seen push 선점)이 최종으로 막고, 예약 작업 시간당 상한이 남용을 끊는다.
+export const GPT_REPORT_RE = /^reports\/\d{4}-\d{2}-\d{2}-gpt-[a-z0-9-]{1,80}\.md$/;  // 검사기 PATH_RE 와 같은 모양(규칙 밖 이름은 깨우지 않음)
+const SIG_RE = /^sha256=[0-9a-f]{64}$/;
+async function hmacHex(secret, raw) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(raw)));
+  return Array.from(mac, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+function sameText(a, b) {  // 길이·내용 상수 시간 비교
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+export function hookTarget(event, p, repo) {
+  if (!p || typeof p !== 'object' || !p.repository || p.repository.full_name !== repo) return null;
+  if (event === 'push') {
+    if (p.ref !== 'refs/heads/main' || p.deleted || !/^[0-9a-f]{40}$/.test(p.after || '')) return null;
+    const added = (Array.isArray(p.commits) ? p.commits : []).flatMap((c) => (c && Array.isArray(c.added) ? c.added : []));
+    return added.some((f) => typeof f === 'string' && GPT_REPORT_RE.test(f)) ? 'bridge push ' + p.after : null;
+  }
+  if (event === 'pull_request') {
+    const pr = p.pull_request || {};
+    if (p.action !== 'opened' || !Number.isInteger(pr.number)) return null;
+    if (!String((pr.head || {}).ref || '').startsWith('gpt/') || !String(pr.title || '').includes('[hq-bridge]')) return null;
+    if (((pr.base || {}).repo || {}).full_name !== repo || ((pr.head || {}).repo || {}).full_name !== repo) return null;  // 포크 PR 무시
+    return 'bridge pr ' + pr.number;
+  }
+  return null;
+}
+export const HOOK_DEDUPE_SEC = 3600;
+function dedupeKey(request, text) {
+  return new Request(new URL('/__hook-dedupe/' + encodeURIComponent(text), request.url).toString());
+}
+async function ghHook(request, env, fetchImpl, cache) {
+  if (request.method !== 'POST') return json(405, { error: 'POST 만' });
+  const secret = String(env.GH_HOOK_SECRET || '');
+  if (!secret || !env.INBOX_REPO) return json(503, { error: '꺼짐' });
+  const sig = request.headers.get('x-hub-signature-256') || '';
+  const raw = await request.text();
+  if (raw.length > 1048576) return json(413, { error: '너무 큼' });
+  if (!SIG_RE.test(sig) || !sameText(sig.slice(7), await hmacHex(secret, raw))) return json(401, { error: '서명 거부' });
+  const event = request.headers.get('x-github-event') || '';
+  if (event === 'ping') return json(200, { ok: true });
+  let p;
+  try { p = JSON.parse(raw); } catch (e) { return json(400, { error: 'JSON 이 아님' }); }
+  const text = hookTarget(event, p, env.INBOX_REPO);
+  if (!text) return json(200, { ignored: true });
+  const key = dedupeKey(request, text);
+  try {
+    if (cache && (await cache.match(key))) return json(200, { duplicate: true });
+  } catch (e) { /* 캐시 실패 = 그냥 깨움 (처리 중복은 claim 이 막음) */ }
+  const f = await fire(env, fetchImpl, 0, text);
+  if (f === 'ok' && cache) {
+    try {
+      await cache.put(key, new Response('1', { headers: { 'cache-control': 'max-age=' + HOOK_DEDUPE_SEC } }));
+    } catch (e) { /* 무시 */ }
+  }
+  return json(200, { fired: f === 'ok', fire: f });
 }
 
 export default {

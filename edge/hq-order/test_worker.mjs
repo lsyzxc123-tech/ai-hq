@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
-import { handle, orderIdOf, verifyAccess, cleanText, titleOf, countOrders, LIMITS, STATUS_RE, _test } from './worker.js';
+import { hookTarget, handle, orderIdOf, verifyAccess, cleanText, titleOf, countOrders, LIMITS, STATUS_RE, _test } from './worker.js';
 
 const subtle = webcrypto.subtle;
 const TEAM = 'https://team-example.cloudflareaccess.com';
@@ -298,6 +298,114 @@ test('깨우기: 새 이슈 뒤 /fire 1번, 글은 이슈 번호만, 토큰은 �
     assert.deepEqual(await r.json(), { issue: 87, fired: false, fire: 'bad_url' });
     assert.equal(f.calls.filter((c) => c.url === bad).length, 0);
   }
+});
+
+// F0-3 웹훅 (GPT 보고서 → Claude 깨우기)
+async function hookReq(event, payload, { secret = 'hook-secret', sig = null, method = 'POST' } = {}) {
+  const raw = JSON.stringify(payload);
+  const key = await subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = Buffer.from(await subtle.sign('HMAC', key, new TextEncoder().encode(raw))).toString('hex');
+  return new Request('https://hq.leeyeomblockforge.dev/api/gh-hook', {
+    method, headers: { 'x-github-event': event, 'x-hub-signature-256': sig ?? 'sha256=' + mac, 'content-type': 'application/json' },
+    body: method === 'POST' ? raw : undefined,
+  });
+}
+const REPO = { full_name: 'lsyzxc123-tech/ai-hq-inbox' };
+const SHA = 'a'.repeat(40);
+const pushP = (added, extra = {}) => ({ ref: 'refs/heads/main', after: SHA, repository: REPO, commits: [{ added }], ...extra });
+const prP = (extra = {}) => ({ action: 'opened', repository: REPO, pull_request: { number: 9, title: '[hq-bridge] 회신', head: { ref: 'gpt/x', repo: REPO }, base: { repo: REPO }, ...extra } });
+
+test('웹훅: 서명 맞고 GPT 보고서 추가 push 면 /fire 1번, 글은 sha 한 줄', async () => {
+  const env = { ...ENV, GH_HOOK_SECRET: 'hook-secret', FIRE_URL: FIRE, FIRE_TOKEN: 'fire-test-token' };
+  const f = fakeFetch();
+  const r = await handle(await hookReq('push', pushP(['reports/2026-12-14-gpt-review-257.md'])), env, f, NOW);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { fired: true, fire: 'ok' });
+  const fires = f.calls.filter((c) => c.url === FIRE);
+  assert.equal(fires.length, 1);
+  assert.deepEqual(JSON.parse(fires[0].init.body), { text: 'bridge push ' + SHA });
+  assert.equal(f.calls.filter((c) => c.url !== FIRE).length, 0);  // GitHub 등 다른 호출 없음
+});
+
+test('웹훅: 서명 없음·틀림·다른 비밀값·시크릿 없음·GET 은 거부, 깨우기 0', async () => {
+  const env = { ...ENV, GH_HOOK_SECRET: 'hook-secret', FIRE_URL: FIRE, FIRE_TOKEN: 'fire-test-token' };
+  const p = pushP(['reports/2026-12-14-gpt-a.md']);
+  for (const [rq, e, code] of [
+    [await hookReq('push', p, { sig: '' }), env, 401],
+    [await hookReq('push', p, { sig: 'sha256=' + '0'.repeat(64) }), env, 401],
+    [await hookReq('push', p, { secret: 'other' }), env, 401],
+    [await hookReq('push', p), { ...env, GH_HOOK_SECRET: '' }, 503],
+    [await hookReq('push', p, { method: 'GET' }), env, 405],
+  ]) {
+    const f = fakeFetch();
+    const r = await handle(rq, e, f, NOW);
+    assert.equal(r.status, code);
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+test('웹훅 대상 판정: GPT 보고서 추가·gpt/ [hq-bridge] PR 만, 나머지 무시', () => {
+  const repo = REPO.full_name;
+  assert.equal(hookTarget('push', pushP(['reports/2026-12-14-gpt-x.md']), repo), 'bridge push ' + SHA);
+  assert.equal(hookTarget('push', pushP(['reports/2026-12-14-gpt-Bad_Name.md']), repo), null);  // 검사기 이름 규칙 밖
+  assert.equal(hookTarget('push', pushP(['reports/2026-12-14-claude-x.md']), repo), null);  // Claude 자기 파일 → 서로 반응 루프 방지
+  assert.equal(hookTarget('push', pushP(['orders.jsonl', 'reports/x-gpt-y.md']), repo), null);
+  assert.equal(hookTarget('push', pushP(['reports/2026-12-14-gpt-x.md'], { ref: 'refs/heads/gpt/x' }), repo), null);
+  assert.equal(hookTarget('push', pushP(['reports/2026-12-14-gpt-x.md'], { repository: { full_name: 'evil/ai-hq-inbox' } }), repo), null);
+  assert.equal(hookTarget('push', pushP(['reports/2026-12-14-gpt-x.md'], { deleted: true }), repo), null);
+  assert.equal(hookTarget('push', { ref: 'refs/heads/main', after: SHA, repository: REPO, commits: [{ modified: ['reports/2026-12-14-gpt-x.md'] }] }, repo), null);  // 수정만은 무시
+  assert.equal(hookTarget('pull_request', prP(), repo), 'bridge pr 9');
+  assert.equal(hookTarget('pull_request', { ...prP(), action: 'synchronize' }, repo), null);
+  assert.equal(hookTarget('pull_request', prP({ title: '회신' }), repo), null);
+  assert.equal(hookTarget('pull_request', prP({ head: { ref: 'claude/x', repo: REPO } }), repo), null);
+  assert.equal(hookTarget('pull_request', prP({ head: { ref: 'gpt/x', repo: { full_name: 'fork/ai-hq-inbox' } } }), repo), null);
+  assert.equal(hookTarget('issues', pushP(['reports/2026-12-14-gpt-x.md']), repo), null);
+});
+
+test('웹훅: ping 은 200·깨우기 0, 대상 아님은 200 ignored', async () => {
+  const env = { ...ENV, GH_HOOK_SECRET: 'hook-secret', FIRE_URL: FIRE, FIRE_TOKEN: 'fire-test-token' };
+  let f = fakeFetch();
+  let r = await handle(await hookReq('ping', { zen: 'x' }), env, f, NOW);
+  assert.equal(r.status, 200);
+  assert.equal(f.calls.length, 0);
+  f = fakeFetch();
+  r = await handle(await hookReq('push', pushP(['reports/2026-12-14-claude-x.md'])), env, f, NOW);
+  assert.deepEqual(await r.json(), { ignored: true });
+  assert.equal(f.calls.length, 0);
+});
+
+function fakeCache({ broken = false } = {}) {
+  const m = new Map();
+  return {
+    m,
+    async match(req) { if (broken) throw new Error('x'); return m.has(req.url) ? new Response('1') : undefined; },
+    async put(req, res) { if (broken) throw new Error('x'); m.set(req.url, res); },
+  };
+}
+
+test('웹훅: 같은 깨우는 글 재전송은 1시간 캐시로 한 번만 깨움, 다른 sha 는 따로', async () => {
+  const env = { ...ENV, GH_HOOK_SECRET: 'hook-secret', FIRE_URL: FIRE, FIRE_TOKEN: 'fire-test-token' };
+  const c = fakeCache();
+  const f = fakeFetch();
+  const p = pushP(['reports/2026-12-14-gpt-review-257.md']);
+  assert.equal((await (await handle(await hookReq('push', p), env, f, NOW, c)).json()).fired, true);
+  assert.deepEqual(await (await handle(await hookReq('push', p), env, f, NOW, c)).json(), { duplicate: true });
+  assert.equal(f.calls.filter((x) => x.url === FIRE).length, 1);
+  const p2 = pushP(['reports/2026-12-14-gpt-review-258.md'], { after: 'b'.repeat(40) });
+  assert.equal((await (await handle(await hookReq('push', p2), env, f, NOW, c)).json()).fired, true);
+  assert.equal(f.calls.filter((x) => x.url === FIRE).length, 2);
+});
+
+test('웹훅: 캐시 고장이면 그냥 깨움(fail open, 처리 중복은 claim 이 막음), 깨우기 실패는 캐시에 안 넣음', async () => {
+  const env = { ...ENV, GH_HOOK_SECRET: 'hook-secret', FIRE_URL: FIRE, FIRE_TOKEN: 'fire-test-token' };
+  const p = pushP(['reports/2026-12-14-gpt-review-257.md']);
+  const f = fakeFetch();
+  assert.equal((await (await handle(await hookReq('push', p), env, f, NOW, fakeCache({ broken: true }))).json()).fired, true);
+  const c = fakeCache();
+  const bad = { ...env, FIRE_TOKEN: '' };
+  const r = await (await handle(await hookReq('push', p), bad, fakeFetch(), NOW, c)).json();
+  assert.equal(r.fired, false);
+  assert.equal(c.m.size, 0);  // 실패는 재전송으로 다시 깨울 수 있어야 함
 });
 
 // ---- 결정 버튼 (/api/decision) ----
