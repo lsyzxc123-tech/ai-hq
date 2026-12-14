@@ -33,11 +33,17 @@ def gh(args, payload=None):
     cmd = ["gh", "api", *args]
     if payload is not None:
         cmd += ["--input", "-"]
-    out = subprocess.run(cmd, input=json.dumps(payload) if payload is not None else None,
-                         capture_output=True, text=True, timeout=60)
+    try:
+        out = subprocess.run(cmd, input=json.dumps(payload) if payload is not None else None,
+                             capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise ReplyError(f"gh api {args[0] if args else ''} 시간 초과")
     if out.returncode != 0:
         raise ReplyError(f"gh api {args[0] if args else ''} 실패")
-    return json.loads(out.stdout) if out.stdout.strip() else None
+    try:
+        return json.loads(out.stdout) if out.stdout.strip() else None
+    except json.JSONDecodeError:
+        raise ReplyError(f"gh api {args[0] if args else ''} 응답이 JSON 이 아님")
 
 
 def pages(call, path):

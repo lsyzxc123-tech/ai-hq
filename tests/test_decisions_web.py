@@ -50,6 +50,39 @@ class FetchPages(unittest.TestCase):
         self.assertEqual(len(dw.fetch_issues()), 103)
         self.assertEqual(len(calls), 2)
 
+    def test_second_page_failure_returns_no_partial(self):
+        import issue_reply
+
+        def fake(args, payload=None):
+            if args[-1].endswith("page=2"):
+                raise issue_reply.ReplyError("x")
+            return [{"number": i} for i in range(100)]
+        self._patch(fake)
+        with self.assertRaises(SystemExit):
+            dw.fetch_issues()
+
+    def test_ten_full_pages_stops(self):
+        self._patch(lambda args, payload=None: [{"number": 1}] * 100)
+        with self.assertRaises(SystemExit):
+            dw.fetch_issues()
+
+    def test_non_list_response_stops(self):
+        self._patch(lambda args, payload=None: {"message": "bad"})
+        with self.assertRaises(SystemExit):
+            dw.fetch_issues()
+
+    def test_gh_timeout_and_bad_json_become_reply_error(self):
+        import issue_reply
+        import subprocess
+        from unittest import mock
+        with mock.patch.object(issue_reply.subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 60)):
+            with self.assertRaises(issue_reply.ReplyError):
+                issue_reply.gh(["-X", "GET", "x"])
+        bad = mock.Mock(returncode=0, stdout="<html>")
+        with mock.patch.object(issue_reply.subprocess, "run", return_value=bad):
+            with self.assertRaises(issue_reply.ReplyError):
+                issue_reply.gh(["-X", "GET", "x"])
+
     def test_failure_does_nothing(self):
         import issue_reply
 
