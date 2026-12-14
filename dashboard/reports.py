@@ -65,12 +65,33 @@ def list_reports(repo):
     except Exception:
         return None
     if out.returncode != 0:
-        return [] if "Not Found" in (out.stdout + out.stderr) else None
+        if "Not Found" in (out.stdout + out.stderr) or "HTTP 404" in (out.stdout + out.stderr):
+            return [] if _repo_readable(repo) else None  # 404 는 '폴더 없음' 과 '저장소 접근 잃음·저장소 없음' 이 같은 모양 → 저장소 자체가 읽힐 때만 '보고서 없음'
+        return None
     try:
         items = json.loads(out.stdout)
     except json.JSONDecodeError:
         return None
-    return [(i["path"], i["sha"]) for i in items if isinstance(i, dict) and i.get("type") == "file" and NAME_RE.match(i.get("name", ""))]
+    if not isinstance(items, list):  # 오류 객체({"message": …})가 목록처럼 취급돼 '보고서 없음' 이 되는 것 방지
+        return None
+    found = []
+    for i in items:
+        if not isinstance(i, dict):
+            return None
+        if i.get("type") == "file" and NAME_RE.match(str(i.get("name", ""))):
+            if not isinstance(i.get("path"), str) or not isinstance(i.get("sha"), str):
+                return None
+            found.append((i["path"], i["sha"]))
+    return found
+
+
+def _repo_readable(repo):
+    try:
+        out = subprocess.run(["gh", "api", "-X", "GET", f"repos/{OWNER}/{repo}"], capture_output=True, text=True, timeout=60)
+        info = json.loads(out.stdout)
+    except Exception:
+        return False
+    return out.returncode == 0 and isinstance(info, dict) and info.get("name") == repo
 
 
 def seen(path=None):
@@ -138,6 +159,8 @@ def main(argv=None):
         new, public, lost = scan()
         if a.cmd == "pending":
             print(len(new))
+            if lost:  # 숫자(표준 출력)는 그대로, 못 읽은 저장소가 있으면 '0 = 없음' 으로 오해하지 않게 표준 오류에 알림
+                print("못 읽은 저장소(보고서 없음으로 단정 못 함): " + ",".join(lost), file=sys.stderr)
         else:
             print(json.dumps({"new": new, "public_repo_reports": public, "unreadable": lost}, ensure_ascii=False, indent=1))
     elif a.cmd == "mark":
