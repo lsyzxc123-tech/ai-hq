@@ -17,6 +17,7 @@
 //
 // 설정 (wrangler.toml vars + 시크릿): ALLOWED_ORIGIN, INBOX_REPO, OWNER_LOGIN / 시크릿 GH_TOKEN, OWNER_EMAIL, TEAM_DOMAIN, POLICY_AUD
 
+export const TIMEOUT_MS = { gh: 10000, fire: 6000 };  // 응답 없는 외부 호출이 Worker 를 붙잡지 않게. GitHub 쓰기가 시간 초과여도 같은 rid 로 다시 보내면 중복 방지가 받아 줌
 export const LIMITS = { maxText: 2000, maxBody: 8192, perHour: 5, maxOpen: 10, skewSec: 60, titleChars: 60, recent: 50, openPage: 100 };
 export const REQ_RE = /^o[0-9]{14}[a-z0-9]{4}$/;  // 사이트가 만든 요청 id (같은 요청 다시 보내도 이슈 1개)
 export const reqMark = (rid) => '\n\n요청 id: ' + rid;
@@ -99,8 +100,8 @@ export function cleanText(v) {
 }
 
 export function titleOf(text) {
-  const first = text.split('\n')[0];
-  return '[지시] ' + (first.length > LIMITS.titleChars ? first.slice(0, LIMITS.titleChars) + '…' : first);
+  const first = Array.from(text.split('\n')[0]);  // 글자(코드 포인트) 단위: UTF-16 로 자르면 이모지 한가운데서 끊겨 깨진 글자(U+FFFD)가 제목에 들어가고, 처리 쪽이 본문과 제목을 다른 글로 봐 지시가 두 번 적힘
+  return '[지시] ' + (first.length > LIMITS.titleChars ? first.slice(0, LIMITS.titleChars).join('') + '…' : first.join(''));
 }
 
 // 지시 이슈인지 (계정 주인이 쓴 '[지시]' 이슈, PR 제외)
@@ -125,6 +126,7 @@ export function countOrders(recent, open, owner, nowMs, rid = '', prefix = '[지
 
 const gh = (env, fetchImpl, path, init = {}) => fetchImpl('https://api.github.com/repos/' + env.INBOX_REPO + path, {
   ...init,
+  signal: AbortSignal.timeout(TIMEOUT_MS.gh),
   headers: {
     accept: 'application/vnd.github+json',
     authorization: 'Bearer ' + env.GH_TOKEN,
@@ -289,7 +291,7 @@ async function fire(env, fetchImpl, n, text = 'issue ' + n) {
   if (!FIRE_RE.test(url)) return 'bad_url';
   try {
     const r = await fetchImpl(url, {
-      method: 'POST', redirect: 'manual',  // Workers 는 'error' 를 안 받음(예외) → manual: 넘김 응답(3xx)은 성공으로 안 침
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS.fire),  // Workers 는 'error' 를 안 받음(예외) → manual: 넘김 응답(3xx)은 성공으로 안 침
       headers: {
         authorization: 'Bearer ' + tok,
         'anthropic-beta': 'experimental-cc-routine-2026-04-01',
