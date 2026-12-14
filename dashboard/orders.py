@@ -181,9 +181,11 @@ def import_claude(docs, path=PATH):
     """claude.ai 대시보드 저장 칸의 지시를 보관함(원본)으로 합친다. 없는 id 는 처음 보낸 시각 그대로 추가,
     claude.ai 에서 취소한 것(보관함엔 대기)은 취소로 덧붙임. 그 밖의 상태는 보관함이 원본이라 건드리지 않는다. → (추가 수, 취소 수)"""
     added = cancelled = 0
-    for d in docs:
+    for d in docs if isinstance(docs, list) else []:  # 목록이 아니거나 객체가 아닌 항목·상태가 문자열이 아닌 항목은 그 항목만 건너뜀 (한 줄이 가져오기 전체를 죽이지 않게)
+        if not isinstance(d, dict):
+            continue
         oid, text, status = d.get("id"), d.get("text", ""), d.get("status")
-        if not isinstance(oid, str) or not ID_RE.match(oid) or status not in STATES:
+        if not isinstance(oid, str) or not ID_RE.match(oid) or not isinstance(status, str) or status not in STATES:
             continue
         cur = {o["id"]: o for o in current(path)}.get(oid)
         if cur is None:

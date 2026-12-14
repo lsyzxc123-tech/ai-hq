@@ -111,6 +111,55 @@ class OrdersView(unittest.TestCase):
         self.assertEqual(len(orders_view.load(True, self.op, self.lp / "none")["items"]), 1)
 
 
+class Gpt0215(unittest.TestCase):
+    """GPT 12-15 정적 점검 SYS-01·SYS-03·import_claude 경계를 재현한 뒤 고친 것의 회귀 시험."""
+    NOW = datetime(2026, 12, 14, tzinfo=timezone.utc)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.op, self.lp = Path(self.tmp.name) / "o.jsonl", Path(self.tmp.name) / "l.jsonl"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def put(self, oid, status, at, text="t", answer=""):
+        orders._append({"id": oid, "at": at, "status": status, "text": text, "answer": answer, "source": "s"}, self.op)
+
+    def test_hidden_old_order_does_not_come_back_as_chat_ledger(self):  # SYS-01
+        self.put("o20261201000000g001", "완료", "2026-12-01T00:00:00Z", answer="답: a\n추천: b\n변화: c")
+        self.put("o20261213000000g002", "대기", "2026-12-13T00:00:00Z")
+        self.put("o20261213000001g003", "완료", "2026-12-13T23:00:00Z", answer="답: a\n추천: b\n변화: c")
+        ledger.sync(self.lp, order_rows=orders.read(self.op), decision_rows=[])
+        ids = lambda a: sorted(i["id"] for i in orders_view.load(a, self.op, self.lp, now=self.NOW)["items"])
+        self.assertEqual(ids(False), ["o20261213000000g002", "o20261213000001g003"])  # 오래된 완료는 안 보임, 오래된 대기·최근 완료는 보임
+        allv = orders_view.load(True, self.op, self.lp, now=self.NOW)["items"]
+        self.assertEqual(len(allv), 3)
+        self.assertTrue(all(i["source"] == "s" for i in allv))  # 원래 출처 그대로, '채팅(원장)'으로 오분류 0
+
+    def test_chat_only_ledger_orders_follow_same_retention(self):
+        old = {"kind": "지시", "ref": "chat-old", "at": "2026-12-01T00:00:00Z", "state": "COMPLETED", "label": "완료", "note": "n", "seq": 1}
+        live = {"kind": "지시", "ref": "chat-live", "at": "2026-12-01T00:00:00Z", "state": "RUNNING", "label": "처리 중", "note": "n", "seq": 2}
+        self.lp.write_text("")
+        items = orders_view._visible(orders_view.build([], [old, live]), self.NOW)
+        self.assertEqual([i["id"] for i in items], ["chat-live"])
+
+    def test_answer_roundtrip_four_fields(self):  # SYS-03
+        a = orders.format_answer("답1\n답2", "추천1", "변화1\n변화2", "https://github.com/x/y/pull/1")
+        p = orders_view.parse_answer(a)
+        self.assertEqual(p, {"reply": "답1 답2", "rec": "추천1", "change": "변화1 변화2", "link": "https://github.com/x/y/pull/1"})
+        p = orders_view.parse_answer(orders.format_answer("r", "c", "x"))
+        self.assertEqual((p["reply"], p["link"]), ("r", ""))
+        self.assertEqual(orders_view.parse_answer("답: 보세요 https://a.b/c\n추천: x\n변화: y")["link"], "https://a.b/c")  # 링크 칸 없는 옛 답은 본문 첫 주소
+        self.assertEqual(orders_view.parse_answer("링크: 아님 글")["link"], "")
+
+    def test_import_claude_bad_items_skipped(self):
+        good = {"id": "o20261213174833g02l", "status": "대기", "text": "t", "at": "2026-12-13T17:48:33Z"}
+        docs = [5, None, "s", {"id": "o20261213174833g02m", "status": ["대기"]}, {"id": ["x"], "status": "대기"}, good]
+        self.assertEqual(orders.import_claude(docs, self.op), (1, 0))
+        self.assertEqual(orders.import_claude({"not": "list"}, self.op), (0, 0))
+        self.assertEqual(len(orders.current(self.op)), 1)
+
+
 class BadRows(unittest.TestCase):
     """지시 큐에 이상한 줄이 한 줄 섞여도 회차 전체가 죽지 않고 그 줄만 건너뜀 (12-15 무작위 시험에서 TypeError 확인)."""
     def test_bad_rows_skipped_not_fatal(self):
