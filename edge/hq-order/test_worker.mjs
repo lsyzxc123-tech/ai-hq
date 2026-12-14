@@ -473,3 +473,27 @@ test('결정: 같은 요청 id 다시 → 새 이슈 없이 같은 번호, 시�
   f = fakeFetch({ issues: Array.from({ length: 5 }, (_, i) => mk(10 + i, '[지시] 아무거나', 'x')) });
   assert.equal((await handle(await dreq({ rid: 'o20261214000002abcd' }), ENV, f, NOW)).status, 201);  // 지시 5개(지시 상한)는 결정에 영향 없음
 });
+
+test('제목 자르기: 이모지 한가운데서 끊지 않음(깨진 글자 0), 60글자 단위', () => {
+  const t = titleOf('😀'.repeat(61));
+  assert.equal(t, '[지시] ' + '😀'.repeat(60) + '…');
+  assert.ok(!t.includes('�') && !/[\ud800-\udbff](?![\udc00-\udfff])/.test(t));
+  assert.equal(titleOf('a😀'.repeat(29) + 'b'), '[지시] ' + 'a😀'.repeat(29) + 'b');
+});
+
+test('외부 호출마다 시간 제한 신호가 붙음, 깨우기가 매달려도(중단) 접수는 201', async () => {
+  _test.reset();
+  const env = { ...ENV, FIRE_URL: FIRE, FIRE_TOKEN: 'tok-test' };
+  const base = fakeFetch();
+  const f = async (url, init = {}) => {
+    if (String(url) === FIRE) { f.calls.push({ url: String(url), init }); throw new DOMException('timed out', 'TimeoutError'); }
+    return base(url, init);
+  };
+  f.calls = [];
+  const r = await handle(await req(), env, f, NOW);
+  assert.equal(r.status, 201);
+  assert.deepEqual(await r.json(), { issue: 87, fired: false, fire: 'error' });
+  const all = [...base.calls, ...f.calls].filter((c) => !c.url.includes('cloudflareaccess'));
+  assert.ok(all.length >= 4);
+  for (const c of all) assert.ok(c.init.signal instanceof AbortSignal, c.url);
+});
