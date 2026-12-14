@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 OWNER = "lsyzxc123-tech"
-INBOX_ISSUES = "repos/lsyzxc123-tech/ai-hq-inbox/issues?state=open&per_page=100"
+INBOX_ISSUES = "repos/lsyzxc123-tech/ai-hq-inbox/issues?state=open"
 TITLE_RE = re.compile(r"^\[결정\] ([A-Za-z0-9._-]{1,60})#(\d{1,6}) (승인|거절|보류|취소)$")
 BODY_RE = re.compile(r"^결정: (승인|거절|보류|취소)\n저장소: ([A-Za-z0-9._-]{1,60})\nPR: (\d{1,6})\nhead: ([0-9a-f]{40}|-)\n\n요청 id: (o[0-9]{14}[a-z0-9]{4})$")
 TTL_HOURS = 72
@@ -135,10 +135,12 @@ def cards(issues, now=None, repos=None, pr_info=None, owner=OWNER):
 
 
 def fetch_issues():
-    out = subprocess.run(["gh", "api", "-X", "GET", INBOX_ISSUES], capture_output=True, text=True, timeout=60)
-    if out.returncode != 0:
-        raise SystemExit("보관함 이슈를 못 읽음 → 아무것도 안 함")
-    return json.loads(out.stdout)
+    """열린 이슈 전부 (쪽 넘김, 최대 10쪽). 읽기 실패·10쪽 초과면 아무것도 안 함 — 100개 넘는 열린 이슈에서 요청을 조용히 놓치지 않으려고."""
+    import issue_reply
+    try:
+        return issue_reply.pages(issue_reply.gh, INBOX_ISSUES)
+    except issue_reply.ReplyError as e:
+        raise SystemExit(f"보관함 이슈를 못 읽음 ({e}) → 아무것도 안 함")
 
 
 def main(argv=None):

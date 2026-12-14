@@ -162,6 +162,15 @@ def decide(flag, run, now=None):
     return False, f"할 일 있음: 지시 {flag['orders']} · 보고서 {flag['reports']} · 승인 {flag['decisions']}"
 
 
+def issue_order_count(iss, page=100):
+    """열린 이슈 첫 쪽 → 도메인 지시 수. 목록이 꽉 찼는데(page 개) 지시가 0이면 뒷 쪽에 있을 수 있어 셀 수 없음(None = 전체 확인).
+    조회 실패(목록이 아님)도 None. 지시가 1개라도 보이면 어차피 전체 확인이라 그 수를 그대로 쓴다."""
+    if not isinstance(iss, list):
+        return None
+    n = orders.open_issue_orders(iss)
+    return None if n == 0 and len(iss) >= page else n
+
+
 def with_issue_orders(ok, line, n):
     """도메인 지시(보관함 GitHub 이슈, 계정 주인 것) 수를 gate 판정에 합친다. n=None(조회 실패)이면 전체 확인 (놓치지 않는 쪽).
     Actions 사전 점검은 이슈를 세지 않으므로(공개 로그에 비공개 이슈 수를 남기지 않음) 예약 작업 gate 가 직접 1번 GET 한다."""
@@ -212,7 +221,7 @@ def gate():
                 flag = None
         ok, line = decide(flag, run)
         iss = _gh(f"repos/{OWNER}/{reports.INBOX_REPO}/issues?state=open&per_page=100")
-        ok, line = with_issue_orders(ok, line, orders.open_issue_orders(iss) if isinstance(iss, list) else None)
+        ok, line = with_issue_orders(ok, line, issue_order_count(iss))
     except Exception as e:  # noqa: BLE001
         ok, line = False, f"사전 점검 조회 오류 ({type(e).__name__}) → 전체 확인"
     print(line)

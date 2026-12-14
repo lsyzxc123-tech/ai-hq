@@ -246,6 +246,22 @@ class GateMerge(unittest.TestCase):
         self.assertTrue(line.startswith("할 일 있음: 지시 1"))
 
 
+class GatePageCap(unittest.TestCase):
+    """열린 이슈 첫 쪽(100개)이 꽉 찼는데 지시가 0이면 뒷 쪽을 못 본 것 → 셀 수 없음(전체 확인). 놓치는 쪽으로 실패하지 않는다."""
+    def test_full_page_without_orders_is_unknown(self):
+        full = [issue(i, login="x", assoc="NONE") for i in range(1, 101)]
+        self.assertIsNone(precheck.issue_order_count(full))
+
+    def test_full_page_with_order_counts(self):
+        full = [issue(i, login="x", assoc="NONE") for i in range(2, 101)] + [issue(1)]
+        self.assertEqual(precheck.issue_order_count(full), 1)
+
+    def test_short_page_zero_is_zero_and_non_list_is_unknown(self):
+        self.assertEqual(precheck.issue_order_count([issue(1, login="x", assoc="NONE")]), 0)
+        self.assertIsNone(precheck.issue_order_count({"message": "rate limited"}))
+        self.assertIsNone(precheck.issue_order_count(None))
+
+
 class SiteViewOnly(unittest.TestCase):
     """도메인 사이트는 여전히 아무것도 보내지 않는다: 토큰 없음, fetch/POST 없음, GitHub 새 이슈 화면만 연다."""
 
