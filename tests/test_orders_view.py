@@ -111,5 +111,18 @@ class OrdersView(unittest.TestCase):
         self.assertEqual(len(orders_view.load(True, self.op, self.lp / "none")["items"]), 1)
 
 
+class BadRows(unittest.TestCase):
+    """지시 큐에 이상한 줄이 한 줄 섞여도 회차 전체가 죽지 않고 그 줄만 건너뜀 (12-15 무작위 시험에서 TypeError 확인)."""
+    def test_bad_rows_skipped_not_fatal(self):
+        with tempfile.TemporaryDirectory() as d:
+            op, lp = Path(d) / "orders.jsonl", Path(d) / "ledger.jsonl"
+            good = {"id": "o20261213174833g02l", "at": "2026-12-13T17:48:33Z", "status": "대기", "text": "x", "answer": "", "source": "s"}
+            lines = [json.dumps(good), "[]", "5", '"s"', json.dumps({**good, "status": ["대기"]}), json.dumps({**good, "status": {}}), "{broken"]
+            op.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            self.assertEqual([o["id"] for o in orders.current(op)], [good["id"]])
+            ledger.sync(lp, order_rows=orders.read(op), decision_rows=[])
+            self.assertEqual(len(orders_view.load(True, op, lp)["items"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
