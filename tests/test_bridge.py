@@ -253,11 +253,11 @@ class AutoC(unittest.TestCase):
         (self.dir / "reports").mkdir()
         req = doc(id="F0-CLAUDE-TASK-20261214-01", **{"from": "claude", "to": "gpt"}, kind="task",
                   targets="o/r#1@" + HEAD)
-        (self.dir / "reports/2026-12-14-claude-req.md").write_text(req, encoding="utf-8")
+        (self.dir / "reports/2026-12-14-claude-req.md").write_bytes((req).encode("utf-8"))
         rb = b.blob_sha(req.encode("utf-8"))
         self.rev = review(reply_to_ref="x@" + rb)
-        (self.dir / "reports/2026-12-14-gpt-rev.md").write_text(self.rev, encoding="utf-8")
-        (self.dir / "reports_seen.jsonl").write_text("", encoding="utf-8")
+        (self.dir / "reports/2026-12-14-gpt-rev.md").write_bytes((self.rev).encode("utf-8"))
+        (self.dir / "reports_seen.jsonl").write_bytes(("").encode("utf-8"))
         self.heads = lambda t: {"o/r#1": HEAD}
 
     def tearDown(self):
@@ -271,11 +271,11 @@ class AutoC(unittest.TestCase):
 
     def test_claim_then_duplicate(self):
         line = b.claim_line("reports/2026-12-14-gpt-rev.md", b.blob_sha(self.rev.encode()), "X", NOW)
-        (self.dir / "reports_seen.jsonl").write_text(line + "\n", encoding="utf-8")
+        (self.dir / "reports_seen.jsonl").write_bytes((line + "\n").encode("utf-8"))
         self.assertEqual(self.aj(), b.DUPLICATE)  # 두 번째 세션·재전송·정기 회차는 처리 안 함
 
     def test_broken_seen_holds(self):
-        (self.dir / "reports_seen.jsonl").write_text("{깨짐\n", encoding="utf-8")
+        (self.dir / "reports_seen.jsonl").write_bytes(("{깨짐\n").encode("utf-8"))
         self.assertEqual(self.aj(), b.HOLD)
 
     def test_head_lookup_failure_holds(self):
@@ -284,7 +284,7 @@ class AutoC(unittest.TestCase):
 
     def test_daily_cap_from_claims(self):
         lines = [b.claim_line(f"reports/2026-12-13-gpt-x{i}.md", "a" * 40, "X", NOW) for i in range(b.PER_DAY)]
-        (self.dir / "reports_seen.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (self.dir / "reports_seen.jsonl").write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
         self.assertEqual(self.aj(), b.HOLD)
 
     def test_stale_claims(self):
