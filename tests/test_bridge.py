@@ -1,5 +1,6 @@
 """F0 우편함 형식 검사기(격리) 합성 시험 — 네트워크 없음, 실제 보관함 내용 없음.
 python -m unittest tests.test_bridge"""
+import json
 import sys
 import unittest
 from datetime import datetime, timezone
@@ -37,7 +38,7 @@ class Parse(unittest.TestCase):
         self.assertEqual(judge("# 블록 없음\n"), b.PLAIN_REPORT)
 
     def test_block_mentioned_inline_still_one(self):
-        self.assertEqual(judge(doc() + "본문에 ```` ```hq-bridge ```` 언급\n"), b.READONLY_OK)
+        self.assertEqual(judge(doc() + "본문에 ```` ```hq-bridge ```` 언급\n"), b.FORMAT_OK)
 
     def test_broken_block_rejected(self):
         self.assertEqual(judge("```hq-bridge\n이건 키 아님\n```\n"), b.REJECTED)
@@ -57,7 +58,7 @@ class Parse(unittest.TestCase):
 
 class Trust(unittest.TestCase):
     def test_allowed_task_readonly(self):
-        self.assertEqual(judge(doc()), b.READONLY_OK)
+        self.assertEqual(judge(doc()), b.FORMAT_OK)
 
     def test_approval_claim_rejected(self):
         self.assertEqual(judge(doc(authority="user_approved")), b.REJECTED)
@@ -102,11 +103,11 @@ class Idempotency(unittest.TestCase):
 
     def test_correction_allowed(self):
         t = doc(kind="correction")
-        self.assertEqual(judge(t, seen={"F0-GPT-TASK-20261213-01": "0" * 40}), b.READONLY_OK)
+        self.assertEqual(judge(t, seen={"F0-GPT-TASK-20261213-01": "0" * 40}), b.FORMAT_OK)
 
     def test_expired(self):
         self.assertEqual(judge(doc(expires="2026-12-13T20:00+09:00")), b.REJECTED)
-        self.assertEqual(judge(doc(expires="2026-12-14T20:00+09:00")), b.READONLY_OK)
+        self.assertEqual(judge(doc(expires="2026-12-14T20:00+09:00")), b.FORMAT_OK)
         self.assertEqual(judge(doc(expires="2026-12-14")), b.REJECTED)  # 시간대 없음
 
 
@@ -116,20 +117,20 @@ class Review(unittest.TestCase):
         return doc(kind="review", category="review", **kw)
 
     def test_round_limit(self):
-        self.assertEqual(judge(self.rv(round="1")), b.READONLY_OK)
-        self.assertEqual(judge(self.rv(round="2")), b.READONLY_OK)
+        self.assertEqual(judge(self.rv(round="1")), b.FORMAT_OK)
+        self.assertEqual(judge(self.rv(round="2")), b.FORMAT_OK)
         self.assertEqual(judge(self.rv(round="3")), b.HOLD)
         self.assertEqual(judge(self.rv(round="0")), b.REJECTED)
         self.assertEqual(judge(self.rv(round="x")), b.REJECTED)
 
     def test_stale_head(self):
         self.assertEqual(judge(self.rv(round="1"), heads={"lsyzxc123-tech/ai-hq#252": "b" * 40}), b.STALE_HEAD)
-        self.assertEqual(judge(self.rv(round="1"), heads={"lsyzxc123-tech/ai-hq#252": HEAD}), b.READONLY_OK)
+        self.assertEqual(judge(self.rv(round="1"), heads={"lsyzxc123-tech/ai-hq#252": HEAD}), b.FORMAT_OK)
 
     def test_review_pinned_by_reply_ref(self):
         t = doc(kind="review", category="review", round="1", reply_to_ref=f"repo:reports/x.md@{HEAD}")
-        self.assertEqual(judge(t), b.READONLY_OK)
-        self.assertEqual(judge(self.rv(round="1", targets=f"owner/repo:reports/x.md@{HEAD}")), b.READONLY_OK)
+        self.assertEqual(judge(t), b.FORMAT_OK)
+        self.assertEqual(judge(self.rv(round="1", targets=f"owner/repo:reports/x.md@{HEAD}")), b.FORMAT_OK)
 
     def test_review_needs_pinned_target(self):
         self.assertEqual(judge(self.rv(round="1", targets="lsyzxc123-tech/ai-hq#252")), b.REJECTED)
@@ -138,7 +139,7 @@ class Review(unittest.TestCase):
 
 class Limits(unittest.TestCase):
     def test_round_and_day_caps(self):
-        self.assertEqual(judge(doc(), round_count=2), b.READONLY_OK)
+        self.assertEqual(judge(doc(), round_count=2), b.FORMAT_OK)
         self.assertEqual(judge(doc(), round_count=3), b.HOLD)
         self.assertEqual(judge(doc(), today_count=10), b.HOLD)
 
@@ -171,3 +172,124 @@ class Cli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ── GPT 12-14 #257 검토 차단 A·B·C ──
+REQ_BLOB = "b" * 40
+KNOWN = {"F0-CLAUDE-TASK-20261214-01": {"from": "claude", "to": "gpt", "blob": REQ_BLOB,
+                                        "targets": ["o/r#1@" + HEAD]}}
+
+
+def review(**kw):
+    base = dict(id="F0-GPT-REVIEW-20261214-01", kind="review", category="review", round="1",
+                expires="2026-12-20T00:00+00:00", targets="o/r#1@" + HEAD,
+                reply_to="F0-CLAUDE-TASK-20261214-01", reply_to_ref="lsyzxc123-tech/ai-hq-inbox:reports/x.md@" + REQ_BLOB)
+    base.update(kw)
+    return doc(**base)
+
+
+def auto(text, **kw):
+    kw.setdefault("heads", {"o/r#1": HEAD})
+    kw.setdefault("seen", {})
+    kw.setdefault("known", KNOWN)
+    return judge(text, auto=True, **kw)
+
+
+class AutoA(unittest.TestCase):
+    def test_full_evidence_readonly(self):
+        self.assertEqual(auto(review()), b.READONLY_OK)
+
+    def test_missing_evidence_holds(self):
+        for k in ("heads", "seen", "known"):
+            self.assertEqual(auto(review(), **{k: None}), b.HOLD, k)
+
+    def test_head_lookup_failed_holds(self):
+        self.assertEqual(auto(review(), heads={}), b.HOLD)
+        self.assertEqual(auto(review(), heads={"o/r#1": "c" * 40}), b.STALE_HEAD)
+
+    def test_format_mode_never_readonly(self):
+        self.assertEqual(judge(review(), heads={"o/r#1": HEAD}), b.FORMAT_OK)
+
+    def test_reply_to_must_be_known_pinned_and_directed(self):
+        self.assertEqual(auto(review(reply_to="F0-CLAUDE-TASK-20990101-01")), b.HOLD)  # 모르는 요청
+        self.assertEqual(auto(review(reply_to_ref="x@" + "d" * 40)), b.HOLD)          # 다른 blob
+        self.assertEqual(auto(review(reply_to_ref=None)), b.HOLD)                      # 고정 없음
+        self.assertEqual(auto(review(reply_to=None)), b.HOLD)                          # review 인데 reply_to 없음
+        wrong_dir = {"F0-CLAUDE-TASK-20261214-01": {**KNOWN["F0-CLAUDE-TASK-20261214-01"], "to": "user"}}
+        self.assertEqual(auto(review(), known=wrong_dir), b.HOLD)
+
+    def test_targets_outside_request_hold(self):
+        self.assertEqual(auto(review(targets="o/r#2@" + HEAD), heads={"o/r#2": HEAD}), b.HOLD)
+
+
+class AutoB(unittest.TestCase):
+    def test_expires_and_round_required(self):
+        self.assertEqual(auto(review(expires=None)), b.HOLD)
+        self.assertEqual(auto(review(round=None)), b.HOLD)
+        self.assertEqual(auto(doc(expires="2026-12-20T00:00+00:00")), b.HOLD)  # task 도 round 필수
+
+    def test_new_task_without_reply_ok(self):
+        self.assertEqual(auto(doc(expires="2026-12-20T00:00+00:00", round="1")), b.READONLY_OK)
+
+    def test_correction_needs_bound_original(self):
+        mine = {"F0-GPT-REVIEW-20261214-01": {"from": "gpt", "to": "claude", "blob": "e" * 40, "targets": []}, **KNOWN}
+        ok = review(id="F0-GPT-REVIEW-20261214-02", kind="correction", correction_of="F0-GPT-REVIEW-20261214-01",
+                    correction_of_ref="x@" + "e" * 40)
+        self.assertEqual(auto(ok, known=mine), b.READONLY_OK)
+        self.assertEqual(auto(ok.replace("e" * 40, "f" * 40), known=mine), b.HOLD)       # 다른 원문
+        other = {**mine, "F0-GPT-REVIEW-20261214-01": {**mine["F0-GPT-REVIEW-20261214-01"], "from": "claude"}}
+        self.assertEqual(auto(ok, known=other), b.HOLD)                                   # 남의 것 정정
+        self.assertEqual(auto(review(kind="correction")), b.HOLD)                          # correction_of 없음
+
+    def test_legacy_reply_record_only(self):
+        self.assertEqual(auto(doc(kind="reply")), b.RECORD_ONLY)
+
+
+class AutoC(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        (self.dir / "reports").mkdir()
+        req = doc(id="F0-CLAUDE-TASK-20261214-01", **{"from": "claude", "to": "gpt"}, kind="task",
+                  targets="o/r#1@" + HEAD)
+        (self.dir / "reports/2026-12-14-claude-req.md").write_text(req, encoding="utf-8")
+        rb = b.blob_sha(req.encode("utf-8"))
+        self.rev = review(reply_to_ref="x@" + rb)
+        (self.dir / "reports/2026-12-14-gpt-rev.md").write_text(self.rev, encoding="utf-8")
+        (self.dir / "reports_seen.jsonl").write_text("", encoding="utf-8")
+        self.heads = lambda t: {"o/r#1": HEAD}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def aj(self):
+        return b.auto_judge(self.dir, "reports/2026-12-14-gpt-rev.md", NOW, self.heads)[0]
+
+    def test_auto_from_folder(self):
+        self.assertEqual(self.aj(), b.READONLY_OK)
+
+    def test_claim_then_duplicate(self):
+        line = b.claim_line("reports/2026-12-14-gpt-rev.md", b.blob_sha(self.rev.encode()), "X", NOW)
+        (self.dir / "reports_seen.jsonl").write_text(line + "\n", encoding="utf-8")
+        self.assertEqual(self.aj(), b.DUPLICATE)  # 두 번째 세션·재전송·정기 회차는 처리 안 함
+
+    def test_broken_seen_holds(self):
+        (self.dir / "reports_seen.jsonl").write_text("{깨짐\n", encoding="utf-8")
+        self.assertEqual(self.aj(), b.HOLD)
+
+    def test_head_lookup_failure_holds(self):
+        self.heads = lambda t: {}
+        self.assertEqual(self.aj(), b.HOLD)
+
+    def test_daily_cap_from_claims(self):
+        lines = [b.claim_line(f"reports/2026-12-13-gpt-x{i}.md", "a" * 40, "X", NOW) for i in range(b.PER_DAY)]
+        (self.dir / "reports_seen.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.assertEqual(self.aj(), b.HOLD)
+
+    def test_stale_claims(self):
+        from datetime import timedelta
+        old = b.claim_line("reports/a.md", "a" * 40, "X", NOW - timedelta(minutes=45))
+        done = b.claim_line("reports/b.md", "a" * 40, "X", NOW - timedelta(minutes=45))
+        rows = [json.loads(old), json.loads(done), {"path": "reports/b.md", "sha": "a" * 40}]
+        self.assertEqual(b.stale_claims(rows, NOW), ["reports/a.md"])

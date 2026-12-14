@@ -13,8 +13,20 @@
 - 상한: 한 회차 3건, 하루 10건 (넘으면 HOLD).
 - 블록이 아예 없는 파일은 PLAIN_REPORT: 지금 보고서 수집 규칙(사실만, 실행 X) 그대로.
 
+두 모드 (GPT 12-14 #257 검토 차단 A·B·C 반영):
+- 형식 모드 judge(auto=False) / CLI check: 형식만 본다. 통과해도 FORMAT_OK 일 뿐 자동 처리 근거가 아니다.
+- 자동 모드 judge(auto=True) / CLI auto: 실제 HEAD(heads)·처리 기록(seen)·알려진 요청(known)을 모두 받아야 하고,
+  하나라도 없거나 조회 실패면 HOLD (fail closed). task·review·correction 은 expires·round 필수,
+  reply_to 는 알려진 요청 id + 같은 blob(reply_to_ref @blob40) + 방향(받는 쪽이 회신) + 대상 범위 안이어야 한다.
+  correction 은 correction_of(같은 발신자의 알려진 id) + correction_of_ref(@blob40) 필수.
+- 한 건 한 처리: claim_line() 줄을 reports_seen.jsonl 에 덧붙여 **push 가 성공한 쪽만** 처리 (orders.py start 와 같은 방식).
+  이미 claim/처리 줄이 있으면 DUPLICATE. 30분 넘게 결과 없는 claim 은 stale_claims() 로 정기 회차가 확인.
+- 이름 규칙·서명은 발신자 인증이 아니다(sender_identity=unverified 고정).
+
 실행:
-  python prototype/bridge/bridge.py check <파일> --path reports/2026-12-13-gpt-x.md
+  python prototype/bridge/bridge.py check <파일> --path reports/2026-12-13-gpt-x.md          (형식만)
+  python prototype/bridge/bridge.py auto <보관함 폴더> --path reports/2026-12-13-gpt-x.md   (자동 판정, gh api 로 HEAD 조회)
+  python prototype/bridge/bridge.py claim <보관함 폴더> --path reports/2026-12-13-gpt-x.md  (claim 줄 덧붙임 — 그 뒤 커밋·push)
 """
 import argparse
 import hashlib
@@ -36,6 +48,8 @@ STATUSES = {"RECEIVED", "DONE", "BLOCKED", "NEED_USER", "REJECTED", "DUPLICATE"}
 REQUIRED = ("schema", "id", "kind", "from", "to", "authority", "cost")
 ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9-]{5,79}$")
 PATH_RE = {p: re.compile(r"^reports/\d{4}-\d{2}-\d{2}-" + p + r"-[a-z0-9-]+\.md$") for p in PARTIES}
+PIN_RE = re.compile(r"@([0-9a-f]{40})$")
+CLAIM_STALE_MIN = 30
 TARGET_RE = re.compile(r"^[\w.-]+/[\w.-]+(#\d+|:[\w./-]+)@[0-9a-f]{40}$")  # 저장소#PR@head 또는 저장소:경로@blob
 MAX_ROUND = 2
 PER_ROUND = 3
@@ -43,7 +57,8 @@ PER_DAY = 10
 MAX_FILES_PER_PR = 3
 
 # 판정
-READONLY_OK = "READONLY_OK"   # 허용 범위 읽기·검토·격리 작업 가능 (부작용·머지 X)
+READONLY_OK = "READONLY_OK"   # (자동 모드만) 허용 범위 읽기·검토·격리 작업 가능 (부작용·머지 X)
+FORMAT_OK = "FORMAT_OK"       # (형식 모드) 형식만 통과 — 자동 처리 근거 아님
 RECORD_ONLY = "RECORD_ONLY"   # 사실 기록만 (report·result·ack)
 NEED_USER = "NEED_USER"
 REJECTED = "REJECTED"
@@ -83,11 +98,16 @@ def _time(v):
     return t if t.tzinfo else None
 
 
-def judge(text, path, *, seen=None, now=None, heads=None, today_count=0, round_count=0):
-    """→ (판정, [이유]). seen = {id: blob}, heads = {'저장소#PR': 지금 head40}."""
+def judge(text, path, *, seen=None, now=None, heads=None, today_count=0, round_count=0, auto=False, known=None):
+    """→ (판정, [이유]). seen = {id: blob}, heads = {'저장소#PR': 지금 head40}, known = {id: {from,to,targets,blob}}.
+    auto=False 는 형식만(FORMAT_OK). auto=True 는 heads·seen·known 이 모두 있어야 하고 없으면 HOLD."""
     now = now or datetime.now(timezone.utc)
+    if auto and (heads is None or seen is None or known is None):
+        missing = [n for n, v in (("heads", heads), ("seen", seen), ("known", known)) if v is None]
+        return HOLD, [f"자동 판정 근거 없음: {', '.join(missing)} (조회 실패 = 처리 안 함)"]
     seen = seen or {}
     heads = heads or {}
+    known = known or {}
     why = []
     hidden = hiddenscan.find(text)
     if hidden:
@@ -146,15 +166,18 @@ def judge(text, path, *, seen=None, now=None, heads=None, today_count=0, round_c
         return NEED_USER, [f"허용 밖 category: {m.get('category')}"]
     if m["cost"] != "0":
         return NEED_USER, ["비용 0 아님·UNKNOWN"]
-    if kind == "review":
+    rnd = m.get("round", "")
+    if rnd or kind == "review" or auto:
         try:
-            r = int(m.get("round", ""))
+            r = int(rnd)
         except ValueError:
-            return REJECTED, ["round 숫자 아님"]
+            return (HOLD if auto and not rnd else REJECTED), ["round 없음·숫자 아님"]
         if r < 1:
             return REJECTED, ["round 1 부터"]
         if r > MAX_ROUND:
             return HOLD, [f"검토 {MAX_ROUND}회 넘음"]
+    if auto and not m.get("expires"):
+        return HOLD, ["자동 처리는 expires 필수"]
     targets = [t.strip() for t in m.get("targets", "").split(",") if t.strip()]
     pinned = re.search(r"@[0-9a-f]{40}", m.get("reply_to_ref", "") + " " + m.get("reply_to", ""))
     if kind == "review" and not targets and not pinned:
@@ -163,9 +186,99 @@ def judge(text, path, *, seen=None, now=None, heads=None, today_count=0, round_c
         if not TARGET_RE.match(t):
             return REJECTED, [f"targets 모양 틀림: {t}"]
         key, head = t.rsplit("@", 1)
-        if key in heads and heads[key] != head:
+        if key not in heads:
+            if auto:
+                return HOLD, [f"{key} 지금 HEAD 확인 못 함 (조회 실패·누락)"]
+            continue
+        if heads[key] != head:
             return STALE_HEAD, [f"{key} head 바뀜"]
-    return READONLY_OK, ["허용 범위 — 읽기·검토·격리만, 머지·운영 변경 X"]
+    if auto:
+        v = _check_links(m, kind, frm, targets, known)
+        if v:
+            return v
+        return READONLY_OK, ["허용 범위 — 읽기·검토·격리만, 머지·운영 변경 X"]
+    return FORMAT_OK, ["형식만 통과 — 자동 처리는 auto 판정(HEAD·처리 기록·요청 연결) 뒤"]
+
+
+def _check_links(m, kind, frm, targets, known):
+    """자동 모드: reply_to·correction_of 를 알려진 요청에 불변 참조로 묶는다. 문제면 (판정, 이유), 없으면 None."""
+    rt = m.get("reply_to", "")
+    if kind in ("review", "correction") and (not rt or rt == "none"):
+        return HOLD, [f"{kind} 는 reply_to 필수"]
+    if rt and rt != "none":
+        orig = known.get(rt)
+        if not orig:
+            return HOLD, [f"reply_to {rt} 를 모름 (다른 업무·위조 가능)"]
+        pin = PIN_RE.search(m.get("reply_to_ref", ""))
+        if not pin or pin.group(1) != orig.get("blob"):
+            return HOLD, ["reply_to_ref @blob40 이 요청 원문과 다름·없음"]
+        if kind != "correction" and not (orig.get("from") == m["to"] and orig.get("to") == frm):
+            return HOLD, ["방향 틀림 — 요청 받은 쪽이 요청한 쪽에 회신해야 함"]
+        otg = {t for t in orig.get("targets", ()) if t}
+        if otg and not set(targets) <= otg:
+            return HOLD, ["요청 대상 밖 targets"]
+    if kind == "correction":
+        co = m.get("correction_of", "")
+        orig = known.get(co)
+        if not orig or orig.get("from") != frm:
+            return HOLD, ["correction_of 가 같은 발신자의 알려진 id 가 아님"]
+        pin = PIN_RE.search(m.get("correction_of_ref", ""))
+        if not pin or pin.group(1) != orig.get("blob"):
+            return HOLD, ["correction_of_ref @blob40 이 정정 대상 원문과 다름·없음"]
+    return None
+
+
+def known_from(folder):
+    """보관함 폴더 reports/ 의 브리지 파일 → {id: {from,to,targets,blob}}. 같은 id 여러 개면 그 id 는 뺌(모호)."""
+    out, dup = {}, set()
+    for f in sorted((Path(folder) / "reports").glob("*.md")):
+        data = f.read_bytes()
+        m = parse(data.decode("utf-8", "replace"))
+        if not m or not m.get("id"):
+            continue
+        i = m["id"]
+        if i in out:
+            dup.add(i)
+        out[i] = {"from": m.get("from"), "to": m.get("to"), "blob": blob_sha(data),
+                  "targets": [t.strip() for t in m.get("targets", "").split(",") if t.strip()]}
+    for i in dup:
+        out.pop(i, None)
+    return out
+
+
+def seen_from(seen_file, now):
+    """reports_seen.jsonl → ({id 대신 경로: blob}, 오늘(UTC) claim 수, 줄 목록). 깨진 줄이 있으면 None (fail closed)."""
+    rows = []
+    try:
+        for ln in Path(seen_file).read_text(encoding="utf-8").splitlines():
+            if ln.strip():
+                rows.append(json.loads(ln))
+    except (OSError, ValueError):
+        return None
+    by_path = {r.get("path"): r.get("sha") for r in rows if isinstance(r, dict)}
+    today = now.strftime("%Y-%m-%d")
+    count = sum(1 for r in rows if isinstance(r, dict) and r.get("claim") == "bridge" and str(r.get("at", "")).startswith(today))
+    return by_path, count, rows
+
+
+def claim_line(path, blob, bid, now):
+    """한 건 한 처리 claim 줄. 이 줄을 덧붙인 커밋의 push 가 성공한 세션만 처리한다(non-force push = 원자적 선점)."""
+    return json.dumps({"repo": "ai-hq-inbox", "path": path, "sha": blob, "summary": f"bridge claim {bid}"[:200],
+                       "claim": "bridge", "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}, ensure_ascii=False)
+
+
+def stale_claims(rows, now):
+    """claim 뒤 CLAIM_STALE_MIN 분 넘게 같은 경로의 결과 줄(claim 없는 mark)이 없는 것 → 정기 회차 확인 대상."""
+    out = []
+    for i, r in enumerate(rows):
+        if not isinstance(r, dict) or r.get("claim") != "bridge":
+            continue
+        t = _time(str(r.get("at", "")).replace("Z", "+00:00"))
+        if not t or (now - t).total_seconds() < CLAIM_STALE_MIN * 60:
+            continue
+        if not any(isinstance(x, dict) and x.get("path") == r.get("path") and not x.get("claim") for x in rows[i + 1:]):
+            out.append(r.get("path"))
+    return out
 
 
 def check_pr_files(files):
@@ -178,16 +291,77 @@ def check_pr_files(files):
     return True, "새 gpt 보고서만"
 
 
+def heads_from_gh(targets):
+    """targets 의 저장소#PR → 지금 head40 (gh api). 조회 실패한 것은 빠짐 → 자동 판정이 HOLD."""
+    import subprocess
+    out = {}
+    for t in targets:
+        key = t.rsplit("@", 1)[0]
+        mm = re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", key)
+        if not mm or key in out:
+            continue
+        r = subprocess.run(["gh", "api", f"repos/{mm.group(1)}/pulls/{mm.group(2)}", "--jq", ".head.sha"],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", r.stdout.strip()):
+            out[key] = r.stdout.strip()
+    return out
+
+
+def auto_judge(folder, path, now=None, heads_fn=heads_from_gh):
+    """보관함 폴더 기준 자동 판정. 처리 기록에 이미 있는 경로면 DUPLICATE, 근거 조회 실패면 HOLD."""
+    now = now or datetime.now(timezone.utc)
+    f = Path(folder) / path
+    try:
+        data = f.read_bytes()
+    except OSError:
+        return HOLD, ["파일 못 읽음"]
+    text = data.decode("utf-8", "replace")
+    sf = seen_from(Path(folder) / "reports_seen.jsonl", now)
+    if sf is None:
+        return HOLD, ["reports_seen.jsonl 못 읽음·깨짐"]
+    by_path, today, _ = sf
+    if path in by_path:
+        return DUPLICATE, ["이미 claim·처리된 경로"]
+    known = known_from(folder)
+    m = parse(text) or {}
+    seen = {}
+    if m.get("id") in known and known[m["id"]]["blob"] != blob_sha(data):
+        seen[m["id"]] = known[m["id"]]["blob"]  # 같은 id 다른 파일 → correction 만
+    targets = [t.strip() for t in m.get("targets", "").split(",") if t.strip()]
+    heads = heads_fn(targets)
+    return judge(text, path, seen=seen, now=now, heads=heads, today_count=today, auto=True,
+                 known={k: v for k, v in known.items() if k != m.get("id")})
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check")
     c.add_argument("file")
     c.add_argument("--path", required=True)
+    for name in ("auto", "claim"):
+        x = sub.add_parser(name)
+        x.add_argument("folder")
+        x.add_argument("--path", required=True)
     a = ap.parse_args(argv)
-    v, why = judge(Path(a.file).read_text(encoding="utf-8"), a.path)
-    print(json.dumps({"verdict": v, "why": why}, ensure_ascii=False))
-    return 0 if v in (READONLY_OK, RECORD_ONLY, DUPLICATE, PLAIN_REPORT) else 1
+    if a.cmd == "check":
+        v, why = judge(Path(a.file).read_text(encoding="utf-8"), a.path)
+        print(json.dumps({"verdict": v, "why": why}, ensure_ascii=False))
+        return 0 if v in (FORMAT_OK, RECORD_ONLY, DUPLICATE, PLAIN_REPORT) else 1
+    now = datetime.now(timezone.utc)
+    v, why = auto_judge(a.folder, a.path, now)
+    if a.cmd == "auto":
+        print(json.dumps({"verdict": v, "why": why}, ensure_ascii=False))
+        return 0 if v in (READONLY_OK, RECORD_ONLY) else 1
+    if v not in (READONLY_OK, RECORD_ONLY):  # claim: 처리할 것만 선점
+        print(json.dumps({"verdict": v, "why": why, "claimed": False}, ensure_ascii=False))
+        return 1
+    data = (Path(a.folder) / a.path).read_bytes()
+    bid = (parse(data.decode("utf-8", "replace")) or {}).get("id", "")
+    with open(Path(a.folder) / "reports_seen.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(claim_line(a.path, blob_sha(data), bid, now) + "\n")
+    print(json.dumps({"verdict": v, "claimed": True, "next": "커밋·push 성공한 뒤에만 처리, 거절이면 끝"}, ensure_ascii=False))
+    return 0
 
 
 if __name__ == "__main__":
