@@ -174,23 +174,41 @@ def from_doc(text, first):
     return "\n".join(out).rstrip()
 
 
+PR_PAGE_CAP = 5  # PR 목록 쪽 수 상한(쪽당 100). 넘으면 '일부만 읽음' 으로 표시
+
+
+def _pulls(repo, state):
+    """공개 저장소 PR 목록을 쪽 넘겨 읽는다 (생성 최신순). → (목록, 끝까지 읽음 여부) 또는 못 읽으면 None."""
+    prs = []
+    for page in range(1, PR_PAGE_CAP + 1):
+        try:
+            out = subprocess.run(["gh", "api", "-X", "GET", f"repos/{OWNER}/{repo}/pulls", "-f", f"state={state}",
+                                  "-f", "sort=created", "-f", "direction=desc", "-f", "per_page=100", "-f", f"page={page}"],
+                                 capture_output=True, text=True, timeout=60)
+            got = json.loads(out.stdout)
+            if out.returncode != 0 or not isinstance(got, list):
+                return None
+        except Exception:
+            return None
+        prs += [p for p in got if isinstance(p, dict)]
+        if len(got) < 100:
+            return prs, True
+    return prs, False
+
+
 def from_prs(repo, first):
     """공개 실행 저장소의 PR 목록 → 본사 형식 단계 1개. 못 읽으면 None.
-    항목 끝에 `@저장소#번호` 를 붙여 두므로 뒤의 PR 연결(link_prs)과도 맞는다. 제목은 그 저장소에 이미 공개된 글이다."""
-    try:
-        out = subprocess.run(["gh", "api", "-X", "GET", f"repos/{OWNER}/{repo}/pulls", "-f", "state=all",
-                              "-f", "sort=created", "-f", "direction=desc", "-f", "per_page=100"],
-                             capture_output=True, text=True, timeout=60)
-        prs = json.loads(out.stdout)
-        if not isinstance(prs, list):
-            return None
-    except Exception:
+    항목 끝에 `@저장소#번호` 를 붙여 두므로 뒤의 PR 연결(link_prs)과도 맞는다. 제목은 그 저장소에 이미 공개된 글이다.
+    열린 PR 과 닫힌 PR 을 따로 읽어, 오래 열려 있는 PR 이 100개 너머로 밀려도 빠지지 않는다 (12-15 GPT 점검 3번)."""
+    o, c = _pulls(repo, "open"), _pulls(repo, "closed")
+    if o is None or c is None:
         return None
+    prs, complete = o[0] + c[0], o[1] and c[1]
     opened = [p for p in prs if p.get("state") == "open"]
     merged = sorted((p for p in prs if p.get("merged_at")), key=lambda p: p["merged_at"], reverse=True)
     lines = [f"### {first}. 실행 저장소 PR ({repo}, 공개)",
              f"> 메모: 이 저장소의 PR 목록을 자동으로 읽음 (열림 → 진행 중, 머지 → 완료). 머지된 것은 최근 {PR_KEEP}개만 남김"
-             + (f" (전체 {len(merged)}개)" if len(merged) > PR_KEEP else "")]
+             + ((f" (전체 {len(merged)}개)" if complete else f" (읽은 {len(prs)}개 중 {len(merged)}개, 더 오래된 PR 은 못 읽음)") if len(merged) > PR_KEEP or not complete else "")]
     title = lambda p: cut(clean(p.get("title") or "").replace("@", "＠"), 90)
     lines += [f"- [~] PR #{p['number']} {title(p)}{' (초안)' if p.get('draft') else ''} @{repo}#{p['number']}" for p in opened]
     lines += [f"- [x] PR #{p['number']} {title(p)} ({p['merged_at'][5:10]} 머지) @{repo}#{p['number']}" for p in merged[:PR_KEEP]]
