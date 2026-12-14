@@ -299,3 +299,69 @@ test('깨우기: 새 이슈 뒤 /fire 1번, 글은 이슈 번호만, 토큰은 �
     assert.equal(f.calls.filter((c) => c.url === bad).length, 0);
   }
 });
+
+// ---- 결정 버튼 (/api/decision) ----
+const H40 = 'a'.repeat(40);
+const DEC = { repo: 'ai-hq', number: 262, decision: '승인', head: H40, rid: 'o20261214000000abcd' };
+const dreq = (over = {}, o = {}) => req({ path: '/api/decision', body: { ...DEC, ...over }, ...o });
+
+test('결정: 정상 → [결정] 이슈 1개, 본문에 결정·저장소·PR·head·요청 id, 깨우기·머지 호출 없음', async () => {
+  _test.reset();
+  const f = fakeFetch();
+  const r = await handle(await dreq(), ENV, f, NOW);
+  assert.equal(r.status, 201);
+  assert.deepEqual(await r.json(), { issue: 87 });
+  const post = f.calls.find((c) => c.init.method === 'POST' && c.url.endsWith('/issues'));
+  assert.deepEqual(JSON.parse(post.init.body), { title: '[결정] ai-hq#262 승인', body: `결정: 승인\n저장소: ai-hq\nPR: 262\nhead: ${H40}\n\n요청 id: o20261214000000abcd` });
+  assert.equal(f.calls.filter((c) => c.url.includes('anthropic.com') || c.url.includes('/merge') || c.url.includes('/pulls')).length, 0);
+});
+
+test('결정: 거절·보류 접수, 취소는 head 없이도 접수', async () => {
+  for (const [decision, head] of [['거절', H40], ['보류', H40], ['취소', '']]) {
+    _test.reset();
+    const r = await handle(await dreq({ decision, head }), ENV, fakeFetch(), NOW);
+    assert.equal(r.status, 201, decision);
+  }
+});
+
+test('결정: 잘못된 값은 400 (결정 값·head 없음/짧음/대문자 외 모양·저장소 경로 문자·번호·요청 id)', async () => {
+  const bad = [{ decision: '머지' }, { decision: '승인', head: '' }, { head: 'abc1234' }, { head: 'g'.repeat(40) },
+    { repo: '../x' }, { repo: 'a/b' }, { repo: '' }, { number: 0 }, { number: '262' }, { number: 1.5 }, { rid: 'd20261214000000abcd' }, { rid: 'x' }];
+  for (const over of bad) {
+    _test.reset();
+    const f = fakeFetch();
+    const r = await handle(await dreq(over), ENV, f, NOW);
+    assert.equal(r.status, 400, JSON.stringify(over));
+    assert.equal(f.calls.filter((c) => c.init.method === 'POST' && c.url.endsWith('/issues')).length, 0);
+  }
+});
+
+test('결정: JWT 없음·다른 출처·헤더 없음·GET → 이슈 안 만듦', async () => {
+  const cases = [
+    [await dreq({}, { token: null }), 403], [await dreq({}, { origin: 'https://evil.example' }), 403],
+    [await dreq({}, { headers: { 'x-hq-order': null } }), 403], [await dreq({}, { headers: { 'sec-fetch-site': 'cross-site' } }), 403],
+    [await dreq({}, { headers: { 'content-type': 'text/plain' } }), 415], [await req({ path: '/api/decision', method: 'GET' }), 405],
+  ];
+  for (const [rq, st] of cases) {
+    _test.reset();
+    const f = fakeFetch();
+    const r = await handle(rq, ENV, f, NOW);
+    assert.equal(r.status, st);
+    assert.equal(f.calls.filter((c) => c.init.method === 'POST' && c.url.endsWith('/issues')).length, 0);
+  }
+});
+
+test('결정: 같은 요청 id 다시 → 새 이슈 없이 같은 번호, 시간당·열린 상한 429, 지시 이슈는 안 셈', async () => {
+  const mk = (n, title, body, at = '2026-12-13T12:59:00Z', state = 'open') => ({ number: n, title, body, state, created_at: at, user: { login: 'lsyzxc123-tech' } });
+  _test.reset();
+  let f = fakeFetch({ issues: [mk(70, '[결정] ai-hq#262 승인', `x\n\n요청 id: ${DEC.rid}`)] });
+  let r = await handle(await dreq(), ENV, f, NOW);
+  assert.deepEqual(await r.json(), { issue: 70, again: true });
+  assert.equal(r.status, 200);
+  _test.reset();
+  f = fakeFetch({ issues: Array.from({ length: 20 }, (_, i) => mk(10 + i, '[결정] ai-hq#1 보류', 'x')) });
+  assert.equal((await handle(await dreq({ rid: 'o20261214000001abcd' }), ENV, f, NOW)).status, 429);
+  _test.reset();
+  f = fakeFetch({ issues: Array.from({ length: 5 }, (_, i) => mk(10 + i, '[지시] 아무거나', 'x')) });
+  assert.equal((await handle(await dreq({ rid: 'o20261214000002abcd' }), ENV, f, NOW)).status, 201);  // 지시 5개(지시 상한)는 결정에 영향 없음
+});
