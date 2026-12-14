@@ -22,8 +22,8 @@ sys.path.insert(0, str(HERE))
 import ledger  # noqa: E402
 import orders  # noqa: E402
 
-ANSWER_RE = re.compile(r"^(답|추천|변화)\s*:\s*(.*)$")
-FIELD = {"답": "reply", "추천": "rec", "변화": "change"}
+ANSWER_RE = re.compile(r"^(답|추천|변화|링크)\s*:\s*(.*)$")  # orders.format_answer 가 쓰는 네 칸과 같게
+FIELD = {"답": "reply", "추천": "rec", "변화": "change", "링크": "link"}
 TITLE_MAX = 60
 # 같은 초에 찍힌 줄은 원장이 키 해시순으로 덧붙여 순서가 뒤집힐 수 있음(실측 3건) → 같은 시각이면 진행 순서로 정렬
 RANK = {"RECEIVED": 0, "QUEUED": 1, "RUNNING": 2, "AWAITING_APPROVAL": 3, "BLOCKED": 3, "COMPLETED": 3, "CANCELLED": 3}
@@ -51,11 +51,15 @@ def parse_answer(answer):
             out[cur] = m.group(2).strip()
         elif cur and line.strip():
             out[cur] = (out[cur] + " " + line.strip()).strip()
-    if not any(out[k] for k in ("reply", "rec", "change")) and str(answer or "").strip():
+    if not any(out[k] for k in ("reply", "rec", "change")) and str(answer or "").strip() and not out["link"]:
         out["reply"] = str(answer).strip()
-    m = ledger.URL_RE.search(str(answer or ""))
-    if m:
-        out["link"] = m.group(0)
+    if out["link"]:  # 명시한 링크 칸이 우선. 모양이 https 주소 하나가 아니면 본문 첫 주소로
+        m = ledger.URL_RE.fullmatch(out["link"])
+        out["link"] = m.group(0) if m else ""
+    if not out["link"]:
+        m = ledger.URL_RE.search(str(answer or ""))
+        if m:
+            out["link"] = m.group(0)
     return out
 
 
@@ -108,13 +112,24 @@ def build(order_rows, ledger_rows):
     return items
 
 
+LIVE_STATES = {"RECEIVED", "QUEUED", "RUNNING"}
+
+
+def _visible(items, now):
+    """표시 필터는 전체 목록을 만든 '뒤' 마지막에 건다 (먼저 걸면 숨긴 지시가 원장 줄 때문에 '채팅(원장)'으로 되살아남).
+    진행 중(대기·처리 중·원장 RECEIVED/QUEUED/RUNNING)은 계속 보이고 끝난 것은 orders.KEEP_HOURS 뒤 숨김."""
+    live = [i for i in items if i["status"] in orders.OPEN or i["state"] in LIVE_STATES]
+    ended = [i for i in items if i not in live]
+    return sorted(live + orders.visible(ended, now=now), key=lambda i: i["at"], reverse=True)
+
+
 def load(show_all=False, orders_path=None, ledger_path=None, now=None):
     op, lp = orders_path or orders.PATH, ledger_path or ledger.PATH
-    rows = orders.current(op)
-    if not show_all:
-        rows = orders.visible(rows, now=now)
     lrows = [r for r in ledger.read(lp) if "_bad" not in r] if Path(lp).exists() else []
-    return {"at": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"), "items": build(rows, lrows),
+    items = build(orders.current(op), lrows)
+    if not show_all:
+        items = _visible(items, now)
+    return {"at": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"), "items": items,
             "note": "읽기 전용 목록. 승인·실행의 근거가 아님"}
 
 
