@@ -1255,7 +1255,7 @@ const decCard = (repo, num, info) => {
       else { HQM.idle(yes, '예, ' + d + ' 요청 보내기'); box.append(mk('span', 'hq-small', '못 보냄: ' + String((r && r.why) || '알 수 없음') + (r && r.unsure ? ' (보관함 이슈 목록 먼저 확인)' : ''))); }
     };
     no.onclick = () => box.replaceChildren(...first());
-    box.replaceChildren(mk('span', 'hq-small', '#' + num + ' ' + d + ' 요청 · 버전 ' + head.slice(0, 7) + ' · 72시간 안 · 이 버튼은 승인이 아님 (확정은 채팅 결정 카드)'), yes, no);
+    box.replaceChildren(mk('span', 'hq-small', '#' + num + ' ' + d + ' 요청 · 버전 ' + head.slice(0, 7) + ' · 72시간 안 · 이 버튼은 승인·거절·보류가 실제로 일어나게 하지 않음, 요청일 뿐 (확정은 채팅 결정 카드)'), yes, no);
   };
   box.append(...first());
   return box;
