@@ -40,7 +40,7 @@
 | OCI 무료 서버 확보 | `███████░░░` 68% (16/28) | 3단계 AMD Micro 서버 방식 (PR #3 초안) (70%) | 20분 간격으로 되돌리기 (비활성화 → 갱신 → 활성화) | 20분 복귀 뒤 429 비율 다시 재기 | C2 호스트 이전 — A1(확보 12-09)에서 읽기 전용 검증 중, 서버 안 읽기 전용 점검 PASS(12-11 03:20 KST PC 접속), 호스트 전환 승인 필요 (너) |
 | AI 블로그 | `██░░░░░░░░` 18% (7/22) | 1단계 블로그 MVP (50%) | Blogger 계정 개설일(12-16) 대기 | Blogger 계정 만들기 (12-16 뒤) (너) | 12-16 Blogger 계정 → 12-18 첫 글 |
 | Price Tag Atlas (유튜브) | `██████░░░░` 64% (67/87) | 1단계 보조 MVP (93%) |  | 직업·지역 쇼츠 2편: BLS·HUD 호스트가 열린 환경에서 pta fetch oews_metro_median hud_rent50 후 제작. 2026-11-30 이 작업 환경에서는 직접 호출·웹 읽… | 12-09 뒤 첫 지표 판정 → 12-16 14일 MVP Go/Stop |
-| AI 본사 | `███████░░░` 70% (272/382) | 8단계 AI Enterprise OS (MASTER PLAN Phase 0~8, 멀티 AI) (72%) | 자율 루프 A2 2차 시도 기준선 (12-09 09:13 KST 부터, 이르면 12-21 판정) | 운영 활성화 승인 (너, 차단 조건 해결 뒤) {관문 G-P8} | 12-21 A2 판정(이르면) · P0 운영 관측 · A1 접근 승인(C2) · 열린 차단 관문 14개 (registry/stages.json) — 합성 단계 완료와 실제 운영 검증은 다름 |
+| AI 본사 | `███████░░░` 70% (272/384) | 8단계 AI Enterprise OS (MASTER PLAN Phase 0~8, 멀티 AI) (72%) | 자율 루프 A2 2차 시도 기준선 (12-09 09:13 KST 부터, 이르면 12-21 판정) | 운영 활성화 승인 (너, 차단 조건 해결 뒤) {관문 G-P8} | 12-21 A2 판정(이르면) · P0 운영 관측 · A1 접근 승인(C2) · 열린 차단 관문 14개 (registry/stages.json) — 합성 단계 완료와 실제 운영 검증은 다름 |
 
 **AI 증권사** · ✅ 1. 부서와 섀도 매매 기반 100% → ✅ 2. 게이트 1·2차 점검 (모두 보류로 끝남) 100% → ✅ 3. 안전장치 기반 100% → ▶ 4. 수리 PR 80% → 🔄 5. 23시간 거래 대비 (첫 세션 12-06 ET) 75% → ✅ 6. 승인정책·사용량 감시 100% → ✅ 7. 3차 재점검 기준 고정 (보완 8) 100% → ⬜ 8. 3차 재점검 운영 (미국 12-07 ~ 12-18) 0% → ⬜ 9. 12-19 판정 0% → 🔄 10. 연구 R-020·R-021 83% → 🔄 11. 코인 섀도 R-C1 40% → ⬜ 12. 중기 (12-11 ~ 2027-01) 0% → 🔄 13. 장기 로드맵 (docs/할일.md '로드맵', 순서대로 · 앞 단계 끝 + 승인 뒤 시작) 0% → 🔄 14. 부서: 차트 분석 (chart-ai) 83% → 🔄 15. 부서: 실적 발표 (earnings-ai) 78% → 🔄 16. 부서: 규칙 스크리너 (swing-lab) 75% → 🔄 17. 실행 저장소 PR (ai-securities-engine, 공개) 77% → 🔄 18. 실행 저장소 PR (chart-ai-engine, 공개) 77% → 🔄 19. 실행 저장소 PR (earnings-ai-engine, 공개) 77% → ✅ 20. 실행 저장소 PR (swing-lab-engine, 공개) 100%
 
@@ -52,7 +52,7 @@
 
 **Price Tag Atlas (유튜브)** · ✅ 0. 설계 100% → ▶ 1. 보조 MVP 93% → ✅ 2. 제작·검수 100% → 🔄 3. 예약 게시 78% → 🔄 4. 분석·피드백 80% → ⬜ 5. 수익화 준비 0% → ⬜ 6. 확장 0% → 🔄 7. 실행 저장소 PR (price-tag-atlas-pipeline, 공개) 59%
 
-**AI 본사** · 🔄 1. 규칙과 명단 79% → 🔄 2. 대시보드 87% → 🔄 3. 전체 개발 로드맵 86% → ✅ 4. 모든 저장소에 본사 규칙 연결 100% → 🔄 5. 공개 저장소 점검 81% → 🔄 6. 핵심 비공개 · 실행 공개 전환 76% → 🔄 7. 조직 명부 (부서 등록·상속·자동 연결) 69% → ▶ 8. AI Enterprise OS (MASTER PLAN Phase 0~8, 멀티 AI) 72% → 🔄 9. 운영 안정성·정합성 (12-08 종합 검토 선별) 47% → 🔄 10. 개인 자산운용 본부 (금융 프로젝트 연결, 사용자 12-11 04:13·04:16) 50% → 🔄 11. F0 GPT·Claude 업무 교환·비서 통합 (사용자 12-13 00:48 최우선) 27%
+**AI 본사** · 🔄 1. 규칙과 명단 79% → 🔄 2. 대시보드 87% → 🔄 3. 전체 개발 로드맵 86% → ✅ 4. 모든 저장소에 본사 규칙 연결 100% → 🔄 5. 공개 저장소 점검 81% → 🔄 6. 핵심 비공개 · 실행 공개 전환 76% → 🔄 7. 조직 명부 (부서 등록·상속·자동 연결) 69% → ▶ 8. AI Enterprise OS (MASTER PLAN Phase 0~8, 멀티 AI) 72% → 🔄 9. 운영 안정성·정합성 (12-08 종합 검토 선별) 47% → 🔄 10. 개인 자산운용 본부 (금융 프로젝트 연결, 사용자 12-11 04:13·04:16) 50% → 🔄 11. F0 GPT·Claude 업무 교환·비서 통합 (사용자 12-13 00:48 최우선) 23%
 <!-- 요약 끝 -->
 
 ## AI 증권사
@@ -1037,7 +1037,7 @@
 - [ ] 서명 키 등록(A1 뒤) 뒤 개인 계좌 위험 한도 파일 서명 — 등록 전엔 차단기가 전부 차단
 
 ### 11. F0 GPT·Claude 업무 교환·비서 통합 (사용자 12-13 00:48 최우선)
-> 진행: `███░░░░░░░` 27% (3/11) · 진행 중 1 · 남음 7
+> 진행: `██░░░░░░░░` 23% (3/13) · 진행 중 3 · 남음 7
 > 메모: 성공 기준 = 사용자가 AI 간 메시지를 손으로 옮기지 않음. 새 통로 X, 보관함 reports/·수집·사전 점검·하루 3번 예약 재사용(코드·예약 변경 0). 동결·비용 $0·승인 규칙 그대로. 설계 inbox reports/2026-12-13-claude-f0-audit-design.md
 - [x] F0-0 기존 경로 감사·계약 hq.bridge.v1 초안 (12-13, inbox #70 c8bff9f): GPT 가 보관함 읽기·쓰기 가능 실측(12-11 '도구 없음' 정정), 커밋 신원 구별 불가 → 브리지 파일은 AI 권고 고정
 - [x] F0-1 첫 왕복 PASS (12-13, inbox #72 GPT 회신·#73 Claude 최종 확인, 사용자 본문 복사 0회, 깨우기는 아직 사람 = PARTIAL)
@@ -1058,7 +1058,7 @@
 
 | 날짜 | 프로젝트 | 일 | 누가 | 상태 |
 |---|---|---|---|---|
-| 지금 | AI 본사 | OCI 백업·점검 1회: https://cloud.oracle.com 로그인 → 우측 위 Cloud Shell(>_) → 아래 두 줄 붙여넣기 (STACK_OCID 는 https://cloud.oracle.com/resourcemanager/stacks 의 ai-media-group 상세에서 복사) → 출력 중 '겹치는 광범위 정책 후보'·config_problems·config_sha256 만 채팅에 붙여넣기. 두 줄: curl -sO https://raw.githubusercontent.com/lsyzxc123-tech/oci-auto-retry/main/scripts/cloudshell_backup.sh 그리고 bash cloudshell_backup.sh STACK_OCID (12-14 대조: 이 스택 백업 실행 근거는 못 찾음. 12-14 에는 볼륨 한도 Console 실측만 확인 — A1 볼륨 백업 5개 중 1개 사용 @ai-hq-inbox#97) | 너 |  |
+| 지금 | AI 본사 | OCI 백업·점검 1회: https://cloud.oracle.com 로그인 → 우측 위 Cloud Shell(>_) → 아래 두 줄 붙여넣기 (STACK_OCID 는 https://cloud.oracle.com/resourcemanager/stacks 의 ai-media-group 상세에서 복사) → 출력 중 '겹치는 광범위 정책 후보'·config_problems·config_sha256 만 채팅에 붙여넣기. 두 줄: curl -sO https://raw.githubusercontent.com/lsyzxc123-tech/oci-auto-retry/main/scripts/cloudshell_backup.sh 그리고 bash cloudshell_backup.sh STACK_OCID (12-14 대조: 백업 1개 존재 확인 — 무료 5개 중 1개 사용 @ai-hq-inbox#97, 사용자 확인 12-14 "생성 기록은 있음". 이 Cloud Shell 줄을 누가 실행했는지는 미확인(사용자 기억 안 남) → 완료 처리 안 함) | 너 |  |
 | 지금 | AI 본사 | 서명 키 만들기: 내 PC 에서 ai-hq 받고 pip install cryptography → python tools/approve.py keygen --private 개인폴더/approver.key (저장소 밖) → 출력된 공개 키·지문 16자를 채팅에 올리기 → 지문을 https://github.com/lsyzxc123-tech/ai-hq/settings/variables/actions 에 변수 HQ_APPROVER_FP 로 등록 (개인 키는 어디에도 올리지 않기) (12-14 실측: 서명 공개 키·HQ_APPROVER_FP 없음 = 서명 승인 0, 사용자 보류 — A1 확보 뒤 C2 종료 서명 직전에 진행) | 너 | 보류 |
 | 12-31 전 | Price Tag Atlas (유튜브) | 경쟁 채널 자료 30일 규칙 적용 (첫 30일 초과 12-31) | Claude |  |
 | 12-07 ~ 12-18 | AI 증권사 | 3차 재점검 기간 (미국 날짜) | 자동 |  |
