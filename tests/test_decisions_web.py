@@ -31,6 +31,35 @@ def run(issues, info=None, now=NOW):
     return dw.cards(issues, now=now, repos={"ai-hq", "chart-ai"}, pr_info=info or pr())
 
 
+class FetchPages(unittest.TestCase):
+    """보관함 열린 이슈는 쪽을 넘겨 끝까지 읽는다. 읽기 실패·10쪽 초과면 아무것도 안 함(조용히 놓치지 않음)."""
+    def _patch(self, fake):
+        import issue_reply
+        old = issue_reply.gh
+        issue_reply.gh = fake
+        self.addCleanup(setattr, issue_reply, "gh", old)
+
+    def test_reads_second_page(self):
+        calls = []
+
+        def fake(args, payload=None):
+            calls.append(args[-1])
+            n = int(args[-1].rsplit("page=", 1)[1])
+            return [{"number": n * 1000 + i} for i in range(100 if n == 1 else 3)]
+        self._patch(fake)
+        self.assertEqual(len(dw.fetch_issues()), 103)
+        self.assertEqual(len(calls), 2)
+
+    def test_failure_does_nothing(self):
+        import issue_reply
+
+        def fake(args, payload=None):
+            raise issue_reply.ReplyError("x")
+        self._patch(fake)
+        with self.assertRaises(SystemExit):
+            dw.fetch_issues()
+
+
 class Cards(unittest.TestCase):
     def test_valid_request_is_request_only_with_72h_expiry(self):
         c = run([issue(90)])[0]
