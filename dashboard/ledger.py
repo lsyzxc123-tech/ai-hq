@@ -79,9 +79,10 @@ def _parse(text):
     for n, line in enumerate(text.split("\n"), 1):  # splitlines 는 U+2028 등에서도 끊음
         if line.strip():
             try:
-                rows.append(json.loads(line))
+                row = json.loads(line)
             except json.JSONDecodeError:
-                rows.append({"_bad": n})
+                row = None
+            rows.append(row if isinstance(row, dict) else {"_bad": n})  # 객체가 아닌 JSON 값([]·숫자·null·문자열)도 깨진 줄과 같이 취급 → verify 가 예외 대신 '몇 번째 줄 깨짐' 으로 막음
     return rows
 
 
