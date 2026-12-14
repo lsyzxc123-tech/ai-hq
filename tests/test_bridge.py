@@ -267,7 +267,7 @@ class AutoC(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         (self.dir / "reports").mkdir()
         req = doc(id="F0-CLAUDE-TASK-20261214-01", **{"from": "claude", "to": "gpt"}, kind="task",
-                  targets="o/r#1@" + HEAD)
+                  targets="o/r#1@" + HEAD, round="1")
         (self.dir / "reports/2026-12-14-claude-req.md").write_bytes((req).encode("utf-8"))
         rb = b.blob_sha(req.encode("utf-8"))
         self.rev = review(reply_to_ref="x@" + rb)
@@ -360,11 +360,89 @@ class ClaimRace(unittest.TestCase):
 
     def test_only_first_push_wins(self):
         p = "reports/2026-12-14-gpt-rev.md"
-        ok_a, _ = b.claim_push(self.a, p, NOW)
-        ok_b, _ = b.claim_push(self.b_, p, NOW)  # b 는 a 의 claim 을 모르는 채로 같은 건을 잡으려 함
+        ok_a, _ = b.claim_push(self.a, p, NOW, origin_re=None)
+        ok_b, _ = b.claim_push(self.b_, p, NOW, origin_re=None)  # b 는 a 의 claim 을 모르는 채로 같은 건을 잡으려 함
         self.assertTrue(ok_a)
         self.assertFalse(ok_b)
         self.assertEqual((self.b_ / "reports_seen.jsonl").read_bytes(), b"")  # 실패한 쪽은 로컬도 되돌림
         self.g("pull", "-q", "--ff-only", cwd=self.b_)
         seen = b.seen_from(self.b_ / "reports_seen.jsonl", NOW)
         self.assertIn(p, seen[0])  # 재시작·정기 회차는 이제 DUPLICATE 로 봄
+
+    # 진입 검사 (GPT 묶음2 좁은 수정 1): 일반 작업 폴더·다른 원격·다른 브랜치·바뀐 파일이면 아무것도 안 하고 False
+    P = "reports/2026-12-14-gpt-rev.md"
+
+    def _head(self, d):
+        return self.g("rev-parse", "HEAD", cwd=d).stdout.strip()
+
+    def test_wrong_origin_refused(self):
+        h = self._head(self.a)
+        ok, why = b.claim_push(self.a, self.P, NOW)  # 기본 origin_re = 보관함만
+        self.assertFalse(ok)
+        self.assertIn("origin", why)
+        self.assertEqual(self._head(self.a), h)
+
+    def test_dirty_worktree_refused_and_kept(self):
+        (self.a / "내작업.txt").write_bytes(b"keep")
+        ok, _ = b.claim_push(self.a, self.P, NOW, origin_re=None)
+        self.assertFalse(ok)
+        self.assertEqual((self.a / "내작업.txt").read_bytes(), b"keep")  # 작업물 안 지움
+        self.assertEqual((self.a / "reports_seen.jsonl").read_bytes(), b"")
+
+    def test_staged_change_refused(self):
+        (self.a / "reports/other.md").write_bytes(b"x")
+        self.g("add", "reports/other.md", cwd=self.a)
+        ok, _ = b.claim_push(self.a, self.P, NOW, origin_re=None)
+        self.assertFalse(ok)
+        self.assertIn("reports/other.md", self.g("diff", "--cached", "--name-only", cwd=self.a).stdout)
+
+    def test_not_main_refused(self):
+        self.g("checkout", "-q", "-b", "other", cwd=self.a)
+        ok, why = b.claim_push(self.a, self.P, NOW, origin_re=None)
+        self.assertFalse(ok)
+        self.assertIn("main", why)
+
+    def test_blob_changed_refused(self):
+        ok, why = b.claim_push(self.a, self.P, NOW, origin_re=None, expect_blob="0" * 40)
+        self.assertFalse(ok)
+        self.assertIn("바뀜", why)
+
+    def test_git_missing_refused(self):
+        ok, _ = b.claim_push(self.a, self.P, NOW, git="/없는/git", origin_re=None)
+        self.assertFalse(ok)
+
+
+class RoundChain(unittest.TestCase):
+    """GPT 묶음2 좁은 수정 2: 새 id 로 round 를 1 로 되돌려 검토 묶음을 자동으로 다시 여는 것 차단."""
+
+    def _known(self, kind, rnd, frm="claude", to="gpt"):
+        return {"P-1": {"from": frm, "to": to, "blob": REQ_BLOB, "kind": kind, "round": rnd,
+                        "targets": ["o/r#1@" + HEAD]}}
+
+    def _rv(self, rnd, known):
+        return auto(review(reply_to="P-1", round=rnd), known=known)
+
+    def test_review_same_round_ok(self):
+        self.assertEqual(self._rv("1", self._known("task", "1")), b.READONLY_OK)
+        self.assertEqual(self._rv("2", self._known("task", "2")), b.READONLY_OK)
+
+    def test_review_round_mismatch_hold(self):
+        self.assertEqual(self._rv("1", self._known("task", "2")), b.HOLD)  # 2회차 요청에 1회차라 우기기
+
+    def test_new_task_after_final_review_hold(self):
+        k = self._known("review", "2", frm="claude", to="gpt")  # 2회차 = 상한 → 같은 사슬 새 task(새 id·round 2)도 HOLD
+        t = auto(doc(kind="task", round="2", reply_to="P-1", reply_to_ref="x@" + REQ_BLOB,
+                     expires="2026-12-20T00:00+00:00", targets="o/r#1@" + HEAD), known=k)
+        self.assertEqual(t, b.HOLD)
+
+    def test_next_round_task_ok(self):
+        k = self._known("review", "1", frm="claude", to="gpt")
+        t = auto(doc(kind="task", round="2", reply_to="P-1", reply_to_ref="x@" + REQ_BLOB,
+                     expires="2026-12-20T00:00+00:00", targets="o/r#1@" + HEAD), known=k)
+        self.assertEqual(t, b.READONLY_OK)
+
+    def test_task_round_reset_hold(self):
+        k = self._known("review", "1", frm="claude", to="gpt")
+        t = auto(doc(kind="task", round="1", reply_to="P-1", reply_to_ref="x@" + REQ_BLOB,
+                     expires="2026-12-20T00:00+00:00", targets="o/r#1@" + HEAD), known=k)
+        self.assertEqual(t, b.HOLD)

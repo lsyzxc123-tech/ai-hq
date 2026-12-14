@@ -217,6 +217,19 @@ def _check_links(m, kind, frm, targets, known):
         otg = {_tkey(t) for t in orig.get("targets", ()) if t}
         if otg and not {_tkey(t) for t in targets} <= otg:
             return HOLD, ["요청 대상 밖 targets (저장소#PR 기준, 버전 핀은 HEAD 검사가 따로 봄)"]
+        # 회차 사슬: review 는 부모 task 와 같은 회차, task 는 부모 review 다음 회차. 종결된 묶음(부모 review 가 상한)에서
+        # 새 task 를 자동으로 열 수 없다 — 새 묶음은 사람 지시 근거로 사람이 연다(자동 경로 밖).
+        try:
+            pr_, me_ = int(orig.get("round") or 0), int(m.get("round") or 0)
+        except ValueError:
+            return HOLD, ["부모·자기 round 가 숫자 아님"]
+        if kind == "review" and orig.get("kind") == "task" and me_ != pr_:
+            return HOLD, ["review 회차가 요청 task 회차와 다름"]
+        if kind == "task" and orig.get("kind") == "review":
+            if pr_ >= MAX_ROUND:
+                return HOLD, ["검토 묶음 종결(상한) — 새 묶음은 자동으로 열지 않음"]
+            if me_ != pr_ + 1:
+                return HOLD, ["task 회차가 부모 review 다음 회차가 아님"]
     if kind == "correction":
         co = m.get("correction_of", "")
         orig = known.get(co)
@@ -251,6 +264,7 @@ def known_from(folder):
         if i in out:
             dup.add(i)
         out[i] = {"from": m.get("from"), "to": m.get("to"), "blob": blob_sha(data), "path": f"reports/{f.name}",
+                  "kind": m.get("kind"), "round": m.get("round", ""),
                   "targets": [t.strip() for t in m.get("targets", "").split(",") if t.strip()]}
     for i in dup:
         out.pop(i, None)
@@ -395,29 +409,51 @@ def main(argv=None):
     if v not in (READONLY_OK, RECORD_ONLY):  # claim: 처리할 것만 선점
         print(json.dumps({"verdict": v, "why": why, "claimed": False}, ensure_ascii=False))
         return 1
-    ok, msg = claim_push(a.folder, a.path, now)
+    ok, msg = claim_push(a.folder, a.path, now, expect_blob=blob_sha((Path(a.folder) / a.path).read_bytes()))
     print(json.dumps({"verdict": v, "claimed": ok, "why": msg}, ensure_ascii=False))
     return 0 if ok else 1
 
 
-def claim_push(folder, path, now, git="git"):
+def claim_push(folder, path, now, git="git", origin_re=r"lsyzxc123-tech/ai-hq-inbox(\.git)?$", expect_blob=None):
     """claim 줄 덧붙임 → 커밋 → non-force push. push 성공이면 (True, ..) — 이 세션만 처리.
     거절·실패면 로컬 커밋을 되돌리고 (False, ..) — 다른 세션·회차가 선점, 재시도 안 함."""
     import subprocess
     folder = Path(folder)
-    data = (folder / path).read_bytes()
-    bid = (parse(data.decode("utf-8", "replace")) or {}).get("id", "")
-    run = lambda *a: subprocess.run([git, "-C", str(folder), *a], capture_output=True, text=True, timeout=60)
+
+    def run(*a):
+        try:
+            return subprocess.run([git, "-C", str(folder), *a], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return subprocess.CompletedProcess(a, 99, "", "git 실행 실패·시간 초과")
+
+    # 진입 검사: 전용 깨끗한 복제본·정확한 origin·main 위·blob 그대로일 때만 (작업 폴더 훼손 방지)
+    url = run("remote", "get-url", "origin").stdout.strip()
+    if origin_re and not re.search(origin_re, url):
+        return False, "origin 이 보관함이 아님"
+    if run("status", "--porcelain").stdout.strip():
+        return False, "작업 폴더가 깨끗하지 않음 — 전용 복제본에서만"
+    if run("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() != "main":
+        return False, "main 이 아님"
     base = run("rev-parse", "HEAD").stdout.strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", base):
+        return False, "HEAD 모름"
+    try:
+        data = (folder / path).read_bytes()
+    except OSError:
+        return False, "파일 못 읽음"
+    if expect_blob and blob_sha(data) != expect_blob:
+        return False, "판정 뒤 파일이 바뀜"
+    bid = (parse(data.decode("utf-8", "replace")) or {}).get("id", "")
     with open(folder / "reports_seen.jsonl", "a", encoding="utf-8", newline="\n") as fh:
         fh.write(claim_line(path, blob_sha(data), bid, now) + "\n")
-    if run("add", "reports_seen.jsonl").returncode or run("commit", "-q", "-m", f"bridge claim {bid}").returncode:
+    if run("add", "reports_seen.jsonl").returncode or run("diff", "--cached", "--name-only").stdout.split() != ["reports_seen.jsonl"] \
+            or run("commit", "-q", "-m", f"bridge claim {bid}").returncode:
         run("reset", "-q", "--hard", base)
-        return False, "커밋 실패"
+        return False, "커밋 실패·바뀐 파일이 reports_seen.jsonl 하나가 아님"
     p = run("push", "-q", "--porcelain", "origin", "HEAD:main")
-    if p.returncode != 0 or "[up to date]" in p.stdout:  # 이미 같은 커밋이 있으면 내 선점이 아님
+    if p.returncode != 0 or "[up to date]" in p.stdout:  # 거절·시간 초과·이미 같은 커밋 = 내 선점 아님 (재시도 X)
         run("reset", "-q", "--hard", base)
-        return False, "push 거절·실패 — 다른 세션이 먼저 잡았을 수 있음, 처리 안 함"
+        return False, "push 거절·실패·불확실 — 처리 안 함, 재시도 안 함"
     return True, "선점 성공 — 처리 진행"
 
 
