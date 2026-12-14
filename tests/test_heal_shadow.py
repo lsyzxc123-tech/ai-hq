@@ -38,14 +38,15 @@ class HealShadow(unittest.TestCase):
     def shadow(self, log):
         return [l for l in log if "SHADOW" in l]
 
-    def test_dispatch_work_counts_and_legacy_alert_unchanged(self):
+    def test_dispatch_work_counts_and_false_late_alert_suppressed(self):
         log, alerts, posts = go([run(99, 2, event="workflow_dispatch")])
         s = self.shadow(log)
         self.assertEqual(len(s), 1)
         self.assertIn("업무 OK", s[0])
         self.assertIn("불일치", s[0])
-        self.assertEqual(len(alerts), 1)  # 기존 알림은 그대로(SHADOW 는 로그만)
+        self.assertEqual(alerts, [])  # 업무 OK = 오탐 → 알림 생략(승격 12-14)
         self.assertEqual(posts, [])
+        self.assertTrue(any("알림 생략" in l for l in log))
 
     def test_no_work_stays_late_and_matches(self):
         log, alerts, _ = go([], sched_concl="cancelled")

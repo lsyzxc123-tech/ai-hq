@@ -171,12 +171,18 @@ def run_round(repos, private, get, post, now=None):
             log.append(f"복구: 확인 못 함(UNKNOWN) — {repo} ({type(e).__name__}), 이번 회차 이 저장소는 판정·쓰기 없음")
             continue
         for p in found:
+            sh = None
             if p["kind"] == "late":
-                try:  # SHADOW: 로그만. 기존 판정(act)에 영향 없음
-                    log.append(shadow_line(repo, p, late_shadow(p, runs, get, now, repo)))
+                try:
+                    sh = late_shadow(p, runs, get, now, repo)
+                    log.append(shadow_line(repo, p, sh))
                 except Exception as e:  # noqa: BLE001
                     log.append(f"복구: SHADOW 예약지연 UNKNOWN — {repo} · {p['wf']} ({type(e).__name__})")
             act = decide(p, now)
+            if sh and sh["verdict"] == "OK" and act in ("alert", "dispatch"):
+                # 외부 예약이 업무 실행을 정상으로 돌림 → '예약이 안 돔' 오탐. 알림·깨우기 생략 (NONE·LATE·UNKNOWN 은 기존대로)
+                log.append(f"복구: 예약지연 알림 생략 — {repo} · {p['wf']} (업무 실행 정상, 실행 {sh['run_id']})")
+                continue
             tag = f"{repo} · {p['wf']}"
             if act == "dispatch":
                 try:
