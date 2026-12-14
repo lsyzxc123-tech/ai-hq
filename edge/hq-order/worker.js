@@ -224,6 +224,7 @@ export async function handle(request, env, fetchImpl = fetch, nowMs = Date.now()
   return json(201, { issue: made.number, fired: f === 'ok', fire: f });
 }
 
+// 취소도 '취소 요청' 일 뿐 실제 취소가 아니다 (화면 버튼은 승인 요청·거절·보류만 보이고, 취소 값은 Worker 만 받음).
 // 결정 요청 접수 (POST /api/decision): 화면의 승인 요청·거절·보류·취소 버튼 → 보관함에 '[결정] 저장소#번호 결정' 이슈 1개.
 // **효력 0**: 이 이슈는 '요청 카드' 일 뿐이다. 머지·원장 줄·decisions.csv 줄을 만들지 않고 만들 수도 없다 (Access 통과 ≠ 승인 근거, 지시와 같다).
 // 지금 효력 있는 승인은 채팅 결정 카드 → 원장 chat_cited 뿐이고, 화면 버튼의 효력은 A1·서명 키 등록 뒤 서명 경로로만 (dashboard/decisions_web.py 머리말).
@@ -271,7 +272,7 @@ async function decision(request, env, fetchImpl, nowMs) {
   if (cr.status !== 201) return json(502, { error: '이슈 만들기 실패' });
   const made = await cr.json();
   if (!made || !Number.isInteger(made.number)) return json(502, { error: '이슈 번호 모름' });
-  return json(201, { issue: made.number });  // 깨우기·머지 없음: 다음 예약 회차가 검사 뒤 기록
+  return json(201, { issue: made.number });  // 깨우기·머지·원장 기록 없음. 효력 0 요청일 뿐 (예약 회차는 카드 상태만 보고, 사용자 채팅 결정·원장 승인 없이는 머지·실행 불가)
 }
 
 // 즉시 처리 깨우기 (선택): 이슈를 새로 만든 직후 한 번, 그 Claude 예약 작업의 API 트리거(/fire)를 부른다.
