@@ -48,6 +48,7 @@ HQ_REPO = "ai-hq"
 WORKFLOW = "hq-precheck.yml"
 FLAG = "precheck.json"
 DECISIONS = HERE / "decisions.csv"
+FUTURE_SKEW_MIN = 5  # 시계 어긋남 허용
 MAX_AGE_MIN = 100
 KST = timezone(timedelta(hours=9))
 
@@ -144,12 +145,16 @@ def decide(flag, run, now=None):
         at = datetime.strptime(run["updated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except (KeyError, TypeError, ValueError):
         return False, "사전 점검 실행 시각 모름 → 전체 확인"
+    if at - now > timedelta(minutes=FUTURE_SKEW_MIN):  # 미래 시각은 '방금' 으로 통과시키지 않음 (시계 이상·손상)
+        return False, "사전 점검 실행 시각이 미래 → 전체 확인"
     if now - at > timedelta(minutes=MAX_AGE_MIN):
         return False, f"사전 점검 오래됨 ({int((now - at).total_seconds() // 60)}분 전) → 전체 확인"
-    if not isinstance(flag, dict) or not all(isinstance(flag.get(k), int) for k in ("orders", "reports", "decisions")):
-        return False, "사전 점검 결과 못 읽음 → 전체 확인"
+    if not isinstance(flag, dict) or not all(type(flag.get(k)) is int and flag[k] >= 0 for k in ("orders", "reports", "decisions")):
+        return False, "사전 점검 결과 못 읽음(숫자 아님·음수) → 전체 확인"  # bool·음수가 합계를 0 으로 만들어 '처리할 것 없음' 이 되는 것 방지
     lost = flag.get("unreadable")
-    if lost is None or lost:
+    if not isinstance(lost, list) or not all(isinstance(x, str) for x in lost):
+        return False, "사전 점검 못 읽은 저장소 칸 형식 이상 → 전체 확인"
+    if lost:
         return False, f"사전 점검이 못 읽은 저장소 {','.join(lost or ['?'])} → 전체 확인"
     led = flag.get("ledger")
     if led == "FAIL":
