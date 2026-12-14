@@ -1,6 +1,7 @@
 """F0 우편함 형식 검사기(격리) 합성 시험 — 네트워크 없음, 실제 보관함 내용 없음.
 python -m unittest tests.test_bridge"""
 import json
+import re
 import sys
 import unittest
 from datetime import datetime, timezone
@@ -228,8 +229,19 @@ class AutoB(unittest.TestCase):
         self.assertEqual(auto(review(round=None)), b.HOLD)
         self.assertEqual(auto(doc(expires="2026-12-20T00:00+00:00")), b.HOLD)  # task 도 round 필수
 
-    def test_new_task_without_reply_ok(self):
-        self.assertEqual(auto(doc(expires="2026-12-20T00:00+00:00", round="1")), b.READONLY_OK)
+    def test_new_task_without_reply_hold(self):
+        """GPT 묶음2 최종 3: 부모 없는 새 task = 새 묶음 → 자동 경로 HOLD (형식 검사는 통과)."""
+        t = doc(expires="2026-12-20T00:00+00:00", round="1")
+        self.assertEqual(auto(t), b.HOLD)
+        self.assertEqual(judge(t), b.FORMAT_OK)
+
+    def test_auto_only_gpt_to_claude(self):
+        t = doc(**{"from": "claude", "to": "gpt"}, expires="2026-12-20T00:00+00:00", round="1")
+        self.assertEqual(judge(t, CLAUDE_PATH, auto=True, heads={}, seen={}, known=KNOWN), b.HOLD)
+
+    def test_only_id_pins_pilot(self):
+        self.assertEqual(auto(review(), only_id="F0-GPT-REVIEW-20261214-01"), b.READONLY_OK)
+        self.assertEqual(auto(review(), only_id="F0-GPT-REVIEW-20261214-77"), b.HOLD)
 
     def test_correction_needs_bound_original(self):
         mine = {"F0-GPT-REVIEW-20261214-01": {"from": "gpt", "to": "claude", "blob": "e" * 40, "targets": []}, **KNOWN}
@@ -244,13 +256,14 @@ class AutoB(unittest.TestCase):
 
     def test_correction_without_reply_to_and_new_version_ok(self):
         """#106 모양 재생: correction 은 reply_to 없이 correction_of 로 묶이고, 대상 PR 의 새 HEAD 로 바꿀 수 있다."""
-        parent = {"F0-CLAUDE-TASK-20261214-02": {"from": "claude", "to": "gpt", "blob": "e" * 40, "targets": ["o/r#1@" + "1" * 40]}}
-        corr = doc(id="F0-CLAUDE-CORR-20261214-03", kind="correction", **{"from": "claude", "to": "gpt"}, category="review",
+        # 자동 경로는 gpt → claude 만이라 GPT 자기 정정 모양으로 재생 (Claude 정정은 사람 경로)
+        parent = {"F0-GPT-REVIEW-20261214-02": {"from": "gpt", "to": "claude", "blob": "e" * 40, "targets": ["o/r#1@" + "1" * 40]}}
+        corr = doc(id="F0-GPT-CORR-20261214-03", kind="correction", category="review", **{"from": "gpt", "to": "claude"},
                    round="2", expires="2026-12-20T00:00+00:00", targets="o/r#1@" + HEAD,
-                   correction_of="F0-CLAUDE-TASK-20261214-02", correction_of_ref="x@" + "e" * 40)
-        self.assertEqual(judge(corr, CLAUDE_PATH, auto=True, heads={"o/r#1": HEAD}, seen={}, known=parent), b.READONLY_OK)
+                   correction_of="F0-GPT-REVIEW-20261214-02", correction_of_ref="x@" + "e" * 40)
+        self.assertEqual(judge(corr, GPT_PATH, auto=True, heads={"o/r#1": HEAD}, seen={}, known=parent), b.READONLY_OK)
         wider = corr.replace("targets: o/r#1@" + HEAD, "targets: o/r#2@" + HEAD)
-        self.assertEqual(judge(wider, CLAUDE_PATH, auto=True, heads={"o/r#2": HEAD}, seen={}, known=parent), b.HOLD)
+        self.assertEqual(judge(wider, GPT_PATH, auto=True, heads={"o/r#2": HEAD}, seen={}, known=parent), b.HOLD)
 
     def test_review_of_new_head_of_same_pr_ok(self):
         old = {"F0-CLAUDE-TASK-20261214-01": {**KNOWN["F0-CLAUDE-TASK-20261214-01"], "targets": ["o/r#1@" + "1" * 40]}}
@@ -419,6 +432,28 @@ class ClaimRace(unittest.TestCase):
         ok, why = b.claim_push(self.a, self.P, NOW, origin_re=None, expect_blob="0" * 40)
         self.assertFalse(ok)
         self.assertIn("바뀜", why)
+
+    def test_head_moved_after_judge_refused(self):
+        ok, why = b.claim_push(self.a, self.P, NOW, origin_re=None, expect_head="0" * 40)
+        self.assertFalse(ok)
+        self.assertIn("HEAD", why)
+
+    def test_stale_clone_refused_before_push(self):
+        ok_b, _ = b.claim_push(self.b_, self.P, NOW, origin_re=None)  # b 가 먼저 올림
+        self.assertTrue(ok_b)
+        h = self._head(self.a)
+        ok, why = b.claim_push(self.a, self.P, NOW, origin_re=None)  # a 는 옛 main 위
+        self.assertFalse(ok)
+        self.assertIn("원격 main", why)
+        self.assertEqual(self._head(self.a), h)
+
+    def test_origin_exact_match(self):
+        for good in ("https://github.com/lsyzxc123-tech/ai-hq-inbox", "https://github.com/lsyzxc123-tech/ai-hq-inbox.git",
+                     "git@github.com:lsyzxc123-tech/ai-hq-inbox.git", "http://local_proxy@127.0.0.1:43123/git/lsyzxc123-tech/ai-hq-inbox"):
+            self.assertTrue(re.fullmatch(b.INBOX_ORIGIN_RE, good), good)
+        for bad in ("https://evil.example/lsyzxc123-tech/ai-hq-inbox", "https://github.com/x/lsyzxc123-tech/ai-hq-inbox",
+                    "http://local_proxy@10.0.0.5:43123/git/lsyzxc123-tech/ai-hq-inbox", "https://github.com/lsyzxc123-tech/ai-hq-inbox-x"):
+            self.assertIsNone(re.fullmatch(b.INBOX_ORIGIN_RE, bad), bad)
 
     def test_git_missing_refused(self):
         ok, _ = b.claim_push(self.a, self.P, NOW, git="/없는/git", origin_re=None)

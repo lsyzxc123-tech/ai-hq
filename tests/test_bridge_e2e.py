@@ -53,7 +53,8 @@ class Loop(unittest.TestCase):
 
     def _clone(self, name):
         d = self.root / name
-        self.g("clone", "-q", str(self.root / "remote.git"), str(d), cwd=self.root)
+        # Windows 기본 autocrlf 는 꺼내면서 줄 끝을 CRLF 로 바꿔 blob·숨은 글자 검사가 달라짐 → 실제 보관함처럼 LF 그대로
+        self.g("-c", "core.autocrlf=false", "clone", "-q", "-c", "core.autocrlf=false", str(self.root / "remote.git"), str(d), cwd=self.root)
         for k, v in (("user.email", "t@example.com"), ("user.name", "t")):
             self.g("config", k, v, cwd=d)
         return d
@@ -88,9 +89,9 @@ class Loop(unittest.TestCase):
         return v, ok
 
     def claims_on_remote(self, path):
-        d = self.session("check")
+        self.n = getattr(self, "n", 0) + 1
+        d = self.session(f"check{self.n}")  # 지우지 않음(Windows 읽기 전용 git 객체) — 임시 폴더 정리가 지움
         rows = b.seen_from(d / "reports_seen.jsonl", NOW)[2]
-        shutil.rmtree(d)
         return [r for r in rows if r.get("path") == path and r.get("claim") == "bridge"]
 
     def test_hook_and_round_race_one_claim(self):

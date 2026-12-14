@@ -98,7 +98,7 @@ def _time(v):
     return t if t.tzinfo else None
 
 
-def judge(text, path, *, seen=None, now=None, heads=None, today_count=0, round_count=0, auto=False, known=None):
+def judge(text, path, *, seen=None, now=None, heads=None, today_count=0, round_count=0, auto=False, known=None, only_id=None):
     """→ (판정, [이유]). seen = {id: blob}, heads = {'저장소#PR': 지금 head40}, known = {id: {from,to,targets,blob}}.
     auto=False 는 형식만(FORMAT_OK). auto=True 는 heads·seen·known 이 모두 있어야 하고 없으면 HOLD."""
     now = now or datetime.now(timezone.utc)
@@ -143,6 +143,10 @@ def judge(text, path, *, seen=None, now=None, heads=None, today_count=0, round_c
         return REJECTED, [f"to 틀림: {to}"]
     if m.get("status") and m["status"] not in STATUSES:
         return REJECTED, [f"모르는 status: {m['status']}"]
+    if auto and not (frm == "gpt" and to == "claude"):
+        return HOLD, ["자동 경로는 gpt → claude 파일만 (그 밖은 사람·정기 회차 기록)"]
+    if auto and only_id and m["id"] != only_id:
+        return HOLD, [f"시범 고정 id({only_id}) 아님 — 처리 안 함"]
     blob = blob_sha(text.encode("utf-8"))
     if m["id"] in seen:
         if seen[m["id"]] == blob:
@@ -192,6 +196,8 @@ def judge(text, path, *, seen=None, now=None, heads=None, today_count=0, round_c
             continue
         if heads[key] != head:
             return STALE_HEAD, [f"{key} head 바뀜"]
+    if auto and kind == "task" and m.get("reply_to", "none") in ("", "none"):
+        return HOLD, ["부모 없는 새 task = 새 묶음 — 자동 경로는 새 묶음을 열지 않음(사용자 지시 근거로 사람이 연다)"]
     if auto:
         v = _check_links(m, kind, frm, targets, known)
         if v:
@@ -366,14 +372,15 @@ def heads_from_gh(targets):
     return out
 
 
-def auto_judge(folder, path, now=None, heads_fn=heads_from_gh):
-    """보관함 폴더 기준 자동 판정. 처리 기록에 이미 있는 경로면 DUPLICATE, 근거 조회 실패면 HOLD."""
+def auto_judge(folder, path, now=None, heads_fn=heads_from_gh, data=None, only_id=None):
+    """보관함 폴더 기준 자동 판정. 처리 기록에 이미 있는 경로면 DUPLICATE, 근거 조회 실패면 HOLD.
+    data = 판정할 bytes(주면 그대로 판정 — claim 은 같은 bytes 의 blob 으로 묶음). only_id = 시범 고정 id."""
     now = now or datetime.now(timezone.utc)
-    f = Path(folder) / path
-    try:
-        data = f.read_bytes()
-    except OSError:
-        return HOLD, ["파일 못 읽음"]
+    if data is None:
+        try:
+            data = (Path(folder) / path).read_bytes()
+        except OSError:
+            return HOLD, ["파일 못 읽음"]
     text = data.decode("utf-8", "replace")
     sf = seen_from(Path(folder) / "reports_seen.jsonl", now)
     if sf is None:
@@ -396,7 +403,7 @@ def auto_judge(folder, path, now=None, heads_fn=heads_from_gh):
     targets = [t.strip() for t in m.get("targets", "").split(",") if t.strip()]
     heads = heads_fn(targets)
     return judge(text, path, seen={}, now=now, heads=heads, today_count=today, round_count=recent, auto=True,
-                 known={k: v for k, v in known.items() if k != bid})
+                 known={k: v for k, v in known.items() if k != bid}, only_id=only_id)
 
 
 def main(argv=None):
@@ -409,6 +416,7 @@ def main(argv=None):
         x = sub.add_parser(name)
         x.add_argument("folder")
         x.add_argument("--path", required=True)
+        x.add_argument("--only-id", default=None, help="시범: 이 id 하나만 처리")
     sub.add_parser("pending").add_argument("folder")
     a = ap.parse_args(argv)
     if a.cmd == "pending":
@@ -423,19 +431,41 @@ def main(argv=None):
         print(json.dumps({"verdict": v, "why": why}, ensure_ascii=False))
         return 0 if v in (FORMAT_OK, RECORD_ONLY, DUPLICATE, PLAIN_REPORT) else 1
     now = datetime.now(timezone.utc)
-    v, why = auto_judge(a.folder, a.path, now)
+    try:  # 한 번만 읽은 bytes·그때 HEAD 로 판정부터 claim 까지 묶는다
+        data = (Path(a.folder) / a.path).read_bytes()
+    except OSError:
+        print(json.dumps({"verdict": HOLD, "why": ["파일 못 읽음"], "claimed": False}, ensure_ascii=False))
+        return 1
+    head = _git_head(a.folder)
+    v, why = auto_judge(a.folder, a.path, now, data=data, only_id=a.only_id)
+    if not head:
+        v, why = HOLD, ["HEAD 조회 실패"]
     if a.cmd == "auto":
         print(json.dumps({"verdict": v, "why": why}, ensure_ascii=False))
         return 0 if v in (READONLY_OK, RECORD_ONLY) else 1
     if v not in (READONLY_OK, RECORD_ONLY):  # claim: 처리할 것만 선점
         print(json.dumps({"verdict": v, "why": why, "claimed": False}, ensure_ascii=False))
         return 1
-    ok, msg = claim_push(a.folder, a.path, now, expect_blob=blob_sha((Path(a.folder) / a.path).read_bytes()))
+    ok, msg = claim_push(a.folder, a.path, now, expect_blob=blob_sha(data), expect_head=head)
     print(json.dumps({"verdict": v, "claimed": ok, "why": msg}, ensure_ascii=False))
     return 0 if ok else 1
 
 
-def claim_push(folder, path, now, git="git", origin_re=r"lsyzxc123-tech/ai-hq-inbox(\.git)?$", expect_blob=None):
+INBOX_ORIGIN_RE = (r"https://github\.com/lsyzxc123-tech/ai-hq-inbox(\.git)?|git@github\.com:lsyzxc123-tech/ai-hq-inbox\.git"
+                   r"|http://local_proxy@127\.0\.0\.1:\d{2,5}/git/lsyzxc123-tech/ai-hq-inbox")  # GitHub 또는 Claude 세션 전용 로컬 git 프록시만
+
+
+def _git_head(folder, git="git"):
+    import subprocess
+    try:
+        r = subprocess.run([git, "-C", str(folder), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    h = r.stdout.strip()
+    return h if r.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", h) else ""
+
+
+def claim_push(folder, path, now, git="git", origin_re=INBOX_ORIGIN_RE, expect_blob=None, expect_head=None):
     """claim 줄 덧붙임 → 커밋 → non-force push. push 성공이면 (True, ..) — 이 세션만 처리.
     거절·실패면 로컬 커밋을 되돌리고 (False, ..) — 다른 세션·회차가 선점, 재시도 안 함."""
     import subprocess
@@ -447,17 +477,25 @@ def claim_push(folder, path, now, git="git", origin_re=r"lsyzxc123-tech/ai-hq-in
         except (OSError, subprocess.SubprocessError):
             return subprocess.CompletedProcess(a, 99, "", "git 실행 실패·시간 초과")
 
-    # 진입 검사: 전용 깨끗한 복제본·정확한 origin·main 위·blob 그대로일 때만 (작업 폴더 훼손 방지)
-    url = run("remote", "get-url", "origin").stdout.strip()
-    if origin_re and not re.search(origin_re, url):
-        return False, "origin 이 보관함이 아님"
-    if run("status", "--porcelain").stdout.strip():
-        return False, "작업 폴더가 깨끗하지 않음 — 전용 복제본에서만"
-    if run("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() != "main":
+    def ok(*a):  # 조회는 성공(종료 코드 0)해야만 결과를 믿는다
+        r = run(*a)
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    # 진입 검사: 전용 깨끗한 복제본·정확한 origin·최신 원격 main 위·판정 때 HEAD·blob 그대로일 때만 (작업 폴더 훼손 방지)
+    url = ok("remote", "get-url", "origin")
+    if url is None or (origin_re and not re.fullmatch(origin_re, url)):
+        return False, "origin 이 보관함이 아님·조회 실패"
+    if ok("status", "--porcelain") != "":
+        return False, "작업 폴더가 깨끗하지 않음·조회 실패 — 전용 복제본에서만"
+    if ok("rev-parse", "--abbrev-ref", "HEAD") != "main":
         return False, "main 이 아님"
-    base = run("rev-parse", "HEAD").stdout.strip()
+    base = ok("rev-parse", "HEAD") or ""
     if not re.fullmatch(r"[0-9a-f]{40}", base):
         return False, "HEAD 모름"
+    if expect_head and base != expect_head:
+        return False, "판정 뒤 HEAD 바뀜"
+    if run("fetch", "-q", "origin", "main").returncode or ok("rev-parse", "FETCH_HEAD") != base:
+        return False, "원격 main 과 다름(최신 아님·이미 누가 올림)·조회 실패 — 처리 안 함, 재시도 안 함"
     try:
         data = (folder / path).read_bytes()
     except OSError:
