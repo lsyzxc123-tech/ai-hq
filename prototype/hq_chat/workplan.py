@@ -12,8 +12,10 @@
 계획은 '할 수 있는 순서' 일 뿐 실행·머지·운영 연결 권한이 아니다.
 """
 import json
+import posixpath
 import re
 import sys
+import unicodedata
 from collections import defaultdict
 from pathlib import Path
 
@@ -232,16 +234,41 @@ def _split_big(order):
 
 # ---------------------------------------------------------------- 2. 분석: 부서·행동·잠금·등급·의존성
 
+def norm_path(raw):
+    """선언·글 속 경로를 저장소 기준 한 모양으로 (GPT 12-15 #320 CONDITIONAL_GO 보완). -> (경로, 문제|None).
+    전각·숨은 글자·역슬래시·'./'·'a/../b' 를 정리한다. 저장소 밖(절대 경로·드라이브·'..' 로 올라감)·빈 값·제어 문자는 문제로 돌린다."""
+    t = unicodedata.normalize("NFKC", str(raw))
+    t = intake.HIDDEN.sub("", t).strip().replace("\\", "/")
+    if not t or any(ord(ch) < 32 for ch in t):
+        return t, "빈 경로·제어 문자"
+    if t.startswith("/") or re.match(r"^[A-Za-z]:", t) or t.startswith("~"):
+        return t, "저장소 밖(절대 경로)"
+    is_dir = t.endswith("/")
+    n = posixpath.normpath(t)
+    if n == "." or n.startswith("../") or n == "..":
+        return t, "저장소 밖('..')"
+    return n + ("/" if is_dir else ""), None
+
+
 def _claims(task, mode):
-    writes = set(task.get("writes") or [])
-    reads = set(task.get("reads") or [])
+    """-> (writes, reads, 문제 목록). 모든 경로는 norm_path 를 지난 뒤 동결·충돌·봉투 검사에 쓴다."""
+    raw_w = list(task.get("writes") or [])
+    raw_r = list(task.get("reads") or [])
     for p in frame.PATH.findall(task["text"]):
-        (reads if mode == "read" else writes).add(p.lstrip("./"))
+        (raw_r if mode == "read" else raw_w).append(p)
     t = intake.normalize(task["text"])
     for rx, f in HOT_FILES:
         if re.search(rx, t):
-            (reads if mode == "read" else writes).add(f)
-    return sorted(writes), sorted(reads - writes)
+            (raw_r if mode == "read" else raw_w).append(f)
+    writes, reads, bad = set(), set(), []
+    for src, dst in ((raw_w, writes), (raw_r, reads)):
+        for r in src:
+            n, why = norm_path(r)
+            if why:
+                bad.append(f"{r!r}: {why}")
+            else:
+                dst.add(n)
+    return sorted(writes), sorted(reads - writes), bad
 
 
 def _grade(acts, writes, kind):
@@ -281,7 +308,7 @@ def analyse(order, reg, *, default_unit="hq", frozen_paths=None, open_pr_files=N
             mode = "read" if t["kind"] == "research" and not acts else "change"  # 조사·분석은 읽기 (명사 속 '변경·개선' 낱말에 흔들리지 않음)
             ta = intake.assign(t["text"], units)
             unit = t.get("unit") or (ta["unit"] if ta["state"] in ("assigned", "blocked_inactive") else g_unit)  # 멈춘 부서를 가리키면 그 부서로(→ 검사기가 막음)
-            writes, reads = _claims(t, mode)
+            writes, reads, bad_paths = _claims(t, mode)
             ws = f"prototype/{g.get('split_of', g['id'])}/"
             if c.get("isolated") and any(w.startswith(OPS_PREFIX) for w in writes):
                 moved = [w for w in writes if w.startswith(OPS_PREFIX)]
@@ -298,6 +325,9 @@ def analyse(order, reg, *, default_unit="hq", frozen_paths=None, open_pr_files=N
                        reasons=[], waits_on=[], dup_of=None, reuse=None)
             if redirect:
                 row["reasons"].append(redirect)
+            if bad_paths:
+                row.setdefault("codes", set()).add("P1")
+                row["reasons"].append("P1 잘못된 경로 " + "; ".join(bad_paths))
             if acts and (NEGATION.search(intake.normalize(t["text"])) or SUSPECT.search(intake.normalize(t["text"]))):
                 row["suspect"] = True
                 row["reasons"].append("위험 낱말이 '방지·모의·초안·구분' 같은 문맥 — 오탐 의심, 승인 단계는 내리지 않음(사람이 한 번 확인)")
@@ -346,7 +376,7 @@ def analyse(order, reg, *, default_unit="hq", frozen_paths=None, open_pr_files=N
             subs.append({"id": r["id"], "unit": r["unit"], "text": r["text"], "actions": r["actions"], "mode": r["mode"],
                          "cost_usd": r["cost_usd"], "gate": r["gate"], "targets": r["writes"], "source": "derived"})
         parent = {"unit": root, "gate": "auto", "cap_usd": 1.0 if cap is None else cap,
-                  "targets": g.get("targets") if g.get("targets") is not None else sorted({w for s in subs for w in s["targets"]}),
+                  "targets": sorted({norm_path(x)[0] for x in g["targets"] if not norm_path(x)[1]}) if g.get("targets") is not None else sorted({w for s in subs for w in s["targets"]}),
                   "approvals": [], "source": order.get("source", "untrusted")}
         for code, sid, msg in guard.check(parent, subs, reg, frozen_paths=frozen_paths):
             violations.append((code, sid, msg))
@@ -354,6 +384,14 @@ def analyse(order, reg, *, default_unit="hq", frozen_paths=None, open_pr_files=N
             for x in targets:
                 tasks[x].setdefault("codes", set()).add(code)
                 tasks[x]["reasons"].append(f"{code} {msg}")
+    # 2-4b 동결: 정규화·대소문자 무시로 한 번 더 (검사기의 이름 비교를 보조, 막는 쪽으로만)
+    import discover  # noqa: E402
+    frozen_n = {norm_path(f)[0].casefold() for f in (discover.DET_FILES if frozen_paths is None else frozen_paths)}
+    for t in tasks.values():
+        hit = sorted(w for w in t["writes"] if any(_overlap(w, f) for f in frozen_n))
+        if hit and "E10" not in t.get("codes", set()):
+            t.setdefault("codes", set()).add("E10")
+            t["reasons"].append(f"E10 동결 파일 {hit} (경로 정규화 뒤)")
     # 2-5 열린 PR 과 겹침
     open_pr_files = open_pr_files or {}
     for t in tasks.values():
@@ -399,7 +437,7 @@ def _sort_key(tid):
 
 
 def _overlap(a, b):
-    a, b = a.lstrip("./"), b.lstrip("./")
+    a, b = norm_path(a)[0].casefold(), norm_path(b)[0].casefold()  # Windows 체크아웃: 대소문자 다른 같은 파일
     return a == b or (a.endswith("/") and b.startswith(a)) or (b.endswith("/") and a.startswith(b))
 
 

@@ -393,5 +393,50 @@ class Output(unittest.TestCase):
         self.assertEqual(p["tasks"]["g1.t1"]["reuse"], "prototype/hq_chat/decompose_guard.py")
 
 
+class Paths(unittest.TestCase):
+    """GPT 12-15 #320 CONDITIONAL_GO 보완: 선언 경로를 정규화한 뒤 저장소 경계·동결·충돌을 같은 기준으로 검사."""
+
+    def run_writes(self, writes, targets=None, **kw):
+        d = jorder()
+        d["goals"][1]["tasks"][0]["writes"] = writes
+        if targets is not None:
+            d["goals"][1]["targets"] = targets
+        return w.run(d, REG, frozen_paths=FROZEN, **kw)[0]["tasks"]["gb.1"]
+
+    def test_norm_path(self):
+        self.assertEqual(w.norm_path("./prototype//gb/../gb/y.py"), ("prototype/gb/y.py", None))
+        self.assertEqual(w.norm_path("prototype\\gb\\y.py"), ("prototype/gb/y.py", None))
+        self.assertEqual(w.norm_path("ｐｒｏｔｏｔｙｐｅ/a/"), ("prototype/a/", None))
+        for bad in ("/etc/passwd", "C:/x", "~/x", "../ai-securities/x", "a/../../x", "", "a" + chr(0) + "b"):
+            self.assertIsNotNone(w.norm_path(bad)[1], bad)
+
+    def test_outside_repo_is_blocked(self):
+        for bad in ("../ai-securities/core/x.json", "/home/user/x.py", "C:\\x.py", "prototype/../../x"):
+            t = self.run_writes([bad])
+            self.assertEqual(t["state"], "BLOCKED", bad)
+            self.assertIn("P1", t["codes"], bad)
+
+    def test_frozen_disguised_paths_blocked(self):
+        for alias in ("./dashboard/./discover.py", "dashboard/x/../discover.py", "dashboard\\discover.py", "Dashboard/Discover.py"):
+            t = self.run_writes([alias])
+            self.assertEqual(t["state"], "BLOCKED", alias)
+            self.assertIn("E10", t["codes"], alias)
+
+    def test_ops_path_disguise_still_grades_and_redirects(self):
+        t = self.run_writes(["./registry/../registry/units.yaml"])
+        self.assertEqual(t["writes"], ["registry/units.yaml"])
+        self.assertEqual(t["grade"], "A")
+
+    def test_envelope_compares_normalised(self):
+        t = self.run_writes(["prototype/gb/../gb/y.py"], targets=["./prototype/gb/y.py"])
+        self.assertNotIn("E8", t.get("codes", set()))
+        t = self.run_writes(["prototype/gb/../../rules/approval.md"], targets=["prototype/gb/y.py"])
+        self.assertIn("E8", t["codes"])
+
+    def test_pr_conflict_matches_disguised_and_case(self):
+        t = self.run_writes(["Prototype/GB/./y.py"], open_pr_files={"prototype/gb/y.py": [7]})
+        self.assertEqual(t["state"], "CONFLICT")
+
+
 if __name__ == "__main__":
     unittest.main()
