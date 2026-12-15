@@ -7,8 +7,11 @@ sys.path.insert(0, str(HQ / "dashboard"))
 import budget_sync as bs  # noqa: E402
 import registry  # noqa: E402
 
-REG = {"units": [{"id": "pta", "name": "Price Tag Atlas (유튜브)", "type": "project", "budget": {"monthly_usd": 70, "per_video_usd": 5}}]}
-MD = "| 프로젝트 | 저장소 | 상태 | 월 한도 | 다음 | 왜 | 확인 |\n|---|---|---|---|---|---|---|\n| Price Tag Atlas (유튜브) | r | 진행 | $70 (API 전용) | | | |\n"
+REG = {"units": [
+    {"id": "youtube", "name": "유튜브", "type": "company", "parent": "hq", "budget": {"monthly_usd": 70, "per_video_usd": 5}},
+    {"id": "pta", "name": "Price Tag Atlas", "type": "project", "parent": "youtube", "budget": {"monthly_usd": None}},
+]}
+MD = "| 프로젝트 | 저장소 | 상태 | 월 한도 | 다음 | 왜 | 확인 |\n|---|---|---|---|---|---|---|\n| 유튜브 | r | 진행 | $70 (API 전용) | | | |\n"
 CFG = "CAP_PER_VIDEO = 5.00\nCAP_PER_MONTH = 70.00  # x\n"
 
 
@@ -33,6 +36,13 @@ class T(unittest.TestCase):
         self.assertEqual(len(nr), 1)
         _, _, nr = bs.check(REG, MD, "garbage")
         self.assertEqual(len(nr), 1)
+
+    def test_channel_inherits_youtube_limit(self):
+        """채널(pta)은 한도가 없고 상위 유튜브 한도를 코드 상한과 대조한다. 새 채널을 더해도 같다."""
+        reg = {"units": REG["units"] + [{"id": "ch2", "name": "다른 채널", "type": "project", "parent": "youtube", "budget": {"monthly_usd": None}}]}
+        self.assertEqual(bs.check(reg, MD, CFG)[:2], ([], []))
+        _, warn, _ = bs.check(reg, MD, CFG.replace("70.00", "50.00"))
+        self.assertEqual(len(warn), 1)
 
     def test_first_amount_not_concatenated(self):
         self.assertEqual(bs.first_amount("$70 (API 전용 상한, 영상당 $5)"), 70.0)

@@ -465,7 +465,7 @@
 
 ## Price Tag Atlas (유튜브)
 - 저장소: price-tag-atlas (운영 — 프롬프트·기획·상태·문서, 비공개) · price-tag-atlas-pipeline (실행 — 코드·자동 실행, 공개) · price-tag-atlas-site (채널 홈·개인정보 페이지, 공개)
-- 목표: 공공 통계로 생활 물가를 해설하는 유튜브 채널(@pricetagatlasHQ)을 자동으로 운영 (월 상한 $50)
+- 목표: 공공 통계로 생활 물가를 해설하는 유튜브 채널(@pricetagatlasHQ)을 자동으로 운영 (유튜브 부서 월 상한 $70·영상당 $5)
 - 고비: 12-09 뒤 첫 지표 판정 → 12-16 14일 MVP Go/Stop
 - 출처: price-tag-atlas `docs/ROADMAP.md` 를 자동으로 읽어 채움 (sync.py). 단계 번호(0~6)는 원본 그대로. 진행률은 본사 방식(항목 수)이라 원본이 손으로 적은 % 와 다를 수 있음 — 원본 값은 단계 메모에 있음. 마지막 단계는 실행 저장소 price-tag-atlas-pipeline 의 PR 목록을 자동으로 읽음
 
