@@ -90,7 +90,7 @@ def main(argv=None):
     ap.add_argument("--identity", required=True)
     ap.add_argument("--to", required=True)
     ap.add_argument("--manifest-sha", required=True)
-    ap.add_argument("--only", default="")
+    ap.add_argument("--only", default=None, help="복원할 저장소 이름(쉼표로 구분). 주었는데 비어 있으면 거부 — 전체 복원으로 바뀌지 않음")
     ap.add_argument("--remote-compare", action="store_true")
     ap.add_argument("--unlock-once", action="store_true", help="비밀번호 보호 키(key.age)를 한 번만 풀어 쓴다. 풀린 키는 임시 폴더에 잠깐 있다가 지워짐")
     a = ap.parse_args(argv)
@@ -104,7 +104,11 @@ def main(argv=None):
     if sha256_file(mp) != a.manifest_sha.lower():
         return fail("manifest sha256 불일치 — 백업 목록이 바뀜, 아무것도 풀지 않음")
     man = json.loads(mp.read_text(encoding="utf-8"))
-    wanted = [x for x in a.only.split(",") if x] if a.only else []
+    wanted = []
+    if a.only is not None:  # 명시 선택은 비어 있으면 실패 (구분자만 줘도 전체 복원으로 처리되지 않게)
+        wanted = [x.strip() for x in a.only.split(",") if x.strip()]
+        if not wanted:
+            return fail("--only 를 줬는데 저장소 이름이 하나도 없음 — 아무것도 풀지 않음")
     unknown = [x for x in wanted if x not in man["repos"]]
     if unknown:
         return fail("--only 에 manifest 에 없는 이름이 있음 — 아무것도 풀지 않음", unknown=len(unknown))
