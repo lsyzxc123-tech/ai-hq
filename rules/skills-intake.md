@@ -50,3 +50,9 @@ cloudflare/security-audit-skill(MIT)의 방식만 우리 말로 수용. 설치·
 5. **공급망 우선**: 워크플로·릴리스·토큰·의존성 점검을 먼저 (우리는 GitHub Actions 중심).
 6. **정기 재점검**: 같은 점검을 반복하면 새 발견이 나오므로 분기마다 1회.
 버린 것: Claude-BugHunter(공격용 도구 묶음·설치 스크립트가 홈 폴더에 복사·HackerOne 토큰 입력), dsh-our-free-model(제3자 무료 게이트웨이에 프롬프트 전송·원격 자동 업데이트·공개 토큰), sherlock(남의 계정 추적, 용도 아님), OpenMausBot·t3code(원격 에이전트 조종, 서버 확보 뒤 필요할 때 재검토), hallmark(Impeccable과 겹침, 12-08 디자인 스킬 흡수로 충분), hyperframes(보류 유지: 영상 파이프라인은 기존 엔진 사용).
+
+## G. Claude Code 도구 4개 (12-15, 설치 없음)
+Agent Skills(addyosmani, MIT)·Context7·21st.dev MCP·Strix 를 읽기만 하고 판정: Agent Skills 아이디어만 수용, Context7 보류, 21st.dev 버림, Strix 보류(Docker·LLM 키 필요, 비용 UNKNOWN=BLOCKED_COST_UNVERIFIED). 수용한 규칙 3줄:
+1. **공식 문서 근거 먼저**: 외부 도구·API·규칙을 정할 때 공식 문서를 읽고 출처를 적은 뒤 결정. 기억으로 쓰지 않는다 (source-driven).
+2. **새 맥락 반박 검토**: 판단이 큰 결정은 만든 쪽이 아닌 다른 세션이 "깨 보려고" 한 번 본다. 기존 GPT 독립 검토·위 F-1과 같은 뜻이며 B/C등급은 자체 세션으로 갈음 (doubt-driven).
+3. **디버깅 5단계**: 재현 → 좁히기 → 줄이기 → 수정 → 재발 방지 시험. 같은 오류 3번이면 명령 반복 대신 가설을 바꾸거나 막힌 점을 보고 (debugging-and-error-recovery).
