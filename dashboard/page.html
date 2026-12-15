@@ -521,6 +521,12 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 .hq-aiq .b{height:8px;border-radius:99px;background:#12233b;overflow:hidden}.hq-aiq .b span{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#2a8fb0,var(--ds-accent))}
 .hq-aiq .q.old{opacity:.45}.hq-aiq .q.old .b span{background:var(--ds-fg-3)}
 .hq-aiq .b.unk{background:repeating-linear-gradient(135deg,#142640 0 6px,#0f1d33 6px 12px)}
+/* 2차: 표형 숫자·터치 타깃·상태 막대 선명도 (화면만) */
+.hq td,.hq th,.hq code,.hq .v,.hq-kpi .v,.ds-kpis b,.hq-aiq .r span{font-variant-numeric:tabular-nums}
+.hq code,.hq .sha{font-family:var(--ds-mono);font-size:.92em}
+@container (max-width:640px){.hq-pill,.hq-btn,.hq-ext,.hq summary{min-height:44px}.hq-pill{padding-inline:16px}}
+.hq-card:hover{border-color:var(--ds-line-2)}
+.hq a:focus-visible,.hq button:focus-visible,.hq-pill:focus-visible{outline:2px solid var(--ds-accent);outline-offset:2px}
 </style>
 
 <div class='hq'>
