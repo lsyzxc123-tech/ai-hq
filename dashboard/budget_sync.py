@@ -50,15 +50,21 @@ def check(reg, projects_text, config_text=None):
     limits = project_limits(projects_text)
     for u in registry.units(reg):
         lim = (u.get("budget") or {}).get("monthly_usd")
-        if not isinstance(lim, (int, float)) or isinstance(lim, bool) or u.get("type") != "project" or u["name"] not in limits:
+        if not isinstance(lim, (int, float)) or isinstance(lim, bool) or u["name"] not in limits:
             continue
         shown = first_amount(limits[u["name"]])
         if shown is None:
             continue  # 글자 칸이 비어 있으면 화면은 기본 한도를 씀(명부 값과 비교할 게 없음)
         if shown != float(lim):
             err.append(f"{u['id']}: projects.md 월 한도 ${shown:g} ≠ 명부 ${float(lim):g} — 한 곳만 고치면 화면이 어긋남, 같이 고칠 것")
-    pta = registry.by_id(reg).get("pta") or {}
-    b = pta.get("budget") or {}
+    # PTA 는 '유튜브' 부서 밑 채널이라 한도는 상위(유튜브)에서 상속: 가장 가까운 한도 있는 조상
+    byid = registry.by_id(reg)
+    node, b = byid.get("pta") or {}, {}
+    while node:
+        b = node.get("budget") or {}
+        if b.get("monthly_usd") is not None:
+            break
+        node = byid.get(node.get("parent"))
     if config_text is None:
         notrun.append("PTA 코드 상한 대조 NOT_RUN (pipeline 저장소 폴더 없음)")
     else:
@@ -66,9 +72,9 @@ def check(reg, projects_text, config_text=None):
         if caps["monthly"] is None:
             notrun.append("PTA 코드 상한 대조 NOT_RUN (CAP_PER_MONTH 를 못 읽음)")
         elif caps["monthly"] != float(b.get("monthly_usd") or 0):
-            warn.append(f"pta: 코드 월 상한 ${caps['monthly']:g} ≠ 명부 ${b.get('monthly_usd')} (코드 PR 머지 전이거나 명부가 낡음)")
+            warn.append(f"pta(유튜브 한도): 코드 월 상한 ${caps['monthly']:g} ≠ 명부 ${b.get('monthly_usd')} (코드 PR 머지 전이거나 명부가 낡음)")
         if b.get("per_video_usd") is not None and caps["per_video"] is not None and caps["per_video"] != float(b["per_video_usd"]):
-            warn.append(f"pta: 코드 영상당 상한 ${caps['per_video']:g} ≠ 명부 ${b['per_video_usd']}")
+            warn.append(f"pta(유튜브 한도): 코드 영상당 상한 ${caps['per_video']:g} ≠ 명부 ${b['per_video_usd']}")
     return err, warn, notrun
 
 

@@ -194,11 +194,26 @@ units:
       - {name: oci-auto-retry, kind: 핵심, visibility: public, roadmap: docs/로드맵.md, note: OCI 무료 서버 자동 확보}
     tokens: []
 
+  - id: youtube
+    name: 유튜브
+    type: company
+    parent: hq
+    aliases: [유튜브 부서, YouTube]
+    role: 본사 산하 유튜브 채널 운영 조직. 채널마다 하위 항목 하나씩 (지금은 Price Tag Atlas 하나, 다른 채널은 명부에 항목만 더하면 됨)
+    capabilities: [채널 운영, 영상 제작·게시, 채널 비용 한도]
+    status: active
+    claude_project: pta-main
+    owner: lsyzxc123-tech
+    policies: [price-tag-atlas/CLAUDE.md]
+    budget: {monthly_usd: 70, per_video_usd: 5, note: "API 전용 상한(구독 제외), 유튜브 부서 전체 한도 — 오너 승인 2026-12-15 월 70·영상당 5 (price-tag-atlas-pipeline #71), 사용자 12-15 '다른 채널도 만들 것이니 PTA 가 아니라 유튜브로'"}
+    threads: []
+    repos: []
+
   - id: pta
     name: Price Tag Atlas (유튜브)
     type: project
-    parent: hq
-    aliases: [유튜브, PTA, price-tag-atlas]
+    parent: youtube
+    aliases: [PTA, price-tag-atlas, Price Tag Atlas]
     role: 공공 통계로 생활 물가를 해설하는 유튜브 채널을 자동 운영
     capabilities: [기획, 대본, 렌더링, 예약 게시, 분석]
     status: active
@@ -209,7 +224,7 @@ units:
     exceptions:
       - {key: merge, value: 시험 통과 후 자동, approved_by: 오너, date: "2026-12-02",
          source: price-tag-atlas/CLAUDE.md 핵심 4줄 (PR 은 시험 통과 확인 후 Claude 가 머지하고 사후 보고)}
-    budget: {monthly_usd: 70, per_video_usd: 5, note: "API 전용 상한(구독 제외), 오너 승인 2026-12-15 월 70·영상당 5 (price-tag-atlas-pipeline #71)"}
+    budget: {monthly_usd: null}   # 한도는 상위 '유튜브' 에서 상속 (월 70·영상당 5)
     roadmap_section: Price Tag Atlas (유튜브)
     threads: []
     repos:
