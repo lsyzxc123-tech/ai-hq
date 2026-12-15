@@ -1,7 +1,7 @@
 """결함 삽입(mutation) 시험: 소스 파일에 작은 결함을 하나씩 넣고, 그 파일을 덮는 시험이 잡아내는지 본다.
 원본 저장소는 건드리지 않고 임시 복사본에서만 고친다. 결과: killed / survived / timeout / equivalent_skipped.
 survived = 시험이 결함을 못 잡음(= 그 줄은 실제로는 보호되지 않음). 점수 = killed / (killed+survived)."""
-import ast, copy, os, random, shutil, subprocess, sys, tempfile, time
+import ast, copy, os, random, re, shutil, subprocess, sys, tempfile, time
 from catalog import build
 
 CMP = {ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.Lt: ast.GtE, ast.GtE: ast.Lt, ast.Gt: ast.LtE, ast.LtE: ast.Gt,
@@ -40,8 +40,36 @@ def apply(tree, kind, idx):
     elif kind == 'ret_none': n.value = ast.Constant(value=None)
     return ast.fix_missing_locations(t)
 
+SAFE_ENV = ('PATH', 'LANG', 'LC_ALL', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR')
+SECRET_NAME = re.compile(r'(\.env|secret|token|credential|passw|\.pem$|\.key$|id_rsa|\.netrc)', re.I)
+
+def clean_env(home):
+    """호출자 환경을 넘기지 않는다: 허용 목록 변수만, HOME 은 빈 임시 폴더. (비밀값·gh 토큰·SSH 설정이 시험 코드에 닿지 않게)"""
+    env = {k: os.environ[k] for k in SAFE_ENV if k in os.environ}
+    env.update(HOME=home, USERPROFILE=home, PYTHONDONTWRITEBYTECODE='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    return env
+
+def copy_tracked(root, work):
+    """git 이 추적하는 파일만 복제한다(미추적 파일·.env 류 제외). git 저장소가 아니면 비밀 이름 모양을 뺀 나머지만."""
+    try:
+        out = subprocess.run(['git', '-C', root, '-c', 'core.quotepath=false', 'ls-files', '-z'], capture_output=True, text=True, check=True).stdout
+        files = [f for f in out.split('\0') if f]
+    except Exception:
+        files = []
+        for dp, dn, fn in os.walk(root):
+            dn[:] = [d for d in dn if d not in ('.git', '__pycache__', '.pytest_cache')]
+            files += [os.path.relpath(os.path.join(dp, f), root) for f in fn]
+    n_skip = 0
+    for f in files:
+        if SECRET_NAME.search(f): n_skip += 1; continue
+        src = os.path.join(root, f)
+        if not os.path.isfile(src) or os.path.islink(src): continue
+        dst = os.path.join(work, f); os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+    return n_skip
+
 def run_tests(root, tests, timeout):
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
+    env = clean_env(os.path.join(os.path.dirname(root), 'home'))
     t0 = time.time()
     try:
         r = subprocess.run([sys.executable, '-m', 'pytest', '-x', '-q', '-p', 'no:cacheprovider', '--no-header', *tests],
@@ -62,7 +90,8 @@ def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):
     if not tests: return {'target': target, 'status': 'NO_TESTS'}
     tmp = tempfile.mkdtemp(prefix='mut_')
     work = os.path.join(tmp, 'w')
-    shutil.copytree(root, work, ignore=shutil.ignore_patterns('__pycache__', '.pytest_cache'))
+    os.makedirs(work); os.makedirs(os.path.join(tmp, 'home'))
+    copy_tracked(root, work)
     try:
         # 기준선: 시험 파일마다 따로 돌려, 원본에서 이미 실패하는 파일(예: 의존 패키지 없음)은 빼고 알린다
         good, env_fail, secs = [], [], 0.0

@@ -75,6 +75,20 @@ class Mutation(unittest.TestCase):
         bad = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': 'import lib\ndef test_x():\n    assert False\n'}), 'lib.py')
         self.assertEqual(bad['status'], 'BASELINE_FAIL')
 
+    def test_untracked_secret_and_caller_env_never_reach_tests(self):
+        probe = ('import os, lib\n'
+                 'def test_isolated():\n'
+                 '    assert "REGRESS_PROBE_TOKEN" not in os.environ\n'
+                 '    assert not os.path.exists("leak.env")\n'
+                 '    assert os.path.expanduser("~") != os.environ.get("REAL_HOME_MARK")\n'
+                 '    assert lib.limit(11) == 10\n    assert lib.limit(3) == 3\n')
+        d = mk({'lib.py': LIB, 'tests/test_lib.py': probe}, git=True)
+        open(os.path.join(d, 'leak.env'), 'w').write('x')           # 추적 안 된 비밀 모양 파일
+        os.environ['REGRESS_PROBE_TOKEN'] = 'x'
+        try: r = mutate.run(d, 'lib.py', max_mutants=3)
+        finally: del os.environ['REGRESS_PROBE_TOKEN']
+        self.assertEqual(r['status'], 'OK', r)                       # 기준선이 통과 = 시험 안에서 위 단언이 모두 참
+
     def test_target_without_tests(self):
         d = mk({'lib.py': LIB, 'x.py': 'A = 1\n', 'tests/test_lib.py': 'import lib\n'})
         self.assertEqual(mutate.run(d, 'x.py')['status'], 'NO_TESTS'); self.assertEqual(mutate.run(d, 'nope.py')['status'], 'NOT_A_SOURCE')
