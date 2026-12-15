@@ -158,7 +158,7 @@ class Loop(unittest.TestCase):
         return paths, [self.session(f"hook{i}") for i in range(n)]
 
     def run_all(self, sessions, paths, tries=b.RETRY_MAX):
-        return [b.claim_with_retry(d, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, max_tries=tries, check_clock=False)
+        return [b.claim_with_retry(d, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, max_tries=tries, time_fn=lambda: NOW)
                 for d, p in zip(sessions, paths)]
 
     def test_burst_of_eight_records_all_claimed_no_dupes(self):
@@ -192,8 +192,8 @@ class Loop(unittest.TestCase):
     def test_retry_does_not_claim_if_file_changed_or_dup(self):
         p = self.gpt_posts("2026-12-15-gpt-r0.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-00", reply_to="", reply_to_ref=""))
         a, c = self.session("a"), self.session("c")
-        self.assertTrue(b.claim_with_retry(a, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, check_clock=False)[1])
-        r = b.claim_with_retry(c, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, check_clock=False)  # 같은 건 뒤늦게
+        self.assertTrue(b.claim_with_retry(a, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, time_fn=lambda: NOW)[1])
+        r = b.claim_with_retry(c, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, time_fn=lambda: NOW)  # 같은 건 뒤늦게
         self.assertEqual((r[0], r[1]), (b.DUPLICATE, False))
         self.assertEqual(len(self.claims_on_remote(p)), 1)
 
@@ -216,7 +216,7 @@ class Loop(unittest.TestCase):
         waits = []
         vals = iter([0.1, 0.9, 0.5, 0.2, 0.7, 0.3, 0.6, 0.4])
         for d, p in zip(sess, paths):
-            b.claim_with_retry(d, p, NOW, origin_re=None, heads_fn=self.heads, sleep=waits.append, rand=lambda: next(vals), check_clock=False)
+            b.claim_with_retry(d, p, NOW, origin_re=None, heads_fn=self.heads, sleep=waits.append, rand=lambda: next(vals), time_fn=lambda: NOW)
         self.assertGreater(len(set(waits)), 1)
 
     @unittest.skipIf(sys.platform == "win32", "셸 래퍼 git 은 POSIX 만")
@@ -228,10 +228,10 @@ class Loop(unittest.TestCase):
         real = shutil.which("git")
         wrap.write_text(f'#!/bin/sh\n"{real}" "$@"; rc=$?\ncase " $* " in *" push "*) exit 1;; esac\nexit $rc\n')
         wrap.chmod(0o755)
-        v, ok, msg = b.claim_with_retry(d, p, NOW, git=str(wrap), origin_re=None, heads_fn=self.heads, sleep=lambda s: None, check_clock=False)
+        v, ok, msg = b.claim_with_retry(d, p, NOW, git=str(wrap), origin_re=None, heads_fn=self.heads, sleep=lambda s: None, time_fn=lambda: NOW)
         self.assertTrue(ok, msg)
         self.assertEqual(len(self.claims_on_remote(p)), 1)
-        again = b.claim_with_retry(self.session("again"), p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, check_clock=False)
+        again = b.claim_with_retry(self.session("again"), p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, time_fn=lambda: NOW)
         self.assertEqual((again[0], again[1]), (b.DUPLICATE, False))
 
     # ---- 시계 차이 경로 (사용자 12-15 21:2x: 시간 차이 결함 재점검) ----
@@ -289,19 +289,41 @@ class Loop(unittest.TestCase):
         # 시각 못 읽는 claim 은 늙은 것으로 취급 → 정기 회차 확인 대상
         self.assertEqual(len(b.stale_claims(rows, NOW)), 3)  # 읽힌 1건은 젊음, 시간대 없음·깨짐·없음 3건은 stale
 
-    def test_expires_margin_and_clock_behind_hold(self):
-        # 내 시계가 느린 경우: 보관함 HEAD 커밋 시각이 내 now 보다 오차 넘게 미래면 처리 안 함
-        real = datetime.now(timezone.utc)
-        p = self.gpt_posts("2026-12-15-gpt-clk.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-66", reply_to="", reply_to_ref="",
-                                                               expires=(real + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M+00:00")))
-        slow = b.claim_with_retry(self.session("slow"), p, real - timedelta(hours=1), origin_re=None, heads_fn=self.heads,
-                                  sleep=lambda s: None)
-        self.assertEqual((slow[0], slow[1]), (b.HOLD, False))
+    def test_untrusted_time_holds_everything(self):
+        """신뢰 시각을 못 구하면(조회 실패·내 시계와 오차 큼, 빠르든 느리든) 자동 claim 보류 — 아무것도 기록 안 함."""
+        p = self.gpt_posts("2026-12-15-gpt-clk.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-66", reply_to="", reply_to_ref=""))
+        r = b.claim_with_retry(self.session("none"), p, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, time_fn=lambda: None)
+        self.assertEqual((r[0], r[1]), (b.HOLD, False))
         self.assertEqual(len(self.claims_on_remote(p)), 0)
-        ok = b.claim_with_retry(self.session("ok"), p, real, origin_re=None, heads_fn=self.heads, sleep=lambda s: None)
-        self.assertTrue(ok[1], ok)
-        self.assertTrue(b.clock_behind(self.session("x"), real - timedelta(minutes=5)))
-        self.assertFalse(b.clock_behind(self.session("y"), real + timedelta(seconds=1)))
+
+    def test_trusted_now_parsing_and_skew_both_directions(self):
+        srv = datetime(2026, 12, 15, 13, 48, 8, tzinfo=timezone.utc)
+        hdr = "HTTP/1.1 200 OK\nDate: Tue, 15 Dec 2026 13:48:08 GMT\nX: y\n"
+        run = lambda: hdr  # noqa: E731
+        self.assertEqual(b.trusted_now(run, local=srv + timedelta(seconds=3)), srv)  # 오차 안
+        self.assertIsNone(b.trusted_now(run, local=srv + timedelta(seconds=30)))  # 내 시계가 빠름
+        self.assertIsNone(b.trusted_now(run, local=srv - timedelta(seconds=30)))  # 내 시계가 느림
+        self.assertIsNone(b.trusted_now(lambda: "HTTP/1.1 200 OK\n", local=srv))  # Date 없음
+        self.assertIsNone(b.trusted_now(lambda: "Date: 엉터리\n", local=srv))  # 깨짐
+
+    def test_expiry_margin_at_write_time_and_same_timestamp(self):
+        exp = datetime(2026, 12, 14, 12, 1, 0, tzinfo=timezone.utc)  # NOW 로부터 60초 뒤 만료
+        p = self.gpt_posts("2026-12-15-gpt-exp.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-68", reply_to="", reply_to_ref="",
+                                                               expires=exp.strftime("%Y-%m-%dT%H:%M:%S+00:00")))
+        # 판정 때는 만료 전이어도, 기록 시각 기준 유효 시간(120초)이 모자라면 보류 — 판정·기록이 같은 시각 값
+        r = b.claim_with_retry(self.session("tight"), p, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, time_fn=lambda: NOW)
+        self.assertFalse(r[1], r)
+        self.assertEqual(len(self.claims_on_remote(p)), 0)
+        # 시각이 지나(판정과 기록 사이 지연 흉내) 만료 뒤가 되면 기록 안 됨
+        late = NOW + timedelta(seconds=90)
+        r = b.claim_with_retry(self.session("late2"), p, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, time_fn=lambda: late)
+        self.assertFalse(r[1], r)
+        # 여유 충분하면 기록, 줄의 at 은 사용한 시각 그대로
+        p2 = self.gpt_posts("2026-12-15-gpt-exp2.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-69", reply_to="", reply_to_ref="",
+                                                                 expires=(NOW + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S+00:00")))
+        r = b.claim_with_retry(self.session("okay"), p2, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, time_fn=lambda: NOW)
+        self.assertTrue(r[1], r)
+        self.assertEqual(self.claims_on_remote(p2)[0]["at"], "2026-12-14T12:00:00Z")
 
     def test_expires_boundary_conservative(self):
         near = (NOW + timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%S+00:00")  # 오차 안: 만료 취급

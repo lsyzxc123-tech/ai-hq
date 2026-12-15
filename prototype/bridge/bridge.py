@@ -318,20 +318,6 @@ def claim_line(path, blob, bid, now, nonce=None):
                        "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}, ensure_ascii=False)
 
 
-def clock_behind(folder, now, git="git"):
-    """내 시계가 보관함 HEAD 커밋 시각(GitHub 서버·다른 세션 시각)보다 오차 넘게 느리면 True — 모든 집계가 어긋나므로 HOLD.
-    조회 실패도 True (fail closed)."""
-    import subprocess
-    try:
-        r = subprocess.run([git, "-C", str(folder), "log", "-1", "--format=%ct", "HEAD"], capture_output=True, text=True, timeout=30)
-        ct = int(r.stdout.strip()) if r.returncode == 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        ct = None
-    if ct is None:
-        return True
-    return ct - now.timestamp() > CLOCK_SKEW_SEC
-
-
 def future_claims(rows, now):
     """now 보다 CLOCK_SKEW_SEC 넘게 미래인 bridge claim 수 (시계 앞선 세션이 60분 상한 집계를 빠져나가는 것 방지)."""
     n = 0
@@ -467,26 +453,21 @@ def main(argv=None):
         v, why = judge(Path(a.file).read_text(encoding="utf-8"), a.path)
         print(json.dumps({"verdict": v, "why": why}, ensure_ascii=False))
         return 0 if v in (FORMAT_OK, RECORD_ONLY, DUPLICATE, PLAIN_REPORT) else 1
+    if a.cmd == "claim":  # 판정·시각·claim 을 한 함수에서 같은 신뢰 시각으로 (판정 뒤 지연으로 만료 경계를 넘지 않게)
+        v, ok, msg = claim_with_retry(a.folder, a.path, only_id=a.only_id)
+        print(json.dumps({"verdict": v, "claimed": ok, "why": msg}, ensure_ascii=False))
+        return 0 if ok else 1
     now = datetime.now(timezone.utc)
-    try:  # 한 번만 읽은 bytes·그때 HEAD 로 판정부터 claim 까지 묶는다
+    try:
         data = (Path(a.folder) / a.path).read_bytes()
     except OSError:
-        print(json.dumps({"verdict": HOLD, "why": ["파일 못 읽음"], "claimed": False}, ensure_ascii=False))
+        print(json.dumps({"verdict": HOLD, "why": ["파일 못 읽음"]}, ensure_ascii=False))
         return 1
-    head = _git_head(a.folder)
     v, why = auto_judge(a.folder, a.path, now, data=data, only_id=a.only_id)
-    if not head:
+    if not _git_head(a.folder):
         v, why = HOLD, ["HEAD 조회 실패"]
-    if a.cmd == "auto":
-        print(json.dumps({"verdict": v, "why": why}, ensure_ascii=False))
-        return 0 if v in (READONLY_OK, RECORD_ONLY) else 1
-    if v not in (READONLY_OK, RECORD_ONLY):  # claim: 처리할 것만 선점
-        print(json.dumps({"verdict": v, "why": why, "claimed": False}, ensure_ascii=False))
-        return 1
-    v, ok, msg = claim_with_retry(a.folder, a.path, now, only_id=a.only_id, first=(data, head, v),
-                                   clock=lambda: datetime.now(timezone.utc))
-    print(json.dumps({"verdict": v, "claimed": ok, "why": msg}, ensure_ascii=False))
-    return 0 if ok else 1
+    print(json.dumps({"verdict": v, "why": why}, ensure_ascii=False))  # auto = 미리보기(claim 아님)
+    return 0 if v in (READONLY_OK, RECORD_ONLY) else 1
 
 
 INBOX_ORIGIN_RE = (r"https://github\.com/lsyzxc123-tech/ai-hq-inbox(\.git)?|git@github\.com:lsyzxc123-tech/ai-hq-inbox\.git"
@@ -509,15 +490,42 @@ RETRY_MAX = 3          # 같은 건 claim 재시도 상한 (판정부터 다시)
 RETRY_BACKOFF = (0.5, 1.5)  # 초, 재시도 앞 대기(상한 안에서 늘림)
 
 
-def claim_with_retry(folder, path, now, only_id=None, first=None, git="git", origin_re=INBOX_ORIGIN_RE,
-                     sleep=None, heads_fn=heads_from_gh, max_tries=RETRY_MAX, clock=None, rand=None, check_clock=True):
+MIN_VALID_SEC = 120  # claim 기록 시각 기준 만료까지 이만큼 못 남았으면 보류(원격 반영 지연 여유)
+
+
+def trusted_now(run=None, local=None):
+    """모든 세션 공통 기준 시각 = GitHub API 응답 Date 헤더(서버 시각). 내 시계와 CLOCK_SKEW_SEC 넘게 다르면(빠르든 느리든)
+    또는 조회 실패면 None → 자동 claim 보류. (HEAD 커밋 시각은 클라이언트가 적는 값이라 근거로 쓰지 않는다.)"""
+    import subprocess
+    from email.utils import parsedate_to_datetime
+    try:
+        if run:
+            out = run()
+        else:
+            r = subprocess.run(["gh", "api", "-i", "rate_limit"], capture_output=True, text=True, timeout=30)
+            out = r.stdout if r.returncode == 0 else ""
+        m = re.search(r"^date:\s*(.+)$", out, re.I | re.M)
+        t = parsedate_to_datetime(m.group(1).strip()) if m else None
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return None
+    if t is None or t.tzinfo is None:
+        return None
+    mine = local or datetime.now(timezone.utc)
+    return t.astimezone(timezone.utc) if abs((mine - t).total_seconds()) <= CLOCK_SKEW_SEC else None
+
+
+def claim_with_retry(folder, path, now=None, only_id=None, git="git", origin_re=INBOX_ORIGIN_RE,
+                     sleep=None, heads_fn=heads_from_gh, max_tries=RETRY_MAX, rand=None, time_fn=None):
     """같은 시각 여러 회신이 올라와 원격 main 이 앞서가면(경쟁 = 정상) 지우지 않고 **fast-forward 만** 받아 판정부터 다시 한다.
-    재시도 조건: 경쟁 실패(RACE_*)이고 원격이 실제로 앞섰을 때만, 최대 max_tries 번. 매번 auto_judge 를 다시 돌리므로
-    다른 세션이 이미 claim 했으면 DUPLICATE 로 끝(중복 0), 파일 bytes 가 바뀌었으면 HOLD. 다른 실패는 재시도 X.
-    반환 (판정, 선점 여부, 사유). first = (bytes, HEAD, 판정) 첫 회 판정을 이미 한 경우."""
+    재시도 조건: 경쟁 실패(RACE_*)이고 원격이 실제로 앞섰을 때만, 최대 max_tries 번. 매번 판정을 다시 하므로
+    다른 세션이 이미 claim 했으면 DUPLICATE(중복 0), 파일 bytes 가 바뀌었으면 HOLD. 다른 실패는 재시도 X.
+    시각: 시도마다 time_fn()(기본 trusted_now = GitHub 서버 시각, 내 시계와 오차 넘으면 None) 한 번만 읽어
+    **판정·집계·만료 검사·claim 줄 시각에 같은 값**을 쓴다. None 이면 HOLD(시각 오차를 확인 못 하면 자동 claim 안 함).
+    now 인자는 호환용으로 무시한다. 반환 (판정, 선점 여부, 사유)."""
     import subprocess
     import time
     sleep = sleep or time.sleep
+    time_fn = time_fn or trusted_now
     folder = Path(folder)
 
     def run(*a):
@@ -528,29 +536,24 @@ def claim_with_retry(folder, path, now, only_id=None, first=None, git="git", ori
 
     v, msg, orig_blob = HOLD, "시작 안 함", None
     for attempt in range(max_tries + 1):
-        if attempt == 0 and first:
-            data, head, v = first
-            why = [""]
-        else:
-            try:
-                data = (folder / path).read_bytes()
-            except OSError:
-                return HOLD, False, "파일 못 읽음"
-            head = _git_head(folder, git)
-            now = max(now, clock()) if clock else now  # 다른 세션 claim 시각까지 회차 상한에 세도록
-            v, why = auto_judge(folder, path, now, heads_fn=heads_fn, data=data, only_id=only_id)
-            if not head:
-                v, why = HOLD, ["HEAD 조회 실패"]
-        if check_clock and clock_behind(folder, now, git):
-            return HOLD, False, "내 시계가 보관함 HEAD 시각보다 느림·조회 실패 — 시각 집계 못 믿음, 처리 안 함"
-        now = max(now, clock()) if clock else now  # claim 줄에는 push 직전 시각을 적는다(첫 회 판정 뒤 지연 반영)
+        claim_now = time_fn()
+        if claim_now is None:
+            return HOLD, False, "신뢰할 시각 확인 불가(조회 실패 또는 내 시계 오차 큼) — 자동 claim 보류, 정기 회차가 확인"
+        try:
+            data = (folder / path).read_bytes()
+        except OSError:
+            return HOLD, False, "파일 못 읽음"
+        head = _git_head(folder, git)
+        v, why = auto_judge(folder, path, claim_now, heads_fn=heads_fn, data=data, only_id=only_id)
+        if not head:
+            v, why = HOLD, ["HEAD 조회 실패"]
         if orig_blob is None:
             orig_blob = blob_sha(data)
         elif blob_sha(data) != orig_blob:
             return HOLD, False, "재시도 중 파일 내용이 바뀜 — 처리 안 함"
         if v not in (READONLY_OK, RECORD_ONLY):
-            return v, False, "; ".join(why) if why and why[0] else "재판정 결과 처리 대상 아님"
-        ok, msg = claim_push(folder, path, now, git=git, origin_re=origin_re, expect_blob=blob_sha(data), expect_head=head)
+            return v, False, "; ".join(why) if why else "처리 대상 아님"
+        ok, msg = claim_push(folder, path, claim_now, git=git, origin_re=origin_re, expect_blob=blob_sha(data), expect_head=head)
         if ok:
             return v, True, msg + (f" (재시도 {attempt}회)" if attempt else "")
         if msg not in (RACE_FETCH, RACE_PUSH) or attempt >= max_tries:
@@ -612,7 +615,11 @@ def claim_push(folder, path, now, git="git", origin_re=INBOX_ORIGIN_RE, expect_b
         return False, "파일 못 읽음"
     if expect_blob and blob_sha(data) != expect_blob:
         return False, "판정 뒤 파일이 바뀜"
-    bid = (parse(data.decode("utf-8", "replace")) or {}).get("id", "")
+    meta = parse(data.decode("utf-8", "replace")) or {}
+    exp = _time(meta["expires"]) if meta.get("expires") else None
+    if exp is not None and (exp - now).total_seconds() < MIN_VALID_SEC:
+        return False, "만료까지 유효 시간 부족(claim 기록 시각 기준) — 처리 안 함"
+    bid = meta.get("id", "")
     with open(folder / "reports_seen.jsonl", "a", encoding="utf-8", newline="\n") as fh:
         line = claim_line(path, blob_sha(data), bid, now)
         fh.write(line + "\n")
