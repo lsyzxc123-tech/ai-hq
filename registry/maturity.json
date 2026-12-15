@@ -1,0 +1,10 @@
+{
+ "version": 1,
+ "about": "프로젝트 성숙도·종결 판정 초안의 기준. 점수·문턱은 판정 결과를 보기 전에 이 커밋으로 고정했고, 결과가 나빠도 여기서 바꿔 맞추지 않는다(바꾸려면 따로 PR·승인). 읽는 곳 dashboard/maturity.py. 공개 저장소라 수치는 점수·문턱만 적고 전략 수치·비밀값·성과 숫자는 없다.",
+ "points": {"none": 0.0, "design": 0.15, "code": 0.35, "synthetic": 0.6, "real": 1.0, "stable": 1.0},
+ "thresholds": {"stale_days": 14, "roi_floor": 0.08, "unknown_share_max": 0.34, "churn_days": 30, "churn_file_commits": 6, "churn_subject_commits": 4},
+ "dimension_weights": {"dev": 0.25, "stability": 0.25, "security": 0.2, "performance": 0.1, "automation": 0.2},
+ "levels_about": "근거 수준 design<code<synthetic<real<stable = stages.json 완료 수준 DESIGNED<IMPLEMENTED<SYNTHETIC_PASS<OPERATIONAL_PASS<STABLE. 운영 축(ops) 조건은 real 이상만 운영 준비로 센다. 성과 근거는 모의(simulated)만 받고 합성 점수가 상한.",
+ "axes_about": "완료 축 5개 = GPT 12-15 '완료 정의': implementation 구현 · test 회귀 시험 · review 독립 검토 · ops 실제 운영 검증 · handoff 롤백·인계.",
+ "projects": {}
+}
