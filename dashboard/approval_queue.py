@@ -30,6 +30,12 @@ GROUPS = ("decide", "unclassified", "hold", "working", "approved", "expired", "r
 LABEL = {"decide": "지금 대표 결정 필요", "unclassified": "분류 안 됨 (승인 필요 여부 미정)", "hold": "선행 조건·동결 대기",
          "working": "수정·검증 중 (초안)", "approved": "승인됨·실행 대기", "expired": "승인 무효·재승인 필요",
          "rejected": "거절", "failed": "조회 실패"}
+WAIT = {"ceo": "🔴 대표 결정 대기", "unknown": "❔ 분류 안 됨(대표 확인)", "gpt": "🟠 GPT 독립 검토 대기", "prior": "🔵 선행 작업·머지 대기",
+        "auto": "🟣 자동 실행 대기", "external": "⚪ 외부 환경·접근 권한 대기", "none": "대기 아님(거절)"}
+WAIT_ORDER = ("ceo", "unknown", "gpt", "prior", "auto", "external", "none")
+TAGS = {"대표": "ceo", "GPT": "gpt", "선행": "prior", "자동": "auto", "외부": "external"}
+TAG_RE = re.compile(r"\[대기:(대표|GPT|선행|자동|외부)\]")
+EXT_WORD = re.compile(r"A1|OCI|토큰|DNS|Worker|접근|권한|PC 접속|계정|환경 변수|시크릿")
 FMT = "%Y-%m-%dT%H:%M:%SZ"
 REF_RE = re.compile(r"(?<![\w/.-])(?:([\w.-]+))?#(\d{1,5})\b")
 URL_RE = re.compile(r"github\.com/%s/([\w.-]+)/pull/(\d+)" % OWNER)
@@ -91,10 +97,12 @@ def todo_refs(text, today):
                 hold = False
         else:
             hold = (when not in ("지금", "날짜 없음") and bool(HOLD_WORD.search(when))) or bool(HOLD_TASK.search(task))
+        tg = TAG_RE.search(task)
+        tag = TAGS[tg.group(1)] if tg else ""
         for r in refs:
             prev = out.get(r)
             if prev is None or (prev["hold"] and not hold):  # 같은 PR 줄이 여럿이면 대표가 볼 일이 하나라도 있으면 우선
-                out[r] = {"when": when, "hold": hold, "task": task[:80]}
+                out[r] = {"when": when, "hold": hold, "task": task[:80], "tag": tag}
     return out
 
 
@@ -177,7 +185,38 @@ def _parse(s):
         return None
 
 
-def build(prs, failed, todos_text="", ledger_rows=None, cards=None, now=None, freezes=None):
+def wait_kind(group, t, gpt_rev, gpt_pend, head):
+    """행의 상세 상태(group) → 대기 5종 + 분류 안 됨. 원장 사실(승인됨·만료·거절)이 먼저, 그 다음 '내가 할 일' 줄의 [대기:…] 꼬리표,
+    그 다음 구조화된 근거(GPT 회신·요청, 동결, 초안). 근거가 없으면 unknown — 추측으로 대표 결정에 넣지 않는다."""
+    if group == "approved":
+        return "auto", "승인됨 → 실행 관문이 처리"
+    if group == "expired":
+        return "ceo", "승인 무효 → 대표 재승인 필요"
+    if group == "rejected":
+        return "none", "거절됨"
+    if group == "failed":
+        return "external", "조회 실패(권한·환경 확인)"
+    if t is not None and t.get("tag"):
+        return t["tag"], "할 일 표 꼬리표 [대기:…]"
+    if gpt_rev is not None and gpt_rev.get("verdict") in ("HOLD", "NO-GO") and _same(gpt_rev.get("sha"), head):
+        return "prior", "GPT HOLD(이 HEAD) → 수정 뒤 재검토"
+    if gpt_pend is not None:
+        return "gpt", "GPT 검토 요청 회신 전" + ("" if _same(gpt_pend.get("sha"), head) else " (요청 SHA≠현재 HEAD, 재요청 필요)")
+    if group == "decide":
+        return "ceo", "대표 결정 필요"
+    if group == "hold":
+        return ("external", "외부 환경·권한 조건") if t is not None and EXT_WORD.search(t.get("task", "") + t.get("when", "")) else ("prior", "동결·선행 조건")
+    if group == "working":
+        return "prior", "초안·수정 중"
+    return "unknown", "대표 결정인지 근거가 없음"
+
+
+def _same(a, b):
+    a, b = str(a or "").lower(), str(b or "").lower()
+    return bool(a) and bool(b) and len(a) >= 7 and (a == b or (len(a) < 40 and b.startswith(a)))
+
+
+def build(prs, failed, todos_text="", ledger_rows=None, cards=None, now=None, freezes=None, gpt=None):
     """→ {rows, summary, complete, at}. rows 는 열린 PR 마다 1줄 + 조회 실패 저장소마다 1줄."""
     now = now or datetime.now(timezone.utc)
     todos = todo_refs(todos_text, now.astimezone(timezone(timedelta(hours=9))).date())
@@ -237,21 +276,25 @@ def build(prs, failed, todos_text="", ledger_rows=None, cards=None, now=None, fr
             sources.append("PR 메타")
         if c is not None and "요청 카드" not in sources:
             sources.append("요청 카드")
+        gk = f"{p['repo']}#{p['number']}"
+        wk, wwhy = wait_kind(group, t, ((gpt or {}).get("rows") or {}).get(gk), ((gpt or {}).get("pending") or {}).get(gk), p["head"])
         rows.append({"repo": p["repo"], "number": p["number"], "title": p["title"][:100], "url": p["url"], "opened": p["opened"],
                      "head": p["head"], "group": group, "state": LABEL[group], "why": why, "flags": flags, "sources": sources,
-                     "request": (c or {}).get("decision") or ""})
+                     "request": (c or {}).get("decision") or "", "wait": wk, "wait_label": WAIT[wk], "wait_why": wwhy})
     for r, why in sorted(failed.items()):
         rows.append({"repo": r, "number": 0, "title": "열린 PR 목록을 못 읽음", "url": "", "opened": "", "head": "", "group": "failed",
-                     "state": LABEL["failed"], "why": why, "flags": [], "sources": [], "request": ""})
+                     "state": LABEL["failed"], "why": why, "flags": [], "sources": [], "request": "",
+                     "wait": "external", "wait_label": WAIT["external"], "wait_why": "조회 실패(권한·환경 확인)"})
     rows.sort(key=lambda x: (GROUPS.index(x["group"]), x["repo"], x["number"]))
     summary = {g: sum(1 for x in rows if x["group"] == g) for g in GROUPS}
+    waits = {k: sum(1 for x in rows if x["wait"] == k) for k in WAIT_ORDER}
     return {"at": now.strftime(FMT), "complete": not failed, "failed": sorted(failed), "open_prs": len(prs), "rows": rows,
-            "summary": summary, "effect": "none"}
+            "summary": summary, "waits": waits, "effect": "none"}
 
 
 def waiting(row):
     """기존 waiting_approval 칸에 넣을 값: 대표가 볼 일(지금 결정·분류 안 됨)이면 True."""
-    return row["group"] in ("decide", "unclassified", "expired")  # 만료·HEAD 변경은 다시 승인이 필요하므로 대기
+    return row.get("wait") in ("ceo", "unknown")  # 🔴 대표 결정 + 분류 안 됨만. GPT·선행·자동·외부 대기는 AI 내부 업무 대기
 
 
 def merge_into_prs(prs_data, model):
@@ -268,13 +311,13 @@ def merge_into_prs(prs_data, model):
             out.append(p)
             continue
         seen.add(k)
-        out.append({**p, "waiting_approval": waiting(r), "aq_group": r["group"], "aq_state": r["state"], "aq_why": r["why"],
+        out.append({**p, "waiting_approval": waiting(r), "aq_group": r["group"], "aq_state": r["state"], "aq_why": r["why"], "aq_wait": r["wait"],
                     "head": r["head"] or p.get("head", ""), "draft": bool(p.get("draft")) or r["group"] == "working"})
     for k, r in by.items():
         if k not in seen:
             out.append({"repo": r["repo"], "number": r["number"], "title": r["title"], "url": r["url"], "opened": r["opened"], "head": r["head"],
                         "waiting_approval": waiting(r), "draft": r["group"] == "working", "note": "", "no_button": False, "due": "급하지 않음",
-                        "aq_group": r["group"], "aq_state": r["state"], "aq_why": r["why"]})
+                        "aq_group": r["group"], "aq_state": r["state"], "aq_why": r["why"], "aq_wait": r["wait"]})
     return out
 
 
@@ -302,7 +345,12 @@ def model(now=None):
         freezes = json.loads((HERE.parent / "registry" / "freezes.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         freezes = None
-    m = build(prs, failed, todos, led, cards, now=now, freezes=freezes)
+    try:
+        import gpt_reviews
+        gpt = gpt_reviews.load()
+    except Exception:  # noqa: BLE001 — 못 읽으면 GPT 대기 판정만 빠짐(대표 결정으로 올리지 않고 근거 없음 = unknown 쪽으로)
+        gpt = None
+    m = build(prs, failed, todos, led, cards, now=now, freezes=freezes, gpt=gpt)
     m["requests_ok"] = req_ok
     m["ledger"] = led_status
     m["scope_repos"] = len(names)
