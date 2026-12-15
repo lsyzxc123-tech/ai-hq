@@ -196,6 +196,43 @@ class Loop(unittest.TestCase):
         self.assertEqual((r[0], r[1]), (b.DUPLICATE, False))
         self.assertEqual(len(self.claims_on_remote(p)), 1)
 
+    def test_future_clock_claims_hold(self):
+        """시계가 30초 앞선 세션의 claim 3건이 있으면 60분 집계에서 빠져 4번째가 통과하던 구멍 → HOLD."""
+        from datetime import timedelta
+        ahead = NOW + timedelta(seconds=30)
+        self.g("pull", "-q", "--ff-only", cwd=self.claude)
+        with open(self.claude / "reports_seen.jsonl", "a", encoding="utf-8", newline="\n") as fh:
+            for i in range(3):
+                fh.write(b.claim_line(f"reports/x{i}.md", "0" * 40, f"F0-GPT-REVIEW-X{i}-AAAAAA", ahead) + "\n")
+        self._push(self.claude, "미래 claim 3")
+        p = self.gpt_posts("2026-12-15-gpt-r9.md", self.review(id="F0-GPT-REVIEW-20261215-99"))
+        s = self.session("late")
+        self.assertEqual(self.step(s, p)[0], b.HOLD)
+        self.assertEqual(len(self.claims_on_remote(p)), 0)
+
+    def test_jitter_spreads_sleeps(self):
+        paths, sess = self.burst(3, "report")
+        waits = []
+        vals = iter([0.1, 0.9, 0.5, 0.2, 0.7, 0.3, 0.6, 0.4])
+        for d, p in zip(sess, paths):
+            b.claim_with_retry(d, p, NOW, origin_re=None, heads_fn=self.heads, sleep=waits.append, rand=lambda: next(vals))
+        self.assertGreater(len(set(waits)), 1)
+
+    @unittest.skipIf(sys.platform == "win32", "셸 래퍼 git 은 POSIX 만")
+    def test_push_response_lost_still_owned(self):
+        """push 는 원격에 반영됐는데 응답만 실패 → 내 claim 이 원격에 있으니 선점 성공(미기록 방치 X), 재처리 중복도 0."""
+        p = self.gpt_posts("2026-12-15-gpt-lost.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-77", reply_to="", reply_to_ref=""))
+        d = self.session("lost")
+        wrap = self.root / "gitwrap.sh"
+        real = shutil.which("git")
+        wrap.write_text(f'#!/bin/sh\n"{real}" "$@"; rc=$?\ncase " $* " in *" push "*) exit 1;; esac\nexit $rc\n')
+        wrap.chmod(0o755)
+        v, ok, msg = b.claim_with_retry(d, p, NOW, git=str(wrap), origin_re=None, heads_fn=self.heads, sleep=lambda s: None)
+        self.assertTrue(ok, msg)
+        self.assertEqual(len(self.claims_on_remote(p)), 1)
+        again = b.claim_with_retry(self.session("again"), p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None)
+        self.assertEqual((again[0], again[1]), (b.DUPLICATE, False))
+
 
 if __name__ == "__main__":
     unittest.main()

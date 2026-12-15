@@ -308,6 +308,20 @@ def claim_line(path, blob, bid, now, nonce=None):
                        "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}, ensure_ascii=False)
 
 
+CLOCK_SKEW_SEC = 10  # 다른 세션 시계가 이만큼 넘게 앞서면 최근 60분 집계를 믿을 수 없음 → HOLD
+
+
+def future_claims(rows, now):
+    """now 보다 CLOCK_SKEW_SEC 넘게 미래인 bridge claim 수 (시계 앞선 세션이 60분 상한 집계를 빠져나가는 것 방지)."""
+    n = 0
+    for r in rows:
+        if isinstance(r, dict) and r.get("claim") == "bridge":
+            t = _time(str(r.get("at", "")).replace("Z", "+00:00"))
+            if t and (t - now).total_seconds() > CLOCK_SKEW_SEC:
+                n += 1
+    return n
+
+
 def stale_claims(rows, now):
     """claim 뒤 CLAIM_STALE_MIN 분 넘게 같은 경로의 결과 줄(claim 없는 mark)이 없는 것 → 정기 회차 확인 대상."""
     out = []
@@ -388,6 +402,8 @@ def auto_judge(folder, path, now=None, heads_fn=heads_from_gh, data=None, only_i
     by_path, (today, recent), rows = sf
     if path in by_path:
         return DUPLICATE, ["이미 claim·처리된 경로"]
+    if future_claims(rows, now):
+        return HOLD, ["미래 시각 claim 있음(시계 어긋남) — 상한 집계 못 믿음, 정기 회차가 확인"]
     known, dup = known_from(folder)
     m = parse(text) or {}
     bid = m.get("id")
@@ -473,7 +489,7 @@ RETRY_BACKOFF = (0.5, 1.5)  # 초, 재시도 앞 대기(상한 안에서 늘림)
 
 
 def claim_with_retry(folder, path, now, only_id=None, first=None, git="git", origin_re=INBOX_ORIGIN_RE,
-                     sleep=None, heads_fn=heads_from_gh, max_tries=RETRY_MAX, clock=None):
+                     sleep=None, heads_fn=heads_from_gh, max_tries=RETRY_MAX, clock=None, rand=None):
     """같은 시각 여러 회신이 올라와 원격 main 이 앞서가면(경쟁 = 정상) 지우지 않고 **fast-forward 만** 받아 판정부터 다시 한다.
     재시도 조건: 경쟁 실패(RACE_*)이고 원격이 실제로 앞섰을 때만, 최대 max_tries 번. 매번 auto_judge 를 다시 돌리므로
     다른 세션이 이미 claim 했으면 DUPLICATE 로 끝(중복 0), 파일 bytes 가 바뀌었으면 HOLD. 다른 실패는 재시도 X.
@@ -522,8 +538,17 @@ def claim_with_retry(folder, path, now, only_id=None, first=None, git="git", ori
             return v, False, "원격이 fast-forward 아님 — 처리 안 함"
         if _git_head(folder, git) == head:
             return v, False, msg + " (원격이 앞서지 않아 재시도 안 함)"
-        sleep(RETRY_BACKOFF[min(attempt, len(RETRY_BACKOFF) - 1)])
+        import random  # 같은 백오프로 다시 부딪치지 않게 세션마다 지연 분산
+        sleep(RETRY_BACKOFF[min(attempt, len(RETRY_BACKOFF) - 1)] * (rand or random.random)() * 2)
     return v, False, msg
+
+
+def _claim_landed(run, nonce):
+    """push 응답만 유실됐을 때: 원격 main 의 reports_seen.jsonl 에 내 nonce 줄이 있으면 내가 선점한 것."""
+    if run("fetch", "-q", "origin", "main").returncode:
+        return False
+    r = run("show", "FETCH_HEAD:reports_seen.jsonl")
+    return r.returncode == 0 and f'"nonce": "{nonce}"' in r.stdout
 
 
 def claim_push(folder, path, now, git="git", origin_re=INBOX_ORIGIN_RE, expect_blob=None, expect_head=None):
@@ -565,12 +590,15 @@ def claim_push(folder, path, now, git="git", origin_re=INBOX_ORIGIN_RE, expect_b
         return False, "판정 뒤 파일이 바뀜"
     bid = (parse(data.decode("utf-8", "replace")) or {}).get("id", "")
     with open(folder / "reports_seen.jsonl", "a", encoding="utf-8", newline="\n") as fh:
-        fh.write(claim_line(path, blob_sha(data), bid, now) + "\n")
+        line = claim_line(path, blob_sha(data), bid, now)
+        fh.write(line + "\n")
     if run("add", "reports_seen.jsonl").returncode or run("diff", "--cached", "--name-only").stdout.split() != ["reports_seen.jsonl"] \
             or run("commit", "-q", "-m", f"bridge claim {bid}").returncode:
         run("reset", "-q", "--hard", base)
         return False, "커밋 실패·바뀐 파일이 reports_seen.jsonl 하나가 아님"
     p = run("push", "-q", "--porcelain", "origin", "HEAD:main")
+    if p.returncode != 0 and _claim_landed(run, json.loads(line)["nonce"]):
+        return True, "push 응답은 실패였으나 원격에 내 claim 이 있음 — 선점 성공, 처리 진행"
     if p.returncode != 0 or "[up to date]" in p.stdout:  # 거절·시간 초과·이미 같은 커밋 = 내 선점 아님 (재시도 X)
         run("reset", "-q", "--hard", base)
         return False, RACE_PUSH if p.returncode != 0 else "push 불확실(이미 같은 커밋) — 처리 안 함, 재시도 안 함"
