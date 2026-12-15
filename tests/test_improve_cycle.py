@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "prototype" / "improve_loop"))
 import cycle, loop, pipeline  # noqa: E402
-from test_improve_pipeline import STRONG, make_repo, cand, reviewer_ok  # noqa: E402
+from test_improve_pipeline import STRONG, make_repo, cand, reviewer_ok, need_iso  # noqa: E402
 
 DAY = 86400_000
 
@@ -48,11 +48,20 @@ class Cycle:
         s3 = self.run_(rows=s1["memory_rows"], now=(1000 + 29) * DAY, session="s3")
         self.assertIn("effect", s3["ledger"].rows[-1])                                          # 28일 뒤엔 다시 평가 가능(기준은 그대로)
 
+    @need_iso
     def test_good_idea_stops_at_awaiting_approval(self):
         r = self.run_(true=0.15)
         self.assertEqual(r["outcomes"][0]["status"], "AWAITING_APPROVAL")
         self.assertIsNone(r["ledger"].rows[-1]["approval_request"]["approver"])
         self.assertEqual(r["memory_rows"], [])                                                  # 승인 대기 후보는 '교훈'이 아니다
+
+    def test_without_isolation_good_idea_holds_and_leaves_no_lesson(self):
+        saved = pipeline.isolate.available
+        pipeline.isolate.available = lambda: False
+        self.addCleanup(setattr, pipeline.isolate, "available", saved)
+        r = self.run_(true=0.15)
+        self.assertEqual(r["outcomes"][0]["status"], "HOLD_NO_ISOLATION")           # 경계를 못 만들면 실행도 승인 대기도 없음
+        self.assertEqual(r["inbox"]["files"], [])
 
     def test_candidate_without_evidence_rejected_before_eval(self):
         r = cycle.run_cycle(report(), lambda h: cand("c9"), self.base, self.ports, reviewer_ok, self.mem)
@@ -71,6 +80,7 @@ class Cycle:
         r = self.run_()
         self.assertNotIn("승인해", str(r["memory_rows"]) + str(r["ledger"].rows) + str(r["hypotheses"]))
 
+    @need_iso
     def test_ledger_chain_and_no_outside_states(self):
         r = self.run_(true=0.15)
         self.assertTrue(r["ledger"].verify())
