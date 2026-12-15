@@ -232,7 +232,11 @@ _ACTIVE = contextvars.ContextVar("hq_cost_active", default=None)
 # Request fields the gated client lets through. Anything else (extra_body/headers, betas, mcp_servers, container, service_tier,
 # a per-request timeout, stream=True on create) can change what is billed or how long the request lives: refused (review C-16).
 _ALLOWED_KW = frozenset({"model", "max_tokens", "messages", "system", "tools", "tool_choice", "temperature", "top_p", "top_k",
-                         "stop_sequences", "metadata", "thinking"})
+                         "stop_sequences", "metadata", "thinking", "output_config"})
+# output_config passes only as {"effort": <level>}: effort changes how many tokens are spent, never the price per token, and the
+# spend stays bounded by max_tokens (thinking counts toward it). Other keys (format adds a schema prompt to the input; task_budget
+# is a beta) stay refused. Callers that set effort (2026-12-15 survey): every PTA and venture call.
+EFFORT_LEVELS = frozenset({"low", "medium", "high", "xhigh", "max"})
 _ALLOWED_BLOCKS = frozenset({"text", "tool_use", "tool_result", "thinking", "redacted_thinking"})
 # Upper bound of input tokens from the payload itself (review C-16). The tokenizer is byte-level: a text token covers at least
 # one UTF-8 byte, so the JSON bytes of a block (escaping only adds bytes) bound its tokens. Fixed per-request, per-message and
@@ -264,6 +268,11 @@ def payload_input_bound(kw) -> int:
     extra = set(kw) - _ALLOWED_KW
     if extra:
         raise CostBlocked(f"request field(s) not allowed through the gate: {sorted(extra)}")
+    if "output_config" in kw:
+        oc = kw["output_config"]
+        if not (isinstance(oc, dict) and set(oc) == {"effort"} and isinstance(oc["effort"], str)
+                and oc["effort"] in EFFORT_LEVELS):
+            raise CostBlocked("output_config may only carry effort (low, medium, high, xhigh or max)")
     msgs = kw.get("messages")
     if not isinstance(msgs, list):
         raise CostBlocked("messages must be a list")
