@@ -1,5 +1,5 @@
 """미검증 완료 보고 방지. 보고 글(마크다운)이 '완료·통과'를 말하면서 근거가 빠졌으면 BLOCK.
-규칙: D1 검증 칸 필요 / D2 PASS 에는 시험 수·명령 + SHA / D3 보고의 SHA 가 실제 HEAD 와 같아야 함 /
+규칙: D1 검증 칸 필요 / D2 PASS 에는 시험 수·명령 + SHA / D3 보고의 SHA 가 실제 HEAD 와 같아야 하고, HEAD 를 알 때 PASS 보고에 SHA 가 없으면 BLOCK /
 D4 '전체·모두 통과' 에는 총 개수 / D5 NOT_RUN·FAIL 이 있으면 '완료' 단정 금지 / D6 영향 시험 중 보고에 안 나온 것은 미검증.
 이 도구는 보고를 막을 뿐 시험을 대신 돌리지 않는다."""
 import re
@@ -27,7 +27,8 @@ def check(text, head=None, impacted=None):
     if head:
         if shas and not any(head.startswith(s) or s.startswith(head[:7]) for s in shas):
             f.append(f'D3 보고의 SHA 가 현재 HEAD({head[:7]})와 다름 — 옛 결과일 수 있음')
-        if not shas and verdict: w.append('D3 검증 줄에 기준 SHA 가 없음')
+        if not shas and any(re.search(r'\bPASS\b', l) and not l.lstrip().startswith('#') for l in verdict):
+            f.append('D3 PASS 를 말하는데 기준 SHA 가 보고에 없음 — 어느 커밋의 결과인지 알 수 없음')
     bad = [l for l in verdict if re.search(r'\b(FAIL|NOT_RUN)\b', l)]
     if bad and re.search(r'^\s*(#+\s*)?.*(전부 완료|완료됨|작업 완료|모두 완료)', text, re.M):
         f.append('D5 FAIL/NOT_RUN 이 있는데 "완료" 로 단정')

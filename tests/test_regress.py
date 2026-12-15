@@ -132,6 +132,11 @@ class DoneCheck(unittest.TestCase):
         self.assertTrue(any(x.startswith('D3') for x in r['fail']))
         self.assertEqual(donecheck.check(self.OK, head='abc1234' + '0' * 33)['verdict'], 'ALLOW')
 
+    def test_pass_without_any_sha_blocked_when_head_known(self):
+        r = donecheck.check('검증: PASS 12 tests OK\n', head='abc1234' + '0' * 33)
+        self.assertEqual(r['verdict'], 'BLOCK'); self.assertTrue(any('D3' in x for x in r['fail']))
+        self.assertEqual(donecheck.check('검증: NOT_RUN 서버\n', head='abc1234' + '0' * 33)['verdict'], 'ALLOW')
+
     def test_all_pass_without_count_and_done_with_not_run(self):
         self.assertTrue(any(x.startswith('D4') for x in donecheck.check('전체 시험 통과\nPASS')['fail']))
         r = donecheck.check('## 작업 완료\n검증: NOT_RUN 실제 서버\n')
