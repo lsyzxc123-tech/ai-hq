@@ -554,6 +554,11 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
   </form>
   <ul class='hq-olist' data-draw='orderList' data-source='orders'></ul>
 </section>
+<section class='hq-card' id='ordersUnified'>
+  <div class='hq-h'><h2>지시 진행·결과 통합 목록</h2><p class='hq-small'>지시 큐와 작업 기록판을 지시 번호 하나로 묶은 읽기 전용 목록 · 이 목록은 승인·실행의 근거가 아님</p></div>
+  <p class='hq-small' data-draw='orderUnifiedNote' data-source='orders_unified'>—</p>
+  <ul class='hq-olist' data-draw='orderUnified' data-source='orders_unified'></ul>
+</section>
 <section class='hq-card' id='ledger'>
   <div class='hq-h'><h2>작업 기록판</h2><p class='hq-small'>지시·승인의 상태 변화를 시각·근거와 함께 남긴 변경 불가 기록 (지우거나 고치면 사슬 확인이 깨짐)</p></div>
   <p class='hq-small' data-draw='ledgerChain' data-source='ledger_chain'>—</p>
@@ -1825,6 +1830,42 @@ hq('ledgerList', (el) => {
   }));
 });
 
+// ---- 지시 진행·결과 통합 목록 (읽기 전용, 게시 때 orders_view 로 만든 자료) ----
+const UNI_STALE_H = 48;  // 접수·대기·처리 중인데 이 시간 넘게 상태가 안 바뀌면 '멈춘 지시' 로 표시
+const uniStale = (i) => ['RECEIVED', 'QUEUED', 'RUNNING'].includes(String(i.state)) && Date.now() - Date.parse(i.updated || i.at) > UNI_STALE_H * 3600e3;
+const uniView = () => { const u = dash.data('orders_unified'); return u.status === 'ok' && u.data && u.data[0] ? u.data[0] : null; };
+hq('orderUnifiedNote', (el) => {
+  const u = dash.data('orders_unified');
+  if (u.status === 'loading') return;
+  const v = uniView();
+  if (!v) return el.replaceChildren(document.createTextNode('통합 목록 자료 미수집 — 이 화면에서는 위 지시 목록만 보임 (없다는 뜻 아님).'));
+  const n = v.items.length, stale = v.items.filter((i) => uniStale(i)).length;
+  el.replaceChildren(document.createTextNode('기준 ' + fmtT(v.at) + ' · 원장 사슬 ' + (v.ledger && v.ledger.status === 'OK' ? '정상' : v.ledger && v.ledger.status === 'EMPTY' ? '비어 있음' : '⚠ 확인 못 함(' + String(v.ledger && v.ledger.status) + ') — 원장 기반 칸은 비움') + ' · ' + n + '건' + (stale ? ' · 멈춘 지시 ' + stale + '건' : '')));
+  el.classList.toggle('bad', !!(v.ledger && !['OK', 'EMPTY'].includes(v.ledger.status)) || stale > 0);
+});
+hq('orderUnified', (el) => {
+  const u = dash.data('orders_unified');
+  if (u.status === 'loading') return;
+  const v = uniView();
+  if (!v) return el.replaceChildren(mk('li', 'hq-empty', '자료 미수집'));
+  if (!v.items.length) return el.replaceChildren(mk('li', 'hq-empty', '진행 중이거나 최근에 끝난 지시가 없습니다.'));
+  const FLAG = { drift: '원장과 큐 상태가 다름', no_ledger: '원장 기록 없음', issue_mismatch: '이슈 번호 불일치', ledger_unverified: '원장 미검증' };
+  el.replaceChildren(...v.items.slice(0, 30).map((i) => {
+    const li = mk('li'), top = mk('div', 'top');
+    top.append(mk('b', null, String(i.status || i.state || '')), mk('span', 'hq-small', fmtT(i.at) + ' 접수' + (i.updated && i.updated !== i.at ? ' · ' + fmtT(i.updated) + ' 갱신' : '') + ' · ' + String(i.source || '')));
+    if (Number.isInteger(i.issue) && i.issue > 0) { const a = mk('a', 'hq-small', '이슈 #' + i.issue); a.href = 'https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/' + i.issue; a.target = '_blank'; a.rel = 'noopener noreferrer'; top.append(a); }
+    li.append(top, mk('div', 'q', String(i.title || i.id)));
+    const fl = (i.flags || []).map((f) => FLAG[f] || f);
+    if (uniStale(i)) fl.unshift('접수 뒤 ' + Math.floor((Date.now() - Date.parse(i.updated || i.at)) / 86400e3) + '일 넘게 상태 변화 없음');
+    if (fl.length) li.append(mk('div', 'hq-small bad', '⚠ ' + fl.join(' · ')));
+    if (i.timeline && i.timeline.length) li.append(mk('div', 'hq-small', '기록 ' + i.timeline.map((t) => String(t.state)).join(' → ')));
+    const a = i.answer || {};
+    for (const [k, lab] of [['reply', '답'], ['rec', '추천'], ['change', '변화']]) if (a[k]) li.append(mk('div', 'a', lab + ': ' + String(a[k])));
+    if (i.approval) li.append(mk('div', 'hq-small', '승인 요청 — 눌러서 승인하는 칸이 아님, 채팅 결정 카드에서만 결정'));
+    return li;
+  }));
+});
+
 // ---- 활동 타임라인 (머지 + 승인·보류 기록 + 지시·답) ----
 hq('timeline', (el) => {
   const m = dash.data('merged'), ds = dash.data('decisions'), od = dash.data('orders'), al = dash.data('alerts');
@@ -2052,7 +2093,7 @@ const dsState = (id) => {
   const age = at ? (Date.now() - at) / 3600e3 : null;
   return { state: age == null ? 'unknown' : age > STALE_H ? 'stale' : f.partial ? 'partial' : 'ok', age, partial: f.partial || 0 };
 };
-const DS_NAME = { runs: '실행 신호등', leaks: '공개 점검', actions_usage: 'Actions 사용량', project_status: '한 줄 보고', alerts: '알림', tokens: '토큰', prs: 'PR', costs: '비용 기록', units: '명부', roadmap_projects: '로드맵', stages: '단계 명부', gates: '관문 명부', cutover: '운영 전환', orders: '지시', todos: '할 일' };
+const DS_NAME = { runs: '실행 신호등', leaks: '공개 점검', actions_usage: 'Actions 사용량', project_status: '한 줄 보고', alerts: '알림', tokens: '토큰', prs: 'PR', costs: '비용 기록', units: '명부', roadmap_projects: '로드맵', stages: '단계 명부', gates: '관문 명부', cutover: '운영 전환', orders: '지시', orders_unified: '지시 통합 목록', todos: '할 일' };
 const prov = (src, kind, ids) => {
   const f = mk('div', 'ds-prov'); const [c, l] = KINDS[kind] || KINDS.real;
   f.append(mk('span', 'ds-badge ' + c, l), mk('span', null, '출처 ' + src));

@@ -57,12 +57,30 @@ def stage_rows():
         return {"stages": [], "gates": [], "cutover": []}
 
 
+def orders_unified_rows():
+    """지시 통합 목록(orders_view, 읽기 전용) → 자료 orders_unified. build.py 는 A2 기준선 고정 파일이라 여기서 읽는다.
+    못 읽으면 빈 칸(None): 화면은 '미수집' 으로 두고 지시 목록을 비우지 않는다. 보관함이 없으면 빈 목록 대신 None."""
+    try:
+        import orders as orders_q
+        import orders_view
+        if not (orders_q.INBOX / "orders.jsonl").exists():
+            return None
+        d = orders_view.load()
+        return {"items": d["items"], "ledger": d["ledger"], "at": d["at"]}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError) as e:
+        print("지시 통합 목록 읽기 실패:", type(e).__name__)
+        return None
+
+
 def main():
     pw = os.environ.get("HQ_DASHBOARD_PASSWORD", "")
     if len(pw) < 8:
         sys.exit("HQ_DASHBOARD_PASSWORD 가 없거나 8자 미만이라 멈춤")
     data = {n: json.loads((HERE / "data" / f"{n}.json").read_text(encoding="utf-8")) for n in NAMES}
     data.update(stage_rows())
+    ou = orders_unified_rows()
+    if ou is not None:
+        data["orders_unified"] = [ou]
     # 보기 전용 (2026-12-06): 실행·승인 토큰은 암호문에도 넣지 않는다. 자료에 토큰 이름 칸이 생기면 게시를 멈춘다
     bad = [k for k in data if k.lower() == "token" or k.lower().endswith("_token")]  # 'tokens'(만료일 표)는 값이 없어 괜찮음
     if bad:
