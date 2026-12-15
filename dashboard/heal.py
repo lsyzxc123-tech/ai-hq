@@ -37,6 +37,14 @@ ENGINES = {("swing-lab-engine", "screener.yml"), ("chart-ai-engine", "chart-ai.y
            ("earnings-ai-engine", "daily.yml"), ("ai-securities-engine", "score.yml")}
 
 
+def silence_threshold_h(gaps):
+    """예약 실행이 이 시간보다 오래 없으면 '안 돔'. 중앙 간격×2.5 만 쓰면 주말(평일만 도는 엔진)·밤사이(낮에만 도는 PTA)
+    처럼 정상으로 길게 비는 틈에 매번 오탐이 났다(12-15 실측: 실적 65시간·PTA 13시간). 최근 가장 긴 정상 틈의 1.1배도 하한으로 둔다.
+    정확한 회차별 누락 판정은 schedwatch(cron 대조)가 맡는다."""
+    med = statistics.median(gaps)
+    return max(2.5 * med, 1.1 * max(gaps), 2)
+
+
 def _t(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
@@ -67,9 +75,10 @@ def problems(repo, runs, now, private=False, default_branch="main"):
                             "event": r.get("event"), "age_min": age, "new": age <= WINDOW_MIN and not streak})
         sched = [_t(r["created_at"]) for r in wf if r.get("event") == "schedule"][:7]
         if len(sched) >= 3 and not private:  # 비공개는 무료 한도 때문에 예약을 일부러 끔 → 예약 없음은 경보 아님
-            med = statistics.median([(a - b).total_seconds() / 3600 for a, b in zip(sched, sched[1:])])
+            gaps = [(a - b).total_seconds() / 3600 for a, b in zip(sched, sched[1:])]
+            med = statistics.median(gaps)
             age_h = (now - sched[0]).total_seconds() / 3600
-            thr = max(2.5 * med, 2)
+            thr = silence_threshold_h(gaps)
             if med > 0 and age_h > thr:
                 out.append({**base, "kind": "late", "run_id": None, "attempt": 0, "event": "schedule",
                             "age_h": age_h, "thr_h": thr, "med_h": med, "new": age_h - thr <= WINDOW_MIN / 60})
