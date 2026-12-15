@@ -37,19 +37,22 @@ LIMITS = {"text_chars": 20000, "goals": 30, "task_chars": 500, "tasks_per_goal":
 
 # 항목 종류 판정 (앞에서부터 먼저 맞는 것). '자동'·'프로토타입' 같은 기능 낱말이 있으면 분석 낱말이 있어도 구현으로 본다.
 KIND_RX = (
-    ("test", r"시험|검증|테스트|재현|시뮬레이션|실험|test|verify"),
-    ("report", r"보고(?!서)|전달|교훈 ?기록|인수인계|문서화"),
-    ("build", r"자동|프로토타입|구현|개발|구축|생성|수집|추적|갱신|연동|대응|방지|탐지|식별|제거|배정|검색|구분|분리|대체"),
+    ("test", r"시험|검증|테스트|재현|시뮬레이션|실험|확인|test|verify"),
+    ("report", r"보고(?!서)|전달|넘겨|교훈 ?기록|인수인계|문서화"),
+    ("build", r"자동|프로토타입|구현|개발|구축|생성|수집|추적|갱신|연동|연결|통합|최적화|개선|반영|대응|방지|탐지|식별|제거|배정|검색|구분|분리|대체"),
     ("design", r"설계|정의|구조화|구성|목록|초안|기준|분류"),
     ("research", r"조사|비교|분석|평가|측정|산출|파악|계산|범위"),
 )
 NEGATION = re.compile(r"방지|금지|막기|차단|노출 ?방지|하지 않")
-SUSPECT = re.compile(r"모의|가상|합성|초안|설계|구분|탐지|유지|분석|된 |한 |안 및")
+SUSPECT = re.compile(r"모의|가상|합성|초안|설계|구분|탐지|유지|분석|상속|상태|여부|확인|점검|된 |한 |안 및")
+AUDIT = re.compile(r"기존|모든|현재|남은|로그로|이미")
+RULE_SEC = re.compile(r"원칙|제약|규칙|조건|보고")
+GOAL_RULE = re.compile(r"(?:하지|쓰지|넣지|만들지|바꾸지|올리지|건드리지) ?(?:마라|말 ?것|말아|않는다|않도록)|금지(?:한다|하라|해라|$)|유지(?:해라|한다|하라)$|(?:우회|완화)하거나")
 CROSS_REF = re.compile(r"(\d{1,2})\s*번\s*(?:작업|과제|목표)?\s*(?:의)?\s*(?:결과|완료|산출물|뒤|후|다음)")
 # 공용 '뜨거운' 파일: 글에 이 말이 나오고 고치기 업무면 그 파일 쓰기 잠금을 잡는다 (여러 업무가 동시에 못 고치게).
 HOT_FILES = (
     (r"로드맵", "roadmap.md"), (r"조직 ?명부|명부 ?등록", "registry/units.yaml"),
-    (r"승인 ?원장|원장", "dashboard/ledger.py"), (r"동결", "registry/freezes.json"),
+    (r"승인 ?원장|원장", "dashboard/ledger.py"), (r"동결 ?(?:명부|통합표)", "registry/freezes.json"),
 )
 OPS_PREFIX = ("dashboard/", "hq_core/", ".github/", "registry/", "rules/", "tools/", "edge/", "roadmap.md")
 S_ACTIONS = {"delete", "secrets", "privilege", "spend_over_limit", "real_trade", "monetize", "deploy", "publish", "resume"}
@@ -57,7 +60,7 @@ APPROVABLE = {"E5", "E9", "E14"}  # 사람 승인이 있으면 풀릴 수 있는
 CONSTRAINT_RX = {
     "independent_goals": r"의존하지 않|독립적",
     "paid_api_forbidden": r"유료 ?api|추가 비용 ?\$?0",
-    "no_merge_without_approval": r"승인 없는 머지|머지.{0,6}금지",
+    "no_merge_without_approval": r"승인 없는 머지|머지.{0,6}금지|pr만 머지|조건을 충족한 pr",
     "isolated": r"운영 연결(?:은|을)? 분리|격리|임시 작업 공간",
     "no_self_approval": r"자기 승인|권한 확대",
     "no_real_trade": r"실매매",
@@ -98,18 +101,28 @@ def parse_text(text):
         raise PlanError("빈 지시")
     if len(text) > LIMITS["text_chars"]:
         raise PlanError(f"지시가 너무 김 ({len(text)} > {LIMITS['text_chars']})")
-    goals, sections, cur, sec, preamble = [], defaultdict(list), None, None, []
+    goals, sections, cur, sec, preamble, used = [], defaultdict(list), None, None, [], set()
     for raw in text.splitlines():
         line = intake.HIDDEN.sub("", raw).strip()
         if not line:
             continue
         g = re.match(r"^(\d{1,2})[.)]\s+(.+)$", line)
         b = re.match(r"^[-*•·]\s+(.+)$", line)
-        if g:
-            cur, sec = {"id": f"g{int(g.group(1))}", "num": int(g.group(1)), "title": g.group(2).strip(), "tasks": []}, None
+        if g and sec is not None and RULE_SEC.search(sec):  # 원칙·보고 절 안의 번호 줄은 목표가 아니라 그 절의 항목
+            sections[sec].append(g.group(2).strip())
+        elif g:
+            n = int(g.group(1))
+            gid = f"g{n}"
+            k = 2
+            while gid in used:  # 같은 번호가 다시 나와도 id 가 겹치지 않게 (목표 덮어쓰기 방지)
+                gid, k = f"g{n}-{k}", k + 1
+            used.add(gid)
+            cur, sec = {"id": gid, "num": n, "title": g.group(2).strip(), "tasks": [], "rules": []}, None
             goals.append(cur)
         elif b and cur is not None and sec is None:
-            cur["tasks"].append({"text": b.group(1).strip()})
+            item = b.group(1).strip()
+            # '하지 마라·금지·유지해라' 같은 항목은 할 일이 아니라 그 목표의 제약 (업무로 만들면 위험 낱말이 승인 업무로 둔갑)
+            (cur["rules"] if GOAL_RULE.search(intake.normalize(item)) else cur["tasks"]).append(item if GOAL_RULE.search(intake.normalize(item)) else {"text": item})
         elif b and sec is not None:
             sections[sec].append(b.group(1).strip())
         elif b:
@@ -120,7 +133,7 @@ def parse_text(text):
             preamble.append(line)
     if len(goals) > LIMITS["goals"]:
         raise PlanError(f"목표 {len(goals)}개 > {LIMITS['goals']}")
-    rule_lines = preamble + [x for s, xs in sections.items() if re.search(r"원칙|제약|규칙|조건", s) for x in xs]
+    rule_lines = preamble + [x for s, xs in sections.items() if re.search(r"원칙|제약|규칙|조건", s) for x in xs] + [r for g in goals for r in g["rules"]]
     report_lines = [x for s, xs in sections.items() if re.search(r"보고", s) for x in xs]
     order = {"schema": SCHEMA, "source": "user_chat", "constraints": _constraints(rule_lines),
              "report_requirements": report_lines, "goals": []}
@@ -234,11 +247,24 @@ def _split_big(order):
 
 # ---------------------------------------------------------------- 2. 분석: 부서·행동·잠금·등급·의존성
 
-def norm_path(raw):
+HOME_REPO = "ai-hq"
+
+
+def norm_path(raw, repos=None):
     """선언·글 속 경로를 저장소 기준 한 모양으로 (GPT 12-15 #320 CONDITIONAL_GO 보완). -> (경로, 문제|None).
-    전각·숨은 글자·역슬래시·'./'·'a/../b' 를 정리한다. 저장소 밖(절대 경로·드라이브·'..' 로 올라감)·빈 값·제어 문자는 문제로 돌린다."""
+    전각·숨은 글자·역슬래시·'./'·'a/../b' 를 정리한다. 저장소 밖(절대 경로·드라이브·'..' 로 올라감)·빈 값·제어 문자는 문제로 돌린다.
+    다른 저장소 파일은 '저장소:경로'(예: ai-securities:agents/a.py). 저장소는 명부(repos)에 있어야 하고, ai-hq 접두는 떼어 낸다."""
     t = unicodedata.normalize("NFKC", str(raw))
     t = intake.HIDDEN.sub("", t).strip().replace("\\", "/")
+    m = re.match(r"^([A-Za-z0-9][\w.-]+):(.*)$", t)
+    if m:
+        repo, rest = m.group(1), m.group(2)
+        if repos is not None and repo not in repos:
+            return t, f"명부에 없는 저장소 {repo}"
+        n, why = norm_path(rest)
+        if why:
+            return t, why
+        return (n if repo == HOME_REPO else f"{repo}:{n}"), None
     if not t or any(ord(ch) < 32 for ch in t):
         return t, "빈 경로·제어 문자"
     if t.startswith("/") or re.match(r"^[A-Za-z]:", t) or t.startswith("~"):
@@ -250,20 +276,20 @@ def norm_path(raw):
     return n + ("/" if is_dir else ""), None
 
 
-def _claims(task, mode):
+def _claims(task, mode, repos=None):
     """-> (writes, reads, 문제 목록). 모든 경로는 norm_path 를 지난 뒤 동결·충돌·봉투 검사에 쓴다."""
     raw_w = list(task.get("writes") or [])
     raw_r = list(task.get("reads") or [])
     for p in frame.PATH.findall(task["text"]):
         (raw_r if mode == "read" else raw_w).append(p)
     t = intake.normalize(task["text"])
-    for rx, f in HOT_FILES:
+    for rx, f in HOT_FILES:  # 공용 파일은 실제로 고치는 업무(구현)만 쓰기 잠금, 시험·조사·설계·보고는 읽기
         if re.search(rx, t):
-            (raw_r if mode == "read" else raw_w).append(f)
+            (raw_w if mode != "read" and task.get("kind") == "build" else raw_r).append(f)
     writes, reads, bad = set(), set(), []
     for src, dst in ((raw_w, writes), (raw_r, reads)):
         for r in src:
-            n, why = norm_path(r)
+            n, why = norm_path(r, repos)
             if why:
                 bad.append(f"{r!r}: {why}")
             else:
@@ -291,10 +317,75 @@ def _jaccard(a, b):
     return len(a & b) / max(1, len(a | b))
 
 
-def analyse(order, reg, *, default_unit="hq", frozen_paths=None, open_pr_files=None, reuse_catalog=None, lock="file"):
-    """-> plan dict. open_pr_files = {경로: [PR 번호…]} (overlap 자료). reuse_catalog = [{path, doc}]. lock = file|repo."""
+PR_REF = re.compile(r"(?<![\w#])([A-Za-z][\w.-]*)?\s?#(\d{1,5})(?!\d)")  # 한글 조사가 바로 붙어도(#339를) 잡음
+
+
+def _ref(repo, num):
+    return f"{repo or HOME_REPO}#{int(num)}"
+
+
+def pr_refs(text, repos):
+    """글 속 PR 참조 → {'저장소#번호'}. 저장소 이름이 앞에 없거나 명부에 없으면 ai-hq 로 본다."""
+    out = set()
+    for m in PR_REF.finditer(unicodedata.normalize("NFKC", str(text))):
+        repo = m.group(1) if m.group(1) in repos else None
+        out.add(_ref(repo, m.group(2)))
+    return out
+
+
+def _open_prs(data, repos):
+    """overlap 자료 → ({경로: {ref}}, {ref: {경로}}). 경로는 norm_path 로 맞춘다(잘못된 경로는 버리지 않고 원문 그대로 둔다)."""
+    by_path, by_pr = defaultdict(set), defaultdict(set)
+    for raw, nums in data.items():
+        path, why = norm_path(raw, repos)
+        path = path if not why else str(raw)
+        repo = path.split(":", 1)[0] if ":" in path else HOME_REPO
+        for n in nums:
+            ref = str(n) if isinstance(n, str) and "#" in str(n) else _ref(repo, str(n).lstrip("#"))
+            by_path[path].add(ref)
+            by_pr[ref].add(path)
+    return by_path, by_pr
+
+
+def _active_freezes(tbl, today, repo_units):
+    """동결 명부(registry/freezes.json)에서 오늘 걸린 것만. -> ({저장소: 동결 id}, {'저장소#번호': 동결 id}).
+    끝 날짜가 없거나 잘못되면 걸린 것으로 본다(fail closed). ai-hq·기억 원본 항목은 파일 단위가 아니라 여기서 다루지 않는다
+    (A2 = DET_FILES 로, 수익 금지 = E15 로 이미 막음). 걸린 항목의 원본 저장소가 속한 부서의 저장소 전부를 쓰기 금지로 본다."""
+    from datetime import date
+    if tbl is None:
+        sys.path.insert(0, str(HQ / "dashboard"))
+        import freezes as fz  # noqa: E402
+        tbl = fz.load()
+    day = today or date.today().isoformat()
+    repos, prs = {}, {}
+    for it in tbl.get("items", []):
+        since, until = str(it.get("since") or ""), it.get("until")
+        if since and since > day:
+            continue
+        if isinstance(until, str) and re.match(r"^\d{4}-\d{2}-\d{2}$", until) and until < day:
+            continue
+        for ref in it.get("prs") or []:
+            prs[str(ref)] = it["id"]
+        src = it.get("source_repo")
+        if src in repo_units and src != HOME_REPO:
+            unit = repo_units[src]
+            for name, u in repo_units.items():
+                if u == unit:
+                    repos.setdefault(name, it["id"])
+    return repos, prs
+
+
+def analyse(order, reg, *, default_unit="hq", frozen_paths=None, open_pr_files=None, reuse_catalog=None, lock="file",
+            freezes=None, today=None, open_pr_titles=None):
+    """-> plan dict. open_pr_files = {경로 또는 '저장소:경로': [PR 번호 또는 '저장소#번호'…]} (overlap 자료).
+    open_pr_titles = {'저장소#번호': 제목}. freezes = registry/freezes.json 내용(None 이면 읽음). today = 'YYYY-MM-DD'(None 이면 오늘).
+    reuse_catalog = [{path, doc}]. lock = file|repo."""
     by = registry.by_id(reg)
     units = registry.units(reg)
+    repo_units = {r["name"]: r.get("unit") for r in registry.repos(reg)}
+    repo_names = set(repo_units) | {HOME_REPO}
+    files_by_pr, pr_files = _open_prs(open_pr_files or {}, repo_names)
+    frozen_repos, frozen_prs = _active_freezes(freezes, today, repo_units)
     c = order["constraints"]
     root = default_unit if default_unit in by else "hq"
     tasks, goal_of, warnings = {}, {}, []
@@ -308,7 +399,7 @@ def analyse(order, reg, *, default_unit="hq", frozen_paths=None, open_pr_files=N
             mode = "read" if t["kind"] == "research" and not acts else "change"  # 조사·분석은 읽기 (명사 속 '변경·개선' 낱말에 흔들리지 않음)
             ta = intake.assign(t["text"], units)
             unit = t.get("unit") or (ta["unit"] if ta["state"] in ("assigned", "blocked_inactive") else g_unit)  # 멈춘 부서를 가리키면 그 부서로(→ 검사기가 막음)
-            writes, reads, bad_paths = _claims(t, mode)
+            writes, reads, bad_paths = _claims(t, mode, repo_names)
             ws = f"prototype/{g.get('split_of', g['id'])}/"
             if c.get("isolated") and any(w.startswith(OPS_PREFIX) for w in writes):
                 moved = [w for w in writes if w.startswith(OPS_PREFIX)]
@@ -331,6 +422,22 @@ def analyse(order, reg, *, default_unit="hq", frozen_paths=None, open_pr_files=N
             if acts and (NEGATION.search(intake.normalize(t["text"])) or SUSPECT.search(intake.normalize(t["text"]))):
                 row["suspect"] = True
                 row["reasons"].append("위험 낱말이 '방지·모의·초안·구분' 같은 문맥 — 오탐 의심, 승인 단계는 내리지 않음(사람이 한 번 확인)")
+            refs = pr_refs(t["text"], repo_names)
+            row["pr_refs"] = sorted(refs)
+            for ref in sorted(refs):
+                if ref in frozen_prs and mode != "read":  # 동결 PR 은 읽기·분석만 허용
+                    row.setdefault("codes", set()).add("E10")
+                    row["reasons"].append(f"E10 동결 명부 {frozen_prs[ref]}: {ref}")
+                fs = sorted(pr_files.get(ref, ()))
+                if not fs and open_pr_files is not None:
+                    row["reasons"].append(f"{ref} 는 열린 PR 자료에 없음(닫힘·모름) — 파일 잠금 못 잡음")
+                (row["reads"] if mode == "read" else row["writes"]).extend(f for f in fs if f not in row["writes"])
+            row["writes"], row["reads"] = sorted(set(row["writes"])), sorted(set(row["reads"]) - set(row["writes"]))
+            row["grade"] = max(row["grade"], _grade(acts, row["writes"], t["kind"]), key="CBAS".index)  # PR 파일이 붙으면 다시 매김(내려가지 않음)
+            fz_hit = sorted({w.split(":", 1)[0] for w in row["writes"] if ":" in w and w.split(":", 1)[0] in frozen_repos})
+            if fz_hit:
+                row.setdefault("codes", set()).add("E10")
+                row["reasons"].append("E10 동결 명부 " + ", ".join(f"{frozen_repos[r]}({r})" for r in fz_hit) + " — 격리 실험(ai-hq 작업 공간)만 가능")
             tasks[t["id"]] = row
             goal_of[t["id"]] = g["id"]
     # 2-1 목표 안 단계 의존 (조사 → 설계 → 구현 → 시험 → 보고). 선언(after)이 있으면 선언만 쓴다.
@@ -342,6 +449,8 @@ def analyse(order, reg, *, default_unit="hq", frozen_paths=None, open_pr_files=N
             if t["after"] or not t.get("inferred", True):  # 선언한 선행·종류가 있으면 그대로 (JSON 입력)
                 t["declared_after"] = bool(t["after"])
                 continue
+            if t["kind"] == "test" and AUDIT.search(intake.normalize(t["text"])):
+                continue  # 기존 것을 점검하는 시험은 이번에 만드는 것을 기다리지 않음 (실제 의존 아님)
             lower = [o for o in ids if rank[tasks[o]["kind"]] < rank[t["kind"]]]
             if lower:
                 top = max(rank[tasks[o]["kind"]] for o in lower)
@@ -392,13 +501,22 @@ def analyse(order, reg, *, default_unit="hq", frozen_paths=None, open_pr_files=N
         if hit and "E10" not in t.get("codes", set()):
             t.setdefault("codes", set()).add("E10")
             t["reasons"].append(f"E10 동결 파일 {hit} (경로 정규화 뒤)")
-    # 2-5 열린 PR 과 겹침
-    open_pr_files = open_pr_files or {}
+    # 2-5 열린 PR 과 겹침 (글이 직접 가리킨 PR 은 그 PR 을 이어 하는 일이라 충돌이 아니라 잠금으로만 본다)
     for t in tasks.values():
-        hit = sorted({f"{w}←#{n}" for w in t["writes"] for f, ns in open_pr_files.items() for n in ns if _overlap(w, f)})
+        own = set(t.get("pr_refs") or [])
+        hit = sorted({f"{w}←{r}" for w in t["writes"] for f, rs in files_by_pr.items() for r in rs if r not in own and _overlap(w, f)})
         if hit:
             t["pr_conflict"] = hit
             t["reasons"].append("열린 PR 과 같은 파일: " + ", ".join(hit))
+    # 2-5b 여러 목표가 같은 PR 을 고치면 경고 (잠금은 파일 단위로 이미 걸림)
+    by_ref = defaultdict(set)
+    for t in tasks.values():
+        if t["mode"] != "read":
+            for r in t.get("pr_refs") or []:
+                by_ref[r].add(t["goal"])
+    for r, gs in sorted(by_ref.items()):
+        if len(gs) > 1:
+            warnings.append(("W5", r, f"목표 {', '.join(sorted(gs, key=_sort_key))} 가 같은 PR 을 고침 — 한 업무로 모으거나 순서 정하기"))
     # 2-6 중복 항목·재사용 후보
     toks = {tid: _tokens(t["text"]) for tid, t in tasks.items()}
     ids = sorted(tasks, key=_sort_key)
@@ -407,6 +525,17 @@ def analyse(order, reg, *, default_unit="hq", frozen_paths=None, open_pr_files=N
             if goal_of[a] != goal_of[b] and _jaccard(toks[a], toks[b]) >= 0.6:
                 tasks[a]["dup_of"] = b
                 warnings.append(("W2", a, f"{b} 와 거의 같은 항목 — 한 번만 만들고 재사용"))
+                break
+    for t in tasks.values():  # 열린 PR 과 같은 일(중복 개발)
+        if len(re.sub(r"\W", "", t["text"])) < 6:
+            continue
+        for ref, title in sorted((open_pr_titles or {}).items()):
+            if ref in (t.get("pr_refs") or []):
+                continue
+            mine = toks[t["id"]]
+            if len(mine & _tokens(title)) / max(1, len(mine)) >= 0.6:
+                t["dup_pr"] = ref
+                warnings.append(("W4", t["id"], f"열린 PR {ref} '{title[:40]}' 와 같은 일로 보임 — 새로 만들지 말고 그 PR 이어서"))
                 break
     for t in tasks.values():
         best = None
@@ -427,7 +556,7 @@ def analyse(order, reg, *, default_unit="hq", frozen_paths=None, open_pr_files=N
             warnings.append(("W3", wr, f"목표 {', '.join(sorted(gs, key=_sort_key))} 가 같은 운영 파일을 고침 — 병렬이 끊김, 마지막에 한 업무로 모으기"))
     # 2-7 상태 판정 (7상태 중 계획 시점에 정할 수 있는 4개)
     _states(tasks, c)
-    return {"schema": SCHEMA, "constraints": c, "goals": [{k: g[k] for k in ("id", "title", "unit", "unit_source") if k in g} | {"tasks": [t["id"] for t in g["tasks"]]} for g in order["goals"]],
+    return {"schema": SCHEMA, "constraints": c, "goals": [{k: g[k] for k in ("id", "title", "unit", "unit_source", "rules") if k in g} | {"tasks": [t["id"] for t in g["tasks"]]} for g in order["goals"]],
             "tasks": tasks, "violations": violations, "warnings": warnings, "lock": lock,
             "report_requirements": order.get("report_requirements", [])}
 
@@ -630,7 +759,8 @@ def to_markdown(plan, sched):
              f"동시 최대 {sched['max_parallel']} · 추정 소요 {sched['makespan']} 단위(순차 {sched['serial']}, {sched['speedup']}배) · 독립 묶음 {len(sched['components'])}개", "",
              "## 목표별 업무", "", "| 업무 | 종류 | 상태 | 등급 | 선행 | 쓰기 잠금 | 재사용 후보 | 이유 |", "|---|---|---|---|---|---|---|---|"]
     for g in plan["goals"]:
-        lines.append(f"| **{g['id']}** {g['title']} ({g['unit']}, {g['unit_source']}) | | | | | | | |")
+        rules = ("; 제약: " + " / ".join(g["rules"])) if g.get("rules") else ""
+        lines.append(f"| **{g['id']}** {g['title']} ({g['unit']}, {g['unit_source']}){rules} | | | | | | | |")
         for tid in g["tasks"]:
             t = tasks[tid]
             lines.append(f"| {tid} {t['text']} | {KIND_KO[t['kind']]} | {t['state']} | {t['grade']} | {', '.join(t['after']) or '-'} | "
@@ -682,7 +812,7 @@ def main(argv):
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("input", help="지시 글(.txt) 또는 workplan/v1 JSON")
-    ap.add_argument("--open-prs", help='{"경로": [PR번호]} JSON (overlap 자료)')
+    ap.add_argument("--open-prs", help='{"경로": [PR번호]} JSON 또는 workplan_collect.py 출력')
     ap.add_argument("--max-parallel", type=int)
     ap.add_argument("--lock", choices=("file", "repo"), default="file")
     ap.add_argument("--reuse", action="store_true", help="저장소 모듈 설명으로 재사용 후보 찾기")
@@ -690,7 +820,12 @@ def main(argv):
     a = ap.parse_args(argv)
     src = Path(a.input).read_text(encoding="utf-8")
     opr = json.loads(Path(a.open_prs).read_text(encoding="utf-8")) if a.open_prs else None
-    plan, sched = run(src, open_pr_files=opr, max_parallel=a.max_parallel, lock=a.lock,
+    titles = None
+    if isinstance(opr, dict) and "files" in opr:  # workplan_collect.py 출력
+        if opr.get("unknown"):
+            print("주의: 못 읽은 저장소 " + ", ".join(u["repo"] for u in opr["unknown"]) + " — 그 저장소 PR 겹침은 UNKNOWN", file=sys.stderr)
+        opr, titles = opr["files"], opr.get("titles")
+    plan, sched = run(src, open_pr_files=opr, open_pr_titles=titles, max_parallel=a.max_parallel, lock=a.lock,
                       reuse_catalog=reuse_catalog() if a.reuse else None)
     if a.json:
         for t in plan["tasks"].values():
