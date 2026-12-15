@@ -495,13 +495,70 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 .ds-mx td .hq-st7+.hq-st7{margin-left:6px}
 .ds-legend .hq-st7{font-weight:500}
 .hq-dot.run{background:var(--ds-accent);opacity:1}
+/* 천축 CHEONCHUK 테마 (2026-12-15): 색·배경·머리말만 바꾼다. 자료 칸·버튼·id 는 그대로 */
+.hq{--ds-bg:#050a14;--ds-surface:#0b1628;--ds-surface-2:#10213a;--ds-line:#1c3350;--ds-line-2:#2a4a70;
+--ds-fg:#e6eefc;--ds-fg-2:#b6c4dc;--ds-fg-3:#8497b6;--ds-accent:#4fd6e8;--ds-accent-strong:#1f8fb0;--ds-accent-soft:rgba(79,214,232,.14);
+--ds-ok:#4fe0a0;--ds-warn:#e8b04f;--ds-bad:#f06a6a;--cds-chart-grid:#12233b;
+background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),var(--ds-bg)}
+.hq-head{position:relative;display:grid;width:100%;grid-template-columns:minmax(0,1fr);justify-items:center;text-align:center;gap:4px;padding:14px 0 4px}
+.hq-head .hq-ext{position:absolute;right:0;top:0}
+@container (max-width:640px){.hq-head{padding-top:48px}.hq-head .hq-ext{right:auto;left:50%;transform:translateX(-50%);white-space:nowrap}}
+.hq-eyebrow{font-size:11px;letter-spacing:.3em;color:var(--ds-fg-3);margin:0}
+.hq-head .hq-title{font-weight:300;font-size:clamp(26px,7cqi,46px);letter-spacing:.3em;margin-right:-.3em;line-height:1.15}
+.hq-core{width:96px;height:96px;position:relative;margin:4px 0}
+.hq-core i{position:absolute;inset:0;border-radius:50%;border:1px dashed #2b5a80;animation:hqsp 24s linear infinite}
+.hq-core i+i{inset:12px;border:1px solid #3b86a8;border-top-color:var(--ds-accent);animation-direction:reverse;animation-duration:16px}
+.hq-core b{position:absolute;inset:32px;border-radius:50%;background:radial-gradient(circle,#fff 0,var(--ds-accent) 30%,#2a6aa8 60%,transparent 72%);animation:hqpu 4s ease-in-out infinite}
+@keyframes hqsp{to{transform:rotate(360deg)}}@keyframes hqpu{50%{transform:scale(1.12);opacity:.8}}
+@media(prefers-reduced-motion:reduce){.hq-core i,.hq-core b{animation:none}}
+.hq-card,.hq-unit{position:relative;background:linear-gradient(180deg,var(--ds-surface),#08111f);border-radius:14px}
+.hq-card:before,.hq-card:after{content:"";position:absolute;width:12px;height:12px;border:2px solid #2d6a8a;pointer-events:none}
+.hq-card:before{left:5px;top:5px;border-right:0;border-bottom:0}.hq-card:after{right:5px;bottom:5px;border-left:0;border-top:0}
+.hq h2{letter-spacing:.04em}
+.hq-pill{border-radius:999px;min-height:36px}.hq-pill.on{background:transparent;color:var(--ds-accent);border-color:var(--ds-accent);box-shadow:0 0 12px rgba(79,214,232,.2)}
+.hq-btn{background:#0d2a3e;color:var(--ds-accent);border-color:var(--ds-accent)}
+.hq-aiq{display:grid;gap:12px}.hq-aiq .q{display:grid;gap:6px}.hq-aiq .r{display:flex;justify-content:space-between;gap:8px;font-size:13px}.hq-aiq .r em{font-style:normal;color:var(--ds-fg-3);font-size:12px}
+.hq-aiq .b{height:8px;border-radius:99px;background:#12233b;overflow:hidden}.hq-aiq .b span{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#2a8fb0,var(--ds-accent))}
+.hq-aiq .q.old{opacity:.45}.hq-aiq .q.old .b span{background:var(--ds-fg-3)}
+.hq-aiq .b.unk{background:repeating-linear-gradient(135deg,#142640 0 6px,#0f1d33 6px 12px)}
+/* 2차: 표형 숫자·터치 타깃·상태 막대 선명도 (화면만) */
+.hq td,.hq th,.hq code,.hq .v,.hq-kpi .v,.ds-kpis b,.hq-aiq .r span{font-variant-numeric:tabular-nums}
+.hq code,.hq .sha{font-family:var(--ds-mono);font-size:.92em}
+@container (max-width:640px){.hq-pill,.hq-btn,.hq-ext,.hq summary{min-height:44px}.hq-pill{padding-inline:16px}}
+.hq-card:hover{border-color:var(--ds-line-2)}
+.hq a:focus-visible,.hq button:focus-visible,.hq-pill:focus-visible{outline:2px solid var(--ds-accent);outline-offset:2px}
+/* 요약 = 진짜 요약 + 부서 카드 + 상세 시트 */
+.ds-one{display:grid;gap:var(--ds-gap)}
+.ds-units{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.ds-u{position:relative;text-align:left;font:inherit;color:var(--ds-fg);cursor:pointer;display:grid;gap:4px;align-content:start;min-height:92px;padding:12px;border-radius:12px;border:1px solid var(--ds-line);background:linear-gradient(180deg,var(--ds-surface-2),var(--ds-surface))}
+.ds-u:hover,.ds-u:focus-visible{border-color:var(--ds-accent)}
+.ds-u .tp{display:flex;justify-content:space-between;gap:6px;font-size:11px;color:var(--ds-fg-3)}.ds-u .id{font-family:var(--ds-mono);letter-spacing:.1em}
+.ds-u .bd{border:1px solid var(--ds-line-2);border-radius:99px;padding:0 8px}.ds-u.ok .bd{color:var(--ds-ok);border-color:var(--ds-ok)}.ds-u.warn .bd{color:var(--ds-warn);border-color:var(--ds-warn)}
+.ds-u .nm{font-weight:600;font-size:15px}.ds-u .ln{font-size:12px;color:var(--ds-fg-3);min-height:1.4em}
+.ds-u .br{height:5px;border-radius:9px;background:#12233b;overflow:hidden}.ds-u .br i{display:block;height:100%;background:var(--ds-accent)}.ds-u .br i.over{background:var(--ds-bad)}
+.hq-sheet{position:fixed;inset:0;z-index:100;background:rgba(2,6,14,.72);display:flex;align-items:flex-end;justify-content:center;color:var(--ds-fg)}
+.hq-sheet[hidden]{display:none}
+.hq-sheet .pn{width:min(560px,100%);max-height:88vh;overflow:auto;background:var(--ds-surface);border:1px solid var(--ds-line-2);border-radius:18px 18px 0 0;padding:18px 18px 24px;display:grid;gap:14px;font-size:14px}
+@media(min-width:700px){.hq-sheet{align-items:center}.hq-sheet .pn{border-radius:18px}}
+.hq-sheet .hd{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.hq-sheet h3{margin:2px 0 0;font-size:20px}.hq-sheet .k{font-size:12px;color:var(--ds-fg-3);letter-spacing:.06em}
+.hq-sheet .x,.hq-sheet .hq-btn,.hq-sheet .ds-more{font:inherit;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--ds-accent);background:#0d2a3e;color:var(--ds-accent);cursor:pointer}
+.hq-sheet .x{border-color:var(--ds-line-2);background:transparent;color:var(--ds-fg-2)}
+.hq-sheet .ro{margin:0;color:var(--ds-fg-2);line-height:1.5}
+.hq-sheet .ti{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.hq-sheet .tl{border:1px solid var(--ds-line);border-radius:10px;padding:8px 10px;display:grid;gap:2px}.hq-sheet .tl small{color:var(--ds-fg-3);font-size:11px}.hq-sheet .tl b{font-size:14px;font-variant-numeric:tabular-nums}
+.hq-sheet b.ok{color:var(--ds-ok)}.hq-sheet b.warn{color:var(--ds-warn)}.hq-sheet b.bad{color:var(--ds-bad)}
+.hq-sheet .rw{display:grid;gap:4px;border-top:1px solid var(--ds-line);padding-top:10px}.hq-sheet .rw>.k{font-size:12px;color:var(--ds-fg-3)}
+.hq-sheet .ls{display:grid;gap:4px}.hq-sheet .v{color:var(--ds-fg)}
+.hq-sheet .fl{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.hq-sheet .fl span{border:1px solid var(--ds-line-2);border-radius:99px;padding:2px 10px;font-size:12px}.hq-sheet .fl i{color:var(--ds-fg-3);font-style:normal}.hq-sheet .cp{margin-top:6px;font-size:12px;color:var(--ds-fg-3)}
+@container (max-width:640px){.ds-units{grid-template-columns:repeat(2,minmax(0,1fr))}.hq-core{width:56px;height:56px}.hq-core i+i{inset:7px}.hq-core b{inset:19px}.hq-head{padding-top:44px;gap:2px}.hq-head .hq-title{font-size:26px}.hq-eyebrow{display:none}.ds-u{min-height:84px;padding:10px}}
 </style>
 
 <div class='hq'>
 <div class='hq-app'>
 <div class='hq-body'>
 <header class='hq-head'>
-  <h1 class='hq-title' id='title'>AI 본사 상황판</h1>
+  <p class='hq-eyebrow'>天軸 · 모든 조직을 움직이는 중심축</p>
+  <div class='hq-core' aria-hidden='true'><i></i><i></i><b></b></div>
+  <h1 class='hq-title' id='title'>CHEONCHUK</h1>
   <a class='hq-ext' href='https://lsyzxc123-tech.github.io/ai-securities-dashboard/' target='_blank' rel='noopener noreferrer'>증권사 대시보드 ↗</a>
   <p class='hq-small' id='built'><span data-draw='builtAt' data-source='built' data-field='built_kst' data-row='0'>—</span> KST 자료 기준 · 지시 진행은 실시간</p>
 </header>
@@ -515,6 +572,11 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 <section class='hq-view' data-view='summary'>
 <div class='ds-status' role='status' data-draw='opsStatus' data-source='built alerts runs leaks actions_usage tokens prs costs'></div>
 <div class='ds-kpis' data-draw='dsKpis' data-source='prs todos cost_total costs cost_month roadmap_total cost_unknown'></div>
+<div class='ds-one'>
+<section class='hq-card'><div class='hq-h'><h2>긴급한 문제</h2><p class='hq-small'>위험 먼저 · 상위 3건</p></div><div data-draw='urgent' data-source='alerts runs leaks actions_usage tokens prs costs built'></div></section>
+<section class='hq-card'><div class='hq-h'><h2>부서</h2><p class='hq-small'>카드를 누르면 부서 상세</p></div><div class='ds-units' data-draw='unitCards' data-source='units runs repos costs prs roadmap_projects project_status'></div></section>
+</div>
+<details class='hq-fold ds-detail'><summary>더 보기: 개발 단계 · 자율 운영 · 부서 표 · 지시 · 오래된 승인</summary>
 <div class='ds-grid'>
 <section class='hq-card'><div class='hq-h'><h2>긴급한 문제</h2><p class='hq-small'>위험 먼저 · 최대 6건</p></div><div data-draw='urgent' data-source='alerts runs leaks actions_usage tokens prs costs built'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>개발 단계</h2><p class='hq-small'>AI Enterprise OS · 칸 = 완료 항목 비율</p></div><div data-draw='phases' data-source='stages gates cutover built'></div></section>
@@ -526,6 +588,7 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
   <div class='hq-h'><h2>가장 오래 기다린 승인</h2><p class='hq-small'>색 = 기다린 날수</p></div>
   <div class='hq-scroll'><table class='stack prt'><thead><tr><th>PR</th><th>부서</th><th>대기</th><th>결정</th></tr></thead><tbody data-draw='prTop' data-source='prs units'></tbody></table></div>
 </section>
+</details>
 <details class='hq-fold ds-detail'><summary>세부: 저장소별 실행 · 프로젝트 보고 · 최근 활동</summary>
 <div class='hq-folds'>
 <section class='hq-card'>
@@ -694,6 +757,13 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 </section>
 
 <section class='hq-view' data-view='cost'>
+<section class='hq-card'><div class='hq-h'><h2>AI 사용량</h2><p class='hq-small'>수동 입력 · 확인 2026-12-15 20:39 KST · 자동으로 못 읽는 값</p></div><div class='hq-aiq'><div class='q' data-reset='2026-12-15T23:20:00+09:00'><div class='r'><b>Claude Max · 현재 세션</b><span>12%</span></div><div class='b'><span style='width:12%'></span></div><div class='r'><em>오후 11:20 초기화</em></div></div><div class='q' data-reset='2026-12-20T21:00:00+09:00'><div class='r'><b>Claude Max · 이번 주</b><span>20%</span></div><div class='b'><span style='width:20%'></span></div><div class='r'><em>일요일 오후 9:00 초기화 · Claude Code 20%</em></div></div><div class='q' data-reset='2026-12-20T21:00:00+09:00'><div class='r'><b>Fable · 주간</b><span>Fable 한도의 3%</span></div><div class='b'><span style='width:3%'></span></div><div class='r'><em>주간 한도의 최대 50%</em></div></div><div class='q'><div class='r'><b>사용 크레딧</b><span>US$0 · 꺼짐</span></div><div class='b unk'></div><div class='r'><em>추가 비용 $0 통제 확인: 크레딧 사용 꺼짐</em></div></div><div class='q'><div class='r'><b>ChatGPT Plus</b><span>UNKNOWN</span></div><div class='b unk'></div><div class='r'><em>아직 확인 안 함</em></div></div></div></section>
+<script>
+/* AI 사용량 수동 값: 초기화 시각이 지나면 흐리게 + '재확인 필요' (값은 안 바꾸고 알림도 만들지 않음) */
+(() => { const now = Date.now(); document.querySelectorAll('.hq-aiq .q[data-reset]').forEach((q) => {
+  if (now > Date.parse(q.dataset.reset)) { q.classList.add('old'); const e = q.querySelector('.r:last-child em'); if (e) e.textContent = '초기화됨 · 재확인 필요 (마지막 값 ' + e.textContent + ')'; }
+}); })();
+</script>
 <div class='hq-main even'>
   <section class='hq-card' id='costs'>
     <div class='hq-h'><h2>이번 달 AI 비용</h2><p class='hq-small'>세로선 = 월 한도 (기본 $5)</p></div>
@@ -2238,7 +2308,7 @@ hq('dsKpis', (el) => {
   el.replaceChildren(
     kpi('승인 대기 PR', wait ? [String(wait.length), '개'] : ['모름'], wait == null ? 'na' : wait.length ? 'warn' : '', wait == null ? 'PR 자료 없음' : stuck ? '4일 넘음 ' + stuck + '개' : '4일 넘은 것 없음', 'approve'),
     kpi('오늘 할 일 (너)', todo == null ? ['모름'] : [String(todo), '개'], todo == null ? 'na' : todo ? 'warn' : '', '날짜 지났거나 "지금"', 'approve'),
-    kpi((month ? Number(String(month).slice(5)) + '월 ' : '') + 'AI 비용', tot == null ? ['모름'] : [usd(tot), cu.any ? '+ 모름' : ''], tot == null ? 'na' : cu.any ? 'warn' : '', cu.any ? '확인된 비용만 · 미확인: ' + cu.text : '저장소가 기록한 것만 · 세션 사용 빠짐', 'cost'),
+    kpi((month ? Number(String(month).slice(5)) + '월 ' : '') + 'AI 비용', tot == null ? ['모름'] : [usd(tot), cu.any ? '+ 모름' : ''], tot == null ? 'na' : cu.any ? 'warn' : '', (() => { const lim = unitsData().reduce((a, u) => a + (u.parent === 'hq' && u.monthly_limit > 0 ? Number(u.monthly_limit) : 0), 0); return (lim ? '부서 한도 합 ' + usd(lim) + ' · ' : '') + (cu.any ? '미확인: ' + cu.text : '기록된 것만'); })(), 'cost'),
     kpi('전체 로드맵', rm == null ? ['모름'] : [rm + '%'], rm == null ? 'na' : '', '완료 항목 비율 (작업량 아님)', 'road'));
 });
 
@@ -2247,13 +2317,13 @@ hq('urgent', (el) => {
   const list = mk('ul', 'ds-list');
   if (!builtRow()) list.append(mk('li', 'hq-empty', '자료를 아직 못 읽음'));
   else if (!is.length) list.append(mk('li', 'hq-empty', '긴급한 문제 없음 (읽은 자료 기준)'));
-  for (const x of is.slice(0, 6)) {
+  for (const x of is.slice(0, 3)) {
     const li = mk('li'); const b = mk('button', 'ds-more', '보기'); b.type = 'button'; b.onclick = () => { setView(x.view); window.scrollTo(0, 0); };
     li.append(mk('span', 'dot ' + x.lv), mk('span', 't', x.text), b);
     list.append(li);
   }
   const kids = [list];
-  if (is.length > 6) kids.push(mk('p', 'hq-small', '그 밖에 ' + (is.length - 6) + '건'));
+  if (is.length > 3) kids.push(mk('p', 'hq-small', '그 밖에 ' + (is.length - 3) + '건 · 아래 "더 보기"와 로드맵·비용 탭'));
   kids.push(prov('알림·실행 신호등·공개 점검·토큰·PR·비용 기록', 'real', ['alerts', 'runs', 'leaks', 'actions_usage', 'tokens', 'prs', 'costs']));
   el.replaceChildren(...kids);
 });
@@ -2361,6 +2431,65 @@ hq('matrix', (el) => {
 });
 
 // ---- 지시 (통합 채팅 입구): 최근 지시 3개 + 지시 화면으로 ----
+// ---- 부서 카드(UNIT) + 부서 상세 시트: 자료는 이미 화면에 쓰는 것만 (명부·실행·비용·PR·한 줄 보고). 수익은 실제 매출이 아니라 모의·실험 지표로만 표시 ----
+const firstSentence = (t, n) => { const x = String(t || '').split(/[.。]|다\s/)[0]; return x.length > n ? x.slice(0, n) + '…' : x; };
+const unitInfo = (u) => {
+  const own = reposOf(u.id), runs = (dget('runs') || []).filter((r) => own.has(String(r.repo))), repoRows = (dget('repos') || []).filter((r) => own.has(String(r.repo)));
+  const prs = (dget('prs') || []).filter((p) => own.has(String(p.repo))), wait = prs.filter((p) => p.waiting_approval === true).length;
+  const sum = monthRows().filter((r) => own.has(r.repo)).reduce((a, r) => a + Number(r.cost_usd), 0), lim = u.monthly_limit != null ? Number(u.monthly_limit) : null;
+  const ps = (dget('project_status') || []).find((x) => x.unit === u.id);
+  const hrs = runs.map((r) => r.hours_ago).filter((h) => h != null), quiet = repoRows.map((r) => r.days_quiet).filter((d) => d != null);
+  const live = hrs.some((h) => h <= 48) || quiet.some((d) => d <= 7);
+  const op = u.status === 'paused' ? ['warn', '보류'] : !hrs.length && !quiet.length ? ['', '모름'] : live ? ['ok', '움직임'] : ['warn', '조용함'];
+  return { own, runs, prs, wait, sum, lim, ps, op };
+};
+let SHEET = null, SHEET_FROM = null;
+const closeSheet = () => { if (!SHEET) return; SHEET.hidden = true; document.body.style.overflow = ''; if (SHEET_FROM && SHEET_FROM.focus) SHEET_FROM.focus(); };
+const openUnit = (u, from) => {
+  const root = document.querySelector('.hq'); if (!root) return;
+  if (!SHEET) {
+    SHEET = mk('div', 'hq-sheet'); SHEET.hidden = true;
+    const cs = getComputedStyle(root);
+    for (const k of ['--ds-bg', '--ds-surface', '--ds-surface-2', '--ds-line', '--ds-line-2', '--ds-fg', '--ds-fg-2', '--ds-fg-3', '--ds-accent', '--ds-ok', '--ds-warn', '--ds-bad', '--ds-mono']) SHEET.style.setProperty(k, cs.getPropertyValue(k));
+    SHEET.style.fontFamily = cs.fontFamily;
+    SHEET.addEventListener('click', (e) => { if (e.target === SHEET) closeSheet(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !SHEET.hidden) closeSheet(); });
+    document.body.append(SHEET);
+  }
+  SHEET_FROM = from; const i = unitInfo(u);
+  const panel = mk('div', 'pn'); panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-label', u.name + ' 상세');
+  const hd = mk('div', 'hd'); const t = mk('div'); t.append(mk('div', 'k', u.type_ko + ' · ' + (u.status_ko || u.status)), mk('h3', null, u.name));
+  const x = mk('button', 'x', '닫기'); x.type = 'button'; x.onclick = closeSheet; hd.append(t, x);
+  const row = (k, v) => { const r = mk('div', 'rw'); r.append(mk('span', 'k', k)); if (v instanceof Node) r.append(v); else r.append(mk('span', 'v', v)); return r; };
+  const tiles = mk('div', 'ti');
+  const tile = (l, v, c) => { const d = mk('div', 'tl'); d.append(mk('small', null, l), mk('b', c || '', v)); return d; };
+  tiles.append(tile('운영', i.op[1], i.op[0]), tile('이번 달 비용', usd(i.sum) + (i.lim > 0 ? ' / ' + usd(i.lim) : ''), i.lim > 0 && i.sum > i.lim ? 'bad' : ''), tile('승인 대기', String(i.wait), i.wait ? 'warn' : ''));
+  const runList = mk('div', 'ls');
+  if (!i.runs.length) runList.append(mk('span', 'v', '실행 기록 없음'));
+  for (const r of i.runs.slice(0, 3)) runList.append(mk('span', 'v', r.repo + ' · ' + ({ '초록': '정상', '빨강': '실패', '노랑': '주의', '막힘': '막힘' }[r.state] || r.state) + ' · ' + (r.last_kst || '—')));
+  const blocked = i.ps && i.ps.blocked && i.ps.blocked !== '없음' ? i.ps.blocked : '없음';
+  const flow = mk('div', 'fl'); String(u.repos || '').split(' · ').filter(Boolean).forEach((s2, n) => { if (n) flow.append(mk('i', null, '→')); flow.append(mk('span', null, s2.replace(/\s*\(.*\)/, ''))); });
+  const caps = String(u.capabilities || '').split(',').map((c) => c.trim()).filter(Boolean).slice(0, 5);
+  const sc = dget('scorecard') || []; const hasSc = JSON.stringify(sc).indexOf('"' + u.id + '"') >= 0;
+  const perf = mk('div', 'ls');
+  perf.append(mk('span', 'v', hasSc ? '모의 성과(실제 매출 아님)는 성적표 탭에서' : 'UNKNOWN · 실제 매출 0 (2027-11-25까지 수익화 금지)'));
+  if (hasSc) { const b = mk('button', 'ds-more', '성적표 →'); b.type = 'button'; b.onclick = () => { closeSheet(); setView('score'); window.scrollTo(0, 0); }; perf.append(b); }
+  const act = mk('div', 'ac'); const only = mk('button', 'hq-btn', '이 부서만 보기'); only.type = 'button'; only.onclick = () => { closeSheet(); setFilter({ unit: u.id }); setView('summary'); window.scrollTo(0, 0); }; act.append(only);
+  panel.append(hd, mk('p', 'ro', firstSentence(u.role, 90) || '—'), tiles, row('최근 실행', runList), row('막힌 점', blocked), row('진행', i.ps && i.ps.done ? firstSentence(i.ps.done, 70) : '기록 없음'), row('다음', i.ps && i.ps.todo ? firstSentence(i.ps.todo, 70) : '기록 없음'), row('성과(모의·실험)', perf), row('작동 방식', (() => { const w = mk('div'); w.append(flow); if (caps.length) w.append(mk('div', 'cp', caps.join(' · '))); return w; })()), act);
+  SHEET.replaceChildren(panel); SHEET.hidden = false; document.body.style.overflow = 'hidden'; x.focus();
+};
+hq('unitCards', (el) => {
+  const all = unitsData().filter((u) => u.parent && u.status !== 'idea' && u.status !== 'archived' && u.depth === 1);
+  if (!all.length) return el.replaceChildren(mk('p', 'hq-empty', '부서 자료 없음 (미수집)'));
+  el.replaceChildren(...all.map((u, n) => {
+    const i = unitInfo(u); const c = mk('button', 'ds-u ' + (u.status === 'paused' ? 'warn' : i.op[0])); c.type = 'button';
+    const top = mk('div', 'tp'); top.append(mk('span', 'id', 'UNIT-' + String(n + 1).padStart(2, '0')), mk('span', 'bd', i.op[1]));
+    c.append(top, mk('div', 'nm', u.name), mk('div', 'ln', i.wait ? '승인 대기 ' + i.wait + '건' : firstSentence(String(u.capabilities || '').split(',')[0], 24) || ' '));
+    if (i.lim > 0) { const b = mk('div', 'br'); const f = mk('i'); f.style.width = Math.min(100, i.sum / i.lim * 100) + '%'; if (i.sum > i.lim) f.classList.add('over'); b.append(f); c.append(b); }
+    c.onclick = () => openUnit(u, c); return c;
+  }));
+});
+
 hq('chatEntry', (el) => {
   const od = dash.data('orders'), off = dget('orders_off');
   const list = mk('ul', 'ds-list');
