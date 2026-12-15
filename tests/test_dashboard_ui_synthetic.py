@@ -44,6 +44,9 @@ const { chromium } = require('playwright');
   await p.$eval('#scoregaps button', (b) => b.click()); await p.waitForTimeout(200);
   r.scAfterFilter = await p.$$eval('#scorecard table.sc tbody tr', (l) => l.length);
   r.hiddenX = await p.$eval('#scorecard tr:not(.open) td.x', (e) => getComputedStyle(e).display);
+  await p.evaluate(() => { const t = [...document.querySelectorAll('.hq-tab')].find((e) => e.dataset.v === 'cost'); t.click(); });
+  await p.waitForTimeout(1200);
+  r.lnVisible = await p.$$eval('[data-draw="costLine"] path.ln', (l) => l.map((e) => getComputedStyle(e).opacity + '|' + getComputedStyle(e).strokeDasharray));
   r.errs = errs; console.log(JSON.stringify(r)); await b.close();
 })();
 """
@@ -68,7 +71,7 @@ class SyntheticUi(unittest.TestCase):
             (here / "data").mkdir(parents=True)
             for n in publish.NAMES:
                 (here / "data" / f"{n}.json").write_text("[]", encoding="utf-8")
-            data = {"units": UNITS, "scorecard": SCORE, "alerts": ALERTS, "built": [{"built_kst": "2099-01-01 00:00"}]}
+            data = {"units": UNITS, "scorecard": SCORE, "costs_daily": [{"date": "2026-12-01", "repo": "x-a", "cost_usd": 1.0}, {"date": "2026-12-10", "repo": "x-a", "cost_usd": 2.0}], "alerts": ALERTS, "built": [{"built_kst": "2099-01-01 00:00"}]}
             for n, v in data.items():
                 (here / "data" / f"{n}.json").write_text(json.dumps(v, ensure_ascii=False), encoding="utf-8")
             shutil.copy(HQ / "dashboard" / "page.html", here / "page.html")
@@ -103,6 +106,7 @@ class SyntheticUi(unittest.TestCase):
         self.assertTrue(r["gapGroups"][0].endswith("2건"), r["gapGroups"])  # 사유별 묶음, 건수 많은 순
         self.assertEqual(r["scAfterFilter"], 2)  # 빈 곳 버튼 → 해당 부서만
         self.assertEqual(r["hiddenX"], "none")  # 좁은 화면에선 보조 열 접힘
+        self.assertTrue(r["lnVisible"] and all(v == "1|none" for v in r["lnVisible"]), r["lnVisible"])  # 선이 실제로 보임 (예전: 점선 1px 로 안 보임)
         self.assertEqual(r["errs"], [])
 
 

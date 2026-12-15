@@ -310,8 +310,9 @@
 }
 @media (prefers-reduced-motion:no-preference){
 .hq-pie{animation:hq-ringin .9s cubic-bezier(.2,.7,.2,1) both}
-.hq-svg .ln{stroke-dasharray:1;stroke-dashoffset:1;animation:hq-draw2 1s ease-out .1s forwards}
-@keyframes hq-draw2{to{stroke-dashoffset:0}}
+.hq-svg .ln{animation:hq-draw2 .8s ease-out .1s}
+@keyframes hq-draw2{from{opacity:0}}
+.hq-bars{display:grid;gap:8px;margin:0;padding:0;list-style:none}.hq-bars li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;font-size:14px}.hq-bars .b{grid-column:1/-1;height:10px;border-radius:5px;background:color-mix(in srgb,var(--color-fg) 8%,transparent);overflow:hidden}.hq-bars .b i{display:block;height:100%;border-radius:5px}
 .hq-view:not([hidden]){animation:hq-pop .25s ease-out both}
 }
 .hq-sec{display:grid;gap:var(--cds-gap-md)}
@@ -2271,6 +2272,13 @@ const md = (n) => Number(dayStr(n).slice(5, 7)) + '/' + Number(dayStr(n).slice(8
 const niceMax = (v) => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const m = v / p; return ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((s) => m <= s) || 10) * p; };
 // series: [{name, color, ys: Map(day → 값)}], o: {x0, x1, ymax, fmt, refs, label}
 const lineChart = (series, o) => {
+  // 점이 2개 미만이면 선이 안 그려지므로 가로 막대로 대신 보여줌
+  if (!series.some((s) => [...s.ys.keys()].filter((d) => d >= o.x0 && d <= o.x1).length >= 2)) {
+    const last = series.map((s) => { const e = [...s.ys.entries()].filter(([d]) => d >= o.x0 && d <= o.x1).sort((a, b) => a[0] - b[0]).pop(); return { s, v: e ? e[1] : 0 }; }).sort((a, b) => b.v - a.v);
+    const top = Math.max(...last.map((r) => r.v), 1e-9), ul = mk('ul', 'hq-bars');
+    last.forEach((r) => { const li = mk('li'), b = mk('div', 'b'), i = mk('i'); i.style.width = Math.max(2, r.v / top * 100) + '%'; i.style.background = r.s.color; b.append(i); li.append(mk('span', null, r.s.name), mk('b', null, o.fmt(r.v, true)), b); ul.append(li); });
+    return ul;
+  }
   const W = 600, H = 220, R = 14, T = 14, B = 26;
   // 글자를 화면 크기와 상관없이 읽기 좋게: 그려질 너비를 어림해서 글자 크기를 보정
   const bw = (document.querySelector('.hq-body') || document.body).clientWidth || W, shown = Math.max(240, bw > 700 ? bw / 2 - 56 : bw - 48);
@@ -2290,7 +2298,7 @@ const lineChart = (series, o) => {
   series.forEach((s) => {
     const pts = [...s.ys.entries()].filter(([d]) => d >= o.x0 && d <= o.x1).sort((a, b) => a[0] - b[0]);
     if (!pts.length) return;
-    svg.append(sv('path', { d: pts.map(([d, v], i) => (i ? 'L' : 'M') + x(d).toFixed(1) + ' ' + y(v).toFixed(1)).join(''), class: 'ln', stroke: s.color, pathLength: 1 }));
+    svg.append(sv('path', { d: pts.map(([d, v], i) => (i ? (o.step ? 'H' + x(d).toFixed(1) + 'V' : 'L' + x(d).toFixed(1) + ' ') : 'M' + x(d).toFixed(1) + ' ') + y(v).toFixed(1)).join(''), class: 'ln', stroke: s.color, pathLength: 1 }));
     const [ld, lv] = pts[pts.length - 1]; svg.append(sv('circle', { cx: x(ld), cy: y(lv), r: 3.5, fill: s.color }));
   });
   const vl = sv('line', { class: 'vl', y1: T, y2: H - B, x1: L, x2: L }); svg.append(vl);
@@ -2349,7 +2357,7 @@ hq('actLine', (el) => {
   const top = Math.max(...ys.values(), 1);
   const refs = F.unit ? [] : [{ y: u.included, label: '무료 ' + u.included.toLocaleString('ko-KR') + '분', color: 'var(--color-bad)' }, { y: u.warn_at, label: '경고선', color: 'var(--color-warn)' }];
   const ymax = niceMax(Math.max(top, ...refs.map((r) => r.y)) * 1.05);
-  el.replaceChildren(lineChart([{ name: F.unit ? '선택한 부서' : '비공개 저장소 합계', color: LINES[0], ys }], { x0, x1: e1, ymax, fmt: (v) => Math.round(v).toLocaleString('ko-KR') + '분', refs, label: '이번 달 Actions 누적 사용 분' }));
+  el.replaceChildren(lineChart([{ name: F.unit ? '선택한 부서' : '비공개 저장소 합계', color: LINES[0], ys }], { x0, x1: e1, ymax, fmt: (v) => Math.round(v).toLocaleString('ko-KR') + '분', refs, step: true, label: '이번 달 Actions 누적 사용 분' }));
 });
 // ================= 디자인 시스템 v1 첫 화면 개요 (2026-12-07): 운영 상태 · KPI · 긴급 · 개발 단계 · 자율 운영 · 부서 상태 표 · 지시 =================
 // 원칙: 모르는 값은 0·정상으로 그리지 않는다(미수집·모름), 카드마다 출처·갱신 시각·실제/합성/추정 표시, 같은 자료를 두 번 그리지 않는다
