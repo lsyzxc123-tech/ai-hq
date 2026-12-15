@@ -267,7 +267,7 @@ def _check_anchor(rows):
         a = json.loads(f.read_text(encoding="utf-8"))
         n, h = a["n"], a["hash"]
         _need(isinstance(n, int) and not isinstance(n, bool) and n >= 0 and isinstance(h, str), "형식")
-    except (OSError, ValueError, KeyError, TypeError, LedgerError):
+    except (OSError, ValueError, KeyError, TypeError, LedgerError, RecursionError):
         raise LedgerError(f"기준점({ANCHOR_ENV}) 파일이 없거나 못 읽음 — 사람이 확인할 때까지 쓰지 않음 (처음이면 ledger.py anchor --init-n N --init-hash H)")
     at = a.get("at") if isinstance(a, dict) else None
     if at is not None:  # 기준점을 마지막으로 옮긴 시각보다 시계가 과거면 쓰지 않음 (원장 줄이 없던 기간의 시계 역행, 부분 방어 — 기준점이 최근일 때만 의미)
@@ -741,7 +741,7 @@ def _restore_marker(path):
         m = json.loads(f.read_text(encoding="utf-8"))
         _need(isinstance(m, dict) and re.fullmatch(r"[0-9a-f]{64}", str(m.get("manifest_sha256") or "")), "형식")
         _iso(m.get("backup_created_at"), "backup_created_at")
-    except (OSError, ValueError, LedgerError):
+    except (OSError, ValueError, LedgerError, RecursionError):
         raise LedgerError("복원 표시(restore.json)를 못 읽음 — 사람 확인 전까지 막음")
     return m
 
@@ -1258,7 +1258,7 @@ def main(argv=None):
             _need(a.file and a.since, "--file 과 --since 필요")
             try:
                 data = json.loads(Path(a.file).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 write_reconcile_state(PATH, None, error="원문 목록 파일을 못 읽음")
                 raise LedgerError("원문 목록을 못 읽음 — 대조 NOT_RUN")
             try:
@@ -1274,7 +1274,7 @@ def main(argv=None):
             _need(a.file, "--file 필요")
             try:
                 data = json.loads(Path(a.file).read_text(encoding="utf-8"))
-            except ValueError:
+            except (ValueError, RecursionError):
                 raise LedgerError("--file 이 JSON 이 아님")
             n_new, skipped = intake(data)
             for mid, why in skipped:
