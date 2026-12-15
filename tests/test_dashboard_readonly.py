@@ -90,7 +90,7 @@ class Publish(unittest.TestCase):
         env = {"HQ_DASHBOARD_PASSWORD": "p" * 16, "HQ_DECISION_TOKEN": env_token}
         names = publish.NAMES + list(extra or {})
         with mock.patch.object(publish, "HERE", here), mock.patch.object(publish, "NAMES", names), \
-                mock.patch.dict(os.environ, env):
+                mock.patch.object(publish, "approval_queue_model", return_value=None), mock.patch.dict(os.environ, env):
             publish.main()
         return (here.parent / "site" / "index.html").read_text(encoding="utf-8"), here
 

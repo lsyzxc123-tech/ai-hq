@@ -233,7 +233,7 @@ class V6LeakPrevention(unittest.TestCase):
         import os
         from unittest import mock
         import publish
-        with mock.patch.object(publish, "NAMES", []), \
+        with mock.patch.object(publish, "NAMES", []), mock.patch.object(publish, "approval_queue_model", return_value=None), \
                 mock.patch.object(publish, "stage_rows", lambda: {"stages": [], "run_token": "x"}), \
                 mock.patch.dict(os.environ, {"HQ_DASHBOARD_PASSWORD": "test-only-pw"}), \
                 mock.patch.object(publish, "encrypt", side_effect=AssertionError("암호화까지 가면 안 됨")):

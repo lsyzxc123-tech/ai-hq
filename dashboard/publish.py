@@ -83,12 +83,28 @@ def decision_log_rows():
         return None
 
 
+def approval_queue_model():
+    """승인 목록 공통 읽기 모델(approval_queue, 읽기 전용) → 자료 approval_queue 와 prs 의 승인 대기 칸 기준. 못 만들면 None:
+    그때는 옛 prs 자료 그대로 두되 화면이 '공통 모델 없음' 을 표시한다(빈 목록·정상으로 위장 안 함)."""
+    try:
+        import approval_queue
+        return approval_queue.model()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, RecursionError, RuntimeError) as e:
+        print("승인 목록 모델 만들기 실패:", type(e).__name__)
+        return None
+
+
 def main():
     pw = os.environ.get("HQ_DASHBOARD_PASSWORD", "")
     if len(pw) < 8:
         sys.exit("HQ_DASHBOARD_PASSWORD 가 없거나 8자 미만이라 멈춤")
     data = {n: json.loads((HERE / "data" / f"{n}.json").read_text(encoding="utf-8")) for n in NAMES}
     data.update(stage_rows())
+    aq = approval_queue_model()
+    if aq is not None:
+        import approval_queue
+        data["prs"] = approval_queue.merge_into_prs(data.get("prs"), aq)
+        data["approval_queue"] = [aq]
     dl = decision_log_rows()
     if dl is not None:
         data["decision_log"] = dl
