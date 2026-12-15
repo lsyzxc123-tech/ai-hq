@@ -134,3 +134,24 @@ class Parity317(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShadowAdapter(Base):
+    """flow/v1 ④: 실제 Router 의 자원·통계에서 읽어 lab 의 그림자 선택을 낸다. Router 상태는 바뀌지 않는다."""
+
+    def test_shadow_reads_router_and_changes_nothing(self):
+        from hq_dispatch.shadow import shadow
+        t = rtask(kind="summarize", difficulty=1, risk=1, quality=3)
+        job, _ = self.req("k1", t, allow_paid=True)
+        routed = self.route(job)
+        before = self.q.db.execute("SELECT COUNT(*) FROM routes").fetchone()[0], self.q.explain(job)
+        s = shadow(self.q, self.q.explain(job)["task"], self.c.wall, True, routed)
+        self.assertEqual(s["authority"], "none")
+        self.assertIn(s["lab"], ("sub", "api", "calc"))
+        self.assertEqual((self.q.db.execute("SELECT COUNT(*) FROM routes").fetchone()[0], self.q.explain(job)), before)
+
+    def test_shadow_respects_unapproved_resource(self):
+        from hq_dispatch.shadow import shadow
+        self.resource("sub", kind="subscription", caps=["text", "arith"], quality=3, risk=2, data=1, cost=0, approved=False)
+        s = shadow(self.q, rtask(kind="summarize", risk=1, quality=3), self.c.wall, True)
+        self.assertNotEqual(s["lab"], "sub")
