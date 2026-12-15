@@ -35,6 +35,18 @@ const { chromium } = require('playwright');
   r.sheetOpen = await p.evaluate(() => !document.querySelector('.hq-sheet').hidden);
   await p.keyboard.press('Escape');
   r.sheetClosed = await p.evaluate(() => document.querySelector('.hq-sheet').hidden);
+  await p.evaluate(() => { const t = [...document.querySelectorAll('.hq-tab')].find((e) => e.dataset.v === 'score'); t.click(); });
+  r.scRows = await p.$$eval('#scorecard table.sc tbody tr', (l) => l.length);
+  r.scThin = await p.$$eval('#scorecard tr.thin', (l) => l.length);
+  r.scBadge = await p.$$eval('#scorecard .hq-ref', (l) => l.length);
+  r.scTerm = await p.$$eval('#scorecard th[title]', (l) => l.length);
+  r.gapGroups = await p.$$eval('#scoregaps > ul > li > details > summary', (l) => l.map((x) => x.textContent));
+  await p.$eval('#scoregaps button', (b) => b.click()); await p.waitForTimeout(200);
+  r.scAfterFilter = await p.$$eval('#scorecard table.sc tbody tr', (l) => l.length);
+  r.hiddenX = await p.$eval('#scorecard tr:not(.open) td.x', (e) => getComputedStyle(e).display);
+  await p.evaluate(() => { const t = [...document.querySelectorAll('.hq-tab')].find((e) => e.dataset.v === 'cost'); t.click(); });
+  await p.waitForTimeout(1200);
+  r.lnVisible = await p.$$eval('[data-draw="costLine"] path.ln', (l) => l.map((e) => getComputedStyle(e).opacity + '|' + getComputedStyle(e).strokeDasharray));
   r.errs = errs; console.log(JSON.stringify(r)); await b.close();
 })();
 """
@@ -45,6 +57,9 @@ UNITS = [
     {"id": "b", "name": "합성 부서 B", "type": "project", "type_ko": "프로젝트", "parent": "hq", "depth": 1, "status": "paused", "status_ko": "멈춤", "health": "좋음", "role": "합성 B.", "repo_names": "x-b", "repos": "x-b", "capabilities": ""},
     {"id": "i", "name": "합성 아이디어", "type": "project", "type_ko": "프로젝트", "parent": "hq", "depth": 1, "status": "idea", "status_ko": "아이디어", "health": "—", "role": "", "repo_names": "", "repos": "", "capabilities": ""},
 ]
+SC_ROW = lambda i, n, tn: {"id": i, "name": "합성 부서 " + i.upper(), "signal": {"n": 5, "ex10": 1.234, "hit10": 55.55}, "trades": {"n": tn, "win": 40.0, "ret": -1.5}}
+SCORE = [{"min_n": 30, "cumulative": [SC_ROW("a", 5, 3), SC_ROW("b", 5, 40)], "weeks": [{"start": "2026-12-14", "end": "2026-12-20", "partial": True, "rows": [SC_ROW("a", 5, 2)]}], "models": [], "compare": [],
+          "gaps": ["합성 부서 A: 청산된 거래 3건 — 표본 적음(30건 미만)", "합성 부서 B: 청산된 거래 1건 — 표본 적음(30건 미만)", "합성 부서 A: 기록 없음"], "notes": []}]
 ALERTS = [{"at": "2026-12-15T00:00:00Z", "kind": "경보", "repo": f"x-{i}", "text": "신호등 빨강 — 합성 경보 %d" % i} for i in range(6)]
 
 
@@ -56,7 +71,7 @@ class SyntheticUi(unittest.TestCase):
             (here / "data").mkdir(parents=True)
             for n in publish.NAMES:
                 (here / "data" / f"{n}.json").write_text("[]", encoding="utf-8")
-            data = {"units": UNITS, "alerts": ALERTS, "built": [{"built_kst": "2099-01-01 00:00"}]}
+            data = {"units": UNITS, "scorecard": SCORE, "costs_daily": [{"date": "2026-12-01", "repo": "x-a", "cost_usd": 1.0}, {"date": "2026-12-10", "repo": "x-a", "cost_usd": 2.0}], "alerts": ALERTS, "built": [{"built_kst": "2099-01-01 00:00"}]}
             for n, v in data.items():
                 (here / "data" / f"{n}.json").write_text(json.dumps(v, ensure_ascii=False), encoding="utf-8")
             shutil.copy(HQ / "dashboard" / "page.html", here / "page.html")
@@ -84,6 +99,14 @@ class SyntheticUi(unittest.TestCase):
         self.assertEqual(r["ask"], "합성 문장")
         self.assertTrue(r["sheetOpen"])
         self.assertTrue(r["sheetClosed"])
+        self.assertEqual(r["scRows"], 3)  # 이번 주 1 + 누적 2
+        self.assertEqual(r["scThin"], 2)  # 거래 3건·2건은 표본 부족(참고용)
+        self.assertEqual(r["scBadge"], 2)
+        self.assertGreaterEqual(r["scTerm"], 4)
+        self.assertTrue(r["gapGroups"][0].endswith("2건"), r["gapGroups"])  # 사유별 묶음, 건수 많은 순
+        self.assertEqual(r["scAfterFilter"], 2)  # 빈 곳 버튼 → 해당 부서만
+        self.assertEqual(r["hiddenX"], "none")  # 좁은 화면에선 보조 열 접힘
+        self.assertTrue(r["lnVisible"] and all(v == "1|none" for v in r["lnVisible"]), r["lnVisible"])  # 선이 실제로 보임 (예전: 점선 1px 로 안 보임)
         self.assertEqual(r["errs"], [])
 
 
