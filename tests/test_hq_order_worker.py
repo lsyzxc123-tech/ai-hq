@@ -19,7 +19,7 @@ class Worker(unittest.TestCase):
         self.assertIn("workers_dev = false", toml)
         self.assertIn("preview_urls = false", toml)
         pats = __import__("re").findall(r'pattern = "([^"]+)"', toml)
-        self.assertEqual(pats, ["hq.leeyeomblockforge.dev/api/order", "hq.leeyeomblockforge.dev/api/order/status", "hq.leeyeomblockforge.dev/api/decision"])  # 정확한 두 경로만, 와일드카드 없음
+        self.assertEqual(pats, ["hq.leeyeomblockforge.dev/api/order", "hq.leeyeomblockforge.dev/api/order/status*", "hq.leeyeomblockforge.dev/api/decision"])  # 와일드카드는 상태 1개뿐(쿼리 때문, 사용자 12-15 승인), 나머지는 정확 일치
         for bad in ("GH_TOKEN =", "OWNER_EMAIL =", "POLICY_AUD =", "TEAM_DOMAIN =", "@gmail", "ghp_", "github_pat_"):
             self.assertNotIn(bad, toml)
         js = (EDGE / "worker.js").read_text(encoding="utf-8")

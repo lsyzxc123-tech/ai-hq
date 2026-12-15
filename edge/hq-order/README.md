@@ -20,7 +20,7 @@ hq 화면은 보낸 뒤 그 이슈 하나만 `GET /api/order/status?issue=N` 으
 1. GitHub fine-grained 토큰: Repository access = `ai-hq-inbox` 하나, Permissions = **Issues: Read and write** 만(Metadata 읽기는 자동), 만료 30일.
 2. Workers & Pages → Create → Worker `hq-order` → 코드에 `worker.js` 붙여넣기 → Deploy.
 3. Settings → Variables and Secrets: 일반 변수 `ALLOWED_ORIGIN`·`INBOX_REPO`·`OWNER_LOGIN`(위 wrangler.toml 값), 시크릿 `GH_TOKEN`·`OWNER_EMAIL`·`TEAM_DOMAIN`(https://<팀>.cloudflareaccess.com)·`POLICY_AUD`(Access 앱 hq 의 AUD 태그)·`FIRE_URL`·`FIRE_TOKEN`(예약 작업 Edit → Trigger + → API 의 Fire URL·Generate token, 없으면 깨우기만 꺼짐). 깨우기 실행은 구독 사용량(크레딧 꺼짐이면 한도에서 거절, 과금 없음).
-4. Settings → Domains & Routes: `workers.dev`·Preview URLs 끄기, Route `hq.leeyeomblockforge.dev/api/order` 와 `hq.leeyeomblockforge.dev/api/order/status` 두 개 추가(둘 다 실패 모드 **Fail closed**, 와일드카드 X).
+4. Settings → Domains & Routes: `workers.dev`·Preview URLs 끄기, Route `hq.leeyeomblockforge.dev/api/order`, `hq.leeyeomblockforge.dev/api/order/status*`, `hq.leeyeomblockforge.dev/api/decision` 세 개 추가(모두 실패 모드 **Fail closed**). 상태만 와일드카드인 이유: Route 는 `?issue=` 쿼리가 붙은 주소를 정확 일치로 못 잡는다(12-15 실측, 사용자 승인). Worker 는 정확한 경로만 받고 나머지는 404.
 5. 확인: hq 에서 시험 지시 1건 → 이슈 생성·답·닫힘. 로그아웃 상태 `curl -X POST https://hq.leeyeomblockforge.dev/api/order` → Access 로그인으로 막힘. `curl https://hq.leeyeomblockforge.dev/api/order/status?issue=1` 도 같음.
 
 ## 되돌리기
