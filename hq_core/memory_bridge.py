@@ -115,7 +115,8 @@ FLOW_SCHEMA = "flow/v1"
 FLOW_LEVELS = ("SYNTHETIC", "INTEGRATION", "MERGED", "OPS_CONNECTED", "OPS_VERIFIED")
 _FLOW_STATES = {"DONE": "완료", "FAILED": "실패", "REJECTED": "승인 거절", "BLOCKED": "막힘", "APPROVAL_REQUIRED": "승인 대기",
                 "CANCELLED": "취소", "HOLD_BUDGET": "예산 보류", "HOLD_UNCERTAIN": "결과 불확실(사람 정산 필요)",
-                "NOT_SUBMITTED": "제출 안 함", "REVIEW_FAILED": "독립 검토 실패"}
+                "NOT_SUBMITTED": "제출 안 함", "REVIEW_FAILED": "독립 검토 실패",
+                "HOLD_DEPENDENCY": "선행 업무 보류로 멈춤(선행만 확인)"}
 # 다음 세션이 꼭 알아야 하는 상태: 기록 줄에 사람 확인 표시를 붙인다 (자동 재시도·재실행 근거 아님)
 NEEDS_HUMAN = frozenset({"HOLD_UNCERTAIN", "REVIEW_FAILED", "HOLD_BUDGET"})
 

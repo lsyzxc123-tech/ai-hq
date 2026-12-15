@@ -104,7 +104,7 @@ class FlowRows(unittest.TestCase):
         self.assertTrue(r["ruling"].startswith("실패"))
 
     def test_all_flow_states_recorded_and_human_flags(self):
-        for st in ("DONE", "FAILED", "REJECTED", "BLOCKED", "APPROVAL_REQUIRED", "CANCELLED", "HOLD_BUDGET", "HOLD_UNCERTAIN", "NOT_SUBMITTED", "REVIEW_FAILED"):
+        for st in ("DONE", "FAILED", "REJECTED", "BLOCKED", "APPROVAL_REQUIRED", "CANCELLED", "HOLD_BUDGET", "HOLD_UNCERTAIN", "NOT_SUBMITTED", "REVIEW_FAILED", "HOLD_DEPENDENCY"):
             r = flow_memory_row("o", {"task": "t", "state": st}, "t")
             self.assertIsNotNone(r, st)
             self.assertEqual(r["needs_human"], st in ("HOLD_UNCERTAIN", "REVIEW_FAILED", "HOLD_BUDGET"), st)
