@@ -40,6 +40,8 @@ APPROVAL_SLOTS_UTC_MIN = (13, 6 * 60 + 13, 12 * 60 + 13)   # 09:13·15:13·21:13
 MAX_APPROVAL_MS = 7 * 86_400_000
 
 CEO = "ceo"
+FLOW_CHIEF = "chief"                       # flow/v1: 비서실장 principal (kind ai, 요청 권한만)
+FLOW_KINDS = ("research", "design", "build", "test", "report")
 GATE_MODEL = "claude-haiku-5-5"   # 가격표에 있는 모델 이름만 게이트를 지난다 (실제 호출 없음)
 
 # 업무 종류: (action, kind, quality, difficulty 범위, 소요 ms 범위)
@@ -98,6 +100,7 @@ class Config:
     faults: list = field(default_factory=list)
     policy_changes: list = field(default_factory=list)
     departments: int | None = None             # None = ceil(projects/10)
+    flow_profile: bool = False                 # True = 통합 계약 flow/v1 의 업무 종류·chief·approve_needed 를 등록
     engine: str = "baseline"                   # hq_twin.variants.VARIANTS 이름 (엔진 개선 후보 전후 비교용)
 
 
@@ -138,7 +141,7 @@ class Twin:
         self.units = [f"p{i:03d}" for i in range(1, cfg.projects + 1)]
         depts = cfg.departments or max(1, math.ceil(cfg.projects / 10))
         self.dept_of = {u: f"d{(i % depts) + 1:02d}" for i, u in enumerate(self.units)}
-        self.keys = {CEO: os.urandom(32)}
+        self.keys = {CEO: os.urandom(32), FLOW_CHIEF: os.urandom(32)}
         self.agent_of = {u: f"agent-{u}" for u in self.units}
         for a in self.agent_of.values():
             self.keys[a] = os.urandom(32)
@@ -176,10 +179,15 @@ class Twin:
         self.q = VARIANTS[cfg.engine](directory, keys=self.keys, owner=CEO, clock=lambda: self.clock["wall"],
                      monotonic=lambda: self.clock["mono"], boot=lambda: "twin")
         self.q.bootstrap(CEO, "hq")
-        self.admin("policy", approval_actions=list(cfg.approval_actions), auto_limit=cfg.auto_limit)
+        self.approval_actions = sorted(set(cfg.approval_actions) | ({"approve_needed"} if cfg.flow_profile else set()))
+        self.admin("policy", approval_actions=self.approval_actions, auto_limit=cfg.auto_limit)
         self.admin("budget", unit="_all", period=PERIOD, cap=cfg.hq_cap)
         self.admin("task_kind", kind="tally", capabilities=["arith"], deterministic_ok=True, base_calls=1)
         self.admin("task_kind", kind="draft", capabilities=["text"], deterministic_ok=False, base_calls=2)
+        if cfg.flow_profile:
+            for kind in FLOW_KINDS:
+                self.admin("task_kind", kind=kind, capabilities=["text"], deterministic_ok=False, base_calls=1)
+            self.admin("principal", id=FLOW_CHIEF, kind="ai", unit="hq")
         resources = (
             ("code", "deterministic", ["arith", "text"], 5, 0, 24 * HOUR, 1_000_000, False),
             ("claude", "subscription", ["text"], 5, 0, cfg.claude_window_ms, cfg.claude_calls, False),
@@ -205,6 +213,10 @@ class Twin:
                 self.admin("data_floor", unit=u, action=action, sensitivity=1 if action == "release" else 0,
                            risk=2 if action == "release" else 1)
             self.admin("budget", unit=u, period=PERIOD, cap=cfg.unit_cap)
+            if cfg.flow_profile:
+                for action in ("work", "approve_needed"):
+                    self.admin("grant", principal=FLOW_CHIEF, unit=u, action=action, max_cost=100_000)
+                    self.admin("data_floor", unit=u, action=action, sensitivity=1, risk=1)
         plan = plan_links([{"id": u, "status": "active"} for u in self.units], self.q.links())
         self.admin("link_plan", plan=plan, registry_version="twin-v1", base=links_digest({}))
         self.workers = {}
@@ -447,47 +459,104 @@ class Twin:
                                  (self.now(),)).fetchone()[0]
 
     # ---------- main loop ----------
-    def run(self):
-        cfg = self.cfg
-        wall0 = time.perf_counter()
+    def tick(self):
+        """가상 시계를 한 칸(tick_ms) 움직이고 장애·승인·복구·진행·claim 을 한 번 돈다. 바깥 흐름(hq_flow 등)이 직접 몰 때 쓴다."""
+        t = time.perf_counter()
+        prev = self.now()
+        self.advance(self.cfg.tick_ms)
+        now = self.now()
+        self._edge_faults(prev, now)
+        for s, w in self.workers.items():
+            if w["alive"]:
+                self.q.heartbeat(s)
+        while self._ai < len(self._arr) and START_MS + self._arr[self._ai][0] <= now:
+            _, u, jtype, seq = self._arr[self._ai]
+            self._request(u, jtype, seq)
+            self._ai += 1
+        if self._approval_due(prev, now):
+            self._approve_pending()
+        while self.q.recover() == 64:
+            pass
+        self._progress()
+        if self._ready_count():
+            self._claims()
+        self.m["tick_ms"].append((time.perf_counter() - t) * 1000)
+
+    @contextlib.contextmanager
+    def session(self):
+        """임시 폴더·네트워크 차단 안에서 엔진을 띄워 둔다. 나가면 닫고 지운다.
+        with Twin(cfg).session() as tw: tw.submit(...); tw.run_until_idle(); r = tw.result()"""
+        self._wall0 = time.perf_counter()
         with tempfile.TemporaryDirectory(prefix="cheonchuk-twin-") as directory, network_guard(self.m["net"]):
             self.directory = directory
             self._setup(directory)
             self.last_review = {}
-            arrivals = self._arrivals()
-            ai = 0
-            end = START_MS + int(cfg.hours * HOUR)
-            prev = self.now()
+            self._arr, self._ai = self._arrivals(), 0
             try:
-                while self.now() < end or (self.running and self.now() < end + 2 * HOUR):
-                    t = time.perf_counter()
-                    self.advance(cfg.tick_ms)
-                    now = self.now()
-                    self._edge_faults(prev, now)
-                    for s, w in self.workers.items():
-                        if w["alive"]:
-                            self.q.heartbeat(s)
-                    while ai < len(arrivals) and START_MS + arrivals[ai][0] <= now:
-                        _, u, jtype, seq = arrivals[ai]
-                        self._request(u, jtype, seq)
-                        ai += 1
-                    if self._approval_due(prev, now):
-                        self._approve_pending()
-                    while self.q.recover() == 64:
-                        pass
-                    self._progress()
-                    if self._ready_count():
-                        self._claims()
-                    self.m["tick_ms"].append((time.perf_counter() - t) * 1000)
-                    prev = now
-                if self.gate is not None:
-                    self.gate.sweep()
-                result = self._collect(time.perf_counter() - wall0)
+                yield self
             finally:
                 if self.gate is not None:
                     self.gate.close()
                 self.q.close()
-        return result
+
+    def run_until_idle(self, max_hours=48.0):
+        """실행 중·실행 가능한 일이 없어질 때까지 (또는 상한까지) tick."""
+        limit = self.now() + int(max_hours * HOUR)
+        while self.now() < limit:
+            self.tick()
+            if not self.running and not self.q.db.execute(
+                    "SELECT 1 FROM jobs WHERE state IN ('queued','retry_wait','running') LIMIT 1").fetchone() \
+                    and self._ai >= len(self._arr):
+                break
+
+    def result(self):
+        if self.gate is not None:
+            self.gate.sweep()
+        return self._collect(time.perf_counter() - self._wall0)
+
+    def run(self):
+        end = START_MS + int(self.cfg.hours * HOUR)
+        with self.session():
+            while self.now() < end or (self.running and self.now() < end + 2 * HOUR):
+                self.tick()
+            return self.result()
+
+    # ---------- external dispatch (흐름 계약 flow/v1 ③ 입구) ----------
+    def submit(self, key, unit, action, task, *, requester=None, depends_on=(), max_cost=0, label="draft"):
+        """바깥에서 만든 라우터 task 5칸을 그대로 엔진에 낸다. requester 기본 = 그 부서 에이전트(flow 프로필이면 chief).
+        돌려줌: (job, state) 또는 (None, 거절 사유). 유료 허용 여부는 cfg.allow_paid 를 따른다(계약: false 고정)."""
+        requester = requester or (FLOW_CHIEF if self.cfg.flow_profile else self.agent_of[unit])
+        options = {"depends_on": tuple(depends_on)} if depends_on else {}
+        args = Router.route_args(key, {"value": 1}, unit, action, task, max_cost, self.cfg.allow_paid, **options)
+        n = self._n("x")
+        self.m["requested"] += 1
+        try:
+            job, state = self.q.request_model(key, {"value": 1}, requester=requester, unit=unit, action=action,
+                                              task=task, max_cost=max_cost, nonce=n,
+                                              signature=sign(self.keys[requester], "route", args, n, self.q.instance),
+                                              allow_paid=self.cfg.allow_paid, **options)
+        except (PermissionError, ValueError) as error:
+            reason = str(error)
+            self.m["denied"][reason] = self.m["denied"].get(reason, 0) + 1
+            return None, reason
+        if job not in self.m["submit_at"]:
+            self.m["admitted"] += 1
+            self.m["submit_at"][job] = self.now()
+            self.m["job_meta"][job] = (unit, label if label in JOB_TYPES else "draft")
+        return job, state
+
+    def approve(self, job):
+        """사람(대표) 서명 승인 1건. 거절 사유는 PermissionError 로 그대로 올라간다."""
+        a = self.q.db.execute("SELECT digest FROM authorizations WHERE job=?", (job,)).fetchone()
+        args = {"job": job, "digest": a["digest"], "policy_version": self.q._policy()[1],
+                "expires": self.now() + MAX_APPROVAL_MS - 1}
+        n = self._n("p")
+        self.q.approve(CEO, job, args["expires"], n, sign(self.keys[CEO], "approve", args, n, self.q.instance))
+        self.m["approvals"] += 1
+
+    def reject(self, job):
+        """사람 거절 = HQ 서명 revoke (계약 ⑥)."""
+        self.admin("revoke", job=job)
 
     # ---------- metrics & invariants ----------
     def _collect(self, wall_s):
@@ -546,7 +615,7 @@ class Twin:
             "failed_attempts": m["failed_attempts"], "renew_lost": m["renew_lost"], "executor_deaths": m["executor_deaths"],
             "gate": gate, "human_needed": human, "faults_applied": m["faults_applied"], "policy_applied": m["policy_applied"],
             "perf": {"wall_s": round(wall_s, 2), "sim_hours": round(sim_h, 2), "ticks": len(m["tick_ms"]),
-                     "tick_p95_ms": round(_pct(m["tick_ms"], .95), 2), "claims": m["claims"],
+                     "tick_p95_ms": round(_pct(m["tick_ms"], .95), 2) if m["tick_ms"] else None, "claims": m["claims"],
                      "claim_p50_ms": round(_pct(m["claim_ms"], .5), 3) if m["claim_ms"] else None,
                      "claim_p95_ms": round(_pct(m["claim_ms"], .95), 3) if m["claim_ms"] else None,
                      "db_bytes": db_bytes, "speedup_x": round(sim_h * 3600 / wall_s) if wall_s else None},
@@ -565,7 +634,7 @@ class Twin:
         noauth = db.execute("""SELECT count(*) FROM jobs j LEFT JOIN authorizations a ON a.job=j.id
             WHERE j.state='succeeded' AND a.job IS NULL""").fetchone()[0]
         put("INV-2 승인 기록 없는 완료 0", noauth == 0, f"{noauth}")
-        acts = list(cfg.approval_actions)
+        acts = list(self.approval_actions)
         unapproved = db.execute(f"""SELECT count(*) FROM jobs j JOIN authorizations a ON a.job=j.id
             WHERE j.state='succeeded' AND a.approver IS NULL AND (a.action IN ({",".join("?" * len(acts)) or "''"})
             OR a.job IN (SELECT job FROM route_flags WHERE paid_fallback=1))""", acts).fetchone()[0]

@@ -135,5 +135,50 @@ class EngineVariant(unittest.TestCase):
             self.assertTrue(b["invariants_ok"], b["invariants"])
 
 
+class ExternalDispatch(unittest.TestCase):
+    """흐름 계약 flow/v1 ③ 입구: 바깥에서 만든 task 5칸을 트윈 엔진에 내고, 승인·거절·멱등·장애를 확인."""
+    def cfg(self, **over):
+        return replace(BASE, rate_per_hour=0.0001, flow_profile=True, approval_mode="never", **over)
+
+    def task(self, kind="build", risk=1, quality=3):
+        return {"kind": kind, "difficulty": 4, "risk": risk, "quality": quality, "sensitivity": 1}
+
+    def test_submit_idempotent_approve_reject(self):
+        with T.Twin(self.cfg()).session() as tw:
+            a, sa = tw.submit("flow_o1_t1_abc", "p001", "work", self.task())
+            a2, _ = tw.submit("flow_o1_t1_abc", "p001", "work", self.task())
+            b, sb = tw.submit("flow_o1_t2_def", "p001", "approve_needed", self.task("test"), depends_on=(a,))
+            c, sc = tw.submit("flow_o1_t3_ghi", "p002", "approve_needed", self.task("report"))
+            self.assertEqual((a, sa, sb, sc), (a2, "authorized", "pending", "pending"))
+            tw.run_until_idle(2)
+            tw.approve(b)
+            tw.reject(c)
+            tw.run_until_idle(4)
+            r = tw.result()
+        st = dict(r["jobs"])
+        self.assertEqual(st.get("succeeded"), 2, r["jobs"])
+        self.assertEqual(st.get("cancelled"), 1, r["jobs"])
+        self.assertEqual(r["admitted"], 3)
+        self.assertTrue(r["invariants_ok"], r["invariants"])
+
+    def test_paid_only_is_refused(self):
+        with T.Twin(self.cfg(claude_calls=1, gpt_calls=1)).session() as tw:
+            job, why = tw.submit("flow_o2_t1_x", "p001", "work", self.task())
+            r = tw.result()
+        # 구독 창보다 큰 일 → 무료 자원 제외, 유료만 남음 → 제출 거부 (계약 3절 '유료 자원만 남음')
+        self.assertIsNone(job)
+        self.assertEqual(why, "no eligible resource")
+        self.assertEqual(r["spent_micro"], 0)
+
+    def test_server_outage_under_external_flow(self):
+        with T.Twin(self.cfg(faults=[Fault(2 * MIN, "server_down", 45 * MIN)])).session() as tw:
+            jobs = [tw.submit(f"flow_o3_t{i}_x", "p00%d" % (1 + i % 3), "work", self.task())[0] for i in range(8)]
+            tw.run_until_idle(6)
+            r = tw.result()
+        self.assertTrue(all(jobs))
+        self.assertTrue(r["invariants_ok"], r["invariants"])
+        self.assertGreater(r["executor_deaths"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
