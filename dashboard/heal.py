@@ -114,6 +114,32 @@ def why(p):
     return "마지막 실행 실패 (자동 재실행 안 함 — 사람이 원인 확인)"
 
 
+SLOT_WINDOW_MIN = 30  # 외부 깨우기가 예정 시각 뒤 이 시간 안에 시작해야 '정시 깨우기'로 봄 (cron-job.org 는 보통 1~2분 안)
+
+
+def _workflow_crons(get, repo, file):
+    """워크플로 파일의 schedule cron 식들. 못 읽으면 []."""
+    import base64
+    import re
+    try:
+        d = get(f"repos/{OWNER}/{repo}/contents/.github/workflows/{file}")
+        txt = base64.b64decode(d["content"]).decode("utf-8")
+    except Exception:  # noqa: BLE001
+        return []
+    return re.findall(r"^\s*-\s*cron:\s*[\"']([^\"']+)[\"']", txt, re.M)
+
+
+def _at_slot(crons, t):
+    import schedwatch
+    for expr in crons:
+        try:
+            for s in schedwatch.slots(expr, t - timedelta(minutes=SLOT_WINDOW_MIN), t):
+                return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
 SHADOW_EVENTS = ("schedule", "workflow_dispatch")
 SHADOW_JOB_CHECKS = 3  # 업무 실행 확인에 읽는 최근 성공 실행 수 (API 호출 상한)
 
@@ -128,14 +154,25 @@ def late_shadow(p, runs, get, now, repo):
                     and r.get("status") == "completed" and r.get("conclusion") == "success"],
                    key=lambda r: r["created_at"], reverse=True)[:SHADOW_JOB_CHECKS]
     unknown = False
+    crons = None  # 외부 깨우기 판별용 — 워크플로 파일의 cron 에서 예정 시각을 읽음 (처음 필요할 때만)
     for r in cands:
+        if r.get("event") == "workflow_dispatch":
+            # 12-15 GPT 조건: 수동 시험 실행이 업무로 셈해지면 안 됨. 손으로 돌린 실행과 외부 깨우기는 API 로 가를 수 없어서,
+            # 외부 예약이 부르는 시각(워크플로 cron 예정 시각 뒤 SLOT_WINDOW_MIN 분 안)에 시작한 것만 센다. cron 을 못 읽으면 UNKNOWN.
+            if crons is None:
+                crons = _workflow_crons(get, repo, p["file"])
+            if not crons:
+                unknown = True
+                continue
+            if not _at_slot(crons, _t(r["created_at"])):
+                continue
         d = get(f"repos/{OWNER}/{repo}/actions/runs/{r['id']}/jobs?per_page=100")
         js = d.get("jobs") if isinstance(d, dict) else None
         if not isinstance(js, list):
             unknown = True  # 건너뜀 여부를 못 봄 → 정상으로 세지 않음 (다음 후보는 계속 봄)
             continue
-        if any(j.get("conclusion") == "skipped" for j in js):
-            continue
+        if not js or any(j.get("conclusion") != "success" for j in js):
+            continue  # 작업이 없거나(빈 실행), 건너뜀·실패·취소가 하나라도 있으면 업무로 안 셈
         age_h = (now - _t(r.get("updated_at") or r["created_at"])).total_seconds() / 3600
         return {"verdict": "OK" if age_h <= p["thr_h"] else "LATE", "work_age_h": age_h, "event": r.get("event"), "run_id": r["id"]}
     return {"verdict": "UNKNOWN" if unknown else "NONE", "work_age_h": None, "event": None, "run_id": None}
@@ -171,12 +208,18 @@ def run_round(repos, private, get, post, now=None):
             log.append(f"복구: 확인 못 함(UNKNOWN) — {repo} ({type(e).__name__}), 이번 회차 이 저장소는 판정·쓰기 없음")
             continue
         for p in found:
+            sh = None
             if p["kind"] == "late":
-                try:  # SHADOW: 로그만. 기존 판정(act)에 영향 없음
-                    log.append(shadow_line(repo, p, late_shadow(p, runs, get, now, repo)))
+                try:
+                    sh = late_shadow(p, runs, get, now, repo)
+                    log.append(shadow_line(repo, p, sh))
                 except Exception as e:  # noqa: BLE001
                     log.append(f"복구: SHADOW 예약지연 UNKNOWN — {repo} · {p['wf']} ({type(e).__name__})")
             act = decide(p, now)
+            if sh and sh["verdict"] == "OK" and act in ("alert", "dispatch"):
+                # 외부 예약이 업무 실행을 정상으로 돌림 → '예약이 안 돔' 오탐. 알림·깨우기 생략 (NONE·LATE·UNKNOWN 은 기존대로)
+                log.append(f"복구: 예약지연 알림 생략 — {repo} · {p['wf']} (업무 실행 정상, 실행 {sh['run_id']})")
+                continue
             tag = f"{repo} · {p['wf']}"
             if act == "dispatch":
                 try:
