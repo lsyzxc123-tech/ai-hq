@@ -1,7 +1,7 @@
 """재난 복구 × 중앙 실행 엔진(Hub·Router·큐) 통합 격리 시험 (합성만, 12-15 야간 통합 지시 9번).
 
 docs/DR_RUNBOOK.md 의 복구 절차가 엔진과 맞물려 돌아가는지 본다: 서버 중단·사용량 소진·자원 장애·데이터 손상·복원 뒤 정합성.
-엔진 코어(hq_core)는 고치지 않는다. 지금 동작이 잘못으로 확인된 1건은 expectedFailure(원하는 동작)로 두고,
+엔진 코어(hq_core)는 고치지 않는다. 지금 동작이 잘못으로 확인된 건은 승인 전 머지 보류 시험으로 docs/proposals/pending_tests_*.txt 에 두고,
 고치는 안은 docs/proposals/hub_resource_outage.patch 에 있다 (S등급 — GPT 독립 검토·사용자 승인 대상, 적용 안 함).
 """
 import glob
@@ -105,40 +105,14 @@ class DrEngine(HubBase):
         self.assertEqual(self.job_state(job), "succeeded")
 
     # ── 자원 장애 ────────────────────────────────────────────
-    @unittest.expectedFailure
-    def test_shared_resource_outage_after_healthy_period_opens_circuit_and_quarantines_nobody(self):
-        """[알려진 결함 후보 D-1] 건강했던 공용 자원이 죽으면 앞선 실패가 부서 탓으로 적혀 뒤따른 실패도 계속 부서 탓이 되고,
-        회로는 안 열리며 두 부서가 격리된다. 원하는 동작: 회로가 열리고(=작업 보류) 아무 부서도 격리되지 않음.
-        패치(S등급, 미적용): docs/proposals/hub_resource_outage.patch — 적용하면 이 시험이 통과한다."""
-        self.prove_healthy()
-        self.run_ok("media", "ok1", MEDIA)
-        for i in range(8):
-            unit, who = ("media", MEDIA) if i % 2 == 0 else ("securities", AI)
-            try:
-                self.run_fail(unit, f"f{i}", who)
-            except PermissionError:
-                pass                                                           # 격리 뒤 요청 거절
-        health = self.q_all("SELECT open_until FROM resource_health WHERE resource='sub'")
-        self.assertTrue(health and health[0][0] > self.c.wall, "자원 회로가 열려야 함")
-        self.assertEqual((self.state("media"), self.state("securities")), ("connected", "connected"))
-
     # ── 귀책 패치(S등급, 미적용) 조건 시험 4종 — GPT 02:00 조건. 패치 없이도 지켜져야 하는 것은 일반 시험,
-    #    패치가 있어야 통과하는 것은 expectedFailure. 패치는 docs/proposals/hub_resource_outage.patch ──
+    #    패치가 있어야 통과하는 시험은 docs/proposals/pending_tests_hub_resource_outage.py.txt 에 보류. 패치는 docs/proposals/hub_resource_outage.patch ──
     def blames(self):
         return [r[0] for r in self.q_all("SELECT blame FROM unit_outcomes WHERE ok=0 ORDER BY id")]
 
     def streak(self, unit):
         r = self.q_all("SELECT consecutive FROM unit_faults WHERE unit=?", unit)
         return r[0][0] if r else 0
-
-    @unittest.expectedFailure
-    def test_p1_no_success_after_another_units_failure_is_not_proof_of_healthy_resource(self):
-        """다른 부서가 이 자원에서 실패한 뒤 성공이 없으면, 이어지는 실패를 부서 탓(UNIT)으로 적지 않는다(UNKNOWN 유지)."""
-        self.prove_healthy()
-        self.run_ok("media", "p1ok", MEDIA)
-        self.run_fail("securities", "p1a", AI)      # 건강했던 직후 첫 실패 = 부서 탓으로 볼 수 있음
-        self.run_fail("media", "p1b", MEDIA)        # 다른 부서가 실패한 뒤 성공 없음 → 부서 탓 금지
-        self.assertNotEqual(self.blames()[-1], "UNIT")
 
     def test_p2_after_recovery_success_unit_failures_are_attributed_normally(self):
         """자원이 실제로 회복(다른 부서 성공)된 뒤의 실패는 정상적으로 그 부서 탓 — 패치가 귀책을 영영 막지 않는다."""

@@ -77,4 +77,4 @@ python tools/dr/dr_restore.py --in OUT/dr-날짜 --identity 키파일 --to 복�
 | 옛 큐 사본을 새 호스트에 복원 | `halted: restart` — 사람이 재개하기 전까지 아무 작업도 안 돈다. 이미 끝난 작업을 다시 돌리지 않음 | `resume_clock` 승인 절차 |
 | 서버 중단 중 관제 화면 | 신호가 끊기면 RUNNING 이 UNKNOWN 으로, 복구 뒤 blocked 는 HOLD 로 바뀜. 큐 상태와 화면 상태 일치 | 없음 (#321 이 main 에 들어온 뒤 시험이 켜짐) |
 - 복구 순서 요약: ① 4절 원장 복구 ② 큐 `resume_clock` ③ 동결된 부서의 `reconcile` ④ 관제 화면이 HOLD·UNKNOWN 을 비웠는지 확인.
-- 알려진 결함 후보 2건(코어 수정이라 S등급, 적용 안 함): ① 건강했던 공용 자원이 죽으면 회로가 안 열리고 부서가 격리됨 → 패치 `docs/proposals/hub_resource_outage.patch`(적용하면 해당 expectedFailure 시험이 통과, 기존 `test_hq_*` 634개 회귀 없음 [합성]) ② 서버 정지만으로 $0 자원 작업의 부서도 동결 → 위 표처럼 정산 1회 필요. 자동 해제는 '비용 미확정 자동 해제 금지'(12-11 지시) 때문에 제안하지 않음. 정산 대상 목록을 한 번에 뽑는 도구는 별도 과제.
+- 알려진 결함 후보 2건(코어 수정이라 S등급, 적용 안 함): ① 건강했던 공용 자원이 죽으면 회로가 안 열리고 부서가 격리됨 → 패치 `docs/proposals/hub_resource_outage.patch`(적용하면 보류 시험(docs/proposals/pending_tests_*.txt)이 통과, 기존 `test_hq_*` 634개 회귀 없음 [합성]) ② 서버 정지만으로 $0 자원 작업의 부서도 동결 → 위 표처럼 정산 1회 필요. 자동 해제는 '비용 미확정 자동 해제 금지'(12-11 지시) 때문에 제안하지 않음. 정산 대상 목록을 한 번에 뽑는 도구는 별도 과제.
