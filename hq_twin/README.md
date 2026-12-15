@@ -43,6 +43,15 @@ python -m hq_twin --out /tmp/twin --only scale-100 server-outage-busy
 python -m unittest tests.test_twin
 ```
 
+## 2차: hq_flow 지시를 장애 위에서 (`flow_bridge.py`)
+- 흐름 부품(분해·`adapters.idem_key`·`adapters.route_task`·제출·승인·보고)은 `hq_flow`(#329) 그대로 import, `Flow.run` 자리만 `FaultRunner`
+  (가상 시계·실행기 여러 대·임대 갱신·서버 정지·429·비상 정지). `hq_flow/` 는 고치지 않는다.
+- **끊김 1건의 부서 정지 범위** `blast_radius()`: 끊김 수·끊긴 부서·지금 동결된 부서·HOLD_BUDGET(동결로 멈춘 새 일)·
+  선행 대기(끊긴 일 뒤에서 시간이 가도 못 도는 queued)·끊김당 멈춘 일·다른 부서 번짐.
+- 불변식 FINV-1~8: 일 손실 0 · 성공 실행 일당 1번 · 승인 필요 업무 무승인 DONE 0 · 비용·유료 자원 0 · 감사 사슬 ·
+  네트워크 0 · 동결 번짐 0 · 끊긴 일 자동 재실행 0.
+- 시험 `python -m unittest tests.test_twin_flow` (hq_flow 없으면 건너뜀 = #329 머지 전).
+
 ## 한계 (추정·미검증)
 - 소요 시간·실패율·구독 사용량 창 크기는 **가정값**이다. 실제 Max·Plus 한도는 공개 수치가 없어 측정 못 했다 (UNKNOWN).
 - 유료 비용은 비용 게이트 가격표(Haiku 5.5, 입력 2천·출력 1천 토큰 가정)로 계산한 가상 값이다.

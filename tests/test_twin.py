@@ -19,7 +19,7 @@ BASE = Config(projects=4, hours=2, seed=5, tick_ms=25_000, rate_per_hour=3.0,
 
 class Isolation(unittest.TestCase):
     def test_source_reads_no_environment_or_operating_paths(self):
-        for name in ("twin.py", "scenarios.py", "variants.py", "__main__.py", "__init__.py"):
+        for name in ("twin.py", "scenarios.py", "variants.py", "flow_bridge.py", "__main__.py", "__init__.py"):
             src = (HQ / "hq_twin" / name).read_text(encoding="utf-8")
             for bad in ("os.environ", "getenv", "HQ_", "_TOKEN", "SECRET", "ai-hq-inbox", "urllib", "requests",
                         "http.client", "subprocess", "anthropic"):
