@@ -628,9 +628,9 @@ def claim_push(folder, path, now, git="git", origin_re=INBOX_ORIGIN_RE, expect_b
     exp = _time(meta["expires"]) if meta.get("expires") else None
     t_read = now  # 서버 시각을 읽은 시각(경과 기준점)
 
-    def stale_time():  # 지금 시각(서버 시각 + 단조 경과)이 판정 시각에서 너무 멀어졌거나 만료 여유가 모자라면 사유
+    def stale_time(check_elapsed=True):  # 지금 시각(서버 시각 + 단조 경과)이 판정 시각에서 너무 멀어졌거나 만료 여유가 모자라면 사유
         cur = now_fn() if now_fn else t_read
-        if (cur - t_read).total_seconds() > MAX_ELAPSED_SEC:
+        if check_elapsed and (cur - t_read).total_seconds() > MAX_ELAPSED_SEC:
             return None, "서버 시각을 읽은 뒤 너무 오래 지남 — 판정 못 믿음, 처리 안 함"
         if exp is not None and (exp - cur).total_seconds() < MIN_VALID_SEC:
             return None, "만료까지 유효 시간 부족(기록 직전 시각 기준) — 처리 안 함"
@@ -653,7 +653,12 @@ def claim_push(folder, path, now, git="git", origin_re=INBOX_ORIGIN_RE, expect_b
         return False, why2
     p = run("push", "-q", "--porcelain", "origin", "HEAD:main")
     if p.returncode != 0 and _claim_landed(run, json.loads(line)["nonce"]):
-        return True, "push 응답은 실패였으나 원격에 내 claim 이 있음 — 선점 성공, 처리 진행"
+        # 원격 기록은 중복 방지로 남긴다(되돌리지 않음). 후속 처리는 복구 조회가 끝난 지금 시각 기준 만료 여유가 있을 때만 —
+        # 없으면 처리 안 함(결과 줄 없는 claim = 30분 뒤 정기 회차가 stale 로 확인).
+        cur3, why3 = stale_time(check_elapsed=False)
+        if cur3 is None:
+            return False, "원격에 내 claim 은 반영됨(중복 방지로 보존)이나 복구 확인 뒤 만료 여유 부족 — 처리 안 함, 정기 회차가 stale 로 확인"
+        return True, "push 응답은 실패였으나 원격에 내 claim 이 있고 만료 여유도 충분 — 선점 성공, 처리 진행"
     if p.returncode != 0 or "[up to date]" in p.stdout:  # 거절·시간 초과·이미 같은 커밋 = 내 선점 아님 (재시도 X)
         run("reset", "-q", "--hard", base)
         return False, RACE_PUSH if p.returncode != 0 else "push 불확실(이미 같은 커밋) — 처리 안 함, 재시도 안 함"

@@ -357,6 +357,26 @@ class Loop(unittest.TestCase):
         self.assertEqual(len(self.claims_on_remote(p3)), 0)
         self.assertEqual(self.g("status", "--porcelain", cwd=self.root / "m3").stdout.strip(), "")  # 로컬 되돌림
 
+    @unittest.skipIf(sys.platform == "win32", "셸 래퍼 git 은 POSIX 만")
+    def test_lost_push_recovery_rechecks_expiry(self):
+        """push 는 반영됐는데 응답이 유실되고, 복구 확인이 끝났을 때 만료 여유가 없으면 처리 안 함 — 원격 claim 은 보존(중복 방지)."""
+        exp = NOW + timedelta(seconds=300)
+        p = self.gpt_posts("2026-12-15-gpt-lostexp.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-81", reply_to="", reply_to_ref="",
+                                                                   expires=exp.strftime("%Y-%m-%dT%H:%M:%S+00:00")))
+        wrap = self.root / "gitwrap2.sh"
+        wrap.write_text(f'#!/bin/sh\n"{shutil.which("git")}" "$@"; rc=$?\ncase " $* " in *" push "*) exit 1;; esac\nexit $rc\n')
+        wrap.chmod(0o755)
+        # 단조 경과: 읽기 0 · 기록 직전 1 · push 직전 2 · 복구 확인 뒤 250초(여유 300-250=50 < 120)
+        ticks = iter([0, 1, 2, 250, 250, 250])
+        r = b.claim_with_retry(self.session("lostexp"), p, git=str(wrap), origin_re=None, heads_fn=self.heads,
+                               sleep=lambda s: None, time_fn=lambda: NOW, mono=lambda: next(ticks))
+        self.assertFalse(r[1], r)
+        self.assertEqual(len(self.claims_on_remote(p)), 1)  # 원격 기록은 남음
+        again = b.claim_with_retry(self.session("lostexp2"), p, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, time_fn=lambda: NOW)
+        self.assertEqual((again[0], again[1]), (b.DUPLICATE, False))  # 재처리 중복 0
+        late = b.pending_from(self.session("lostexp3"), NOW + timedelta(minutes=31))
+        self.assertIn(p, late[1])  # 결과 줄 없는 claim = 정기 회차 stale 확인 대상
+
 
 if __name__ == "__main__":
     unittest.main()
