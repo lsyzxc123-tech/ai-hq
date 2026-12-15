@@ -594,7 +594,6 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 </div>
 <details class='hq-fold ds-detail'><summary>더 보기: 개발 단계 · 자율 운영 · 부서 표 · 지시 · 오래된 승인</summary>
 <div class='ds-grid'>
-<section class='hq-card'><div class='hq-h'><h2>긴급한 문제</h2><p class='hq-small'>위험 먼저 · 최대 6건</p></div><div data-draw='urgent' data-source='alerts runs leaks actions_usage tokens prs costs built'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>개발 단계</h2><p class='hq-small'>AI Enterprise OS · 칸 = 완료 항목 비율</p></div><div data-draw='phases' data-source='stages gates cutover built'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>자율 운영</h2><p class='hq-small'>단계별 상태와 실제 결과</p></div><div data-draw='autonomy' data-source='stages gates built'></div></section>
 <section class='hq-card ds-span2'><div class='hq-h'><h2>부서 상태</h2><p class='hq-small'>줄을 누르면 그 부서만 봄 · 부서는 명부에서</p></div><div data-draw='matrix' data-source='units runs repos project_status roadmap_projects costs prs built cost_unknown'></div></section>
@@ -1052,7 +1051,7 @@ const costUnk = () => {
   if (uc && !(gaps || []).some((g) => Number(g.unknown_records) > 0)) parts.push('비용 모름 ' + uc + '건');
   return { any: gaps == null || gaps.length > 0 || uc > 0, gaps: gaps || [], missing: gaps == null, text: parts.join(', ') };
 };
-const failed = (el, d, what) => { el.replaceChildren(...(d.status === 'error' ? [mk('p', 'hq-empty', what + ' 자료를 읽지 못했습니다.')] : [mk('div', 'hq-sk'), mk('div', 'hq-sk'), mk('div', 'hq-sk')])); };
+const failed = (el, d, what) => { el.replaceChildren(...(d.status === 'error' ? [mk('p', 'hq-empty', what + ' 자료를 읽지 못했습니다. 이 칸의 숫자는 믿지 말고, 새로고침해도 같으면 요약의 "자료" 경고를 확인하세요.')] : [mk('div', 'hq-sk'), mk('div', 'hq-sk'), mk('div', 'hq-sk')])); };
 
 hq('bars', (el) => {
   const d = { ...dash.data('cost_by_project') }; if (d.status === 'ok' && d.data) d.data = d.data.filter((r) => projOk(r.project));
@@ -2427,7 +2426,7 @@ hq('phases', (el) => {
     r.title = verifyText(p) + (gs.length ? '\n' + gs.map((g) => (g.status === 'open' ? '○ ' : g.closable === false ? '⚠ 증거 없이 닫힘 ' : '✓ ') + GK_KO[g.kind] + ': ' + g.title + gateEv(g)).join('\n') : '');
     const tag = p.synthetic && p.state === 'done' ? '합성 완료' : ST_KO[p.state] || p.state;
     const pb = mk('span', 'p'); pb.append(st7('stage', p.state, p.synthetic && p.state === 'done' ? '합성' : null, true)); pb.title = tag;
-    r.append(mk('span', 'n', p.id), tr, pb, mk('span', 'lb', p.name + (open.length ? ' · 남은 관문 ' + open.length : '') + (p.state === 'done' ? ' · ' + verifyText(p) : '')));
+    r.append(mk('span', 'n', p.id), tr, pb, mk('span', 'lb', p.name + (open.length ? ' · 남은 관문 ' + open.length : '')));
     box.append(r);
   }
   const openG = gt.filter((g) => g.status === 'open' && rows.some((p) => p.id === g.stage));
@@ -2439,7 +2438,10 @@ hq('phases', (el) => {
   const co = (dget('cutover') || []).filter((c) => c.kind !== 'activation'), ac = (dget('cutover') || []).filter((c) => c.kind === 'activation');
   const cot = co.length ? [mk('p', 'hq-small', '운영 전환: ' + co.map((c) => c.step + ' ' + c.name + '(' + (ST_KO[c.state] || c.state) + (c.state !== 'done' && c.blocking ? ', 진입 전 ' + c.blocking : '') + (c.state !== 'done' && c.first_run ? ', 최초 실행 전 ' + c.first_run : '') + (c.state !== 'done' && c.exit_gaps ? ', 종료 전 ' + c.exit_gaps : '') + ')').join(' → ') + ' · 합성 PASS 는 실제 PASS 아님' + (co[0].registry_errors ? ' · ⚠ 관문 명부 오류 ' + co[0].registry_errors + '건' : ''))] : [];
   if (ac.length) cot.push(mk('p', 'hq-small', '기능 활성화 (각자 서명 승인): ' + ac.map((a) => a.step + ' ' + (a.state === 'on' ? '켬' : a.may_start ? '켤 수 있음' : '꺼짐 · 남은 ' + a.blocking)).join(' · ')));
-  el.replaceChildren(box, ...cot, mk('p', 'hq-small', '막대 = 개발 상태 · 빗금 = 열린 운영 관문 (승인·차단 조건·운영 전 검증, 개발과 따로) · 열린 관문 ' + openG.length + '개'), gl, ...gw, ...(more > 0 ? [mk('p', 'hq-small', '그 밖에 관문 ' + more + '개 (줄에 마우스를 올리면 전체)')] : []), prov('registry/stages.json', 'real', ['stages', 'gates']), goBtn('로드맵 전체', 'road'));
+  // 한 줄 요약만 보이고, 관문 목록·운영 전환 문장·범례는 '자세히' 안에 접음 (긴 설명이 첫 화면을 밀지 않게)
+  const det = mk('details', 'hq-fold'); det.dataset.k = 'phdet'; det.open = !!el.querySelector('details[data-k="phdet"][open]');
+  det.append(mk('summary', null, '자세히: 열린 관문 ' + openG.length + '개 · 운영 전환'), ...cot, mk('p', 'hq-small', '막대 = 개발 상태 · 빗금 = 열린 운영 관문 (승인·차단 조건·운영 전 검증, 개발과 따로)'), gl, ...gw, ...(more > 0 ? [mk('p', 'hq-small', '그 밖에 관문 ' + more + '개 (줄에 마우스를 올리면 전체)')] : []), prov('registry/stages.json', 'real', ['stages', 'gates']));
+  el.replaceChildren(box, det, goBtn('로드맵 전체', 'road'));
 });
 
 // ---- 자율 운영: 단계 명부의 A1~A4 실제 상태·검증 결과 + 관문 ----
