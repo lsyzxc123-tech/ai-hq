@@ -211,6 +211,8 @@ class LiveState:
             sts = [r["state"] for r in mine] + (["FAIL"] if fl else [])
             top = next((p for p in PRIORITY if p in sts), "NOT_RUN")
             lost = any(srcs.get(r["src"], {}).get("state") == "LOST" for r in mine)
+            if lost and top in ("PASS", "NOT_RUN", "RUNNING"):
+                top = "UNKNOWN"      # 자료가 끊긴 부서를 '정상·완료'로 두지 않는다 (보고 있던 마지막 값일 뿐)
             units.append({"unit": u, "state": top, "tasks": len(mine), "faults": fl, "stale": lost,
                           "counts": {p: sts.count(p) for p in PRIORITY if p in sts}})
         approvals = [r for r in rows if r["state"] == "APPROVAL_REQUIRED"]

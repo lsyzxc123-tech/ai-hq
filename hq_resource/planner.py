@@ -63,12 +63,18 @@ def _validate(t):
         raise ValueError("task calls/value out of range")
 
 
+ACTIVE_UNIT = "active"
+
+
 def plan(tasks, resources, spend, unit_spent=None, unit_caps=None, pressure="OK", max_running=2, now=0,
-         allow_approved=()):
+         allow_approved=(), unit_status=None):
     """tasks → 배정 결과. resources 는 호출 수 창 잔여(calls_left)를 가진다. 입력은 바꾸지 않는다.
 
     spend: budget_state(). unit_*: 프로젝트별 월 지출·상한(micro). allow_approved: 사람이 이미 승인한 task id.
-    반환: {'items': [...], 'slots': n, 'tier': 이름, 'total_after': micro, 'calls_used': {res: n}}
+    unit_status: {프로젝트: 명부 상태}. 'active' 가 아니거나 목록에 없으면 업무를 계획하지 않는다(DENIED, 닫힌 쪽).
+    unit_caps: 유료 자원은 프로젝트 상한 줄이 있어야만 쓴다(줄 없음 = DENIED, '상한 없음 = 무제한' 으로 읽지 않음).
+    반환: {'items': [...], 'slots': n, 'tier': 이름, 'total_after': micro, 'calls_used': {res: n}, 'basis': {...}}
+    basis = 모의 값과 실제 집행 값의 구분: 비용은 추정, 한도는 모의(실제 게이트 천장은 INTERNAL_CEILING 이 더 엄격).
     """
     for t in tasks:
         _validate(t)
@@ -76,12 +82,17 @@ def plan(tasks, resources, spend, unit_spent=None, unit_caps=None, pressure="OK"
     total = spend["total"]
     unit_spent = dict(unit_spent or {})
     unit_caps = unit_caps or {}
+    unit_status = unit_status or {}
     items, seen = [], {}
     order = sorted(tasks, key=lambda t: (tuple(-x for x in priority(t)), t["id"]))
     slots = srv.slots(pressure, max_running)
     run_count = 0
     for t in order:
         item = {"task": t["id"], "project": t["project"]}
+        if unit_status.get(t["project"]) != ACTIVE_UNIT:
+            item.update(status=DENIED, reason="unit not active: %s" % unit_status.get(t["project"], "UNKNOWN"))
+            items.append(item)
+            continue
         key = (t["project"], t["kind"], t.get("input_hash")) if t.get("input_hash") else None
         if key and key in seen:
             item.update(status=DUPLICATE, reason="same input already planned: %s" % seen[key])
@@ -139,10 +150,19 @@ def plan(tasks, resources, spend, unit_spent=None, unit_caps=None, pressure="OK"
                 items.append(item)
                 continue
             cap = unit_caps.get(t["project"])
-            if cap is not None and unit_spent.get(t["project"], 0) + est > cap:
+            if cap is None:
+                item.update(status=DENIED, reason="no project cap row")
+                items.append(item)
+                continue
+            if unit_spent.get(t["project"], 0) + est > cap:
                 item.update(status=DENIED, reason="project cap")
                 items.append(item)
                 continue
+        # 3b) 유료 단독(무료 후보 없음)도 기본 거부: router allow_paid=False 와 같음(#332). 승인된 task id 만 통과
+        if paid and t["id"] not in allow_approved:
+            item.update(status=NEEDS_APPROVAL, reason="paid call default-denied (allow_paid=False)")
+            items.append(item)
+            continue
         # 4) 서버 압력: CRIT 이면 필수 작업만 (slots=0). 그 밖엔 칸 수만큼씩 순서(wave)로 나눠 돈다.
         if slots == 0 and not t.get("essential"):
             item.update(status=DEFER, reason="server critical")
@@ -153,11 +173,16 @@ def plan(tasks, resources, spend, unit_spent=None, unit_caps=None, pressure="OK"
             total += est
             unit_spent[t["project"]] = unit_spent.get(t["project"], 0) + est
         run_count += 1
-        item.update(status=RUN, wave=(run_count - 1) // slots if slots else 0)
+        item.update(status=RUN, wave=(run_count - 1) // slots if slots else 0, cost_basis="ESTIMATE")
+        if paid and total > INTERNAL_CEILING:
+            item["over_enforced_ceiling"] = True  # 모의 계층은 통과해도 실제 게이트 천장(월 $50)은 넘음 → 연결 전 구분 표시
         if key:
             seen[key] = t["id"]
         items.append(item)
     return {"items": items, "slots": slots, "tier": tier(total), "total_after": total,
+            "basis": {"cost": "ESTIMATE", "limits": "SIMULATED", "enforced": False,
+                      "enforced_gate_ceiling_micro": INTERNAL_CEILING, "simulated_hard_ceiling_micro": HARD_CEILING,
+                      "over_enforced_ceiling": total > INTERNAL_CEILING},
             "calls_used": {r["id"]: r["calls_left"] - left[r["id"]] for r in resources}}
 
 
