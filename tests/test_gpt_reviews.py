@@ -50,6 +50,22 @@ class T(unittest.TestCase):
         r = self.load({"2026-12-14-gpt-a.md": a, "2026-12-15-gpt-b.md": b})["rows"]["ai-hq#1"]
         self.assertEqual((r["verdict"], r["sha"]), ("GO", SHA2))
 
+    def req(self, rid, targets, exp="2099-01-01T00:00+09:00"):
+        return (f"# r\n\n```hq-bridge\nschema: hq.bridge.v1\nid: {rid}\nkind: task\nfrom: claude\nto: gpt\ntargets: {targets}\n"
+                f"expires: {exp}\n```\n\n본문\n")
+
+    def test_pending_request_until_gpt_replies(self):
+        r = self.req("F0-CLAUDE-TASK-20261215-09", f"o/ai-hq#5@{SHA}")
+        got = self.load({"2026-12-15-claude-x.md": r})
+        self.assertEqual(got["pending"]["ai-hq#5"]["request"], "F0-CLAUDE-TASK-20261215-09")
+        reply = "# g\n\n```hq-bridge\nfrom: gpt\nreply_to: F0-CLAUDE-TASK-20261215-09\n```\n\n결과\n"
+        got = self.load({"2026-12-15-claude-x.md": r, "2026-12-15-gpt-x.md": reply})
+        self.assertEqual(got["pending"], {})
+
+    def test_expired_request_is_not_pending(self):
+        r = self.req("F0-CLAUDE-TASK-20261215-09", f"o/ai-hq#5@{SHA}", exp="2020-01-01T00:00+09:00")
+        self.assertEqual(self.load({"2026-12-15-claude-x.md": r})["pending"], {})
+
     def test_no_dir_is_none(self):
         self.assertIsNone(gpt_reviews.load("/nonexistent-dir-xyz"))
 

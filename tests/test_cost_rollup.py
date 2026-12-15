@@ -80,8 +80,8 @@ class RollupTest(unittest.TestCase):
     def test_budget_group_and_limit(self):
         reg = C.registry.load()
         self.assertEqual(C.budget_group(reg, "securities.chart"), "securities")  # 한도는 위 부서 것을 같이 씀
-        self.assertEqual(C.budget_group(reg, "pta"), "pta")
-        self.assertEqual(C.group_limit(reg, "pta")[0], 50.0)
+        self.assertEqual(C.budget_group(reg, "pta"), "youtube")  # 채널은 유튜브 부서 한도를 같이 씀
+        self.assertEqual(C.group_limit(reg, C.budget_group(reg, "pta"))[0], float(C.registry.monthly_limit(reg, "youtube")))  # 한도는 명부 값(하드코딩 X)
         self.assertEqual(C.group_limit(reg, "momentum")[1], "기본 한도(본사 규칙)")
 
     def test_check_catches_mismatch_and_html_escapes(self):
