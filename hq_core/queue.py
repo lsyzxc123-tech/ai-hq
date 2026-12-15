@@ -43,6 +43,7 @@ WORKER_SCHEMA = (
     "CREATE TABLE budgets (job INTEGER PRIMARY KEY REFERENCES jobs, attempts INTEGER NOT NULL CHECK(attempts BETWEEN 1 AND 16))",
 )
 WORKER_TTL = 30_000
+SCAN_CAP = 256  # rows the claim scan reads before falling back to a full sort
 
 # Phase 1B-3: wall-clock anomaly guard. One row records the last wall/monotonic/boot observation.
 CLOCK_SCHEMA = (
@@ -686,11 +687,7 @@ class Queue:
             for _ in range(64):
                 # A candidate the hook declines without moving it (e.g. not for this worker) is skipped,
                 # so it cannot hide the work behind it from this claim.
-                row = self.db.execute("""SELECT j.* FROM jobs j LEFT JOIN task_options o ON o.job=j.id
-                    WHERE j.state IN ('queued','retry_wait') AND j.due<=? AND NOT EXISTS
-                    (SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.job=j.id AND p.state!='succeeded')
-                    AND j.id NOT IN (SELECT value FROM json_each(?)) AND """ + self._claim_filter() + """
-                    ORDER BY j.due-coalesce(o.priority,0)*1000,j.id LIMIT 1""", (now, json.dumps(skipped))).fetchone()
+                row = self._best_ready(now, skipped)
                 if row is None or self._authorize_claim(row, worker, now) is None:
                     break
                 skipped.append(row["id"])
@@ -704,6 +701,47 @@ class Queue:
             self._event(row["id"], row["state"], "running", generation, now, "claimed")
             self._claimed(row["id"], generation, now)
             return row["id"], worker, generation, json.loads(row["payload"])["value"]
+
+    def _best_ready(self, now, skipped):
+        """The ready job with the smallest (due - 1000*priority, id), without sorting the backlog.
+
+        Priority is 0..9, so a job's key is at least due-9000. Rows are read in (due, id) order from the
+        ready_jobs index (one cursor per state, merged) and the scan stops once a row's due-9000 is past
+        the best key found: no later row can beat it. Same winner as ORDER BY key,id; cost is the rows
+        within 9 s of the oldest ready job instead of the whole backlog."""
+        sql = ("SELECT j.*, coalesce(o.priority,0) AS prio FROM jobs j LEFT JOIN task_options o ON o.job=j.id "
+               "WHERE j.state=? AND j.due<=? AND NOT EXISTS "
+               "(SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.job=j.id AND p.state!='succeeded') "
+               "AND j.id NOT IN (SELECT value FROM json_each(?)) AND " + self._claim_filter() +
+               " ORDER BY j.due,j.id")
+        encoded = json.dumps(skipped)
+        cursors = [self.db.execute(sql, (state, now, encoded)) for state in ("queued", "retry_wait")]
+        best, seen, finished = None, 0, True
+        def merged():
+            heads = [cursor.fetchone() for cursor in cursors]
+            while any(heads):
+                pick = min((i for i, h in enumerate(heads) if h), key=lambda i: (heads[i]["due"], heads[i]["id"]))
+                yield heads[pick]
+                heads[pick] = cursors[pick].fetchone()
+        for row in merged():
+            if best is not None and row["due"] - 9000 > best[0]:
+                break
+            seen += 1
+            if seen > SCAN_CAP:
+                finished = False  # a burst of near-equal due times: let SQL sort it instead
+                break
+            key = (row["due"] - row["prio"] * 1000, row["id"])
+            if best is None or key < (best[0], best[1]):
+                best = (key[0], key[1], row)
+        for cursor in cursors:
+            cursor.close()
+        if finished:
+            return best[2] if best else None
+        return self.db.execute("""SELECT j.* FROM jobs j LEFT JOIN task_options o ON o.job=j.id
+            WHERE j.state IN ('queued','retry_wait') AND j.due<=? AND NOT EXISTS
+            (SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.job=j.id AND p.state!='succeeded')
+            AND j.id NOT IN (SELECT value FROM json_each(?)) AND """ + self._claim_filter() + """
+            ORDER BY j.due-coalesce(o.priority,0)*1000,j.id LIMIT 1""", (now, encoded)).fetchone()
 
     def _claim_filter(self):
         """Extra SQL condition on candidate job j for claim() (a fixed string, never user data). Default: none."""
