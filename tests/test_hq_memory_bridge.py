@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hq_core import memory_index as mi  # noqa: E402
-from hq_core.memory_bridge import MemoryBridge, parse_known_issues  # noqa: E402
+from hq_core.memory_bridge import MemoryBridge, flow_memory_row, parse_known_issues  # noqa: E402
 
 
 def dec(i, subject, ruling, **kw):
@@ -48,6 +48,28 @@ class Synth(unittest.TestCase):
     def test_unrelated_task_gets_nothing(self):
         ctx = self.b.plan_context("완전히 무관한 요리 레시피")
         self.assertFalse(ctx["decisions"] or ctx["failures"] or ctx["reports"])
+
+
+class FlowRows(unittest.TestCase):
+    def test_row_shape_and_redaction(self):
+        r = flow_memory_row("o-1", {"task": "t1", "unit": "securities", "state": "FAILED", "reason": "서버 10.0.3.14 연결 실패"}, "2026-12-15T00:00:00Z")
+        self.assertEqual(r["id"], "F-o-1-t1")
+        self.assertEqual((r["source"], r["level"]), ("flow", "SYNTHETIC"))
+        self.assertNotIn("10.0.3.14", r["ruling"])
+        self.assertTrue(r["ruling"].startswith("실패"))
+
+    def test_blocked_secret_and_unknown_state(self):
+        self.assertIsNone(flow_memory_row("o", {"task": "t", "state": "DONE", "reason": "키 " + "ab" * 32}, "t"))
+        self.assertIsNone(flow_memory_row("o", {"task": "t", "state": "WHAT"}, "t"))
+        with self.assertRaises(ValueError):
+            flow_memory_row("o", {"task": "t", "state": "DONE"}, "t", level="PROD")
+
+    def test_rejection_row_is_retrievable_and_current(self):
+        r = flow_memory_row("o-2", {"task": "t9", "unit": "pta", "state": "REJECTED", "title": "업로드 승인", "reason": "사람이 거절"}, "2026-12-15T00:00:00Z")
+        b = MemoryBridge([r])
+        ctx = b.plan_context("업로드 승인 거절", floor=0.0)
+        self.assertEqual([d["id"] for d in ctx["decisions"]], ["dec:F-o-2-t9"])
+        self.assertEqual(ctx["needs_human_review"], ["dec:F-o-2-t9"])    # bind 없음 → 근거 불가
 
 
 @unittest.skipUnless(os.environ.get("HQ_INBOX"), "HQ_INBOX 없음")

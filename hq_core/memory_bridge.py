@@ -8,7 +8,7 @@
 """
 import re
 
-from .memory_index import AUTHORITY, Index, decision_states, grade, handoff, redact, sensitive_kinds, serve
+from .memory_index import AUTHORITY, Index, decision_states, grade, handoff, promote_gate, redact, sensitive_kinds, serve
 
 DEC_FIELDS = ("ruling", "scope", "excluded", "conditions", "execution_result")
 
@@ -78,3 +78,24 @@ class MemoryBridge:
 def parse_known_issues(md):
     """docs/KNOWN_ISSUES.md 표 줄 → 문자열 목록 (머리·구분선 제외)."""
     return [l.strip() for l in md.splitlines() if l.startswith("| 20")]
+
+
+FLOW_SCHEMA = "flow/v1"
+FLOW_LEVELS = ("SYNTHETIC", "INTEGRATION", "MERGED", "OPS_CONNECTED", "OPS_VERIFIED")
+_FLOW_STATES = {"DONE": "완료", "FAILED": "실패", "REJECTED": "승인 거절", "BLOCKED": "막힘", "APPROVAL_REQUIRED": "승인 대기"}
+
+
+def flow_memory_row(order_id, task, at, level="SYNTHETIC"):
+    """계약 flow/v1 ⑦ 기억 기록: 흐름 보고의 업무 1건 → 결정 줄. 민감 값은 가리고, 가린 뒤에도 승격 관문이
+    막으면 None(기록 안 함). 이 줄은 근거·권한이 아니라 기록이다(authority 칸 없음 = 읽는 쪽이 none 으로 취급)."""
+    if level not in FLOW_LEVELS:
+        raise ValueError("unknown level")
+    state = task.get("state", "")
+    if state not in _FLOW_STATES:
+        return None                      # 알 수 없는 상태는 기록하지 않음(fail closed)
+    summary = redact(str(task.get("reason", "")) or _FLOW_STATES[state])
+    if not promote_gate(summary)["allowed"]:
+        return None
+    return {"id": "F-%s-%s" % (order_id, task["task"]), "at": at, "subject": redact(str(task.get("title", task["task"]))),
+            "scope": str(task.get("unit", "")), "ruling": _FLOW_STATES[state] + ": " + summary,
+            "source": "flow", "order_id": order_id, "task": task["task"], "level": level}
