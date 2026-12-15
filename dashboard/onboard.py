@@ -250,3 +250,56 @@ def run(reg, org_repos):
                         "retire": {"ok": rv["ok"], "errors": rv["errors"], "warnings": rv["warnings"], "todo": todo}})
         cur = nxt
     return {"skipped": d["skipped"], "reports": reports}
+
+
+# ---------- 9. 대시보드·명부 연결 (읽기 전용 표) ----------
+STAGE = {"idea": "E0 문서", "quarantined": "E1~E2 격리", "paused": "E3 연구 운영", "active": "E4 운영",
+         "suspended": "D0~D2 정지", "archived": "D3 보관"}
+
+
+def stage_rows(reg):
+    """명부의 모든 부서를 편입 단계로 본 표 (대시보드 조직 칸에 그대로 붙일 수 있는 행). 본사 자신은 뺀다."""
+    out = []
+    for u in R.units(reg):
+        if u.get("parent") is None:
+            continue
+        warn = check_unit(reg, u["id"])
+        out.append({"id": u["id"], "name": u["name"], "stage": STAGE.get(u.get("status"), u.get("status")),
+                    "gaps": warn, "ready_for_next": not warn and u.get("status") in ("quarantined", "paused")})
+    return out
+
+
+def report_rows(report):
+    """run() 결과 → 대시보드 한 줄 요약 (후보·소속·확신 여부·막힌 점·사용자 할 일)."""
+    rows = []
+    for x in report["reports"]:
+        if "error" in x:
+            rows.append({"base": x["base"], "state": "오류", "note": x["error"]})
+            continue
+        ok = x["register"]["ok"] and x["retire"]["ok"]
+        rows.append({"base": x["base"], "unit_id": x["unit_id"], "parent": x["class"]["parent"],
+                     "confident": x["class"]["confident"], "state": "초안 통과" if ok else "막힘",
+                     "note": "; ".join(x["register"]["errors"] + x["retire"]["errors"]) or
+                             ("담당·역할 사람이 확인" if not x["class"]["confident"] else "")})
+    for n, why in report["skipped"]:
+        rows.append({"base": n, "state": "제외", "note": why})
+    return rows
+
+
+def main(argv):
+    """python dashboard/onboard.py stages | demo   (읽기 전용, 파일 쓰기 없음)"""
+    import json
+    reg = R.load()
+    if argv[:1] == ["stages"]:
+        print(json.dumps(stage_rows(reg), ensure_ascii=False, indent=1))
+    elif argv[:1] == ["demo"]:
+        demo = [{"name": "sim-demo-lab", "visibility": "private", "description": "stock"}, {"name": "sim-demo-lab-engine", "visibility": "public"}]
+        print(json.dumps(report_rows(run(reg, demo)), ensure_ascii=False, indent=1))
+    else:
+        print(main.__doc__)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

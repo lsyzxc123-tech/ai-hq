@@ -214,6 +214,25 @@ def _tmp_with(pm):
     return t
 
 
+class Integration(unittest.TestCase):
+    def test_stage_rows_cover_real_registry(self):
+        rows = O.stage_rows(reg())
+        self.assertEqual(len(rows), len(R.units(REAL)) - 1)
+        self.assertTrue(all(r["stage"] for r in rows))
+
+    def test_report_rows(self):
+        rows = O.report_rows(O.run(reg(), STOCK + [vr("sim-zzz"), vr("sim-old", archived=True)]))
+        st = {r["base"]: r for r in rows}
+        self.assertEqual(st["sim-stock-lab"]["state"], "초안 통과")
+        self.assertIn("확인", st["sim-zzz"]["note"])
+        self.assertEqual(st["sim-old"]["state"], "제외")
+
+    def test_cli_readonly(self):
+        self.assertEqual(O.main(["stages"]), 0)
+        self.assertEqual(O.main(["demo"]), 0)
+        self.assertEqual(O.main([]), 2)
+
+
 class Scale(unittest.TestCase):
     def test_50_virtual_projects(self):
         repos = []
