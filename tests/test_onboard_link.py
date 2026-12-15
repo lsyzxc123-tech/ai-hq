@@ -1,5 +1,5 @@
 """편입 ↔ 명부·성숙도(#318)·자원 계획(#317)·라우터 lab(#316) 연결 합성 시험.
-고정 HEAD 작업 트리가 필요하다: ONBOARD_PINNED_ROOT=<경로> (없으면 건너뜀). 만드는 법 tools/onboard_pinned_env.sh
+고정 HEAD 작업 트리가 필요하다: ONBOARD_PINNED_ROOT=<경로> (없으면 건너뜀). 만드는 법·정확한 SHA 요구는 tools/onboard_pinned_env.sh 머리말
 """
 import copy
 import json
