@@ -219,14 +219,25 @@ _SENSITIVE = {
 }
 
 
-_BENIGN = re.compile(r"cmsg_\w+|\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b|[\w.-]+(?:/[\w.-]+)+")  # 메시지 id·git SHA·경로
+_ID_PATH = re.compile(r"cmsg_\w+|[\w.-]+(?:/[\w.-]+)+")                   # 메시지 id·경로
+_HEX = re.compile(r"\b(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\b")
+_SHA_CTX = re.compile(r"(?:sha\d*|head|main|commit|커밋|머지|squash|base|해시|hash|digest|checksum|체크섬|@|#\d+)\W{0,3}$", re.I)
+
+
+def _strip_benign(text):
+    """메시지 id·경로는 걷어 내고, 40/64자 hex 는 'git SHA 라고 말하는 맥락' 바로 뒤일 때만 걷어 낸다.
+    맥락 없는 긴 hex 는 남겨서 비밀 의심(hex_blob)으로 잡는다."""
+    text = _ID_PATH.sub(" ", text)
+    return _HEX.sub(lambda m: " " if _SHA_CTX.search(text[max(0, m.start() - 14):m.start()]) else m.group(), text)
 
 
 def sensitive_kinds(text):
-    """종류만 돌려준다. 메시지 id·git SHA(40/64 hex)·경로는 비밀 아님으로 먼저 걷어 낸다
-    (그대로 두면 결정 기록 59줄 중 50줄이 오탐). 한계: 정확히 40/64자 hex 비밀은 놓칠 수 있음."""
+    """종류만 돌려준다(값은 안 돌려줌). 한계: SHA 맥락 낱말을 앞에 붙여 쓴 hex 비밀은 통과(사람 검토 몫)."""
     kinds = sorted(k for k, p in _SENSITIVE.items() if p.search(text))
-    if looks_secret(_BENIGN.sub(" ", text)) and "token" not in kinds:
+    rest = _strip_benign(text)
+    if _HEX.search(rest):
+        kinds.append("hex_blob")
+    if looks_secret(rest) and "token" not in kinds and "hex_blob" not in kinds:
         kinds.append("secret")
     return kinds
 

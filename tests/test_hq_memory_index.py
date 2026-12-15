@@ -139,8 +139,18 @@ class Sensitive(unittest.TestCase):
         self.assertTrue(m.promote_gate("DNS 8.8.8.8 와 169.254.169.254 메타데이터")["allowed"])
 
     def test_ids_shas_paths_not_secret(self):
-        t = "cmsg_011KNf4YMzqt3h8gs45bJ8CPB88y8K5P3Td2puHFhyk4oK 와 " + "a" * 40 + " 및 docs/some/very/long/path-name_here.md"
+        sha = "a1b2c3d4" * 5
+        t = "cmsg_011KNf4YMzqt3h8gs45bJ8CPB88y8K5P3Td2puHFhyk4oK 와 머지 SHA " + sha + " 및 docs/some/very/long/path-name_here.md"
         self.assertEqual(m.sensitive_kinds(t), [])
+        self.assertEqual(m.sensitive_kinds("HEAD " + "ab" * 32), [])
+
+    def test_context_free_long_hex_is_flagged(self):
+        self.assertEqual(m.sensitive_kinds("키 값은 " + "a1b2c3d4" * 5), ["hex_blob"])
+        self.assertEqual(m.sensitive_kinds("x " + "ab" * 32 + " y"), ["hex_blob"])
+        self.assertFalse(m.promote_gate("메모 " + "a1b2c3d4" * 5)["allowed"])
+
+    def test_short_sha_ok(self):
+        self.assertEqual(m.sensitive_kinds("승인 SHA 9799aa5 머지 af5b8be"), [])
 
     def test_real_secret_still_found(self):
         self.assertIn("secret", m.sensitive_kinds("password: hunter2hunter2"))
