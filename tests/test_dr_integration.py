@@ -5,13 +5,43 @@ docs/DR_RUNBOOK.md 의 복구 절차가 엔진과 맞물려 돌아가는지 본�
 고치는 안은 docs/proposals/hub_resource_outage.patch 에 있다 (S등급 — GPT 독립 검토·사용자 승인 대상, 적용 안 함).
 """
 import glob
+import os
 import shutil
+import subprocess
+import tempfile
 import unittest
 
 from test_hq_connect import HubBase, MEDIA
-from test_hq_router import AI, OWNER
+from test_hq_router import AI, OWNER, task
 
-from hq_core.connect import Hub
+from hq_core.connect import FAULT_LIMIT, Hub
+from hq_core.policy import sign
+from hq_core.router import Router
+
+
+def _loop_ext4(case):
+    """작은 ext4 이미지를 루프 마운트해 경로를 돌려준다. 못 하면 None. 끝나면 마운트 해제."""
+    if os.geteuid() != 0 or not shutil.which("mkfs.ext4") or not shutil.which("mount"):
+        return None
+    base = tempfile.mkdtemp()
+    img, mnt = os.path.join(base, "d.img"), os.path.join(base, "m")
+    os.mkdir(mnt)
+    try:
+        with open(img, "wb") as f:
+            f.truncate(6 * 1024 * 1024)
+        if subprocess.run(["mkfs.ext4", "-q", "-F", img], capture_output=True).returncode:
+            return None
+        if subprocess.run(["mount", "-o", "loop", img, mnt], capture_output=True).returncode:
+            shutil.rmtree(base, ignore_errors=True)
+            return None
+    except OSError:
+        return None
+
+    def cleanup():
+        subprocess.run(["umount", mnt], capture_output=True)
+        shutil.rmtree(base, ignore_errors=True)
+    case.addCleanup(cleanup)
+    return mnt
 
 
 class DrEngine(HubBase):
@@ -91,6 +121,70 @@ class DrEngine(HubBase):
         health = self.q_all("SELECT open_until FROM resource_health WHERE resource='sub'")
         self.assertTrue(health and health[0][0] > self.c.wall, "자원 회로가 열려야 함")
         self.assertEqual((self.state("media"), self.state("securities")), ("connected", "connected"))
+
+    # ── 자원 회로가 열린 뒤 대체 배정 (통합 지시 11번) ────────────
+    def req_paid(self, unit, key, who, allow_paid):
+        n = self.nonce()
+        args = Router.route_args(key, {"value": 1}, unit, "research", task(), 1_000, allow_paid)
+        return self.q.request_model(key, {"value": 1}, requester=who, unit=unit, action="research", task=task(), max_cost=1_000,
+                                    nonce=n, signature=sign(self.keys[who], "route", args, n, self.q.instance), allow_paid=allow_paid)
+
+    def test_open_circuit_never_falls_back_to_paid_resource_without_opt_in_and_approval(self):
+        """무료 자원 회로가 열려도: 유료 허용을 안 한 요청은 무료 자원에서 기다리고(실행 안 됨), 허용한 요청도 승인 전에는 안 돈다."""
+        for i in range(FAULT_LIMIT):                                  # 증거 없는 실패 3번 → 자원 회로 열림(UNKNOWN 보류)
+            self.run_fail("media", f"c{i}", MEDIA)
+        open_until = self.q_all("SELECT open_until FROM resource_health WHERE resource='sub'")[0][0]
+        self.assertGreater(open_until, self.c.wall)
+        free, _ = self.req_paid("securities", "fb-free", AI, False)
+        paid, _ = self.req_paid("securities", "fb-paid", AI, True)
+        route = lambda j: self.q_all("SELECT resource, estimate FROM routes WHERE job=?", j)[0]
+        self.assertEqual(tuple(route(free)), ("sub", 0), "유료 미허용 → 무료 자원에 남아 기다림")
+        self.assertEqual(route(paid)[0], "api", "유료 허용 요청만 유료 후보로 배정")
+        self.assertEqual(self.job_state(free), "queued")
+        self.assertEqual(self.job_state(paid), "blocked", "유료 자원은 승인 전까지 실행 대기")
+        self.assertIsNone(self.q.claim(self.w), "회로가 열려 있는 동안 어느 것도 실행되지 않음")
+        self.assertEqual(self.job_state(free), "queued")
+
+    # ── 디스크 부족 (통합 지시 14번) ─────────────────────────
+    def test_disk_full_rejects_new_work_loudly_and_recovers_when_space_returns(self):
+        mnt = _loop_ext4(self)
+        if mnt is None:
+            self.skipTest("루프 ext4 마운트 불가(root·loop 장치 필요) — 건너뜀")
+        import hq_core.queue as hq_queue
+        orig = hq_queue._check_linux_volume
+        hq_queue._check_linux_volume = lambda d: None                  # 루프 장치는 엔진이 '운영 볼륨'으로 안 받으므로 시험에서만 우회
+        self.addCleanup(setattr, hq_queue, "_check_linux_volume", orig)
+        self.q.close()
+        moved = os.path.join(mnt, "queue")
+        shutil.copytree(self.dir, moved)                               # 설정된 큐를 그대로 작은 디스크로 옮김
+        self.dir = moved
+        self.q = self.open()
+        jobs_before = self.q_all("SELECT count(*) FROM jobs")[0][0]
+        filler = os.path.join(mnt, "filler.bin")
+        with open(filler, "wb") as f:
+            try:
+                while True:
+                    f.write(b"x" * 4096)
+                    f.flush()
+            except OSError:
+                pass
+        rejected = 0
+        for i in range(10):
+            try:
+                self.req_unit("media", f"full{i}", MEDIA)
+            except Exception as e:                                      # 조용히 받지 않고 오류로 거절
+                self.assertIn("disk is full", str(e))
+                rejected += 1
+        self.assertEqual(rejected, 10)
+        os.remove(filler)
+        self.assertTrue(self.q.verify_audit())
+        self.assertEqual(self.q_all("SELECT count(*) FROM jobs")[0][0], jobs_before, "거절된 요청은 일감으로 남지 않음")
+        self.q.close()
+        self.q = self.open()
+        self.q.recover()
+        self.assertEqual(self.q_all("PRAGMA integrity_check")[0][0], "ok")
+        job, _ = self.req_unit("media", "after-space", MEDIA)           # 공간이 돌아오면 다시 받음
+        self.assertEqual(self.job_state(job), "queued")
 
     # ── 데이터 손상·복원 ─────────────────────────────────────
     def test_corrupted_queue_file_fails_closed(self):
