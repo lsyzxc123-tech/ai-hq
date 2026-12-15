@@ -1,5 +1,5 @@
 """샌드박스 시험 실행 격리 (Linux 전용, 비루트 사용자 네임스페이스): 네트워크 없음 + 파일 경계(필요한 시스템 경로 읽기 전용 + 작업 폴더 + 빈 /tmp 만 보임).
-호스트의 홈·저장소·자격증명 파일·/etc·/proc 는 보이지 않는다. 경계를 만들 수 없으면 **실행하지 않는다**(available() 거짓 → 호출자가 중단).
+호스트의 홈·저장소·자격증명 파일·/etc 는 보이지 않고, /proc 은 새 PID 네임스페이스 것만 보인다. 경계를 만들 수 없으면 **실행하지 않는다**(available() 거짓 → 호출자가 중단).
 한계: 같은 커널을 쓰는 네임스페이스라 커널 취약점·CPU/메모리 소비는 못 막는다(rlimit 으로 일부만). 신뢰 못 할 코드를 돌리는 보증이 아니라
 '실수로 호스트 파일·네트워크를 만지지 않게' 하는 층이다."""
 import ctypes
@@ -45,7 +45,7 @@ def run(workdir, argv, timeout=120, env=None, ro_binds=None, _probe=False):
     import shutil
     import tempfile
     root = tempfile.mkdtemp(prefix="iso-root.")      # 마운트는 네임스페이스 안에서만 생김. 호스트에는 빈 디렉터리만 남으므로 끝나면 지움
-    cmd = ["unshare", "-rnm", "--propagation", "private", sys.executable, "-I", me, "--enter", str(workdir), "--root", root,
+    cmd = ["unshare", "-rnmpf", "--propagation", "private", sys.executable, "-I", me, "--enter", str(workdir), "--root", root,
            *sum([["--ro", x] for x in ro], []), "--", *argv]
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env or {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
@@ -60,7 +60,7 @@ def _mount(*a):
 
 def _enter(workdir, argv, root, ro=()):
     _mount("-t", "tmpfs", "-o", "mode=755", "tmpfs", root)
-    for d in ("usr", "work", "tmp", "dev", "old"):
+    for d in ("usr", "work", "tmp", "dev", "old", "proc"):
         os.makedirs(f"{root}/{d}")
     _mount("--rbind", "/usr", f"{root}/usr"); _mount("-o", "remount,bind,ro,nosuid", f"{root}/usr")
     for d in SYSTEM_DIRS:
@@ -75,6 +75,7 @@ def _enter(workdir, argv, root, ro=()):
     _mount("-t", "tmpfs", "-o", "size=64m", "tmpfs", f"{root}/tmp")
     for n in ("null", "urandom"):
         open(f"{root}/dev/{n}", "w").close(); _mount("--bind", f"/dev/{n}", f"{root}/dev/{n}")
+    _mount("-t", "proc", "-o", "nosuid,nodev,noexec", "proc", f"{root}/proc")        # 새 PID 네임스페이스의 /proc (호스트 프로세스는 안 보임; 도구가 중첩 unshare 를 쓰려면 필요)
     os.chdir(root)
     subprocess.run(["pivot_root", ".", "old"], check=True)
     libc = ctypes.CDLL(None, use_errno=True)

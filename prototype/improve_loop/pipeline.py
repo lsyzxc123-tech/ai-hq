@@ -180,8 +180,12 @@ def export_tracked(base, dst):
     return n
 
 
+_SANDBOXES = []
+
+
 def sandbox(base, tag):
     d = Path(tempfile.mkdtemp(prefix=f"improve-{tag}-"))
+    _SANDBOXES.append(d)
     r = d / "r"; r.mkdir()
     export_tracked(base, r)
     _git(r, "init", "-q", "-b", f"cand-{tag}", env_home=d)
@@ -208,7 +212,17 @@ def review_request(cand, head, grade):
             "targets: lsyzxc123-tech/ai-hq#0@%s\n```\n\n후보 %s (%s 등급) 독립 검토 요청. 물을 것: 차단 사유, 승인 필요 여부.\n" % (cand["id"].upper(), head.ljust(40, "0"), cand["id"], grade))
 
 
-def process(cand, base_repo, ports, reviewer, ledger, inbox, tried=None, claim=("hq", "SYNTHETIC_PASS"), seed=1):
+def process(*a, **k):
+    """_process 를 부르고, 이번에 만든 샌드박스 폴더는 결과와 상관없이 지운다(증거는 원장에 해시로 남음)."""
+    n = len(_SANDBOXES)
+    try:
+        return _process(*a, **k)
+    finally:
+        while len(_SANDBOXES) > n:
+            shutil.rmtree(_SANDBOXES.pop(), ignore_errors=True)
+
+
+def _process(cand, base_repo, ports, reviewer, ledger, inbox, tried=None, claim=("hq", "SYNTHETIC_PASS"), seed=1):
     """한 후보를 끝까지. 돌려주는 값 = 마지막 상태 + 이유. 중간에 막히면 그 단계에서 멈추고 원장에 이유를 남긴다."""
     key = f'{cand["target"]}|{cand["direction"]}'
     rec = {"id": cand["id"], "key": key, "target": cand["target"], "status": "PROPOSED", "week": 0}
