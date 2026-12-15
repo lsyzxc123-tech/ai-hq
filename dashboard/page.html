@@ -1656,7 +1656,7 @@ hq('prlist', (el) => {
     meta.append(String(p.repo) + ' #' + p.number + ' · ' + p.opened + ' 열림');
     const txt = mk('div'); txt.append(head, meta);
     if (p.note) txt.append(mk('div', 'hq-note', String(p.note)));
-    if (p.waiting_approval === true) txt.append(dueLine(p));
+    if (p.waiting_approval === true) txt.append(dueLine(p), gptLine(String(p.repo), p.number, p.head));
     li.append(txt, decUI(String(p.repo), Number(p.number), String(p.title)));
     return li;
   }));
@@ -1819,6 +1819,22 @@ const drawBulk = () => {
   el.replaceChildren(a, b, c);
 };
 const waitTag = (n) => mk('span', 'hq-tag hq-wait ' + (n <= 1 ? 'ok' : n <= 3 ? 'warn' : 'bad'), n === 0 ? '오늘 올라옴' : n + '일째');
+// GPT 검토 한 줄: AI 권고일 뿐 승인 아님. 검토한 SHA 와 지금 HEAD 가 다르면 '재검토 필요'
+const gptLine = (repo, num, head) => {
+  const g = dash.data('gpt_reviews');
+  const box = mk('div', 'hq-small gpt-line');
+  if (g.status === 'loading') return box;
+  if (g.status !== 'ok' || !g.data || !g.data[0]) { box.textContent = 'GPT 검토: 자료 미수집'; return box; }
+  const r = (g.data[0].rows || {})[repo + '#' + num];
+  if (!r) { box.textContent = 'GPT 검토: 검토 전 (AI 권고, 승인 아님)'; return box; }
+  const sha = String(r.sha || ''), h = String(head || '');
+  const same = h && sha && (h.startsWith(sha) || sha.startsWith(h));
+  const tag = mk('span', 'hq-tag ' + (r.verdict === 'GO' ? 'ok' : r.verdict === 'HOLD' || r.verdict === 'NO-GO' ? 'bad' : 'warn'), String(r.verdict));
+  box.append('GPT 검토 ', tag, ' ' + (r.reason ? String(r.reason) + ' · ' : '') + sha.slice(0, 7) + ' · AI 권고, 승인 아님');
+  if (!h) box.append(' ', mk('span', 'hq-tag warn', 'HEAD 확인 불가'));
+  else if (!same) box.append(' ', mk('span', 'hq-tag bad', '재검토 필요 (HEAD ' + h.slice(0, 7) + ')'));
+  return box;
+};
 const prTable = (el, limit) => {
   const d = dash.data('prs');
   if (d.status !== 'ok') { const tr = mk('tr'); const td = mk('td', 'hq-empty', d.status === 'error' ? 'PR 을 읽지 못했습니다.' : '불러오는 중…'); td.colSpan = 4; tr.append(td); return el.replaceChildren(tr); }
@@ -1832,7 +1848,7 @@ const prTable = (el, limit) => {
     if (t.tagName === 'A') { t.href = p.url; t.target = '_blank'; t.rel = 'noopener'; }
     const c1 = mk('td'); c1.dataset.l = 'PR'; c1.append(t, mk('div', 'hq-small', p.repo + ' #' + p.number + ' · ' + p.opened + ' 열림'));
     if (p.note) c1.append(mk('div', 'hq-note', String(p.note)));
-    c1.append(dueLine(p));
+    c1.append(dueLine(p), gptLine(String(p.repo), p.number, p.head));
     const dsv = dash.data('decisions'), k = p.repo + '~' + p.number;
     if (!limit && p.no_button !== true && dsv.status === 'ok' && !dsv.data.some((x) => x.id === decId(String(p.repo), p.number) && !DEAD.has(String(x.status)))) {
       const cb = mk('input', 'hq-cb'); cb.type = 'checkbox'; cb.checked = SEL.has(k); cb.setAttribute('aria-label', '#' + p.number + ' 선택');
@@ -2023,6 +2039,7 @@ hq('approvalQueue', (el) => {
       top.append(a, mk('span', 'hq-small', (r.head ? r.head.slice(0, 7) + ' · ' : '') + (r.opened || '')));
       for (const f of r.flags || []) top.append(mk('span', 'hq-tag warn', f));
       li.append(top, mk('div', 'q', String(r.title)), mk('div', 'hq-small', String(r.why) + (r.sources && r.sources.length ? ' · 근거: ' + r.sources.join(', ') : '')));
+      if (r.number) li.append(gptLine(String(r.repo), r.number, r.head));
       ul.append(li);
     }
     det.append(ul); box.push(det);
