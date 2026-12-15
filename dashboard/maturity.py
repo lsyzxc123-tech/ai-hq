@@ -92,8 +92,11 @@ def validate(cfg, units=None):
                     errs.append(f"{cid}: doc 근거 level 없음")
                 if e.get("kind") == "doc" and e.get("level") in ("real", "stable") and not (e.get("at") and e.get("basis_note")):
                     errs.append(f"{cid}: real 근거는 at(관측일)·basis_note(관측 범위) 필요")
-                if c.get("dim") == "performance" and not e.get("simulated", False) and e.get("kind") == "doc":
-                    errs.append(f"{cid}: 성과 근거는 simulated:true 만 (실매매·수익 금지)")
+                if c.get("dim") == "performance" and e.get("kind") == "doc":
+                    if p.get("performance_kind") == "simulated" and not e.get("simulated"):
+                        errs.append(f"{cid}: 매매 부서 성과 근거는 simulated:true 만 (실매매·수익 금지)")
+                    if p.get("performance_kind") != "simulated" and not e.get("non_revenue"):
+                        errs.append(f"{cid}: 성과 근거는 non_revenue:true (수익 근거 금지)")
             if c.get("blocked_by") and c["blocked_by"].get("kind") not in ("approval", "freeze", "date", "user", "external"):
                 errs.append(f"{cid}: blocked_by.kind 모름")
     return errs
@@ -145,9 +148,9 @@ def eval_evidence(e, ctx):
         res = e.get("result", "PASS")
         if lv(lvl) >= lv("real") and e.get("at"):
             age = (ctx["today"] - date.fromisoformat(e["at"])).days
-            if age > ctx["cfg"]["thresholds"]["stale_days"] and lvl != "stable":
+            if age >= ctx["cfg"]["thresholds"]["stale_days"] and lvl != "stable":
                 return {"ok": True, "level": "code", "result": res, "stale": True,
-                        "why": f"관측 {age}일 전(기한 {ctx['cfg']['thresholds']['stale_days']}일) — 낡아 코드 수준으로 낮춤"}
+                        "why": f"관측 {age}일 전(기한 {ctx['cfg']['thresholds']['stale_days']}일 이상이면 낡음) — 낡아 코드 수준으로 낮춤"}
         return {"ok": True, "level": lvl, "result": res, "why": f"{e['repo']}:{e['path']}"}
     if kind == "roadmap":
         stats = roadmap_stats(e["repo"], e["path"], ctx["root"])
@@ -273,7 +276,7 @@ def evaluate_project(pid, p, unit, ctx):
         verdict, why = "ARCHIVED", "명부에서 이미 보관(종결) 상태 — 되살리기 금지 확인만"
     elif not states or len(unknown) / len(states) > th["unknown_share_max"]:
         verdict, why = "INSUFFICIENT_EVIDENCE", f"근거를 못 읽은 조건 {len(unknown)}/{len(states)} — 판정 보류, 근거부터 채움"
-    elif any(s["state"] == "FAIL" for s in req):
+    elif any(s["state"] == "FAIL" and not s["blocked_by"] for s in req):
         verdict, why = "FIX_FAILURE", "검증 실패 기록이 있는 필수 조건 있음"
     elif unmet and all(s["blocked_by"] for s in unmet):
         verdict, why = "BLOCKED_WAIT", "남은 필수 조건이 전부 승인·동결·날짜·사용자 대기 — 개발로 못 풀음"
