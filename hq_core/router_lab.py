@@ -15,11 +15,13 @@ Money is integer micro-USD, like the router's cost_per_call.
 """
 from collections import namedtuple
 
-UNDERPERFORM = 0.25                           # proven resource whose success trails its own declared-quality prior by this
+UNDERPERFORM = 0.25                           # proven resource trailing an equal-or-lower-declared peer by this much is kept
                                               # much is kept off risk>=2 work (catches overclaim and silent drift)
 PROVEN_RUNS = 8                               # attempts before a resource counts as proven for a kind
 EXPLORE_SHARE_PM = 100                        # at most 10% of a kind's tasks go to unproven resources
 PRIOR_STRENGTH = 4.0
+COST_TOLERANCE = 0.10                         # among available picks within this of the best cost-per-accepted, take the
+                                              # cheapest per call: noisy estimates must not buy a pricier model for a tiny edge
 
 
 Res = namedtuple("Res", "id kind caps quality max_risk data_max cost_per_call latency_ms calls_per_window window_ms "
@@ -84,9 +86,11 @@ def _prior(res, task):
     return min(0.95, max(0.30, 0.55 + 0.12 * (res.quality - task["quality"]) - 0.04 * (task["difficulty"] - 1)))
 
 
-def rates(res, task, st):
-    """(success mean, success lower bound, rework mean) with a quality-based prior as pseudo-observations."""
-    p0 = _prior(res, task)
+def rates(res, task, st, peer=None):
+    """(success mean, success lower bound, rework mean). The prior is the pooled success of resources that
+    declare the same quality on this kind and band when that is known (so a thinly tried model is not judged
+    better than its equals only because nobody has seen it fail), else the quality-based guess."""
+    p0 = _prior(res, task) if peer is None else peer
     n = st.runs + PRIOR_STRENGTH
     mean = (st.wins + p0 * PRIOR_STRENGTH) / n
     lcb = max(0.0, mean - 1.64 * (mean * (1 - mean) / n) ** 0.5)
@@ -130,26 +134,62 @@ def lab_rank(book, resources, tks, task, now, allow_paid, exclude=frozenset()):
     # escalation: a resource that already failed THIS task is not asked again while another eligible one remains
     el = [r for r in el if r.id not in exclude] or el
     exp = book.explored.get(task["kind"], [0, 0])
+
+    band = band_of(task)
+    pooled = {}
+    for r in resources:
+        st = book.stats.get((r.id, task["kind"], band))
+        if st is not None:
+            w = pooled.setdefault(r.quality, [0, 0])
+            w[0] += st.wins
+            w[1] += st.runs
+
+    def peer_of(r):
+        w = pooled.get(r.quality)
+        return w[0] / w[1] if w and w[1] >= PROVEN_RUNS else None
+
+    def view(r):
+        """(band stats used for the estimate, whole-kind runs used to decide 'proven', mean). The estimate uses
+        this band's own outcomes on top of the peer prior; the whole-kind history only decides provenness."""
+        st = book.stats.get((r.id, task["kind"], band), Stat())
+        whole = book.stats.get((r.id, task["kind"], "*"), Stat())
+        return st, whole.runs, rates(r, task, st, peer_of(r))[0]
+
+    views = {r.id: view(r) for r in el}
     plan = []
     for r in el:
-        st = book.stats.get((r.id, task["kind"], band_of(task)), Stat())
-        if st.runs < PROVEN_RUNS:   # thin band history: borrow the whole-kind history, never lose the prior
-            st = book.stats.get((r.id, task["kind"], "*"), Stat())
-        mean, lcb, rework = rates(r, task, st)
-        proven = st.runs >= PROVEN_RUNS or r.kind == "deterministic"
+        st, whole_runs, _ = views[r.id]
+        mean, lcb, rework = rates(r, task, st, peer_of(r))
+        proven = whole_runs >= PROVEN_RUNS or r.kind == "deterministic"
         if not proven:
             if task["risk"] > 1:
                 continue                                   # unproven: low-risk work only
             if exp[1] and exp[0] * 1000 // exp[1] >= EXPLORE_SHARE_PM and exp[1] >= 10:
                 continue                                   # exploration cap reached
-        elif task["risk"] > 1 and st.runs >= PROVEN_RUNS and mean < _prior(r, task) - UNDERPERFORM:
-            continue                                       # proven to underperform its own claim
+        elif task["risk"] > 1:
+            # Overclaim/drift check on the whole-kind record (more data than one band), relative to proven peers that
+            # declare no more quality, so a hard task mix does not look like weakness; with no peer, against the
+            # resource's own declared-quality prior. Trailing by UNDERPERFORM keeps it off risky work.
+            def wmean(o):
+                return rates(o, task, book.stats.get((o.id, task["kind"], "*"), Stat()))[0]
+            peers = [wmean(o) for o in el if o.id != r.id and o.quality <= r.quality
+                     and (views[o.id][1] >= PROVEN_RUNS or o.kind == "deterministic")]
+            ref = max(peers) if peers else _prior(r, task)
+            if wmean(r) < ref - UNDERPERFORM:
+                continue
         ok, _, _ = available(book, r, calls, now)
         per_accepted = r.cost_per_call * calls / max(0.05, mean * (1 - rework))
         plan.append(((0 if ok else 1, per_accepted, r.latency_ms, r.id), r,
                      {"p": round(mean, 3), "lcb": round(lcb, 3), "rework": round(rework, 3), "available": ok,
                       "unproven": not proven, "est": int(per_accepted)}))
     plan.sort(key=lambda x: x[0])
+    avail = [x for x in plan if x[0][0] == 0]
+    if avail:
+        best = avail[0][0][1]
+        near = [x for x in avail if x[0][1] <= best * (1 + COST_TOLERANCE)]
+        pick = min(near, key=lambda x: (x[1].cost_per_call, x[0][1], x[0][3]))
+        plan.remove(pick)
+        plan.insert(0, pick)
     chain = []
     any_free = any(r.cost_per_call == 0 for _, r, _ in plan)
     for _, r, info in plan:

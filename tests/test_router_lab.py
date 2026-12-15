@@ -132,3 +132,18 @@ class SimSmoke(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CostRegression(unittest.TestCase):
+    def test_untried_equal_does_not_beat_incumbent(self):
+        """같은 선언 품질의 두 모델: 하나는 어려운 구간 실패를 관측, 다른 하나는 미관측 → 비싼 쪽으로 갈아타지 않는다."""
+        caps = FS({"text"})
+        pool = [Res("med", "api", caps, 5, 3, 1, 274_000), Res("high", "api", caps, 5, 3, 1, 440_000)]
+        b = Book()
+        for _ in range(12):     # 둘 다 쉬운 일 이력은 같음, 어려운 구간은 med 만 관측(절반 실패)
+            b.record("high", "t", True, False, 0, False, "easy")
+        for i in range(12):
+            b.record("med", "t", True, False, 0, False, "easy")
+            b.record("med", "t", i % 2 == 0, False, 0, False, "hard")
+        chain, _ = lab_rank(b, pool, TKS, tk(difficulty=3, quality=5, risk=2), 0, True)
+        self.assertEqual(chain[0][0].id, "med")
