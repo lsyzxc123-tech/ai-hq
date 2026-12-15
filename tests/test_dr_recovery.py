@@ -249,6 +249,13 @@ class BackupRestoreTool(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertFalse((self.w / "e1").exists(), "빈 선택·모르는 이름은 성공 표식을 만들지 않음")
 
+    def test_blank_explicit_selection_is_refused_not_turned_into_full_restore(self):
+        for i, only in enumerate(("", ",", " , ,")):
+            r = self.run_tool("dr_restore.py", "--in", str(self.out), "--identity", str(self.key), "--to", str(self.w / f"b{i}"),
+                              "--manifest-sha", self.msha, "--only", only)
+            self.assertNotEqual(r.returncode, 0, repr(only))
+            self.assertFalse((self.w / f"b{i}").exists(), repr(only))
+
     def test_nonempty_destination_is_not_overwritten(self):
         dest = self.w / "busy"
         dest.mkdir()
