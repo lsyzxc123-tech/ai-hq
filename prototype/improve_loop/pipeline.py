@@ -6,8 +6,10 @@
 
 외부 기능은 Ports 로 받는다: real_ports(...) = 고정 HEAD 작업 폴더의 실제 코드, mock_ports() = 계약만 지킨 모의 (CI·머지 전 시험용).
 """
+import contextlib
 import importlib.util
 import json
+import os
 import random
 import shutil
 import statistics
@@ -33,6 +35,31 @@ class Ports:
     risk: callable          # (changed, imp, lines, mutation) -> {"grade","risk","reasons"}
     donecheck: callable     # (text, head) -> {"verdict","fail"}
     source: str = "mock"
+
+
+SAFE_PATH = "/usr/local/bin:/usr/bin:/bin"
+
+
+def clean_env(home):
+    """샌드박스·검증 도구가 보는 환경: 자격증명·토큰·API 키·git 설정 전부 없음 (호출자 환경을 상속하지 않는다)."""
+    return {"PATH": SAFE_PATH, "HOME": str(home), "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0"}
+
+
+@contextlib.contextmanager
+def restricted_env(home):
+    """같은 프로세스에서 도는 외부 도구(#322 mutate·impact 가 부르는 하위 프로세스 포함)에도 같은 제한을 건다. 끝나면 원래대로.
+    한계: 프로세스 전역이라 스레드 동시 실행에는 안전하지 않다(이 흐름은 순차)."""
+    saved = dict(os.environ)
+    os.environ.clear(); os.environ.update(clean_env(home))
+    try:
+        yield
+    finally:
+        os.environ.clear(); os.environ.update(saved)
+
+
+def _git(r, *a, env_home):
+    return subprocess.run(["git", "-C", str(r), *a], capture_output=True, text=True, env=clean_env(env_home), check=True).stdout.strip()
 
 
 def _load(path, name):
@@ -121,18 +148,19 @@ def sandbox(base, tag):
     d = Path(tempfile.mkdtemp(prefix=f"improve-{tag}-"))
     shutil.copytree(base, d / "r")
     r = d / "r"
-    subprocess.run(["git", "-C", r, "checkout", "-q", "-b", f"cand-{tag}"], check=True)
+    _git(r, "checkout", "-q", "-b", f"cand-{tag}", env_home=d)
     return r
 
 
 def run_tests(r):
-    p = subprocess.run([sys.executable, "-I", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"], cwd=r, capture_output=True, text=True, timeout=120)
+    p = subprocess.run([sys.executable, "-I", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"], cwd=r, capture_output=True, text=True,
+                       timeout=120, env=clean_env(Path(r).parent))
     last = [l for l in p.stderr.splitlines() if l.startswith("Ran ")]
     return p.returncode == 0, (last[0] if last else p.stderr[-120:])
 
 
 def head_of(r):
-    return subprocess.run(["git", "-C", r, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    return _git(r, "rev-parse", "HEAD", env_home=Path(r).parent)
 
 
 def review_request(cand, head, grade):
@@ -171,11 +199,13 @@ def process(cand, base_repo, ports, reviewer, ledger, inbox, tried=None, claim=(
     ok, ran = run_tests(r)
     if not ok:
         return stop("REJECTED", "샌드박스 시험 실패", f"변경이 기존 시험을 깸 ({ran})")
-    subprocess.run(["git", "-C", r, "-c", "user.email=a@b", "-c", "user.name=x", "commit", "-qam", cand["id"]], check=True)
+    home = Path(r).parent
+    _git(r, "-c", "user.email=a@b", "-c", "user.name=x", "commit", "-qam", cand["id"], env_home=home)
     head = head_of(r)
     changed = [cand["file"]]
-    imp = ports.impact(str(r), changed)
-    mut = ports.mutate(str(r), cand["file"], 10)
+    with restricted_env(home):                    # 외부 도구(영향 매핑·결함 삽입)도 자격증명 없는 환경에서
+        imp = ports.impact(str(r), changed)
+        mut = ports.mutate(str(r), cand["file"], 10)
     rk = ports.risk(changed, imp, 4, mut.get("score"))
     weak = mut.get("score") is None or mut["score"] < 0.8                      # 결함을 넣어도 시험이 못 잡음 = 회귀 보증 없음
     if rk["risk"] in ("HIGH", "CRITICAL") or rk["grade"] == "S" or weak:
@@ -193,7 +223,7 @@ def process(cand, base_repo, ports, reviewer, ledger, inbox, tried=None, claim=(
         return stop("HOLD_CLAIM_OVER", "성숙도 근거 초과: " + why[:100], "근거 수준 이상으로 보고 불가")
     loop.transition(rec, "READY_FOR_REVIEW")
     # 독립 검토 요청 (같은 HEAD 는 1번만)
-    tree = subprocess.run(["git", "-C", r, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True).stdout.strip()
+    tree = _git(r, "rev-parse", "HEAD^{tree}", env_home=home)
     req_id = f"{cand['id']}@{tree}"             # 같은 내용(트리)이면 HEAD 가 달라도 같은 요청
     if req_id in inbox["sent"]:
         return stop("DUPLICATE_REQUEST", "같은 HEAD 검토 요청 이미 있음")

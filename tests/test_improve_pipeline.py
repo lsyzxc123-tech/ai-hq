@@ -16,6 +16,8 @@ STRONG = ("import sys, unittest\nsys.path.insert(0, '.')\nimport svc\nclass T(un
           "        self.assertEqual(svc.backoff(4), 60); self.assertEqual(svc.backoff(9), 60); self.assertEqual(svc.backoff(5), 60)\n"
           "    def test_pick(self):\n        self.assertEqual(svc.pick([3, 1, 2]), 1); self.assertEqual(svc.pick([5]), 5); self.assertIsNone(svc.pick([]))\n"
           "        self.assertEqual(svc.pick([2, 2]), 2); self.assertEqual(svc.pick(['b', 'a']), 'a')\n")
+PROBE = ("\nclass E(unittest.TestCase):\n    def test_env(self):\n        import os\n"
+         "        self.assertNotIn('GH_TOKEN', os.environ); self.assertNotIn('ANTHROPIC_API_KEY', os.environ)\n")
 WEAK = "import unittest\nclass T(unittest.TestCase):\n    def test_nothing(self):\n        self.assertTrue(True)\n"
 
 
@@ -118,6 +120,18 @@ class Flow:
         self.assertFalse(next(x for x in o if x["unit"] == "hq")["auto_actionable"])
         self.assertNotIn("승인해", str(o))                       # 사유 원문은 후보로 옮기지 않음
         with self.assertRaises(ValueError): pipeline.opportunities_from_flow_report({"schema": "flow/v2"})
+
+    def test_sandbox_and_tools_get_no_credentials(self):
+        """GPT 12-16 HOLD: 명시 실행 시험이 호출자 환경(토큰·API 키)을 물려받으면 안 된다. 샌드박스 시험·외부 도구 모두."""
+        os.environ["GH_TOKEN"], os.environ["ANTHROPIC_API_KEY"] = "sentinel-1", "sentinel-2"
+        self.addCleanup(os.environ.pop, "GH_TOKEN", None); self.addCleanup(os.environ.pop, "ANTHROPIC_API_KEY", None)
+        seen, imp0, mut0 = [], self.ports.impact, self.ports.mutate
+        self.ports.impact = lambda r, ch: (seen.append(dict(os.environ)), imp0(r, ch))[1]
+        self.ports.mutate = lambda r, s, n: (seen.append(dict(os.environ)), mut0(r, s, n))[1]
+        r = self.go(cand("e1"), base=make_repo(STRONG + PROBE))              # 샌드박스 안 시험이 환경을 직접 검사
+        self.assertEqual(r["status"], "AWAITING_APPROVAL", r)
+        self.assertTrue(seen and all("GH_TOKEN" not in e and "ANTHROPIC_API_KEY" not in e for e in seen))
+        self.assertEqual(os.environ["GH_TOKEN"], "sentinel-1")                  # 끝나면 원래 환경 복원
 
     def test_review_request_format_ok(self):
         self.go(cand("b2"))
