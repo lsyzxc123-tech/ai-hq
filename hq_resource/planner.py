@@ -158,6 +158,11 @@ def plan(tasks, resources, spend, unit_spent=None, unit_caps=None, pressure="OK"
                 item.update(status=DENIED, reason="project cap")
                 items.append(item)
                 continue
+        # 3b) 유료 단독(무료 후보 없음)도 기본 거부: router allow_paid=False 와 같음(#332). 승인된 task id 만 통과
+        if paid and t["id"] not in allow_approved:
+            item.update(status=NEEDS_APPROVAL, reason="paid call default-denied (allow_paid=False)")
+            items.append(item)
+            continue
         # 4) 서버 압력: CRIT 이면 필수 작업만 (slots=0). 그 밖엔 칸 수만큼씩 순서(wave)로 나눠 돈다.
         if slots == 0 and not t.get("essential"):
             item.update(status=DEFER, reason="server critical")

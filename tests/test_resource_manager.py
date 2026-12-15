@@ -228,7 +228,7 @@ class Plan(unittest.TestCase):
 
     def test_budget_restrict_blocks_nonessential_but_not_essential(self):
         api = res("api", "api", quality=5, cost=1 * MICRO)
-        r = self.plan([task("n", value=90, quality=5), task("e", value=1, essential=True, quality=5)], [api], spend=63 * MICRO + 500_000)
+        r = self.plan([task("n", value=90, quality=5), task("e", value=1, essential=True, quality=5)], [api], spend=63 * MICRO + 500_000, allow_approved=("n", "e"))
         st = self.status(r)
         self.assertEqual(st["e"], "NEEDS_APPROVAL") if False else None
         self.assertEqual(st["n"], "DENIED")   # 63.5 + 1 = 64.5 → RESTRICT, 비필수 차단
@@ -248,9 +248,9 @@ class Plan(unittest.TestCase):
     def test_exact_edges_of_reserve_and_ceiling(self):
         api = res("api", "api", quality=5, cost=1 * MICRO)
         t = lambda: [task("e", essential=True, quality=5)]
-        run = lambda spend, ok=(): P(t(), [api], planner.budget_state(spend), now=NOW, allow_approved=ok)["items"][0]["status"]
+        run = lambda spend, ok=("e",): P(t(), [api], planner.budget_state(spend), now=NOW, allow_approved=ok)["items"][0]["status"]
         self.assertEqual(run(79 * MICRO - 1), "RUN")              # 합계 정확히 $80 - 1 micro
-        self.assertEqual(run(79 * MICRO), "NEEDS_APPROVAL")       # 합계 정확히 $80 → 예비 구간
+        self.assertEqual(run(79 * MICRO, ()), "NEEDS_APPROVAL")       # 합계 정확히 $80 → 예비 구간
         self.assertEqual(run(99 * MICRO, ("e",)), "RUN")          # 합계 정확히 $100
         self.assertEqual(run(99 * MICRO + 1, ("e",)), "DENIED")   # $100 + 1 micro
 
@@ -278,7 +278,7 @@ class Plan(unittest.TestCase):
 
     def test_basis_separates_simulated_limits_from_enforced_gate_ceiling(self):
         api = res("api", "api", quality=5, cost=20 * MICRO)
-        r = P([task("e", essential=True, quality=5)], [api], planner.budget_state(40 * MICRO), now=NOW)
+        r = P([task("e", essential=True, quality=5)], [api], planner.budget_state(40 * MICRO), now=NOW, allow_approved=("e",))
         b = r["basis"]
         self.assertEqual((b["cost"], b["limits"], b["enforced"]), ("ESTIMATE", "SIMULATED", False))
         self.assertEqual((b["enforced_gate_ceiling_micro"], b["simulated_hard_ceiling_micro"]), (50 * MICRO, 100 * MICRO))
@@ -291,6 +291,14 @@ class Plan(unittest.TestCase):
         r = P([task("a", quality=5, essential=True)], [api], planner.budget_state(0), now=NOW,
                          unit_spent={"pta": 9 * MICRO}, unit_caps={"pta": 10 * MICRO})
         self.assertEqual(self.status(r)["a"], "DENIED")
+
+    def test_paid_only_task_is_default_denied_like_router_allow_paid_false(self):
+        api = res("api", "api", quality=5, cost=1 * MICRO)   # 무료 후보 자체가 없는 유료 단독
+        r = P([task("a", essential=True, quality=5)], [api], planner.budget_state(0), now=NOW)
+        self.assertEqual(self.status(r)["a"], "NEEDS_APPROVAL")
+        self.assertIn("allow_paid=False", r["items"][0]["reason"])
+        r = P([task("a", essential=True, quality=5)], [api], planner.budget_state(0), now=NOW, allow_approved=("a",))
+        self.assertEqual(self.status(r)["a"], "RUN")
 
     def test_server_critical_runs_only_essential(self):
         r = self.plan([task("a"), task("e", essential=True)], [res("sub")], pressure="CRIT")
