@@ -1373,7 +1373,7 @@ const decCard = (repo, num, info) => {
   const box = mk('div', 'hq-dec');
   const head = info && /^[0-9a-f]{40}$/.test(String(info.head || '')) ? String(info.head) : '';
   if (!head) { box.append(mk('span', 'hq-tag', '버전(HEAD)을 몰라 요청 불가')); return box; }
-  const first = () => ['승인', '거절', '보류'].map((d, i) => { const b = mk('button', 'hq-btn' + (i ? ' ghost' : ''), d === '승인' ? '승인 요청' : d); b.type = 'button'; b.onclick = () => ask(d); return b; });
+  const first = () => ['승인', '거절', '보류'].map((d, i) => { const b = mk('button', 'hq-btn' + (i ? ' ghost' : ''), d + ' 요청'); b.type = 'button'; b.onclick = () => ask(d); return b; });
   const ask = (d) => {
     const yes = mk('button', 'hq-btn', '예, ' + d + ' 요청 보내기'); yes.type = 'button';
     const no = mk('button', 'hq-btn ghost', '아니요'); no.type = 'button';
