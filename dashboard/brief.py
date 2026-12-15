@@ -94,7 +94,7 @@ def read_ledger(path, now):
         sync_state = json.loads((path.parent / ledger.SYNC_STATE).read_text(encoding="utf-8"))
         if not isinstance(sync_state, dict):
             sync_state = None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         pass
     return {"name": "ledger", "status": "ok", "asof": _iso(now), "chain_ok": ok, "events": n, "broken_at": bad,
             "head": (last or "")[:12], "orphans": orph, "open_runs": open_runs, "sync": sync_state}, rows
@@ -106,7 +106,7 @@ def read_json(name, path, now):
         return {"name": name, "status": "missing", "asof": None}, None
     try:
         return {"name": name, "status": "ok", "asof": _iso(now)}, json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError) as e:  # 깊게 중첩된 파일도 '못 읽음'
         return {"name": name, "status": "unreadable", "asof": None, "error": type(e).__name__}, None
 
 

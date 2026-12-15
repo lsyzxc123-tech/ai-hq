@@ -137,7 +137,7 @@ def result_field(path, field):
             return None
         res = json.loads(f.read_bytes())
         return res.get(field) if isinstance(res, dict) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
 
 

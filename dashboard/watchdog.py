@@ -23,7 +23,7 @@ def _read(path):
         return json.loads(path.read_text(encoding="utf-8")), None
     except FileNotFoundError:
         return None, "없음"
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None, "못 읽음"
 
 
