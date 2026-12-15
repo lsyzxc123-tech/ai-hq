@@ -219,7 +219,7 @@ _SENSITIVE = {
 }
 
 
-_ID_PATH = re.compile(r"cmsg_\w+|[\w.-]+(?:/[\w.-]+)+")                   # 메시지 id·경로
+_ID_PATH = re.compile(r"cmsg_\w+|[\w.-]+(?:/[\w.-]+)+|[\w-]+\.(?:md|json|jsonl|py|ya?ml|txt|csv)\b")  # 메시지 id·경로·파일명
 _HEX = re.compile(r"\b(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\b")
 _SHA_CTX = re.compile(r"(?:sha\d*|head|main|commit|커밋|머지|squash|base|해시|hash|digest|checksum|체크섬|@|#\d+)\W{0,3}$", re.I)
 
