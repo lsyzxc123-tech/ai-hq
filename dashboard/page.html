@@ -1494,7 +1494,7 @@ const drawOrders = (el) => {
   if (window.DS && window.DS.orders_via === 'github-issue' && !liveResumed) { liveResumed = true; setTimeout(liveResume, 0); }
   if (window.DS) {
     const b = window.DS.built && window.DS.built[0];
-    const off = window.DS.orders_via === 'github-issue' ? '' : window.DS.orders_off ? '이 사이트는 보기 전용 — 지시는 claude.ai 대시보드에서' : (b && b.orders_ready === false ? '비공개 보관함 토큰(HQ_INBOX_TOKEN) 없음' : '');
+    const off = window.DS.orders_via === 'github-issue' ? '' : window.DS.orders_off ? '이 사이트는 보기 전용 — 지시는 사이트 지시 칸 또는 채팅에서' : (b && b.orders_ready === false ? '비공개 보관함 토큰(HQ_INBOX_TOKEN) 없음' : '');
     document.querySelectorAll('#ask').forEach((f) => { f.hidden = !!off; });
     if (off) { el.replaceChildren(mk('li', 'hq-small', '지시 칸이 꺼져 있습니다 (' + off + ').')); return; }
   }
@@ -2675,7 +2675,7 @@ hq('chatEntry', (el) => {
   const rows = od.status === 'ok' && od.data ? od.data.slice(0, 3) : [];
   for (const o of rows) { const li = mk('li'), m = mk('span', 'm'); m.append(st7('order', String(o.status || ''), null, true)); li.append(mk('span', 'dot ' + (o.status === '완료' ? 'ok' : o.status === '막힘' ? 'bad' : 'warn')), mk('span', 't', String(o.text || '').slice(0, 60)), m); list.append(li); }
   if (!rows.length) list.append(mk('li', 'hq-empty', od.status === 'ok' ? '최근 지시 없음' : '지시 자료 없음 (미수집)'));
-  el.replaceChildren(list, mk('p', 'hq-small', off ? '이 사이트는 보기 전용 — 지시·승인은 claude.ai 대시보드에서' : '지시는 Claude 가 정해진 회차에 처리'), goBtn('지시 화면', 'orders'), prov('지시 기록', od.status === 'ok' ? 'real' : 'miss', ['orders']));
+  el.replaceChildren(list, mk('p', 'hq-small', off ? '이 사이트는 보기 전용 — 지시는 지시 칸 또는 채팅, 승인은 채팅 결정 카드에서 (화면 버튼은 효력 없음)' : '지시는 Claude 가 정해진 회차에 처리'), goBtn('지시 화면', 'orders'), prov('지시 기록', od.status === 'ok' ? 'real' : 'miss', ['orders']));
 });
 
 }
