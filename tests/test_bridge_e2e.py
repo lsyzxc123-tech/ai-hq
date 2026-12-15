@@ -142,6 +142,60 @@ class Loop(unittest.TestCase):
         s = self.session("round")
         self.assertEqual(b.pending_from(s, NOW), ([], []))  # 미수신 = 할 일 0, 오류 0
 
+    # ---- 동시 회신 N건: claim 재시도 (12-15 GPT 8건 동시 도착 사고) ----
+    def burst(self, n, kind, base_id="F0-GPT-REPORT-20261215-%02d"):
+        """GPT 가 회신 n개를 따로 커밋 → 웹훅 n개가 같은 순간 새 복제본(=아직 앞선 커밋을 모르는 상태)에서 시작."""
+        paths = []
+        for i in range(n):
+            extra = dict(kind=kind, id=base_id % i)
+            if kind != "report":
+                extra.update(reply_to="F0-CLAUDE-TASK-20261214-09", round="1",
+                             reply_to_ref=f"lsyzxc123-tech/ai-hq-inbox:{self.req_path}@{self.req_blob}")
+            else:
+                extra.update(reply_to="", reply_to_ref="")
+            paths.append(self.gpt_posts(f"2026-12-15-gpt-r{i}.md", self.review(**extra)))
+        return paths, [self.session(f"hook{i}") for i in range(n)]
+
+    def run_all(self, sessions, paths, tries=b.RETRY_MAX):
+        return [b.claim_with_retry(d, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, max_tries=tries)
+                for d, p in zip(sessions, paths)]
+
+    def test_burst_of_eight_records_all_claimed_no_dupes(self):
+        paths, sess = self.burst(8, "report")  # 사실 기록은 회차 상한 밖
+        res = self.run_all(sess, paths, tries=8)  # 8건 동시 = 앞선 커밋이 최대 7개 → 선두만 막힘 없이, 나머지는 따라잡기
+        self.assertTrue(all(r[1] for r in res), res)
+        for p in paths:
+            self.assertEqual(len(self.claims_on_remote(p)), 1)  # 누락 0·중복 0
+        again = self.run_all([self.session(f"again{i}") for i in range(8)], paths)  # 웹훅 재전송 = 중복 0
+        self.assertTrue(all(r[0] == b.DUPLICATE and not r[1] for r in again), again)
+
+    def test_default_retry_cap_leaves_rest_for_round(self):
+        paths, sess = self.burst(8, "report")
+        res = self.run_all(sess, paths)  # 재시도 3회 상한: 못 따라잡은 건 포기 → 정기 회차 몫(누락 아님, 아직 pending)
+        done = [p for p, r in zip(paths, res) if r[1]]
+        self.assertGreaterEqual(len(done), 4)
+        left = b.pending_from(self.session("round"), NOW)[0]
+        self.assertEqual(sorted(left + done), sorted(paths))  # 처리됨 + 대기 = 전부, 사라진 것 0
+        for p in done:
+            self.assertEqual(len(self.claims_on_remote(p)), 1)
+
+    def test_burst_of_reviews_respects_hourly_cap(self):
+        paths, sess = self.burst(8, "review")  # task·review 는 60분 3건 상한(PER_ROUND) 그대로
+        res = self.run_all(sess, paths, tries=8)
+        done = [p for p, r in zip(paths, res) if r[1]]
+        self.assertEqual(len(done), b.PER_ROUND)
+        self.assertEqual(len(b.pending_from(self.session("round"), NOW)[0]), 8 - b.PER_ROUND)
+        for p in done:
+            self.assertEqual(len(self.claims_on_remote(p)), 1)
+
+    def test_retry_does_not_claim_if_file_changed_or_dup(self):
+        p = self.gpt_posts("2026-12-15-gpt-r0.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-00", reply_to="", reply_to_ref=""))
+        a, c = self.session("a"), self.session("c")
+        self.assertTrue(b.claim_with_retry(a, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None)[1])
+        r = b.claim_with_retry(c, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None)  # 같은 건 뒤늦게
+        self.assertEqual((r[0], r[1]), (b.DUPLICATE, False))
+        self.assertEqual(len(self.claims_on_remote(p)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
