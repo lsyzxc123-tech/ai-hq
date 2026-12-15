@@ -147,6 +147,16 @@ class Staleness(unittest.TestCase):
         self.assertEqual(row(v, "pta", "b")["state"], "PASS")
         self.assertTrue({u["unit"]: u for u in v["units"]}["pta"]["stale"])
 
+    def test_lost_source_never_looks_healthy(self):
+        s = live_sim.Source("s", "pta"); s.emit("task_start", 0, task="a"); s.emit("task_end", 1, task="a", result="ok")
+        s.emit("task_start", 0, task="b", unit="hq"); s.emit("task_end", 1, task="b", unit="hq", result="fail")
+        st = fill(s.log, task_ttl=10**9, src_ttl=1000)
+        for now, want in ((500, "PASS"), (5000, "UNKNOWN")):
+            u = {x["unit"]: x["state"] for x in st.view(now)["units"]}
+            self.assertEqual(u["pta"], want, now)
+        self.assertEqual({x["unit"]: x["state"] for x in st.view(5000)["units"]}["hq"], "FAIL")   # 나쁜 소식은 가리지 않음
+        self.assertEqual({x["unit"]: x["state"] for x in st.view(5000)["units"]}["securities"], "NOT_RUN")  # 출처 없는 부서는 정상 아님(미실행)
+
     def test_view_is_pure_in_now(self):
         st = fill(script().log)
         self.assertEqual(st.view(9000), st.view(9000))
@@ -272,9 +282,11 @@ class Adapters(unittest.TestCase):
         rows = [{"unit": "pta", "at_kst": "2026-12-15 20:00", "state": "정상", "blocked": "없음", "done": "렌더"},
                 {"unit": "hq", "at_kst": "2026-12-15 20:05", "state": "막힘", "blocked": "토큰", "done": "x"},
                 {"unit": "swing", "at_kst": "", "state": "보고 없음", "blocked": "", "done": ""}]
-        v = fill(live_sources.status_events(rows)).view(2 * 10**12)
-        u = {x["unit"]: x["state"] for x in v["units"]}
+        st = fill(live_sources.status_events(rows), src_ttl=10**13)
+        u = {x["unit"]: x["state"] for x in st.view(2 * 10**12)["units"]}
         self.assertEqual((u["pta"], u["hq"]), ("PASS", "FAIL"))
+        old = {x["unit"]: x["state"] for x in fill(live_sources.status_events(rows)).view(2 * 10**12)["units"]}
+        self.assertEqual((old["pta"], old["hq"]), ("UNKNOWN", "FAIL"))      # 출처가 조용하면 완료여도 '정상'으로 두지 않음(장애는 그대로)
         self.assertNotIn("swing", u)
 
 
