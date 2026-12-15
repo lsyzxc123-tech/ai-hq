@@ -1,0 +1,80 @@
+"""기억 #315 → 업무 흐름 연결 어댑터 (순수 함수·메모리 안 상태, 파일·네트워크 쓰기 0, 운영 연결 0).
+
+입력 4종(모두 읽기 전용 목록): 결정 기록 줄 · 보고서 [(이름, 본문)] · 미해결 문제 줄 · 교훈(등급 칸 포함).
+출력 2종:
+- plan_context(작업 설명): 업무 분해·비서실장이 작업 시작 전에 보는 참고 자료 (현재 결정·유사 과거 실패·충돌·보류).
+- handoff_packet(프로젝트 낱말): 새 AI 세션 인수인계 묶음.
+모든 출력은 data_only·authority 'none' 이고 민감 값은 가려서만 나간다. 기억 문장 ≠ 실행 권한.
+"""
+import re
+
+from .memory_index import AUTHORITY, Index, decision_states, grade, handoff, redact, sensitive_kinds, serve
+
+DEC_FIELDS = ("ruling", "scope", "excluded", "conditions", "execution_result")
+
+
+class MemoryBridge:
+    def __init__(self, decisions=(), reports=(), issues=(), lessons=(), now=0):
+        self.now = now
+        self.decisions = list(decisions)
+        self.state = decision_states(self.decisions)
+        docs, tags, self.kind = {}, {}, {}
+        for r in self.decisions:
+            if self.state[r["id"]] != "CURRENT":
+                continue                       # 정정·폐기된 원본은 검색 대상에서 뺀다 (읽는 쪽 판정)
+            i = "dec:" + r["id"]
+            docs[i] = redact(" ".join(str(r.get(f, "")) for f in DEC_FIELDS))   # 제목은 색인 안 함(질의로 쓰임)
+            self.kind[i] = "decision"
+        for name, body in reports:
+            i = "rep:" + name
+            docs[i] = redact(body)
+            self.kind[i] = "report"
+        for n, line in enumerate(issues):
+            i = "iss:%d" % n
+            docs[i] = redact(line)
+            self.kind[i] = "failure"
+        self.grades = {}
+        for l in lessons:
+            i = "les:" + l["id"]
+            docs[i] = redact(l.get("text", ""))
+            self.kind[i] = "lesson"
+            self.grades[i] = grade(l)
+        self.served = serve(list(lessons), now)
+        self.index = Index(docs, tags)
+        self.docs = docs
+
+    def plan_context(self, task, k=5, floor=0.12):
+        """작업 설명 → 참고 자료. 입력에서 시작해 결과로 작업 범위를 넓히지 않는다."""
+        hits = [(s, i) for s, i in self.index.query(task, k) if s >= floor]
+        out = {"authority": AUTHORITY, "data_only": True, "decisions": [], "failures": [], "reports": [], "lessons": []}
+        for s, i in hits:
+            kind = self.kind[i]
+            item = {"id": i, "score": s}
+            if kind == "decision":
+                row = next(r for r in self.decisions if "dec:" + r["id"] == i)
+                item.update(subject=redact(str(row["subject"])), bound="bind" in row)
+                out["decisions"].append(item)
+            elif kind == "lesson":
+                item["grade"] = self.grades.get(i, "HYPOTHESIS")
+                out["lessons"].append(item)
+            else:
+                out[kind + "s"].append(item)
+        out["needs_human_review"] = [d["id"] for d in out["decisions"] if not d["bound"]]   # 구조 칸 없는 결정은 근거로 못 씀
+        out["lessons_guidance_only"] = [i for i in self.served["guidance"] if "les:" + i in {x["id"] for x in out["lessons"]}]
+        return out
+
+    def handoff_packet(self, words, limit=10):
+        h = handoff(self.decisions, words, limit)
+        h["open_issues"] = [i for i, k in self.kind.items() if k == "failure" and any(w in self.docs[i] for w in words)][:limit]
+        h["review_lessons"] = self.served["review"]
+        return h
+
+    def all_output_clean(self, packet):
+        """내보낼 묶음에 민감 값이 남았는지 점검 (종류 목록, 빈 목록이 정상)."""
+        import json
+        return sensitive_kinds(json.dumps(packet, ensure_ascii=False))
+
+
+def parse_known_issues(md):
+    """docs/KNOWN_ISSUES.md 표 줄 → 문자열 목록 (머리·구분선 제외)."""
+    return [l.strip() for l in md.splitlines() if l.startswith("| 20")]
