@@ -15,7 +15,7 @@ from . import workload
 LEDGERS = (
     ("ai-securities/ledger/api_usage.csv", "securities",
      {"ts": "timestamp_utc", "task": "job", "model": "model", "in_tok": "input_tokens", "out_tok": "output_tokens"}),
-    ("chart-ai/results/api_usage.csv", "chart",
+    ("chart-ai/results/api_usage.csv", "securities.chart",
      {"ts": "date", "task": "kind", "model": "model", "in_tok": "input_tokens", "out_tok": "output_tokens",
       "cost_usd": "cost_usd", "calls": "calls"}),
 )
