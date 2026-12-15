@@ -26,6 +26,7 @@ ANSWER_RE = re.compile(r"^(답|추천|변화|링크)\s*:\s*(.*)$")  # orders.for
 FIELD = {"답": "reply", "추천": "rec", "변화": "change", "링크": "link"}
 TITLE_MAX = 60
 # 같은 초에 찍힌 줄은 원장이 키 해시순으로 덧붙여 순서가 뒤집힐 수 있음(실측 3건) → 같은 시각이면 진행 순서로 정렬
+CHAT_KINDS = ("지시", "승인", "실행")
 RANK = {"RECEIVED": 0, "QUEUED": 1, "RUNNING": 2, "AWAITING_APPROVAL": 3, "BLOCKED": 3, "COMPLETED": 3, "CANCELLED": 3}
 
 
@@ -73,10 +74,14 @@ def _approval(order, ans):
 
 def build(order_rows, ledger_rows):
     """order_rows = orders.current(), ledger_rows = ledger.read() 중 정상 줄. → 최신순 목록"""
-    by_ref = {}
+    by_ref, chat_ref = {}, {}
     for r in ledger_rows:
-        if r.get("kind") == "지시" and isinstance(r.get("ref"), str):
+        if not isinstance(r.get("ref"), str):
+            continue
+        if r.get("kind") == "지시":
             by_ref.setdefault(r["ref"], []).append(r)
+        if r.get("kind") in CHAT_KINDS:  # 채팅 지시의 승인·실행 줄도 같은 ref 로 이어져야 끝난 지시가 '접수'에 멈춰 보이지 않음
+            chat_ref.setdefault(r["ref"], []).append(r)
     items = []
     for o in order_rows:
         oid = o["id"]
@@ -98,15 +103,15 @@ def build(order_rows, ledger_rows):
                       "timeline": [{"at": r.get("at", ""), "state": r.get("state", ""), "seq": r.get("seq")} for r in tl],
                       "answer": ans, "approval": _approval(o, ans), "flags": flags})
     known = {o["id"] for o in order_rows}
-    for ref, tl in by_ref.items():  # 채팅으로 낸 지시는 지시 큐에 없고 원장에만 있음 → 같은 목록에 '채팅(원장)'으로 보임
+    for ref in by_ref:  # 채팅으로 낸 지시는 지시 큐에 없고 원장에만 있음 → 같은 목록에 '채팅(원장)'으로 보임
         if ref in known:
             continue
-        tl = sorted(tl, key=lambda r: (r.get("at", ""), RANK.get(r.get("state"), 9), r.get("seq", 0)))
+        tl = sorted(chat_ref[ref], key=lambda r: (r.get("at", ""), RANK.get(r.get("state"), 9), r.get("seq", 0)))
         last = tl[-1]
-        items.append({"id": ref, "issue": None, "title": str(tl[0].get("note", ""))[:TITLE_MAX], "status": last.get("label", ""),
+        items.append({"id": ref, "issue": None, "title": str(sorted(by_ref[ref], key=lambda r: r.get("seq", 0))[0].get("note", ""))[:TITLE_MAX], "status": last.get("label", ""),
                       "state": last.get("state", ""), "at": tl[0].get("at", ""), "updated": last.get("at", ""),
                       "source": "채팅(원장)", "timeline": [{"at": r.get("at", ""), "state": r.get("state", ""), "seq": r.get("seq")} for r in tl],
-                      "answer": parse_answer(last.get("note")) if last.get("state") != "RECEIVED" else parse_answer(""),
+                      "answer": parse_answer(last.get("note")) if last.get("state") != "RECEIVED" and last.get("kind") == "지시" else parse_answer(""),
                       "approval": None, "flags": []})
     items.sort(key=lambda i: i["at"], reverse=True)
     return items

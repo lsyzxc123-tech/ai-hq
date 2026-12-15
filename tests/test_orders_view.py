@@ -101,6 +101,23 @@ class OrdersView(unittest.TestCase):
         self.assertEqual(chat[0]["source"], "채팅(원장)")
         self.assertEqual(len(its), 2)
 
+    def test_chat_order_follows_its_approval_and_execution_rows(self):
+        """12-15 실측: 승인·실행 줄이 같은 ref 로 이어진 채팅 지시가 '접수'에 멈춘 것으로 보이던 오류"""
+        base = {"ref": "a1-ssh-1210", "label": "x", "at": "2026-12-10T01:00:00Z"}
+        rows = [dict(base, kind="지시", state="RECEIVED", note="A1 접속", seq=5),
+                dict(base, kind="승인", state="QUEUED", seq=6),
+                dict(base, kind="실행", state="RUNNING", seq=7, at="2026-12-10T01:01:00Z", label="실행 RUNNING"),
+                dict(base, kind="실행", state="FAILED", seq=8, at="2026-12-10T02:00:00Z", label="실행 FAILED", note="SECRET-DETAIL 1.2.3.4")]
+        it = [i for i in orders_view.build([], rows) if i["id"] == "a1-ssh-1210"][0]
+        self.assertEqual(it["state"], "FAILED")
+        self.assertEqual(it["title"], "A1 접속")
+        self.assertEqual([t["state"] for t in it["timeline"]], ["RECEIVED", "QUEUED", "RUNNING", "FAILED"])
+        self.assertNotIn("SECRET-DETAIL", json.dumps(it, ensure_ascii=False))  # 실행 결과 글은 목록에 안 실음
+
+    def test_approval_only_ref_is_not_listed(self):
+        rows = [{"kind": "승인", "ref": "z-1", "at": "2026-12-10T01:00:00Z", "state": "QUEUED", "label": "x", "seq": 5}]
+        self.assertEqual([i for i in orders_view.build([], rows) if i["id"] == "z-1"], [])
+
     def test_read_only(self):
         self.sync()
         before = (self.op.read_bytes(), self.lp.read_bytes())
