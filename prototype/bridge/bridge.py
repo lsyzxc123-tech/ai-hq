@@ -33,7 +33,7 @@ import hashlib
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -157,7 +157,7 @@ def judge(text, path, *, seen=None, now=None, heads=None, today_count=0, round_c
         t = _time(m["expires"])
         if t is None:
             return REJECTED, ["expires 형식 틀림 (시간대 필수)"]
-        if t <= now:
+        if t <= now + timedelta(seconds=CLOCK_SKEW_SEC):  # 시계가 느려도 기한 지난 건을 통과시키지 않게 오차만큼 보수적으로
             return REJECTED, ["기한 지남"]
     if kind in ("report", "result", "ack", "reply"):
         return RECORD_ONLY, ["사실 기록 — 실행 없음"]
@@ -277,8 +277,17 @@ def known_from(folder):
     return out, dup
 
 
+CLOCK_SKEW_SEC = 10  # 다른 세션 시계가 이만큼 넘게 앞서면 최근 60분 집계를 믿을 수 없음 → HOLD
+
+
+def _claim_age(r, now):
+    """claim 의 나이(초, 미래면 음수). at 이 없거나 시간대 없음·깨짐이면 None. 시간대(+09:00 등)는 UTC 로 환산해 비교."""
+    t = _time(str(r.get("at", "")).replace("Z", "+00:00"))
+    return None if t is None else (now - t).total_seconds()
+
+
 def seen_from(seen_file, now):
-    """reports_seen.jsonl → ({경로: blob}, (오늘 UTC claim 수, 최근 60분 claim 수), 줄 목록). 깨진 줄이 있으면 None (fail closed).
+    """reports_seen.jsonl → ({경로: blob}, (최근 24시간 claim 수(달력 날짜 경계 X), 최근 60분 claim 수), 줄 목록). 깨진 줄이 있으면 None (fail closed).
     이벤트 처리에는 정기 '회차'가 없으므로 회차 상한(PER_ROUND)은 최근 60분 claim 수로 센다."""
     rows = []
     try:
@@ -288,13 +297,14 @@ def seen_from(seen_file, now):
     except (OSError, ValueError):
         return None
     by_path = {r.get("path"): r.get("sha") for r in rows if isinstance(r, dict)}
-    today = now.strftime("%Y-%m-%d")
     claims = [r for r in rows if isinstance(r, dict) and r.get("claim") == "bridge"]
-    count = sum(1 for r in claims if str(r.get("at", "")).startswith(today))
-    recent = 0
+    count = recent = 0
     for r in claims:
-        t = _time(str(r.get("at", "")).replace("Z", "+00:00"))
-        if t and 0 <= (now - t).total_seconds() < 3600:
+        age = _claim_age(r, now)
+        # 시각을 못 읽는 claim(None)은 가장 보수적으로 둘 다에 센다. 허용 오차 안의 미래 claim 도 센다(이전엔 빠졌음).
+        if age is None or -CLOCK_SKEW_SEC <= age < 86400 + CLOCK_SKEW_SEC:
+            count += 1
+        if age is None or -CLOCK_SKEW_SEC <= age < 3600 + CLOCK_SKEW_SEC:
             recent += 1
     return by_path, (count, recent), rows
 
@@ -308,7 +318,18 @@ def claim_line(path, blob, bid, now, nonce=None):
                        "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}, ensure_ascii=False)
 
 
-CLOCK_SKEW_SEC = 10  # 다른 세션 시계가 이만큼 넘게 앞서면 최근 60분 집계를 믿을 수 없음 → HOLD
+def clock_behind(folder, now, git="git"):
+    """내 시계가 보관함 HEAD 커밋 시각(GitHub 서버·다른 세션 시각)보다 오차 넘게 느리면 True — 모든 집계가 어긋나므로 HOLD.
+    조회 실패도 True (fail closed)."""
+    import subprocess
+    try:
+        r = subprocess.run([git, "-C", str(folder), "log", "-1", "--format=%ct", "HEAD"], capture_output=True, text=True, timeout=30)
+        ct = int(r.stdout.strip()) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        ct = None
+    if ct is None:
+        return True
+    return ct - now.timestamp() > CLOCK_SKEW_SEC
 
 
 def future_claims(rows, now):
@@ -316,8 +337,8 @@ def future_claims(rows, now):
     n = 0
     for r in rows:
         if isinstance(r, dict) and r.get("claim") == "bridge":
-            t = _time(str(r.get("at", "")).replace("Z", "+00:00"))
-            if t and (t - now).total_seconds() > CLOCK_SKEW_SEC:
+            age = _claim_age(r, now)
+            if age is not None and -age > CLOCK_SKEW_SEC:
                 n += 1
     return n
 
@@ -328,8 +349,8 @@ def stale_claims(rows, now):
     for i, r in enumerate(rows):
         if not isinstance(r, dict) or r.get("claim") != "bridge":
             continue
-        t = _time(str(r.get("at", "")).replace("Z", "+00:00"))
-        if not t or (now - t).total_seconds() < CLAIM_STALE_MIN * 60:
+        age = _claim_age(r, now)
+        if age is not None and age < CLAIM_STALE_MIN * 60:  # 시각을 못 읽는 claim 은 늙은 것으로 취급(정기 회차 확인)
             continue
         if not any(isinstance(x, dict) and x.get("path") == r.get("path") and not x.get("claim") for x in rows[i + 1:]):
             out.append(r.get("path"))
@@ -489,7 +510,7 @@ RETRY_BACKOFF = (0.5, 1.5)  # 초, 재시도 앞 대기(상한 안에서 늘림)
 
 
 def claim_with_retry(folder, path, now, only_id=None, first=None, git="git", origin_re=INBOX_ORIGIN_RE,
-                     sleep=None, heads_fn=heads_from_gh, max_tries=RETRY_MAX, clock=None, rand=None):
+                     sleep=None, heads_fn=heads_from_gh, max_tries=RETRY_MAX, clock=None, rand=None, check_clock=True):
     """같은 시각 여러 회신이 올라와 원격 main 이 앞서가면(경쟁 = 정상) 지우지 않고 **fast-forward 만** 받아 판정부터 다시 한다.
     재시도 조건: 경쟁 실패(RACE_*)이고 원격이 실제로 앞섰을 때만, 최대 max_tries 번. 매번 auto_judge 를 다시 돌리므로
     다른 세션이 이미 claim 했으면 DUPLICATE 로 끝(중복 0), 파일 bytes 가 바뀌었으면 HOLD. 다른 실패는 재시도 X.
@@ -520,6 +541,9 @@ def claim_with_retry(folder, path, now, only_id=None, first=None, git="git", ori
             v, why = auto_judge(folder, path, now, heads_fn=heads_fn, data=data, only_id=only_id)
             if not head:
                 v, why = HOLD, ["HEAD 조회 실패"]
+        if check_clock and clock_behind(folder, now, git):
+            return HOLD, False, "내 시계가 보관함 HEAD 시각보다 느림·조회 실패 — 시각 집계 못 믿음, 처리 안 함"
+        now = max(now, clock()) if clock else now  # claim 줄에는 push 직전 시각을 적는다(첫 회 판정 뒤 지연 반영)
         if orig_blob is None:
             orig_blob = blob_sha(data)
         elif blob_sha(data) != orig_blob:

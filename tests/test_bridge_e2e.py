@@ -1,12 +1,13 @@
 """F0-5·6 합성 종단 시험(격리) — 실제 git 로 보관함을 흉내: GPT 가 보고서를 올리고, 웹훅 깨우기 세션과 정기 회차가
 같은 순간 pending → auto → claim 을 돈다. 네트워크·실제 보관함 내용 없음.
 python -m unittest tests.test_bridge_e2e"""
+import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HQ = Path(__file__).resolve().parent.parent
@@ -157,7 +158,7 @@ class Loop(unittest.TestCase):
         return paths, [self.session(f"hook{i}") for i in range(n)]
 
     def run_all(self, sessions, paths, tries=b.RETRY_MAX):
-        return [b.claim_with_retry(d, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, max_tries=tries)
+        return [b.claim_with_retry(d, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, max_tries=tries, check_clock=False)
                 for d, p in zip(sessions, paths)]
 
     def test_burst_of_eight_records_all_claimed_no_dupes(self):
@@ -191,8 +192,8 @@ class Loop(unittest.TestCase):
     def test_retry_does_not_claim_if_file_changed_or_dup(self):
         p = self.gpt_posts("2026-12-15-gpt-r0.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-00", reply_to="", reply_to_ref=""))
         a, c = self.session("a"), self.session("c")
-        self.assertTrue(b.claim_with_retry(a, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None)[1])
-        r = b.claim_with_retry(c, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None)  # 같은 건 뒤늦게
+        self.assertTrue(b.claim_with_retry(a, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, check_clock=False)[1])
+        r = b.claim_with_retry(c, p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, check_clock=False)  # 같은 건 뒤늦게
         self.assertEqual((r[0], r[1]), (b.DUPLICATE, False))
         self.assertEqual(len(self.claims_on_remote(p)), 1)
 
@@ -215,7 +216,7 @@ class Loop(unittest.TestCase):
         waits = []
         vals = iter([0.1, 0.9, 0.5, 0.2, 0.7, 0.3, 0.6, 0.4])
         for d, p in zip(sess, paths):
-            b.claim_with_retry(d, p, NOW, origin_re=None, heads_fn=self.heads, sleep=waits.append, rand=lambda: next(vals))
+            b.claim_with_retry(d, p, NOW, origin_re=None, heads_fn=self.heads, sleep=waits.append, rand=lambda: next(vals), check_clock=False)
         self.assertGreater(len(set(waits)), 1)
 
     @unittest.skipIf(sys.platform == "win32", "셸 래퍼 git 은 POSIX 만")
@@ -227,11 +228,86 @@ class Loop(unittest.TestCase):
         real = shutil.which("git")
         wrap.write_text(f'#!/bin/sh\n"{real}" "$@"; rc=$?\ncase " $* " in *" push "*) exit 1;; esac\nexit $rc\n')
         wrap.chmod(0o755)
-        v, ok, msg = b.claim_with_retry(d, p, NOW, git=str(wrap), origin_re=None, heads_fn=self.heads, sleep=lambda s: None)
+        v, ok, msg = b.claim_with_retry(d, p, NOW, git=str(wrap), origin_re=None, heads_fn=self.heads, sleep=lambda s: None, check_clock=False)
         self.assertTrue(ok, msg)
         self.assertEqual(len(self.claims_on_remote(p)), 1)
-        again = b.claim_with_retry(self.session("again"), p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None)
+        again = b.claim_with_retry(self.session("again"), p, NOW, origin_re=None, heads_fn=self.heads, sleep=lambda s: None, check_clock=False)
         self.assertEqual((again[0], again[1]), (b.DUPLICATE, False))
+
+    # ---- 시계 차이 경로 (사용자 12-15 21:2x: 시간 차이 결함 재점검) ----
+    def seed_claims(self, ats):
+        self.g("pull", "-q", "--ff-only", cwd=self.claude)
+        with open(self.claude / "reports_seen.jsonl", "a", encoding="utf-8", newline="\n") as fh:
+            for i, at in enumerate(ats):
+                row = json.loads(b.claim_line(f"reports/s{i}.md", "0" * 40, f"F0-GPT-REVIEW-S{i}-AAAAAA", NOW))
+                row["at"] = at
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        self._push(self.claude, "claim 심기")
+
+    def judge_review(self, name="2026-12-15-gpt-t.md", now=NOW):
+        p = self.gpt_posts(name, self.review(id="F0-GPT-REVIEW-20261215-55"))
+        return b.auto_judge(self.session("t"), p, now, self.heads)[0]
+
+    def test_skew_within_tolerance_claims_still_counted(self):
+        # 3건 모두 5초 앞선 세션 것 = 허용 오차 안이지만 상한 집계에서 빠지면 안 됨(이전엔 빠져 4번째 통과)
+        self.seed_claims(["2026-12-14T12:00:05Z"] * 3)
+        self.assertEqual(self.judge_review(), b.HOLD)
+
+    def test_future_beyond_tolerance_hold(self):
+        self.seed_claims(["2026-12-14T12:00:11Z"])
+        self.assertEqual(self.judge_review(), b.HOLD)
+
+    def test_window_edges_60min_and_24h(self):
+        # 정확히 60분 전·60분+오차 안 = 아직 센다 / 60분+오차 넘으면 안 셈
+        self.seed_claims(["2026-12-14T11:00:00Z"] * 3)  # 정확히 3600초 전
+        self.assertEqual(self.judge_review(), b.HOLD)
+        # 경계는 순수 집계 함수로 확인
+        rows = [{"claim": "bridge", "at": a} for a in ("2026-12-14T10:59:49Z", "2026-12-14T11:00:00Z")]
+        tmp = self.root / "edge.jsonl"
+        tmp.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        (_, (day, recent), _) = b.seen_from(tmp, NOW)
+        self.assertEqual((day, recent), (2, 1))  # 3611초 전은 60분 창 밖(24시간 안)
+        tmp.write_text(json.dumps({"claim": "bridge", "at": "2026-12-13T11:59:49Z"}) + "\n", encoding="utf-8")
+        self.assertEqual(b.seen_from(tmp, NOW)[1], (0, 0))  # 24시간+오차 넘음
+
+    def test_day_limit_is_rolling_not_calendar(self):
+        # UTC 자정(KST 09시)을 넘겨도 직전 24시간 안 10건은 계속 센다 (달력 날짜 경계로 상한 2배 불가)
+        late = datetime(2026, 12, 15, 0, 5, tzinfo=timezone.utc)
+        rows = [{"claim": "bridge", "at": "2026-12-14T23:50:00Z"}] * 10
+        tmp = self.root / "day.jsonl"
+        tmp.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        self.assertEqual(b.seen_from(tmp, late)[1][0], 10)
+
+    def test_timezone_offset_and_unparseable_at_cannot_evade(self):
+        # +09:00 표기·시간대 없음·깨진 at 로 집계를 빠져나갈 수 없다
+        rows = [{"claim": "bridge", "at": "2026-12-14T20:59:00+09:00"},  # = 11:59Z
+                {"claim": "bridge", "at": "2026-12-14T11:59:00"},  # 시간대 없음
+                {"claim": "bridge", "at": "어제"}, {"claim": "bridge"}]
+        tmp = self.root / "tz.jsonl"
+        tmp.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        self.assertEqual(b.seen_from(tmp, NOW)[1], (4, 4))
+        # 시각 못 읽는 claim 은 늙은 것으로 취급 → 정기 회차 확인 대상
+        self.assertEqual(len(b.stale_claims(rows, NOW)), 3)  # 읽힌 1건은 젊음, 시간대 없음·깨짐·없음 3건은 stale
+
+    def test_expires_margin_and_clock_behind_hold(self):
+        # 내 시계가 느린 경우: 보관함 HEAD 커밋 시각이 내 now 보다 오차 넘게 미래면 처리 안 함
+        real = datetime.now(timezone.utc)
+        p = self.gpt_posts("2026-12-15-gpt-clk.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-66", reply_to="", reply_to_ref="",
+                                                               expires=(real + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M+00:00")))
+        slow = b.claim_with_retry(self.session("slow"), p, real - timedelta(hours=1), origin_re=None, heads_fn=self.heads,
+                                  sleep=lambda s: None)
+        self.assertEqual((slow[0], slow[1]), (b.HOLD, False))
+        self.assertEqual(len(self.claims_on_remote(p)), 0)
+        ok = b.claim_with_retry(self.session("ok"), p, real, origin_re=None, heads_fn=self.heads, sleep=lambda s: None)
+        self.assertTrue(ok[1], ok)
+        self.assertTrue(b.clock_behind(self.session("x"), real - timedelta(minutes=5)))
+        self.assertFalse(b.clock_behind(self.session("y"), real + timedelta(seconds=1)))
+
+    def test_expires_boundary_conservative(self):
+        near = (NOW + timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%S+00:00")  # 오차 안: 만료 취급
+        d = block(**{"id": "F0-GPT-REPORT-20261215-67", "kind": "report", "from": "gpt", "to": "claude", "expires": near})
+        v, _ = b.judge(d, "reports/2026-12-15-gpt-near.md", now=NOW)
+        self.assertEqual(v, b.REJECTED)
 
 
 if __name__ == "__main__":
