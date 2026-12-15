@@ -1,0 +1,146 @@
+"""tools/regress (전사 회귀 검증 체계) 시험. 임시 저장소만 쓰고 네트워크·비용 없음.
+결함 삽입은 pytest 가 있어야 돌므로 없으면 건너뛴다(건너뜀 = NOT_RUN, 통과 아님)."""
+import importlib.util, json, os, subprocess, sys, tempfile, unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'regress'))
+import catalog, donecheck, iface, impact, mutate, risk
+from core import changed_files
+
+HAS_PYTEST = importlib.util.find_spec('pytest') is not None
+
+def mk(files, git=False):
+    d = tempfile.mkdtemp()
+    for n, t in files.items():
+        p = os.path.join(d, n); os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, 'w', encoding='utf-8').write(t)
+    if git:
+        for a in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'x']):
+            subprocess.check_call(['git', '-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', *a])
+    return d
+
+LIB = 'def limit(x):\n    if x > 10:\n        return 10\n    return x\n\ndef ok(a, b):\n    return a and b\n'
+STRONG = 'import lib\ndef test_limit():\n    assert lib.limit(11) == 10\n    assert lib.limit(10) == 10\n    assert lib.limit(3) == 3\n\ndef test_ok():\n    assert lib.ok(True, False) is False\n    assert lib.ok(False, True) is False\n    assert lib.ok(True, True) is True\n'
+WEAK = 'import lib\ndef test_runs():\n    lib.limit(11)\n    lib.ok(True, False)\n'
+
+class Catalog(unittest.TestCase):
+    def test_cover_uncovered_and_named(self):
+        d = mk({'lib.py': LIB, 'other.py': 'X = 1\n', 'run.py': 'Y = 2\n', 'tests/test_lib.py': 'import lib\nSCRIPT = "run.py"\n'})
+        c = catalog.build(d)
+        self.assertEqual(c['by_source']['lib.py'], ['tests/test_lib.py'])
+        self.assertIn('other.py', c['uncovered'])
+        self.assertNotIn('run.py', c['uncovered']); self.assertIn('run.py', c['named_only'])
+
+    def test_transitive_import_counts(self):
+        d = mk({'a.py': 'import b\n', 'b.py': 'import c\n', 'c.py': 'Z = 1\n', 'tests/test_a.py': 'import a\n'})
+        c = catalog.build(d)
+        self.assertEqual(c['by_source']['c.py'], ['tests/test_a.py'])
+        self.assertEqual(c['direct']['c.py'], [])
+
+    def test_unparseable_file_is_reported_not_crash(self):
+        d = mk({'bad.py': 'def f(:\n', 'tests/test_x.py': 'pass\n'})
+        self.assertEqual(catalog.build(d)['parse_fail'], ['bad.py'])
+
+class Impact(unittest.TestCase):
+    def test_change_maps_to_tests_and_flags_uncovered(self):
+        d = mk({'lib.py': LIB, 'new.py': 'A = 1\n', 'tests/test_lib.py': 'import lib\n', '.github/workflows/t.yml': 'on: push\n', 'README.md': 'x'})
+        r = impact.impact(d, ['lib.py', 'new.py', 'README.md', '.github/workflows/t.yml'])
+        self.assertEqual(r['tests'], ['tests/test_lib.py'])
+        self.assertEqual(sorted(r['uncovered']), ['.github/workflows/t.yml', 'new.py'])
+        self.assertEqual(r['docs_only'], ['README.md'])
+
+    def test_non_py_file_found_by_name_in_test(self):
+        d = mk({'tests/test_wf.py': 'P = ".github/workflows/t.yml"\n', '.github/workflows/t.yml': 'x'})
+        self.assertEqual(impact.impact(d, ['.github/workflows/t.yml'])['tests'], ['tests/test_wf.py'])
+
+    def test_changed_files_handles_korean_path(self):
+        d = mk({'a.py': '1\n'}, git=True)
+        open(os.path.join(d, '지시.md'), 'w').write('x')
+        subprocess.check_call(['git', '-C', d, 'add', '-A']); subprocess.check_call(['git', '-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'y'])
+        self.assertEqual(changed_files(d, 'HEAD~1'), ['지시.md'])
+
+@unittest.skipUnless(HAS_PYTEST, 'pytest 없음 = NOT_RUN')
+class Mutation(unittest.TestCase):
+    def test_strong_tests_kill_and_weak_tests_survive(self):
+        strong = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}), 'lib.py', max_mutants=30)
+        weak = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': WEAK}), 'lib.py', max_mutants=30)
+        self.assertEqual(strong['status'], 'OK'); self.assertEqual(weak['status'], 'OK')
+        self.assertGreaterEqual(strong['score'], 0.8)
+        self.assertLess(weak['score'], strong['score'])      # 시험이 약하면 점수가 실제로 낮아져야 한다
+        self.assertTrue(weak['survivors'])
+
+    def test_original_untouched_and_baseline_failure_reported(self):
+        d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG})
+        mutate.run(d, 'lib.py', max_mutants=5)
+        self.assertEqual(open(os.path.join(d, 'lib.py'), encoding='utf-8').read(), LIB)
+        bad = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': 'import lib\ndef test_x():\n    assert False\n'}), 'lib.py')
+        self.assertEqual(bad['status'], 'BASELINE_FAIL')
+
+    def test_target_without_tests(self):
+        d = mk({'lib.py': LIB, 'x.py': 'A = 1\n', 'tests/test_lib.py': 'import lib\n'})
+        self.assertEqual(mutate.run(d, 'x.py')['status'], 'NO_TESTS'); self.assertEqual(mutate.run(d, 'nope.py')['status'], 'NOT_A_SOURCE')
+
+class Risk(unittest.TestCase):
+    def test_grades(self):
+        none = {'tests': ['t'], 'uncovered': []}
+        self.assertEqual(risk.classify(['docs/a.md'], none)['grade'], 'C')
+        self.assertEqual(risk.classify(['tests/test_a.py'], none)['grade'], 'B')
+        self.assertEqual(risk.classify(['hq_core/router.py'], none)['grade'], 'A')
+        self.assertEqual(risk.classify(['.github/workflows/x.yml'], none)['grade'], 'S')
+        self.assertEqual(risk.classify(['dashboard/ledger.py'], none)['grade'], 'S')
+
+    def test_uncovered_and_weak_tests_raise_risk_never_lower_grade(self):
+        base = risk.classify(['hq_core/router.py'], {'tests': ['t'], 'uncovered': []})
+        worse = risk.classify(['hq_core/router.py'], {'tests': [], 'uncovered': ['hq_core/router.py']}, mutation=0.5)
+        self.assertGreater(worse['score'], base['score']); self.assertEqual(worse['grade'], base['grade'])
+        self.assertEqual(risk.classify(['a.py'], {'tests': ['t'], 'uncovered': []}, ci_required_ok=False)['risk'], 'HIGH')
+
+    def test_s_grade_needs_independent_review(self):
+        r = risk.classify(['rules/approval.md'], {'tests': [], 'uncovered': []})
+        self.assertTrue(any('독립 검토' in x for x in r['required']))
+
+class DoneCheck(unittest.TestCase):
+    OK = '검증: PASS 1633 tests OK `python -m unittest` (HEAD abc1234)\n'
+    def test_claim_without_verification_blocked(self):
+        self.assertEqual(donecheck.check('작업 완료했다.')['verdict'], 'BLOCK')
+
+    def test_pass_without_evidence_blocked(self):
+        r = donecheck.check('검증: PASS\n')
+        self.assertEqual(r['verdict'], 'BLOCK'); self.assertTrue(any(x.startswith('D2') for x in r['fail']))
+
+    def test_heading_with_pass_word_is_not_a_claim(self):
+        self.assertEqual(donecheck.check('## 구현 (PASS)\n' + self.OK)['verdict'], 'ALLOW')
+
+    def test_pass_with_evidence_allowed(self):
+        self.assertEqual(donecheck.check(self.OK)['verdict'], 'ALLOW')
+
+    def test_stale_sha_blocked(self):
+        r = donecheck.check(self.OK, head='deadbeef' + '0' * 32)
+        self.assertTrue(any(x.startswith('D3') for x in r['fail']))
+        self.assertEqual(donecheck.check(self.OK, head='abc1234' + '0' * 33)['verdict'], 'ALLOW')
+
+    def test_all_pass_without_count_and_done_with_not_run(self):
+        self.assertTrue(any(x.startswith('D4') for x in donecheck.check('전체 시험 통과\nPASS')['fail']))
+        r = donecheck.check('## 작업 완료\n검증: NOT_RUN 실제 서버\n')
+        self.assertTrue(any(x.startswith('D5') for x in r['fail']))
+
+    def test_impacted_test_missing_from_report(self):
+        r = donecheck.check(self.OK, impacted=['tests/test_ledger.py'])
+        self.assertTrue(any(x.startswith('D6') for x in r['fail']))
+        self.assertEqual(donecheck.check(self.OK + 'test_ledger.py PASS 12 tests\n', impacted=['tests/test_ledger.py'])['verdict'], 'ALLOW')
+
+class Iface(unittest.TestCase):
+    C = [{'name': 'n', 'producer': {'repo': 'p', 'file': 'a.py', 'must_contain': ['SHEET']}, 'consumer': {'repo': 'c', 'file': 'b.py', 'must_contain': ['SHEET']}}]
+    def base(self, p, c):
+        d = tempfile.mkdtemp()
+        for repo, f, t in (('p', 'a.py', p), ('c', 'b.py', c)):
+            os.makedirs(os.path.join(d, repo)); open(os.path.join(d, repo, f), 'w').write(t)
+        return d
+    def test_pass_fail_notrun(self):
+        self.assertEqual(iface.check(self.base('SHEET', 'SHEET'), self.C)[0]['status'], 'PASS')
+        self.assertEqual(iface.check(self.base('RENAMED', 'SHEET'), self.C)[0]['status'], 'FAIL')
+        d = self.base('SHEET', 'SHEET'); import shutil; shutil.rmtree(os.path.join(d, 'c'))
+        self.assertEqual(iface.check(d, self.C)[0]['status'], 'NOT_RUN')
+    def test_shipped_contracts_are_wellformed(self):
+        for c in iface.load(): self.assertTrue(c['producer']['must_contain'] and c['consumer']['must_contain'])
+
+if __name__ == '__main__': unittest.main()
