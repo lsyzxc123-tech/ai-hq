@@ -21,7 +21,7 @@ from hq_core.router import Router
 
 def _loop_ext4(case):
     """작은 ext4 이미지를 루프 마운트해 경로를 돌려준다. 못 하면 None. 끝나면 마운트 해제."""
-    if os.geteuid() != 0 or not shutil.which("mkfs.ext4") or not shutil.which("mount"):
+    if not hasattr(os, "geteuid") or os.geteuid() != 0 or not shutil.which("mkfs.ext4") or not shutil.which("mount"):
         return None
     base = tempfile.mkdtemp()
     img, mnt = os.path.join(base, "d.img"), os.path.join(base, "m")
