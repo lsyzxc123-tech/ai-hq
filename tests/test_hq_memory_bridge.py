@@ -74,6 +74,12 @@ class FlowRows(unittest.TestCase):
         self.assertNotIn("10.0.3.14", r["ruling"])
         self.assertTrue(r["ruling"].startswith("실패"))
 
+    def test_all_flow_states_recorded_and_human_flags(self):
+        for st in ("DONE", "FAILED", "REJECTED", "BLOCKED", "APPROVAL_REQUIRED", "CANCELLED", "HOLD_BUDGET", "HOLD_UNCERTAIN", "NOT_SUBMITTED", "REVIEW_FAILED"):
+            r = flow_memory_row("o", {"task": "t", "state": st}, "t")
+            self.assertIsNotNone(r, st)
+            self.assertEqual(r["needs_human"], st in ("HOLD_UNCERTAIN", "REVIEW_FAILED", "HOLD_BUDGET"), st)
+
     def test_blocked_secret_and_unknown_state(self):
         self.assertIsNone(flow_memory_row("o", {"task": "t", "state": "DONE", "reason": "키 " + "ab" * 32}, "t"))
         self.assertIsNone(flow_memory_row("o", {"task": "t", "state": "WHAT"}, "t"))

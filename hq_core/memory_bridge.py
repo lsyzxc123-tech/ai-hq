@@ -103,7 +103,11 @@ def parse_known_issues(md):
 
 FLOW_SCHEMA = "flow/v1"
 FLOW_LEVELS = ("SYNTHETIC", "INTEGRATION", "MERGED", "OPS_CONNECTED", "OPS_VERIFIED")
-_FLOW_STATES = {"DONE": "완료", "FAILED": "실패", "REJECTED": "승인 거절", "BLOCKED": "막힘", "APPROVAL_REQUIRED": "승인 대기"}
+_FLOW_STATES = {"DONE": "완료", "FAILED": "실패", "REJECTED": "승인 거절", "BLOCKED": "막힘", "APPROVAL_REQUIRED": "승인 대기",
+                "CANCELLED": "취소", "HOLD_BUDGET": "예산 보류", "HOLD_UNCERTAIN": "결과 불확실(사람 정산 필요)",
+                "NOT_SUBMITTED": "제출 안 함", "REVIEW_FAILED": "독립 검토 실패"}
+# 다음 세션이 꼭 알아야 하는 상태: 기록 줄에 사람 확인 표시를 붙인다 (자동 재시도·재실행 근거 아님)
+NEEDS_HUMAN = frozenset({"HOLD_UNCERTAIN", "REVIEW_FAILED", "HOLD_BUDGET"})
 
 
 def flow_memory_row(order_id, task, at, level="SYNTHETIC"):
@@ -119,4 +123,4 @@ def flow_memory_row(order_id, task, at, level="SYNTHETIC"):
         return None
     return {"id": "F-%s-%s" % (order_id, task["task"]), "at": at, "subject": redact(str(task.get("title", task["task"]))),
             "scope": str(task.get("unit", "")), "ruling": _FLOW_STATES[state] + ": " + summary,
-            "source": "flow", "order_id": order_id, "task": task["task"], "level": level}
+            "source": "flow", "needs_human": state in NEEDS_HUMAN, "order_id": order_id, "task": task["task"], "level": level}
