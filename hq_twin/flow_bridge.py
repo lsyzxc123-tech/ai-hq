@@ -19,8 +19,9 @@ from .twin import Fault, network_guard
 
 SEC = 1_000
 MIN = 60 * SEC
-TERMINAL = {"DONE", "REJECTED", "APPROVAL_REQUIRED", "HOLD_UNCERTAIN", "HOLD_BUDGET", "FAILED", "CANCELLED",
-            "REVIEW_FAILED", "NOT_SUBMITTED", "BLOCKED"}
+# hq_flow report 의 끝·보류 상태 (#329 007ebac _final_state 와 맞춤). HOLD_DEPENDENCY = 선행이 끊김 보류라 멈춘 업무.
+TERMINAL = {"DONE", "REJECTED", "APPROVAL_REQUIRED", "HOLD_UNCERTAIN", "HOLD_BUDGET", "HOLD_DEPENDENCY", "FAILED",
+            "CANCELLED", "REVIEW_FAILED", "NOT_SUBMITTED", "BLOCKED"}
 
 
 @dataclass

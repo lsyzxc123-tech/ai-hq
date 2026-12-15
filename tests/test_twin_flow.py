@@ -7,6 +7,7 @@ python -m unittest tests.test_twin_flow
 - 현재 동작 중 고쳐야 할 것(끊긴 일 뒤 선행 대기 표시, 429 재시도 소진, 비상 정지 중 임대 상실)은 고정하지 않는다:
   불변식과 지표만 검사하고, 발견은 보고서에 둔다.
 """
+import socket
 import sys
 import unittest
 from pathlib import Path
@@ -16,7 +17,8 @@ sys.path.insert(0, str(HQ))
 
 try:
     from hq_twin.flow_bridge import FaultRunner, FlowFaults, blast_radius, guarded_flow, invariants, run_order
-    from hq_twin.twin import Fault
+    from hq_twin.twin import Fault, NetworkBlocked
+    from hq_flow import adapters as A
     DEPS = None
 except ImportError as e:  # pragma: no cover
     DEPS = str(e)
@@ -74,6 +76,10 @@ class FlowOnTwin(unittest.TestCase):
         self.assertEqual(sorted(b["frozen_units"]), sorted(b["lost_units"]))
         self.assertEqual(b["innocent_units_held"], [])               # 다른 부서로 번짐 0
         self.assertEqual(len(r["uncertain"]), dropped)               # 사람 정산 대상
+        # 끊긴 일 뒤 업무는 '대기 중(QUEUED)'이 아니라 HOLD_DEPENDENCY 로 보고 (#329 _final_state, 트윈 G2)
+        held_dep = sum(b["held_dependency_by_unit"].values())
+        self.assertEqual(r["report"]["counts"].get("HOLD_DEPENDENCY", 0), held_dep)
+        self.assertNotIn("QUEUED", r["report"]["counts"])
 
     def test_frozen_unit_holds_new_order_until_reconcile(self):
         with guarded_flow() as (f, net):
@@ -87,7 +93,7 @@ class FlowOnTwin(unittest.TestCase):
             r2 = FaultRunner(f, FlowFaults())
             r2.run()
             self.assertEqual(f.report("o2")["counts"], {"HOLD_BUDGET": 1})
-            self.assertEqual(blast_radius(f)["held_budget_by_unit"], {"securities__chart": 1})
+            self.assertEqual(blast_radius(f)["held_budget_by_unit"], {A.engine_id("securities.chart"): 1})
             for job in f.uncertain():
                 f.reconcile(job, 0)                                  # 사람 정산 → 동결 해제
             r3 = FaultRunner(f, FlowFaults())
@@ -138,6 +144,21 @@ class FlowOnTwin(unittest.TestCase):
         r2 = run_order("o1", ORDER_APPROVAL, FlowFaults(), approve=("g1.t2",))
         self.assertEqual(bad(r2["invariants"]), {})
         self.assertNotIn("APPROVAL_REQUIRED", r2["report"]["counts"])
+
+    def test_network_zero_is_measured_not_assumed(self):
+        """네트워크 0 은 계측: 흐름 전체를 socket 차단 아래서 돌리고 시도 횟수를 센다. 차단기가 실제로 잡는지도 같이 본다."""
+        with guarded_flow() as (f, net):
+            f.order("o1", ORDER)
+            run = FaultRunner(f, FlowFaults(faults=[Fault(15 * S, "server_down", 2 * M, None, "")]))
+            run.run()
+            rep = f.report("o1")
+            self.assertEqual(net["attempts"], 0)
+            self.assertTrue(invariants(f, rep, net, (), run.outcomes)["FINV-6 네트워크 시도 0"]["ok"])
+            with self.assertRaises(NetworkBlocked):                  # 같은 차단 아래 연결 시도 = 막히고 1로 셈
+                socket.create_connection(("127.0.0.1", 9))
+            self.assertEqual(net["attempts"], 1)
+            self.assertFalse(invariants(f, rep, net, (), run.outcomes)["FINV-6 네트워크 시도 0"]["ok"])
+        self.assertIsNot(socket.socket.connect, None)
 
 
 if __name__ == "__main__":
