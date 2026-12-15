@@ -175,7 +175,9 @@ class Parity317(unittest.TestCase):
             self.skipTest("hq_resource not on this HEAD (#317 unmerged)")
         tasks = sim.workload(seed=1, n=60)
         res = sim.resources()
-        want = planner.plan(tasks, res, planner.budget_state(0), unit_status=ACTIVE, unit_caps=CAPS)["items"]
+        import inspect
+        extra = {"unit_status": ACTIVE} if "unit_status" in inspect.signature(planner.plan).parameters else {}  # #341 규칙이 있을 때만
+        want = planner.plan(tasks, res, planner.budget_state(0), unit_caps=CAPS, **extra)["items"]
         d = Dispatcher(res, unit_status=ACTIVE, unit_caps=CAPS, allow_paid=True)
         d.seed([{"resource": r["id"], "kind": k, "runs": 12, "success_pm": 950} for r in res for k in ("write", "tally")])
         got = [d.decide(t)["status"] for t in sorted(tasks, key=lambda t: (tuple(-x for x in planner.priority(t)), t["id"]))]
