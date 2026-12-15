@@ -122,6 +122,46 @@ class DrEngine(HubBase):
         self.assertTrue(health and health[0][0] > self.c.wall, "자원 회로가 열려야 함")
         self.assertEqual((self.state("media"), self.state("securities")), ("connected", "connected"))
 
+    # ── 귀책 패치(S등급, 미적용) 조건 시험 4종 — GPT 02:00 조건. 패치 없이도 지켜져야 하는 것은 일반 시험,
+    #    패치가 있어야 통과하는 것은 expectedFailure. 패치는 docs/proposals/hub_resource_outage.patch ──
+    def blames(self):
+        return [r[0] for r in self.q_all("SELECT blame FROM unit_outcomes WHERE ok=0 ORDER BY id")]
+
+    def streak(self, unit):
+        r = self.q_all("SELECT consecutive FROM unit_faults WHERE unit=?", unit)
+        return r[0][0] if r else 0
+
+    @unittest.expectedFailure
+    def test_p1_no_success_after_another_units_failure_is_not_proof_of_healthy_resource(self):
+        """다른 부서가 이 자원에서 실패한 뒤 성공이 없으면, 이어지는 실패를 부서 탓(UNIT)으로 적지 않는다(UNKNOWN 유지)."""
+        self.prove_healthy()
+        self.run_ok("media", "p1ok", MEDIA)
+        self.run_fail("securities", "p1a", AI)      # 건강했던 직후 첫 실패 = 부서 탓으로 볼 수 있음
+        self.run_fail("media", "p1b", MEDIA)        # 다른 부서가 실패한 뒤 성공 없음 → 부서 탓 금지
+        self.assertNotEqual(self.blames()[-1], "UNIT")
+
+    def test_p2_after_recovery_success_unit_failures_are_attributed_normally(self):
+        """자원이 실제로 회복(다른 부서 성공)된 뒤의 실패는 정상적으로 그 부서 탓 — 패치가 귀책을 영영 막지 않는다."""
+        self.prove_healthy()
+        self.run_ok("media", "p2ok", MEDIA)
+        self.run_fail("securities", "p2a", AI)
+        self.run_ok("media", "p2ok2", MEDIA)        # 회복 증거
+        self.run_fail("securities", "p2b", AI)
+        self.assertEqual(self.blames()[-1], "UNIT")
+
+    def test_p3_executor_history_insufficient_stays_unknown_and_not_unit(self):
+        """증거(자원·실행기 성공 이력)가 없는 첫 실패는 UNIT 으로 단정하지 않는다."""
+        self.run_fail("media", "p3a", MEDIA)
+        self.assertNotEqual(self.blames()[-1], "UNIT")
+        self.assertEqual(self.streak("media"), 0)
+
+    def test_p4_resource_outage_leaves_department_counter_unchanged(self):
+        """증거 없는 실패(UNKNOWN)·자원 장애 실패가 이어져도 부서 장애 카운터는 오르지 않고 격리되지 않는다."""
+        for i in range(FAULT_LIMIT + 1):
+            self.run_fail("media", f"p4{i}", MEDIA)
+        self.assertEqual(self.streak("media"), 0)
+        self.assertEqual(self.state("media"), "connected")
+
     # ── 자원 회로가 열린 뒤 대체 배정 (통합 지시 11번) ────────────
     def req_paid(self, unit, key, who, allow_paid):
         n = self.nonce()
