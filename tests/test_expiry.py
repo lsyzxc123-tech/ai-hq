@@ -270,6 +270,21 @@ class FailClosed(unittest.TestCase):
             self.assertIsNone(expiry.policy_changed("a b", T0))
             self.assertIsNone(expiry.compare("ai-hq", "main", "x;y"))
 
+    def test_bad_inputs_make_no_gh_call_even_if_errors_are_swallowed(self):
+        """_gh_json 은 모든 예외를 삼키므로 side_effect 로 터뜨리는 방식은 호출을 못 잡는다. 호출 기록으로 직접 센다.
+        (결함 삽입 시험에서 숫자 검사를 뒤집어도 통과했던 구멍: tools/regress 실측 12-15)"""
+        import subprocess
+        from unittest import mock
+        fake = mock.Mock(return_value=subprocess.CompletedProcess(["gh"], 1, stdout="", stderr=""))
+        with mock.patch.object(expiry.subprocess, "run", fake):
+            for bad in ("7; rm", "", "-1", "7 8", None, "../7"):
+                self.assertIsNone(expiry.pr_info("ai-hq", bad))
+            self.assertIsNone(expiry.pr_info("../x", 7))
+            self.assertIsNone(expiry.pr_info("", 7))
+            self.assertEqual(fake.call_count, 0)
+            expiry.pr_info("ai-hq", 7)  # 정상 입력은 실제로 조회까지 간다(검사가 전부 막는 방향으로 깨지지 않았는지)
+            self.assertEqual(fake.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
