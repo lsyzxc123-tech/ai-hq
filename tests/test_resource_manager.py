@@ -8,6 +8,16 @@ from hq_resource.planner import MICRO
 NOW = 1_797_000_000  # 2026-12
 
 
+ST = {"pta": "active", "sec": "active", "chart": "active"}
+CAPS = {"pta": 50 * MICRO, "sec": 50 * MICRO, "chart": 50 * MICRO}
+
+
+def P(*a, **k):
+    k.setdefault("unit_status", ST)
+    k.setdefault("unit_caps", CAPS)
+    return planner.plan(*a, **k)
+
+
 def res(id, kind="subscription", caps=("text",), quality=3, risk=2, data=1, cost=0, left=100, approved=True, reset=NOW + 600):
     return {"id": id, "kind": kind, "caps": list(caps), "quality": quality, "max_risk": risk, "data_max": data,
             "cost_per_call": cost, "calls_per_window": 100, "calls_left": left, "reset_at": reset, "approved": approved}
@@ -171,7 +181,7 @@ class Tiers(unittest.TestCase):
 
 class Plan(unittest.TestCase):
     def plan(self, tasks, resources, spend=0, **kw):
-        return planner.plan(tasks, resources, planner.budget_state(spend), now=NOW, **kw)
+        return P(tasks, resources, planner.budget_state(spend), now=NOW, **kw)
 
     def status(self, r):
         return {i["task"]: i["status"] for i in r["items"]}
@@ -192,7 +202,7 @@ class Plan(unittest.TestCase):
     def test_free_exhausted_then_paid_needs_approval_not_auto(self):
         r = self.plan([task("a", calls=2)], [res("sub", left=0), res("api", "api", quality=5, cost=50_000)])
         self.assertEqual(self.status(r)["a"], "NEEDS_APPROVAL")
-        r2 = planner.plan([task("a", calls=2)], [res("sub", left=0), res("api", "api", quality=5, cost=50_000)],
+        r2 = P([task("a", calls=2)], [res("sub", left=0), res("api", "api", quality=5, cost=50_000)],
                           planner.budget_state(0), now=NOW, allow_approved=("a",))
         self.assertEqual(self.status(r2)["a"], "RUN")  # 사람이 승인한 task id 만 통과
         self.assertEqual(r2["total_after"], 100_000)
@@ -228,25 +238,57 @@ class Plan(unittest.TestCase):
         api = res("api", "api", quality=5, cost=1 * MICRO)
         r = self.plan([task("e", essential=True, quality=5)], [api], spend=79 * MICRO + 500_000)
         self.assertEqual(self.status(r)["e"], "NEEDS_APPROVAL")
-        r = planner.plan([task("e", essential=True, quality=5)], [api], planner.budget_state(99 * MICRO + 500_000), now=NOW,
+        r = P([task("e", essential=True, quality=5)], [api], planner.budget_state(99 * MICRO + 500_000), now=NOW,
                          allow_approved=("e",))
         self.assertEqual(self.status(r)["e"], "DENIED")  # 승인돼도 $100 초과는 불가
-        r = planner.plan([task("e", essential=True, quality=5)], [api], planner.budget_state(99 * MICRO), now=NOW,
+        r = P([task("e", essential=True, quality=5)], [api], planner.budget_state(99 * MICRO), now=NOW,
                          allow_approved=("e",))
         self.assertEqual((self.status(r)["e"], r["total_after"]), ("RUN", 100 * MICRO))
 
     def test_exact_edges_of_reserve_and_ceiling(self):
         api = res("api", "api", quality=5, cost=1 * MICRO)
         t = lambda: [task("e", essential=True, quality=5)]
-        run = lambda spend, ok=(): planner.plan(t(), [api], planner.budget_state(spend), now=NOW, allow_approved=ok)["items"][0]["status"]
+        run = lambda spend, ok=(): P(t(), [api], planner.budget_state(spend), now=NOW, allow_approved=ok)["items"][0]["status"]
         self.assertEqual(run(79 * MICRO - 1), "RUN")              # 합계 정확히 $80 - 1 micro
         self.assertEqual(run(79 * MICRO), "NEEDS_APPROVAL")       # 합계 정확히 $80 → 예비 구간
         self.assertEqual(run(99 * MICRO, ("e",)), "RUN")          # 합계 정확히 $100
         self.assertEqual(run(99 * MICRO + 1, ("e",)), "DENIED")   # $100 + 1 micro
 
+    def test_inactive_or_unknown_unit_is_never_planned_even_for_free_resources(self):
+        for status in ("quarantined", "idea", "archived", "paused", "suspended", None):
+            st = {"pta": status} if status else {}
+            r = P([task("a")], [res("sub")], planner.budget_state(0), now=NOW, unit_status=st)
+            self.assertEqual(r["items"][0]["status"], "DENIED", status)
+            self.assertIn("unit not active", r["items"][0]["reason"])
+        r = P([task("a")], [res("sub")], planner.budget_state(0), now=NOW, unit_status=None)  # 명시적 None = 상태 모름
+        self.assertEqual(r["items"][0]["status"], "DENIED")
+        r = planner.plan([task("a")], [res("sub")], planner.budget_state(0), now=NOW)  # 래퍼 없이 = 상태 모름
+        self.assertEqual(r["items"][0]["status"], "DENIED")
+
+    def test_paid_without_cap_row_is_denied_not_unlimited(self):
+        api = res("api", "api", quality=5, cost=1 * MICRO)
+        r = P([task("e", essential=True, quality=5)], [api], planner.budget_state(0), now=NOW, unit_caps={})
+        self.assertEqual((r["items"][0]["status"], r["items"][0]["reason"]), ("DENIED", "no project cap row"))
+        r = P([task("e", essential=True, quality=5)], [api], planner.budget_state(0), now=NOW, unit_caps={"pta": 0})
+        self.assertEqual(r["items"][0]["reason"], "project cap")   # 0 은 '상한 0' 이지 '줄 없음' 이 아님
+
+    def test_free_resource_does_not_need_cap_row(self):
+        r = P([task("a")], [res("sub")], planner.budget_state(0), now=NOW, unit_caps={})
+        self.assertEqual(r["items"][0]["status"], "RUN")
+
+    def test_basis_separates_simulated_limits_from_enforced_gate_ceiling(self):
+        api = res("api", "api", quality=5, cost=20 * MICRO)
+        r = P([task("e", essential=True, quality=5)], [api], planner.budget_state(40 * MICRO), now=NOW)
+        b = r["basis"]
+        self.assertEqual((b["cost"], b["limits"], b["enforced"]), ("ESTIMATE", "SIMULATED", False))
+        self.assertEqual((b["enforced_gate_ceiling_micro"], b["simulated_hard_ceiling_micro"]), (50 * MICRO, 100 * MICRO))
+        self.assertTrue(b["over_enforced_ceiling"])   # 모의 $100 안이어도 실제 게이트 $50 은 넘음
+        self.assertTrue(r["items"][0]["over_enforced_ceiling"])
+        self.assertEqual(r["items"][0]["cost_basis"], "ESTIMATE")
+
     def test_project_cap_is_not_raised_automatically(self):
         api = res("api", "api", quality=5, cost=3 * MICRO)
-        r = planner.plan([task("a", quality=5, essential=True)], [api], planner.budget_state(0), now=NOW,
+        r = P([task("a", quality=5, essential=True)], [api], planner.budget_state(0), now=NOW,
                          unit_spent={"pta": 9 * MICRO}, unit_caps={"pta": 10 * MICRO})
         self.assertEqual(self.status(r)["a"], "DENIED")
 
@@ -260,7 +302,7 @@ class Plan(unittest.TestCase):
 
     def test_inputs_not_mutated_and_bad_task_rejected(self):
         rs = [res("sub", left=3)]
-        planner.plan([task("a", calls=2)], rs, planner.budget_state(0), now=NOW)
+        P([task("a", calls=2)], rs, planner.budget_state(0), now=NOW)
         self.assertEqual(rs[0]["calls_left"], 3)
         with self.assertRaises(ValueError):
             self.plan([task("a", calls=0)], rs)
@@ -269,8 +311,8 @@ class Plan(unittest.TestCase):
 
     def test_deterministic_result_same_input(self):
         ts = sim.workload(3)
-        a = planner.plan(ts, sim.resources(), planner.budget_state(0), now=NOW)
-        b = planner.plan(list(reversed(ts)), sim.resources(), planner.budget_state(0), now=NOW)
+        a = P(ts, sim.resources(), planner.budget_state(0), now=NOW)
+        b = P(list(reversed(ts)), sim.resources(), planner.budget_state(0), now=NOW)
         self.assertEqual(a["items"], b["items"])
 
 
@@ -280,7 +322,7 @@ class Simulation(unittest.TestCase):
             ts = sim.workload(seed, 80)
             for start in (0, 39 * MICRO, 63 * MICRO, 79 * MICRO, 99 * MICRO + 900_000):
                 rs = sim.resources(sub_calls=15)
-                r = planner.plan(ts, rs, planner.budget_state(start), now=NOW)
+                r = P(ts, rs, planner.budget_state(start), now=NOW)
                 self.assertLessEqual(r["total_after"], 100 * MICRO, (seed, start))
                 self.assertLessEqual(r["calls_used"]["sub"], 15)
                 if start >= 80 * MICRO:   # 예비 구간 시작이면 승인 없이는 유료 0
@@ -297,7 +339,7 @@ class Simulation(unittest.TestCase):
         for seed in (1, 2, 3):
             for start in (0, 63 * MICRO, 70 * MICRO, 79 * MICRO):
                 ts = sim.workload(seed, 60)
-                r = planner.plan(ts, sim.resources(sub_calls=5), planner.budget_state(start), now=NOW)
+                r = P(ts, sim.resources(sub_calls=5), planner.budget_state(start), now=NOW)
                 by = {t["id"]: t for t in ts}
                 ess = [i for i in r["items"] if by[i["task"]]["essential"]]
                 self.assertTrue(all(i["status"] != "DENIED" or "non-essential" not in i.get("reason", "") for i in ess))
@@ -356,7 +398,7 @@ class RouterConsistency(unittest.TestCase):
                                 rid = self.b.q.select(self.b.c.wall, t)[0]["id"]
                             except PermissionError:
                                 rid = None
-                            r = planner.plan([self.ptask(t)], self.mirror(), planner.budget_state(0), now=NOW,
+                            r = P([self.ptask(t)], self.mirror(), planner.budget_state(0), now=NOW,
                                              allow_approved=("x",))
                             item = r["items"][0]
                             got = item.get("resource") if item["status"] != "DENIED" else None
@@ -370,19 +412,19 @@ class RouterConsistency(unittest.TestCase):
         t = T.task()
         _, _, _, trace = b.q.select(b.c.wall, t)
         self.assertEqual((trace["chosen"], trace["paid_fallback"]), ("api", True))
-        r = planner.plan([self.ptask(t)], self.mirror({"sub": 0}), planner.budget_state(0), now=NOW)
+        r = P([self.ptask(t)], self.mirror({"sub": 0}), planner.budget_state(0), now=NOW)
         self.assertEqual((r["items"][0]["resource"], r["items"][0]["status"]), ("api", "NEEDS_APPROVAL"))
 
     def test_new_model_is_one_row_no_code_change(self):
         """신규 AI 추가·교체 가능성: 자원 한 줄 추가로 선택이 바뀌고, 승인 전에는 안 쓰인다."""
         rs = [res("sub", caps=("text",)), res("api", "api", caps=("text",), quality=5, cost=50_000, left=100)]
-        before = planner.plan([task("a", quality=5)], rs, planner.budget_state(0), now=NOW)["items"][0]["resource"]
+        before = P([task("a", quality=5)], rs, planner.budget_state(0), now=NOW)["items"][0]["resource"]
         new = res("gpt-x", "api", caps=("text",), quality=5, cost=10_000, approved=False)
-        self.assertEqual(planner.plan([task("a", quality=5)], rs + [new], planner.budget_state(0), now=NOW)["items"][0]["resource"], before)
+        self.assertEqual(P([task("a", quality=5)], rs + [new], planner.budget_state(0), now=NOW)["items"][0]["resource"], before)
         new["approved"] = True
-        self.assertEqual(planner.plan([task("a", quality=5)], rs + [new], planner.budget_state(0), now=NOW)["items"][0]["resource"], "gpt-x")
+        self.assertEqual(P([task("a", quality=5)], rs + [new], planner.budget_state(0), now=NOW)["items"][0]["resource"], "gpt-x")
         rs[1]["approved"] = False   # 기존 모델 빠져도 계속 동작
-        self.assertEqual(planner.plan([task("a", quality=5)], rs + [new], planner.budget_state(0), now=NOW)["items"][0]["resource"], "gpt-x")
+        self.assertEqual(P([task("a", quality=5)], rs + [new], planner.budget_state(0), now=NOW)["items"][0]["resource"], "gpt-x")
 
 
 if __name__ == "__main__":

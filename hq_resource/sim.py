@@ -71,7 +71,9 @@ def naive(tasks, res, total_micro):
 
 
 def managed(tasks, res, total_micro, pressure="OK", max_running=2):
-    r = planner.plan(tasks, res, planner.budget_state(total_micro), pressure=pressure, max_running=max_running)
+    r = planner.plan(tasks, res, planner.budget_state(total_micro), pressure=pressure, max_running=max_running,
+                     unit_status={p: "active" for p in ("pta", "sec", "chart")},
+                     unit_caps={p: 50 * MICRO for p in ("pta", "sec", "chart")})
     c = planner.summarize(r)
     ran = [i for i in r["items"] if i["status"] == "RUN"]
     by = {t["id"]: t for t in tasks}
