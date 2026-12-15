@@ -931,13 +931,15 @@ dash.calc('cost_total', {
     return Math.round(costs.filter((r) => r.month === m).reduce((s, r) => s + Number(r.cost_usd), 0) * 100) / 100;
   },
 });
+// 월 한도 글자('$50 (Claude Pro $20 포함, ...)')에서 첫 금액만 읽는다. 예전엔 숫자만 모두 이어 붙여 '5020' 이 됐음
+const parseLimit = (t) => { const m = /\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)/.exec(String(t || '')) || /([0-9][0-9,]*(?:\.[0-9]+)?)/.exec(String(t || '')); return m ? parseFloat(m[1].replace(/,/g, '')) : NaN; };
 dash.calc('cost_by_project', {
   title: '프로젝트별 이번 달 비용', description: '저장소 비용을 본사 명단의 프로젝트로 묶음. 한도는 명단 값, 비어 있으면 $5',
   inputs: ['costs', 'repos', 'projects'],
   fn: (costs, repos, projects) => {
     const m = costs.reduce((a, r) => (r.month > a ? r.month : a), '');
     const proj = {}; for (const r of repos) proj[r.repo] = r.project || ('명단 밖 · ' + r.repo);
-    const lim = {}; for (const p of projects) { const n = parseFloat(String(p.monthly_limit || '').replace(/[^0-9.]/g, '')); if (n > 0) lim[p.name] = n; }
+    const lim = {}; for (const p of projects) { const n = parseLimit(p.monthly_limit); if (n > 0) lim[p.name] = n; }
     const out = {};
     for (const r of costs.filter((c) => c.month === m)) {
       const k = proj[r.repo] || ('명단 밖 · ' + r.repo);
