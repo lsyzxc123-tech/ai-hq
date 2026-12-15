@@ -33,7 +33,7 @@ import hashlib
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -157,7 +157,7 @@ def judge(text, path, *, seen=None, now=None, heads=None, today_count=0, round_c
         t = _time(m["expires"])
         if t is None:
             return REJECTED, ["expires 형식 틀림 (시간대 필수)"]
-        if t <= now:
+        if t <= now + timedelta(seconds=CLOCK_SKEW_SEC):  # 시계가 느려도 기한 지난 건을 통과시키지 않게 오차만큼 보수적으로
             return REJECTED, ["기한 지남"]
     if kind in ("report", "result", "ack", "reply"):
         return RECORD_ONLY, ["사실 기록 — 실행 없음"]
@@ -277,8 +277,20 @@ def known_from(folder):
     return out, dup
 
 
+CLOCK_SKEW_SEC = 10  # 다른 세션 시계가 이만큼 넘게 앞서면 최근 60분 집계를 믿을 수 없음 → HOLD
+
+
+WINDOW_PAD = CLOCK_SKEW_SEC + 20  # 창의 오래된 쪽 경계 여유 = 시계 오차 + 판정~기록 사이 최대 경과(MAX_ELAPSED_SEC)
+
+
+def _claim_age(r, now):
+    """claim 의 나이(초, 미래면 음수). at 이 없거나 시간대 없음·깨짐이면 None. 시간대(+09:00 등)는 UTC 로 환산해 비교."""
+    t = _time(str(r.get("at", "")).replace("Z", "+00:00"))
+    return None if t is None else (now - t).total_seconds()
+
+
 def seen_from(seen_file, now):
-    """reports_seen.jsonl → ({경로: blob}, (오늘 UTC claim 수, 최근 60분 claim 수), 줄 목록). 깨진 줄이 있으면 None (fail closed).
+    """reports_seen.jsonl → ({경로: blob}, (최근 24시간 claim 수(달력 날짜 경계 X), 최근 60분 claim 수), 줄 목록). 깨진 줄이 있으면 None (fail closed).
     이벤트 처리에는 정기 '회차'가 없으므로 회차 상한(PER_ROUND)은 최근 60분 claim 수로 센다."""
     rows = []
     try:
@@ -288,13 +300,14 @@ def seen_from(seen_file, now):
     except (OSError, ValueError):
         return None
     by_path = {r.get("path"): r.get("sha") for r in rows if isinstance(r, dict)}
-    today = now.strftime("%Y-%m-%d")
     claims = [r for r in rows if isinstance(r, dict) and r.get("claim") == "bridge"]
-    count = sum(1 for r in claims if str(r.get("at", "")).startswith(today))
-    recent = 0
+    count = recent = 0
     for r in claims:
-        t = _time(str(r.get("at", "")).replace("Z", "+00:00"))
-        if t and 0 <= (now - t).total_seconds() < 3600:
+        age = _claim_age(r, now)
+        # 시각을 못 읽는 claim(None)은 가장 보수적으로 둘 다에 센다. 허용 오차 안의 미래 claim 도 센다(이전엔 빠졌음).
+        if age is None or -CLOCK_SKEW_SEC <= age < 86400 + WINDOW_PAD:
+            count += 1
+        if age is None or -CLOCK_SKEW_SEC <= age < 3600 + WINDOW_PAD:
             recent += 1
     return by_path, (count, recent), rows
 
@@ -308,14 +321,25 @@ def claim_line(path, blob, bid, now, nonce=None):
                        "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}, ensure_ascii=False)
 
 
+def future_claims(rows, now):
+    """now 보다 CLOCK_SKEW_SEC 넘게 미래인 bridge claim 수 (시계 앞선 세션이 60분 상한 집계를 빠져나가는 것 방지)."""
+    n = 0
+    for r in rows:
+        if isinstance(r, dict) and r.get("claim") == "bridge":
+            age = _claim_age(r, now)
+            if age is not None and -age > CLOCK_SKEW_SEC:
+                n += 1
+    return n
+
+
 def stale_claims(rows, now):
     """claim 뒤 CLAIM_STALE_MIN 분 넘게 같은 경로의 결과 줄(claim 없는 mark)이 없는 것 → 정기 회차 확인 대상."""
     out = []
     for i, r in enumerate(rows):
         if not isinstance(r, dict) or r.get("claim") != "bridge":
             continue
-        t = _time(str(r.get("at", "")).replace("Z", "+00:00"))
-        if not t or (now - t).total_seconds() < CLAIM_STALE_MIN * 60:
+        age = _claim_age(r, now)
+        if age is not None and age < CLAIM_STALE_MIN * 60:  # 시각을 못 읽는 claim 은 늙은 것으로 취급(정기 회차 확인)
             continue
         if not any(isinstance(x, dict) and x.get("path") == r.get("path") and not x.get("claim") for x in rows[i + 1:]):
             out.append(r.get("path"))
@@ -388,6 +412,8 @@ def auto_judge(folder, path, now=None, heads_fn=heads_from_gh, data=None, only_i
     by_path, (today, recent), rows = sf
     if path in by_path:
         return DUPLICATE, ["이미 claim·처리된 경로"]
+    if future_claims(rows, now):
+        return HOLD, ["미래 시각 claim 있음(시계 어긋남) — 상한 집계 못 믿음, 정기 회차가 확인"]
     known, dup = known_from(folder)
     m = parse(text) or {}
     bid = m.get("id")
@@ -430,25 +456,21 @@ def main(argv=None):
         v, why = judge(Path(a.file).read_text(encoding="utf-8"), a.path)
         print(json.dumps({"verdict": v, "why": why}, ensure_ascii=False))
         return 0 if v in (FORMAT_OK, RECORD_ONLY, DUPLICATE, PLAIN_REPORT) else 1
+    if a.cmd == "claim":  # 판정·시각·claim 을 한 함수에서 같은 신뢰 시각으로 (판정 뒤 지연으로 만료 경계를 넘지 않게)
+        v, ok, msg = claim_with_retry(a.folder, a.path, only_id=a.only_id)
+        print(json.dumps({"verdict": v, "claimed": ok, "why": msg}, ensure_ascii=False))
+        return 0 if ok else 1
     now = datetime.now(timezone.utc)
-    try:  # 한 번만 읽은 bytes·그때 HEAD 로 판정부터 claim 까지 묶는다
+    try:
         data = (Path(a.folder) / a.path).read_bytes()
     except OSError:
-        print(json.dumps({"verdict": HOLD, "why": ["파일 못 읽음"], "claimed": False}, ensure_ascii=False))
+        print(json.dumps({"verdict": HOLD, "why": ["파일 못 읽음"]}, ensure_ascii=False))
         return 1
-    head = _git_head(a.folder)
     v, why = auto_judge(a.folder, a.path, now, data=data, only_id=a.only_id)
-    if not head:
+    if not _git_head(a.folder):
         v, why = HOLD, ["HEAD 조회 실패"]
-    if a.cmd == "auto":
-        print(json.dumps({"verdict": v, "why": why}, ensure_ascii=False))
-        return 0 if v in (READONLY_OK, RECORD_ONLY) else 1
-    if v not in (READONLY_OK, RECORD_ONLY):  # claim: 처리할 것만 선점
-        print(json.dumps({"verdict": v, "why": why, "claimed": False}, ensure_ascii=False))
-        return 1
-    ok, msg = claim_push(a.folder, a.path, now, expect_blob=blob_sha(data), expect_head=head)
-    print(json.dumps({"verdict": v, "claimed": ok, "why": msg}, ensure_ascii=False))
-    return 0 if ok else 1
+    print(json.dumps({"verdict": v, "why": why}, ensure_ascii=False))  # auto = 미리보기(claim 아님)
+    return 0 if v in (READONLY_OK, RECORD_ONLY) else 1
 
 
 INBOX_ORIGIN_RE = (r"https://github\.com/lsyzxc123-tech/ai-hq-inbox(\.git)?|git@github\.com:lsyzxc123-tech/ai-hq-inbox\.git"
@@ -465,7 +487,107 @@ def _git_head(folder, git="git"):
     return h if r.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", h) else ""
 
 
-def claim_push(folder, path, now, git="git", origin_re=INBOX_ORIGIN_RE, expect_blob=None, expect_head=None):
+RACE_FETCH = "원격 main 과 다름(최신 아님·이미 누가 올림)·조회 실패 — 처리 안 함"
+RACE_PUSH = "push 거절·실패 — 처리 안 함"
+RETRY_MAX = 3          # 같은 건 claim 재시도 상한 (판정부터 다시)
+RETRY_BACKOFF = (0.5, 1.5)  # 초, 재시도 앞 대기(상한 안에서 늘림)
+
+
+MAX_ELAPSED_SEC = 20  # 서버 시각을 읽은 뒤 이만큼(단조 시계로 잼) 지나면 그 시각으로 한 판정은 못 믿음 → 보류
+MIN_VALID_SEC = 120  # claim 기록 시각 기준 만료까지 이만큼 못 남았으면 보류(원격 반영 지연 여유)
+
+
+def trusted_now(run=None, local=None):
+    """모든 세션 공통 기준 시각 = GitHub API 응답 Date 헤더(서버 시각). 내 시계와 CLOCK_SKEW_SEC 넘게 다르면(빠르든 느리든)
+    또는 조회 실패면 None → 자동 claim 보류. (HEAD 커밋 시각은 클라이언트가 적는 값이라 근거로 쓰지 않는다.)"""
+    import subprocess
+    from email.utils import parsedate_to_datetime
+    try:
+        if run:
+            out = run()
+        else:
+            r = subprocess.run(["gh", "api", "-i", "rate_limit"], capture_output=True, text=True, timeout=30)
+            out = r.stdout if r.returncode == 0 else ""
+        m = re.search(r"^date:\s*(.+)$", out, re.I | re.M)
+        t = parsedate_to_datetime(m.group(1).strip()) if m else None
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return None
+    if t is None or t.tzinfo is None:
+        return None
+    mine = local or datetime.now(timezone.utc)
+    return t.astimezone(timezone.utc) if abs((mine - t).total_seconds()) <= CLOCK_SKEW_SEC else None
+
+
+def claim_with_retry(folder, path, now=None, only_id=None, git="git", origin_re=INBOX_ORIGIN_RE,
+                     sleep=None, heads_fn=heads_from_gh, max_tries=RETRY_MAX, rand=None, time_fn=None, mono=None):
+    """같은 시각 여러 회신이 올라와 원격 main 이 앞서가면(경쟁 = 정상) 지우지 않고 **fast-forward 만** 받아 판정부터 다시 한다.
+    재시도 조건: 경쟁 실패(RACE_*)이고 원격이 실제로 앞섰을 때만, 최대 max_tries 번. 매번 판정을 다시 하므로
+    다른 세션이 이미 claim 했으면 DUPLICATE(중복 0), 파일 bytes 가 바뀌었으면 HOLD. 다른 실패는 재시도 X.
+    시각: 시도마다 time_fn()(기본 trusted_now = GitHub 서버 시각, 내 시계와 오차 넘으면 None) 한 번만 읽어
+    **판정·집계·만료 검사·claim 줄 시각에 같은 값**을 쓴다. None 이면 HOLD(시각 오차를 확인 못 하면 자동 claim 안 함).
+    now 인자는 호환용으로 무시한다. 반환 (판정, 선점 여부, 사유)."""
+    import subprocess
+    import time
+    sleep = sleep or time.sleep
+    time_fn = time_fn or trusted_now
+    mono = mono or time.monotonic
+    folder = Path(folder)
+
+    def run(*a):
+        try:
+            return subprocess.run([git, "-C", str(folder), *a], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return subprocess.CompletedProcess(a, 99, "", "git 실행 실패·시간 초과")
+
+    v, msg, orig_blob = HOLD, "시작 안 함", None
+    now_fn = None
+    for attempt in range(max_tries + 1):
+        claim_now = time_fn()
+        t0 = mono()  # 서버 시각을 읽은 순간. 이후 경과는 단조 시계로 재서 서버 시각에 더한다(내 벽시계 오차·점프와 무관)
+        if claim_now is not None:
+            now_fn = (lambda c=claim_now, t=t0: c + timedelta(seconds=mono() - t))
+        if claim_now is None:
+            return HOLD, False, "신뢰할 시각 확인 불가(조회 실패 또는 내 시계 오차 큼) — 자동 claim 보류, 정기 회차가 확인"
+        try:
+            data = (folder / path).read_bytes()
+        except OSError:
+            return HOLD, False, "파일 못 읽음"
+        head = _git_head(folder, git)
+        v, why = auto_judge(folder, path, claim_now, heads_fn=heads_fn, data=data, only_id=only_id)
+        if not head:
+            v, why = HOLD, ["HEAD 조회 실패"]
+        if orig_blob is None:
+            orig_blob = blob_sha(data)
+        elif blob_sha(data) != orig_blob:
+            return HOLD, False, "재시도 중 파일 내용이 바뀜 — 처리 안 함"
+        if v not in (READONLY_OK, RECORD_ONLY):
+            return v, False, "; ".join(why) if why else "처리 대상 아님"
+        ok, msg = claim_push(folder, path, claim_now, git=git, origin_re=origin_re, expect_blob=blob_sha(data), expect_head=head, now_fn=now_fn)
+        if ok:
+            return v, True, msg + (f" (재시도 {attempt}회)" if attempt else "")
+        if msg not in (RACE_FETCH, RACE_PUSH) or attempt >= max_tries:
+            return v, False, msg + (f" (재시도 {attempt}회 뒤 포기 — 정기 회차가 이어받음)" if attempt else "")
+        # 경쟁: 원격이 앞섰으면 ff 로만 따라간다 (되돌리기·강제 X). 못 따라가면 중단.
+        if run("fetch", "-q", "origin", "main").returncode:
+            return v, False, "재시도 fetch 실패 — 처리 안 함"
+        if run("merge", "-q", "--ff-only", "FETCH_HEAD").returncode:
+            return v, False, "원격이 fast-forward 아님 — 처리 안 함"
+        if _git_head(folder, git) == head:
+            return v, False, msg + " (원격이 앞서지 않아 재시도 안 함)"
+        import random  # 같은 백오프로 다시 부딪치지 않게 세션마다 지연 분산
+        sleep(RETRY_BACKOFF[min(attempt, len(RETRY_BACKOFF) - 1)] * (rand or random.random)() * 2)
+    return v, False, msg
+
+
+def _claim_landed(run, nonce):
+    """push 응답만 유실됐을 때: 원격 main 의 reports_seen.jsonl 에 내 nonce 줄이 있으면 내가 선점한 것."""
+    if run("fetch", "-q", "origin", "main").returncode:
+        return False
+    r = run("show", "FETCH_HEAD:reports_seen.jsonl")
+    return r.returncode == 0 and f'"nonce": "{nonce}"' in r.stdout
+
+
+def claim_push(folder, path, now, git="git", origin_re=INBOX_ORIGIN_RE, expect_blob=None, expect_head=None, now_fn=None):
     """claim 줄 덧붙임 → 커밋 → non-force push. push 성공이면 (True, ..) — 이 세션만 처리.
     거절·실패면 로컬 커밋을 되돌리고 (False, ..) — 다른 세션·회차가 선점, 재시도 안 함."""
     import subprocess
@@ -495,24 +617,51 @@ def claim_push(folder, path, now, git="git", origin_re=INBOX_ORIGIN_RE, expect_b
     if expect_head and base != expect_head:
         return False, "판정 뒤 HEAD 바뀜"
     if run("fetch", "-q", "origin", "main").returncode or ok("rev-parse", "FETCH_HEAD") != base:
-        return False, "원격 main 과 다름(최신 아님·이미 누가 올림)·조회 실패 — 처리 안 함, 재시도 안 함"
+        return False, RACE_FETCH
     try:
         data = (folder / path).read_bytes()
     except OSError:
         return False, "파일 못 읽음"
     if expect_blob and blob_sha(data) != expect_blob:
         return False, "판정 뒤 파일이 바뀜"
-    bid = (parse(data.decode("utf-8", "replace")) or {}).get("id", "")
+    meta = parse(data.decode("utf-8", "replace")) or {}
+    exp = _time(meta["expires"]) if meta.get("expires") else None
+    t_read = now  # 서버 시각을 읽은 시각(경과 기준점)
+
+    def stale_time(check_elapsed=True):  # 지금 시각(서버 시각 + 단조 경과)이 판정 시각에서 너무 멀어졌거나 만료 여유가 모자라면 사유
+        cur = now_fn() if now_fn else t_read
+        if check_elapsed and (cur - t_read).total_seconds() > MAX_ELAPSED_SEC:
+            return None, "서버 시각을 읽은 뒤 너무 오래 지남 — 판정 못 믿음, 처리 안 함"
+        if exp is not None and (exp - cur).total_seconds() < MIN_VALID_SEC:
+            return None, "만료까지 유효 시간 부족(기록 직전 시각 기준) — 처리 안 함"
+        return cur, ""
+    cur, why = stale_time()
+    if cur is None:
+        return False, why
+    now = cur  # claim 줄에는 기록 직전 시각
+    bid = meta.get("id", "")
     with open(folder / "reports_seen.jsonl", "a", encoding="utf-8", newline="\n") as fh:
-        fh.write(claim_line(path, blob_sha(data), bid, now) + "\n")
+        line = claim_line(path, blob_sha(data), bid, now)
+        fh.write(line + "\n")
     if run("add", "reports_seen.jsonl").returncode or run("diff", "--cached", "--name-only").stdout.split() != ["reports_seen.jsonl"] \
             or run("commit", "-q", "-m", f"bridge claim {bid}").returncode:
         run("reset", "-q", "--hard", base)
         return False, "커밋 실패·바뀐 파일이 reports_seen.jsonl 하나가 아님"
+    cur2, why2 = stale_time()  # push 직전 한 번 더 — 커밋·add 가 느렸어도 만료·경과 기준을 못 넘게
+    if cur2 is None:
+        run("reset", "-q", "--hard", base)
+        return False, why2
     p = run("push", "-q", "--porcelain", "origin", "HEAD:main")
+    if p.returncode != 0 and _claim_landed(run, json.loads(line)["nonce"]):
+        # 원격 기록은 중복 방지로 남긴다(되돌리지 않음). 후속 처리는 복구 조회가 끝난 지금 시각 기준 만료 여유가 있을 때만 —
+        # 없으면 처리 안 함(결과 줄 없는 claim = 30분 뒤 정기 회차가 stale 로 확인).
+        cur3, why3 = stale_time(check_elapsed=False)
+        if cur3 is None:
+            return False, "원격에 내 claim 은 반영됨(중복 방지로 보존)이나 복구 확인 뒤 만료 여유 부족 — 처리 안 함, 정기 회차가 stale 로 확인"
+        return True, "push 응답은 실패였으나 원격에 내 claim 이 있고 만료 여유도 충분 — 선점 성공, 처리 진행"
     if p.returncode != 0 or "[up to date]" in p.stdout:  # 거절·시간 초과·이미 같은 커밋 = 내 선점 아님 (재시도 X)
         run("reset", "-q", "--hard", base)
-        return False, "push 거절·실패·불확실 — 처리 안 함, 재시도 안 함"
+        return False, RACE_PUSH if p.returncode != 0 else "push 불확실(이미 같은 커밋) — 처리 안 함, 재시도 안 함"
     return True, "선점 성공 — 처리 진행"
 
 
