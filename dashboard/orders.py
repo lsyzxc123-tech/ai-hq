@@ -78,7 +78,7 @@ def read(path=PATH):
                 continue
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):  # 깊게 중첩된 줄(RecursionError)도 그 줄만 건너뜀
                 print(f"orders.jsonl {n}번째 줄을 읽지 못해 건너뜀", file=sys.stderr)
                 continue
             if isinstance(row, dict):
