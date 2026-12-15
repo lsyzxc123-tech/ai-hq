@@ -2139,16 +2139,22 @@ const md = (n) => Number(dayStr(n).slice(5, 7)) + '/' + Number(dayStr(n).slice(8
 const niceMax = (v) => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const m = v / p; return ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((s) => m <= s) || 10) * p; };
 // series: [{name, color, ys: Map(day → 값)}], o: {x0, x1, ymax, fmt, refs, label}
 const lineChart = (series, o) => {
-  const W = 600, H = 220, L = 48, R = 14, T = 10, B = 26;
+  const W = 600, H = 220, R = 14, T = 14, B = 26;
+  // 글자를 화면 크기와 상관없이 읽기 좋게: 그려질 너비를 어림해서 글자 크기를 보정
+  const bw = (document.querySelector('.hq-body') || document.body).clientWidth || W, shown = Math.max(240, bw > 700 ? bw / 2 - 56 : bw - 48);
+  const fs = 12 * W / shown;
+  // 세로축 눈금 글자 폭에 맞춰 왼쪽 여백을 정함 (예전엔 48 고정이라 '2,500분' 이 앞이 잘려 '500분' 으로 보였음)
+  const ticks = [0, 1, 2, 3].map((i) => o.ymax * i / 3), tl = ticks.map((v) => o.fmt(v));
+  const L = Math.max(48, Math.ceil(Math.max(...tl.map((t) => t.length)) * fs * 0.62) + 12);
   const x = (d) => L + (o.x1 === o.x0 ? 0 : (d - o.x0) / (o.x1 - o.x0)) * (W - L - R);
   const y = (v) => T + (1 - Math.min(v, o.ymax) / o.ymax) * (H - T - B);
   const svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'hq-svg', role: 'img', 'aria-label': o.label });
-  // 글자를 화면 크기와 상관없이 읽기 좋게: 그려질 너비를 어림해서 글자 크기를 보정
-  const bw = (document.querySelector('.hq-body') || document.body).clientWidth || W, shown = Math.max(240, bw > 700 ? bw / 2 - 56 : bw - 48);
-  svg.style.setProperty('--fs', (12 * W / shown).toFixed(1) + 'px');
-  for (let i = 0; i <= 3; i++) { const v = o.ymax * i / 3; svg.append(sv('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'g' }), sv('text', { x: L - 6, y: y(v) + 4, class: 't', 'text-anchor': 'end' }, o.fmt(v))); }
+  svg.style.setProperty('--fs', fs.toFixed(1) + 'px');
+  ticks.forEach((v, i) => { svg.append(sv('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'g' }), sv('text', { x: L - 6, y: y(v) + 4, class: 't', 'text-anchor': 'end' }, tl[i])); });
   [...new Set([o.x0, Math.round((o.x0 + o.x1) / 2), o.x1])].forEach((d, i, a) => svg.append(sv('text', { x: x(d), y: H - 6, class: 't', 'text-anchor': i === 0 ? 'start' : i === a.length - 1 ? 'end' : 'middle' }, md(d))));
-  (o.refs || []).forEach((r) => { if (r.y <= o.ymax) svg.append(sv('line', { x1: L, x2: W - R, y1: y(r.y), y2: y(r.y), class: 'ref', stroke: r.color }), sv('text', { x: W - R - 2, y: y(r.y) - 4, class: 't', 'text-anchor': 'end', fill: r.color }, r.label)); });
+  // 기준선 글자: 가까운 선(눈금 높이 20% 이내) 바로 아래 선은 글자를 선 밑에 써서 겹치지 않게
+  const rs = (o.refs || []).filter((r) => r.y <= o.ymax).sort((a, b) => b.y - a.y);
+  rs.forEach((r, i) => { const below = i > 0 && rs[i - 1].y - r.y < o.ymax * 0.2; svg.append(sv('line', { x1: L, x2: W - R, y1: y(r.y), y2: y(r.y), class: 'ref', stroke: r.color }), sv('text', { x: W - R - 2, y: y(r.y) + (below ? fs + 2 : -4), class: 't', 'text-anchor': 'end', fill: r.color }, r.label)); });
   series.forEach((s) => {
     const pts = [...s.ys.entries()].filter(([d]) => d >= o.x0 && d <= o.x1).sort((a, b) => a[0] - b[0]);
     if (!pts.length) return;
