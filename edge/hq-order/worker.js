@@ -17,7 +17,7 @@
 //
 // 설정 (wrangler.toml vars + 시크릿): ALLOWED_ORIGIN, INBOX_REPO, OWNER_LOGIN / 시크릿 GH_TOKEN, OWNER_EMAIL, TEAM_DOMAIN, POLICY_AUD
 
-export const TIMEOUT_MS = { gh: 10000, fire: 6000 };  // 응답 없는 외부 호출이 Worker 를 붙잡지 않게. GitHub 쓰기가 시간 초과여도 같은 rid 로 다시 보내면 중복 방지가 받아 줌
+export const TIMEOUT_MS = { gh: 10000, fire: 20000 };  // 응답 없는 외부 호출이 Worker 를 붙잡지 않게. GitHub 쓰기가 시간 초과여도 같은 rid 로 다시 보내면 중복 방지가 받아 줌
 export const LIMITS = { maxText: 2000, maxBody: 8192, perHour: 5, maxOpen: 10, skewSec: 60, titleChars: 60, recent: 50, openPage: 100 };
 export const REQ_RE = /^o[0-9]{14}[a-z0-9]{4}$/;  // 사이트가 만든 요청 id (같은 요청 다시 보내도 이슈 1개)
 export const reqMark = (rid) => '\n\n요청 id: ' + rid;
@@ -284,7 +284,7 @@ async function decision(request, env, fetchImpl, nowMs) {
 // 실패해도 이슈는 이미 접수됨(정기 회차가 처리) → 다시 시도하지 않는다. 같은 요청 id 재전송(200)에서는 부르지 않는다.
 // 이 경로는 Claude 예약 작업 깨우기 1개뿐이고 모델 호출(종량제 Messages API)은 하지 않는다.
 export const FIRE_RE = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9]{10,40}\/fire$/;
-// 돌려주는 값(진단용, 비밀값 없음): ok | unset(시크릿 없음) | bad_url(주소 모양 다름) | HTTP 상태 숫자 문자열 | error(연결 실패)
+// 돌려주는 값(진단용, 비밀값 없음): ok | unset(시크릿 없음) | bad_url(주소 모양 다름) | HTTP 상태 숫자 문자열 | timeout(시간 초과) | error(연결 실패)
 async function fire(env, fetchImpl, n, text = 'issue ' + n) {
   const url = String(env.FIRE_URL || '').trim(), tok = String(env.FIRE_TOKEN || '').trim();
   if (!url || !tok) return 'unset';
@@ -302,7 +302,7 @@ async function fire(env, fetchImpl, n, text = 'issue ' + n) {
     });
     return r.ok ? 'ok' : String(r.status);
   } catch (e) {
-    return 'error';
+    return e && e.name === 'TimeoutError' ? 'timeout' : 'error';  // 진단용: 시간 초과와 연결 실패를 구분 (비밀값 없음)
   }
 }
 

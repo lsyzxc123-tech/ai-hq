@@ -492,7 +492,7 @@ test('외부 호출마다 시간 제한 신호가 붙음, 깨우기가 매달려
   f.calls = [];
   const r = await handle(await req(), env, f, NOW);
   assert.equal(r.status, 201);
-  assert.deepEqual(await r.json(), { issue: 87, fired: false, fire: 'error' });
+  assert.deepEqual(await r.json(), { issue: 87, fired: false, fire: 'timeout' });
   const all = [...base.calls, ...f.calls].filter((c) => !c.url.includes('cloudflareaccess'));
   assert.ok(all.length >= 4);
   for (const c of all) assert.ok(c.init.signal instanceof AbortSignal, c.url);
