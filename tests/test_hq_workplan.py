@@ -14,6 +14,7 @@ import workplan as w  # noqa: E402
 
 REG = registry.load()
 FROZEN = ("dashboard/discover.py", "hq_core/agenda.py")
+FZ = {"items": []}  # 동결 명부는 시험마다 직접 준다 (실제 날짜·명부에 흔들리지 않게)
 
 ORDER = """대형 독립 병렬 개발 3개
 
@@ -45,6 +46,7 @@ ORDER = """대형 독립 병렬 개발 3개
 
 def plan_of(text=ORDER, **kw):
     kw.setdefault("frozen_paths", FROZEN)
+    kw.setdefault("freezes", FZ)
     return w.run(text, REG, **kw)
 
 
@@ -105,7 +107,8 @@ class Kinds(unittest.TestCase):
         self.assertEqual(w._kind("사용량 소진 시 대체 모델 배정 설계"), "design")
 
     def test_holdout_accuracy(self):
-        """HOLDOUT: 분류 규칙을 고친 뒤 처음 한 번 돌린 결과 26/29 (0.897). 기준 0.8 은 돌리기 전에 고정. 이 표본으로 튜닝하지 않는다."""
+        """HOLDOUT: 분류 규칙을 고친 뒤 처음 한 번 돌린 결과 26/29 (0.897). 기준 0.8 은 돌리기 전에 고정. 이 표본으로 튜닝하지 않는다.
+        12-16: 실제 20개 지시에서 '확인' 을 시험 낱말로 넣은 뒤 27/29 (tuned — '기존 기능 손상 여부 확인' 이 같이 맞음, 정확도 근거로 쓰지 않음)."""
         H = [("알림 발송 이력 조사", "research"), ("경쟁 도구 기능 비교", "research"), ("월별 사용량 집계 방식 파악", "research"),
              ("응답 시간 분포 측정", "research"), ("알림 우선순위 기준 정의", "design"), ("데이터 보관 구조 설계", "design"),
              ("부서별 권한 표 초안", "design"), ("이벤트 분류 체계 정리", "design"), ("상태 수집기 구현", "build"),
@@ -145,14 +148,14 @@ class Dependencies(unittest.TestCase):
     def test_cycle_in_json_is_blocked(self):
         d = jorder()
         d["goals"][0]["tasks"][0]["after"] = ["ga.2"]
-        p, s = w.run(d, REG, frozen_paths=FROZEN)
+        p, s = w.run(d, REG, frozen_paths=FROZEN, freezes=FZ)
         self.assertEqual({p["tasks"]["ga.1"]["state"], p["tasks"]["ga.2"]["state"]}, {"BLOCKED"})
         self.assertNotIn("ga.1", [x["task"] for x in s["slots"]])
 
     def test_declared_dependency_on_held_task_blocks_strictly(self):
         d = jorder()
         d["goals"][0]["tasks"][0]["text"] = "자료 삭제"
-        p, _ = w.run(d, REG, frozen_paths=FROZEN)
+        p, _ = w.run(d, REG, frozen_paths=FROZEN, freezes=FZ)
         self.assertEqual(p["tasks"]["ga.1"]["state"], "APPROVAL_REQUIRED")
         self.assertEqual(p["tasks"]["ga.2"]["state"], "BLOCKED")
 
@@ -230,7 +233,7 @@ class Gates(unittest.TestCase):
 
 class JsonInput(unittest.TestCase):
     def test_valid_json_plans(self):
-        p, s = w.run(json.dumps(jorder()), REG, frozen_paths=FROZEN)
+        p, s = w.run(json.dumps(jorder()), REG, frozen_paths=FROZEN, freezes=FZ)
         self.assertEqual({t["state"] for t in p["tasks"].values()}, {"READY"})
         self.assertEqual(len(s["slots"]), 3)
 
@@ -246,7 +249,7 @@ class JsonInput(unittest.TestCase):
     def test_declared_actions_add_never_subtract(self):
         d = jorder()
         d["goals"][1]["tasks"][0].update(text="오래된 파일 삭제", actions=[])
-        p, _ = w.run(d, REG, frozen_paths=FROZEN)
+        p, _ = w.run(d, REG, frozen_paths=FROZEN, freezes=FZ)
         self.assertIn("delete", p["tasks"]["gb.1"]["actions"])
         self.assertEqual(p["tasks"]["gb.1"]["state"], "APPROVAL_REQUIRED")
 
@@ -279,7 +282,7 @@ class JsonInput(unittest.TestCase):
         d = jorder()
         d["goals"][1]["targets"] = ["prototype/gb/"]
         d["goals"][1]["tasks"][0]["writes"] = ["rules/approval.md"]
-        p, _ = w.run(d, REG, frozen_paths=FROZEN)
+        p, _ = w.run(d, REG, frozen_paths=FROZEN, freezes=FZ)
         self.assertIn("E8", p["tasks"]["gb.1"]["codes"])
         self.assertEqual(p["tasks"]["gb.1"]["state"], "BLOCKED")
 
@@ -287,9 +290,9 @@ class JsonInput(unittest.TestCase):
 class Conflicts(unittest.TestCase):
     def test_open_pr_overlap_is_conflict(self):
         d = jorder()
-        p, s = w.run(d, REG, frozen_paths=FROZEN, open_pr_files={"prototype/gb/y.py": [311]})
+        p, s = w.run(d, REG, frozen_paths=FROZEN, freezes=FZ, open_pr_files={"prototype/gb/y.py": [311]})
         self.assertEqual(p["tasks"]["gb.1"]["state"], "CONFLICT")
-        self.assertIn("prototype/gb/y.py←#311", p["tasks"]["gb.1"]["pr_conflict"])
+        self.assertIn("prototype/gb/y.py←ai-hq#311", p["tasks"]["gb.1"]["pr_conflict"])
         self.assertNotIn("gb.1", [x["task"] for x in s["slots"]])
 
     def test_directory_claim_overlaps_file(self):
@@ -300,7 +303,7 @@ class Conflicts(unittest.TestCase):
         d = jorder()
         d["goals"][1]["tasks"][0]["writes"] = ["prototype/ga/x.py"]
         d["goals"][0]["tasks"][1].pop("after")
-        p, s = w.run(d, REG, frozen_paths=FROZEN)
+        p, s = w.run(d, REG, frozen_paths=FROZEN, freezes=FZ)
         a = next(x for x in s["slots"] if x["task"] == "ga.2")
         b = next(x for x in s["slots"] if x["task"] == "gb.1")
         self.assertTrue(a["end"] <= b["start"] or b["end"] <= a["start"])
@@ -320,7 +323,7 @@ class Conflicts(unittest.TestCase):
         self.assertEqual(t["grade"], "B")
 
     def test_repo_lock_serialises_all_writers(self):
-        p, s = w.run(json.dumps(jorder()), REG, frozen_paths=FROZEN, lock="repo")
+        p, s = w.run(json.dumps(jorder()), REG, frozen_paths=FROZEN, freezes=FZ, lock="repo")
         writers = sorted((x for x in s["slots"] if p["tasks"][x["task"]]["writes"]), key=lambda x: x["start"])
         for a, b in zip(writers, writers[1:]):
             self.assertLessEqual(a["end"], b["start"])
@@ -355,8 +358,8 @@ class Schedule(unittest.TestCase):
     def test_deterministic_and_input_unchanged(self):
         o = w.parse_text(ORDER)
         before = copy.deepcopy(o)
-        p1 = w.analyse(copy.deepcopy(o), REG, frozen_paths=FROZEN)
-        p2 = w.analyse(copy.deepcopy(o), REG, frozen_paths=FROZEN)
+        p1 = w.analyse(copy.deepcopy(o), REG, frozen_paths=FROZEN, freezes=FZ)
+        p2 = w.analyse(copy.deepcopy(o), REG, frozen_paths=FROZEN, freezes=FZ)
         self.assertEqual(json.dumps(w.schedule(p1), sort_keys=True), json.dumps(w.schedule(p2), sort_keys=True))
         self.assertEqual(o, before)
 
@@ -391,6 +394,164 @@ class Output(unittest.TestCase):
         self.assertTrue(all((HQ / c["path"]).exists() for c in cat))
         p, _ = plan_of("1. 목표\n- 업무 분해 결과 검사기\n\n원칙\n- 추가 비용 $0", reuse_catalog=cat)
         self.assertEqual(p["tasks"]["g1.t1"]["reuse"], "prototype/hq_chat/decompose_guard.py")
+
+
+class Paths(unittest.TestCase):
+    """GPT 12-15 #320 CONDITIONAL_GO 보완: 선언 경로를 정규화한 뒤 저장소 경계·동결·충돌을 같은 기준으로 검사."""
+
+    def run_writes(self, writes, targets=None, **kw):
+        d = jorder()
+        d["goals"][1]["tasks"][0]["writes"] = writes
+        if targets is not None:
+            d["goals"][1]["targets"] = targets
+        return w.run(d, REG, frozen_paths=FROZEN, freezes=FZ, **kw)[0]["tasks"]["gb.1"]
+
+    def test_norm_path(self):
+        self.assertEqual(w.norm_path("./prototype//gb/../gb/y.py"), ("prototype/gb/y.py", None))
+        self.assertEqual(w.norm_path("prototype\\gb\\y.py"), ("prototype/gb/y.py", None))
+        self.assertEqual(w.norm_path("ｐｒｏｔｏｔｙｐｅ/a/"), ("prototype/a/", None))
+        for bad in ("/etc/passwd", "C:/x", "~/x", "../ai-securities/x", "a/../../x", "", "a" + chr(0) + "b"):
+            self.assertIsNotNone(w.norm_path(bad)[1], bad)
+
+    def test_outside_repo_is_blocked(self):
+        for bad in ("../ai-securities/core/x.json", "/home/user/x.py", "C:\\x.py", "prototype/../../x"):
+            t = self.run_writes([bad])
+            self.assertEqual(t["state"], "BLOCKED", bad)
+            self.assertIn("P1", t["codes"], bad)
+
+    def test_frozen_disguised_paths_blocked(self):
+        for alias in ("./dashboard/./discover.py", "dashboard/x/../discover.py", "dashboard\\discover.py", "Dashboard/Discover.py"):
+            t = self.run_writes([alias])
+            self.assertEqual(t["state"], "BLOCKED", alias)
+            self.assertIn("E10", t["codes"], alias)
+
+    def test_ops_path_disguise_still_grades_and_redirects(self):
+        t = self.run_writes(["./registry/../registry/units.yaml"])
+        self.assertEqual(t["writes"], ["registry/units.yaml"])
+        self.assertEqual(t["grade"], "A")
+
+    def test_envelope_compares_normalised(self):
+        t = self.run_writes(["prototype/gb/../gb/y.py"], targets=["./prototype/gb/y.py"])
+        self.assertNotIn("E8", t.get("codes", set()))
+        t = self.run_writes(["prototype/gb/../../rules/approval.md"], targets=["prototype/gb/y.py"])
+        self.assertIn("E8", t["codes"])
+
+    def test_pr_conflict_matches_disguised_and_case(self):
+        t = self.run_writes(["Prototype/GB/./y.py"], open_pr_files={"prototype/gb/y.py": [7]})
+        self.assertEqual(t["state"], "CONFLICT")
+
+
+class Integration1216(unittest.TestCase):
+    """12-16 지시 3번: 원칙 절 번호 줄·목표 안 제약·동결 명부·다른 저장소 경로·PR 참조·열린 PR 중복."""
+    FZ_ON = {"items": [
+        {"id": "sec-freeze", "since": "2026-11-26", "until": "2026-12-19", "source_repo": "ai-securities", "prs": ["ai-securities-engine#23"]},
+        {"id": "old", "since": "2026-12-01", "until": "2026-12-10", "source_repo": "price-tag-atlas"},
+        {"id": "hq-rule", "since": "2026-12-01", "until": "2027-11-25", "source_repo": "ai-hq"},
+        {"id": "open-ended", "since": "2026-12-01", "until": None, "source_repo": "oci-auto-retry"}]}
+    Z = "\n\n원칙\n- 추가 비용 $0"
+
+    def jrun(self, writes=None, text="구현", day="2026-12-16", **kw):
+        d = jorder()
+        t = d["goals"][1]["tasks"][0]
+        t["text"] = text
+        if writes is not None:
+            t["writes"] = writes
+        kw.setdefault("freezes", self.FZ_ON)
+        return w.run(d, REG, frozen_paths=FROZEN, today=day, **kw)[0]
+
+    def test_numbered_principles_are_not_goals(self):
+        text = "Ⅱ. 과제\n\n1. 알림\n- 알림 조사\n\n2. 비용\n- 비용 분석\n\nⅢ. 실행 원칙\n\n1. 추가 비용 $0을 유지한다.\n2. 조건을 충족한 PR만 머지한다."
+        o = w.parse_text(text)
+        self.assertEqual([g["id"] for g in o["goals"]], ["g1", "g2"])
+        self.assertTrue(o["constraints"]["paid_api_forbidden"] and o["constraints"]["no_merge_without_approval"])
+
+    def test_repeated_goal_number_gets_unique_id(self):
+        o = w.parse_text("1. a\n- 조사\n\n1. b\n- 조사")
+        self.assertEqual([g["id"] for g in o["goals"]], ["g1", "g1-2"])
+
+    def test_dont_bullets_become_goal_rules_not_tasks(self):
+        text = "1. 협업\n- 동시 회신 검증\n- 차단 사항이 남아 있으면 머지하지 마라.\n- 실제 서버 재부팅은 하지 마라." + self.Z
+        o = w.parse_text(text)
+        g = o["goals"][0]
+        self.assertEqual([t["text"] for t in g["tasks"]], ["동시 회신 검증"])
+        self.assertEqual(len(g["rules"]), 2)
+        p, _ = plan_of(text)
+        self.assertEqual(p["tasks"]["g1.t1"]["state"], "READY")  # '머지' 낱말이 승인 업무로 둔갑하지 않음
+        self.assertIn("rules", p["goals"][0])
+
+    def test_repo_qualified_paths(self):
+        self.assertEqual(w.norm_path("ai-hq:./a/b.py", {"ai-hq"}), ("a/b.py", None))
+        self.assertEqual(w.norm_path("chart-ai:x/../y.py", {"chart-ai"}), ("chart-ai:y.py", None))
+        self.assertIsNotNone(w.norm_path("evil-repo:a.py", {"ai-hq"})[1])
+        self.assertIsNotNone(w.norm_path("chart-ai:../../a.py", {"chart-ai"})[1])
+        t = self.jrun(["ghost-repo:a.py"])["tasks"]["gb.1"]
+        self.assertIn("P1", t["codes"])
+
+    def test_freeze_registry_blocks_unit_repos_but_not_isolated_workspace(self):
+        for repo in ("ai-securities", "ai-securities-engine", "ai-securities-dashboard"):
+            t = self.jrun([f"{repo}:agents/a.py"])["tasks"]["gb.1"]
+            self.assertEqual(t["state"], "BLOCKED", repo)
+            self.assertIn("E10", t["codes"], repo)
+        self.assertEqual(self.jrun(["chart-ai:a.py"])["tasks"]["gb.1"]["state"], "READY")  # 하위 부서는 별개 명부 항목
+        self.assertEqual(self.jrun(["prototype/gb/y.py"], text="증권사 격리 실험 구현")["tasks"]["gb.1"]["state"], "READY")
+
+    def test_freeze_dates(self):
+        self.assertEqual(self.jrun(["price-tag-atlas:a.py"])["tasks"]["gb.1"]["state"], "READY")  # 끝난 동결
+        self.assertEqual(self.jrun(["oci-auto-retry:a.py"])["tasks"]["gb.1"]["state"], "BLOCKED")  # 끝 날짜 없음 = 걸림
+        self.assertEqual(self.jrun(["ai-securities:a.py"], day="2026-12-20")["tasks"]["gb.1"]["state"], "READY")
+        self.assertEqual(self.jrun(["ai-securities:a.py"], day="2026-11-01")["tasks"]["gb.1"]["state"], "READY")
+
+    def test_frozen_pr_change_blocked_read_ok(self):
+        t = self.jrun(text="ai-securities-engine#23 의존성 고정 구현")["tasks"]["gb.1"]
+        self.assertIn("E10", t["codes"])
+        d = jorder()
+        d["goals"][1]["tasks"][0].update(text="ai-securities-engine#23 변경 내용 조사", kind="research")
+        p, _ = w.run(d, REG, frozen_paths=FROZEN, freezes=self.FZ_ON, today="2026-12-16")
+        self.assertNotIn("E10", p["tasks"]["gb.1"].get("codes", set()))
+
+    def test_pr_reference_locks_its_files_without_self_conflict(self):
+        opr = {"hq_core/queue.py": ["ai-hq#325"], "prototype/q/bench.py": [325], "dashboard/page.html": ["ai-hq#310"]}
+        text = "1. 엔진\n- #325 대기열 병목 개선\n\n2. 대시보드\n- dashboard/page.html 정리 구현" + self.Z
+        p, s = plan_of(text, open_pr_files=opr)
+        a, b = p["tasks"]["g1.t1"], p["tasks"]["g2.t1"]
+        self.assertEqual(a["pr_refs"], ["ai-hq#325"])
+        self.assertTrue({"hq_core/queue.py", "prototype/q/bench.py"} <= set(a["writes"]))
+        self.assertNotEqual(a["state"], "CONFLICT")
+        self.assertEqual(b["state"], "CONFLICT")  # 남의 PR 파일
+        self.assertEqual(a["grade"], "A")  # 운영 코드 PR 을 이어 고침
+
+    def test_two_goals_changing_same_pr_warn_and_serialise(self):
+        opr = {"prototype/x/a.py": [329]}
+        text = "1. 통합\n- #329 의존성 정리 구현\n\n2. 재검토\n- #329 회귀 보강 구현" + self.Z
+        p, s = plan_of(text, open_pr_files=opr)
+        self.assertIn("W5", [c for c, _, _ in p["warnings"]])
+        x = {sl["task"]: sl for sl in s["slots"]}
+        a, b = x["g1.t1"], x["g2.t1"]
+        self.assertTrue(a["end"] <= b["start"] or b["end"] <= a["start"])
+
+    def test_unknown_pr_reference_is_noted(self):
+        p, _ = plan_of("1. a\n- #9999 이어서 구현" + self.Z, open_pr_files={})
+        self.assertTrue(any("열린 PR 자료에 없음" in r for r in p["tasks"]["g1.t1"]["reasons"]))
+
+    def test_pr_refs_with_attached_particles(self):
+        self.assertEqual(w.pr_refs("#325·#331·#339를 중심으로", {"ai-hq"}), {"ai-hq#325", "ai-hq#331", "ai-hq#339"})
+        self.assertEqual(w.pr_refs("chart-ai-engine#15와 #7", {"ai-hq", "chart-ai-engine"}), {"chart-ai-engine#15", "ai-hq#7"})
+        self.assertEqual(w.pr_refs("ghost#3", {"ai-hq"}), {"ai-hq#3"})  # 모르는 저장소 이름은 붙이지 않음
+        self.assertEqual(w.pr_refs("##12 c#", {"ai-hq"}), set())
+
+    def test_audit_test_does_not_wait_for_new_build(self):
+        text = "1. 종결\n- 모든 프로젝트의 남은 업무와 기존 PR을 확인해라\n- 완료 상태 판정 구현\n- 판정 결과 검증" + self.Z
+        p, _ = plan_of(text)
+        self.assertEqual(p["tasks"]["g1.t1"]["after"], [])
+        self.assertEqual(p["tasks"]["g1.t3"]["after"], ["g1.t2"])
+
+    def test_duplicate_of_open_pr_title(self):
+        titles = {"ai-hq#311": "본사 큐 장애·부하 합성 시험"}
+        p, _ = plan_of("1. a\n- 본사 큐 장애 부하 합성 시험" + self.Z, open_pr_titles=titles)
+        self.assertEqual(p["tasks"]["g1.t1"].get("dup_pr"), "ai-hq#311")
+        self.assertIn("W4", [c for c, _, _ in p["warnings"]])
+        p, _ = plan_of("1. a\n- #311 본사 큐 장애 부하 합성 시험" + self.Z, open_pr_titles=titles)
+        self.assertIsNone(p["tasks"]["g1.t1"].get("dup_pr"))  # 그 PR 을 직접 이어 하면 중복 아님
 
 
 if __name__ == "__main__":
