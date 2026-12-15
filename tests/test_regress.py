@@ -61,18 +61,18 @@ class Impact(unittest.TestCase):
 @unittest.skipUnless(HAS_PYTEST, 'pytest 없음 = NOT_RUN')
 class Mutation(unittest.TestCase):
     def test_strong_tests_kill_and_weak_tests_survive(self):
-        strong = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}), 'lib.py', max_mutants=30)
-        weak = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': WEAK}), 'lib.py', max_mutants=30)
+        strong = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True), 'lib.py', max_mutants=30)
+        weak = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': WEAK}, git=True), 'lib.py', max_mutants=30)
         self.assertEqual(strong['status'], 'OK'); self.assertEqual(weak['status'], 'OK')
         self.assertGreaterEqual(strong['score'], 0.8)
         self.assertLess(weak['score'], strong['score'])      # 시험이 약하면 점수가 실제로 낮아져야 한다
         self.assertTrue(weak['survivors'])
 
     def test_original_untouched_and_baseline_failure_reported(self):
-        d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG})
+        d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True)
         mutate.run(d, 'lib.py', max_mutants=5)
         self.assertEqual(open(os.path.join(d, 'lib.py'), encoding='utf-8').read(), LIB)
-        bad = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': 'import lib\ndef test_x():\n    assert False\n'}), 'lib.py')
+        bad = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': 'import lib\ndef test_x():\n    assert False\n'}, git=True), 'lib.py')
         self.assertEqual(bad['status'], 'BASELINE_FAIL')
 
     def test_untracked_secret_and_caller_env_never_reach_tests(self):
@@ -89,8 +89,30 @@ class Mutation(unittest.TestCase):
         finally: del os.environ['REGRESS_PROBE_TOKEN']
         self.assertEqual(r['status'], 'OK', r)                       # 기준선이 통과 = 시험 안에서 위 단언이 모두 참
 
+    def test_non_git_dir_aborts_instead_of_falling_back(self):
+        d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG})           # git 저장소 아님
+        open(os.path.join(d, 'leak.env'), 'w').write('x')
+        r = mutate.run(d, 'lib.py', max_mutants=3)
+        self.assertEqual(r['status'], 'TRACKED_LIST_UNAVAILABLE')      # 일반 순회 폴백 금지
+
+    @unittest.skipUnless(mutate.netns_available(), 'unshare -rn 불가 = NOT_RUN')
+    def test_tests_run_without_network(self):
+        probe = ('import socket, lib\n'
+                 'def test_no_net():\n'
+                 '    s = socket.socket(); s.settimeout(2)\n'
+                 '    assert s.connect_ex(("1.1.1.1", 53)) != 0\n'
+                 '    assert lib.limit(11) == 10\n    assert lib.limit(3) == 3\n')
+        r = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': probe}, git=True), 'lib.py', max_mutants=2)
+        self.assertEqual(r['status'], 'OK', r); self.assertTrue(r['network_isolated'])
+
+    def test_isolation_unavailable_is_reported_not_silently_skipped(self):
+        saved = mutate._NETNS; mutate._NETNS = False
+        try: r = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True), 'lib.py')
+        finally: mutate._NETNS = saved
+        self.assertEqual(r['status'], 'ISOLATION_UNAVAILABLE')
+
     def test_target_without_tests(self):
-        d = mk({'lib.py': LIB, 'x.py': 'A = 1\n', 'tests/test_lib.py': 'import lib\n'})
+        d = mk({'lib.py': LIB, 'x.py': 'A = 1\n', 'tests/test_lib.py': 'import lib\n'}, git=True)
         self.assertEqual(mutate.run(d, 'x.py')['status'], 'NO_TESTS'); self.assertEqual(mutate.run(d, 'nope.py')['status'], 'NOT_A_SOURCE')
 
 class Risk(unittest.TestCase):

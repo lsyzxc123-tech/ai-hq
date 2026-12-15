@@ -49,18 +49,19 @@ def clean_env(home):
     env.update(HOME=home, USERPROFILE=home, PYTHONDONTWRITEBYTECODE='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
     return env
 
+class TrackedListUnavailable(Exception):
+    pass
+
 def copy_tracked(root, work):
-    """git 이 추적하는 파일만 복제한다(미추적 파일·.env 류 제외). git 저장소가 아니면 비밀 이름 모양을 뺀 나머지만."""
+    """git 이 추적하는 파일만 복제한다. 추적 목록을 못 얻으면(git 저장소 아님·git 실패) 일반 파일 순회로 대체하지 않고 중단한다
+    (대체하면 미추적 파일·비밀이 복사본에 들어가 '추적 파일만' 약속이 깨진다)."""
     try:
-        out = subprocess.run(['git', '-C', root, '-c', 'core.quotepath=false', 'ls-files', '-z'], capture_output=True, text=True, check=True).stdout
-        files = [f for f in out.split('\0') if f]
-    except Exception:
-        files = []
-        for dp, dn, fn in os.walk(root):
-            dn[:] = [d for d in dn if d not in ('.git', '__pycache__', '.pytest_cache')]
-            files += [os.path.relpath(os.path.join(dp, f), root) for f in fn]
+        out = subprocess.run(['git', '-C', root, '-c', 'core.quotepath=false', 'ls-files', '-z'],
+                             capture_output=True, text=True, check=True, timeout=60).stdout
+    except Exception as e:
+        raise TrackedListUnavailable(type(e).__name__)
     n_skip = 0
-    for f in files:
+    for f in (x for x in out.split('\0') if x):
         if SECRET_NAME.search(f): n_skip += 1; continue
         src = os.path.join(root, f)
         if not os.path.isfile(src) or os.path.islink(src): continue
@@ -68,17 +69,27 @@ def copy_tracked(root, work):
         shutil.copy2(src, dst)
     return n_skip
 
+_NETNS = None
+def netns_available():
+    """네트워크 없는 사용자 네임스페이스(unshare -rn)로 명령을 돌릴 수 있는지 한 번 확인."""
+    global _NETNS
+    if _NETNS is None:
+        try: _NETNS = subprocess.run(['unshare', '-rn', 'true'], capture_output=True, timeout=10).returncode == 0
+        except Exception: _NETNS = False
+    return _NETNS
+
 def run_tests(root, tests, timeout):
     env = clean_env(os.path.join(os.path.dirname(root), 'home'))
     t0 = time.time()
     try:
-        r = subprocess.run([sys.executable, '-m', 'pytest', '-x', '-q', '-p', 'no:cacheprovider', '--no-header', *tests],
+        pre = ['unshare', '-rn'] if netns_available() else []     # 시험 실행은 네트워크 없이(가능할 때)
+        r = subprocess.run([*pre, sys.executable, '-m', 'pytest', '-x', '-q', '-p', 'no:cacheprovider', '--no-header', *tests],
                            cwd=root, capture_output=True, text=True, timeout=timeout, env=env)
         return r.returncode, time.time() - t0
     except subprocess.TimeoutExpired:
         return 'timeout', time.time() - t0
 
-def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):
+def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None, allow_no_netns=False):
     c = c or build(root)
     if target not in c['by_source']: return {'target': target, 'status': 'NOT_A_SOURCE'}
     if not tests:
@@ -88,10 +99,15 @@ def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):
         pool = sorted(pool, key=lambda t: (stem not in t, t))
         tests = pool[:10]
     if not tests: return {'target': target, 'status': 'NO_TESTS'}
+    if not netns_available() and not allow_no_netns:
+        return {'target': target, 'status': 'ISOLATION_UNAVAILABLE', 'why': '네트워크 차단(unshare -rn) 불가 — allow_no_netns=True 로 명시해야 격리 없이 실행'}
     tmp = tempfile.mkdtemp(prefix='mut_')
     work = os.path.join(tmp, 'w')
     os.makedirs(work); os.makedirs(os.path.join(tmp, 'home'))
-    copy_tracked(root, work)
+    try: copy_tracked(root, work)
+    except TrackedListUnavailable as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return {'target': target, 'status': 'TRACKED_LIST_UNAVAILABLE', 'why': str(e)}
     try:
         # 기준선: 시험 파일마다 따로 돌려, 원본에서 이미 실패하는 파일(예: 의존 패키지 없음)은 빼고 알린다
         good, env_fail, secs = [], [], 0.0
@@ -120,7 +136,8 @@ def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):
             else: res['killed'] += 1
         open(path, 'w', encoding='utf-8').write(orig)
         tot = res['killed'] + res['survived']
-        res.update(target=target, status='OK', tests=tests, baseline_failed=env_fail, sites=len(ss), tried=min(len(ss), max_mutants),
+        res.update(target=target, status='OK', network_isolated=netns_available(),
+                   file_boundary='추적 파일 복사본+빈 HOME (복사본 밖 절대경로 읽기는 막지 못함)', tests=tests, baseline_failed=env_fail, sites=len(ss), tried=min(len(ss), max_mutants),
                    score=(res['killed'] / tot) if tot else None)
         return res
     finally:
