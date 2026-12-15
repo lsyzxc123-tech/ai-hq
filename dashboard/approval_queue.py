@@ -9,7 +9,8 @@
 - 이 목록의 어떤 칸도 승인·실행의 근거가 아니다 (effect=none). 승인 효력은 채팅 결정 카드·서명 경로뿐.
 
 그룹 순서(group): decide(지금 대표 결정) → unclassified(분류 안 됨) → hold(선행 조건·동결 대기) → working(수정·검증 중)
-  → approved(승인됨·실행 대기) → expired(만료·HEAD 변경) → rejected(거절·보류) → failed(조회 실패)
+  → approved(승인됨·실행 대기) → expired(승인 무효·재승인 필요: 만료·HEAD 변경·원장 검사 실패) → rejected(거절) → failed(조회 실패)
+  (보류 결정은 hold. '승인됨' 은 실행 관문과 같은 원장 검사(ledger.check_rows)를 통과한 줄만 — 화면이 관문보다 느슨하지 않다)
 
 실행: python dashboard/approval_queue.py        (gh 로 열린 PR 전부 읽어 JSON 출력)
 """
@@ -27,8 +28,8 @@ OWNER = "lsyzxc123-tech"
 MAX_PAGES = 10
 GROUPS = ("decide", "unclassified", "hold", "working", "approved", "expired", "rejected", "failed")
 LABEL = {"decide": "지금 대표 결정 필요", "unclassified": "분류 안 됨 (승인 필요 여부 미정)", "hold": "선행 조건·동결 대기",
-         "working": "수정·검증 중 (초안)", "approved": "승인됨·실행 대기", "expired": "만료·HEAD 변경",
-         "rejected": "거절·보류", "failed": "조회 실패"}
+         "working": "수정·검증 중 (초안)", "approved": "승인됨·실행 대기", "expired": "승인 무효·재승인 필요",
+         "rejected": "거절", "failed": "조회 실패"}
 FMT = "%Y-%m-%dT%H:%M:%SZ"
 REF_RE = re.compile(r"(?<![\w/.-])(?:([\w.-]+))?#(\d{1,5})\b")
 URL_RE = re.compile(r"github\.com/%s/([\w.-]+)/pull/(\d+)" % OWNER)
@@ -130,9 +131,24 @@ def approvals(ledger_rows):
         if not m:
             continue
         key = (m.group(1), int(m.group(2)))
-        if key not in last or str(r.get("at", "")) >= str(last[key].get("at", "")):
+        if key not in last or _order(r) >= _order(last[key]):
             last[key] = r
     return last
+
+
+def _order(r):
+    sq = r.get("seq")
+    return (sq if type(sq) is int else -1, str(r.get("at", "")))
+
+
+def gate_check(ledger_rows, a, head, now):
+    """실행 관문과 같은 원장 검사(ledger.check_rows)를 비용 0 으로 돌려 → (통과, 이유). 화면의 '승인됨' 은 이걸 통과한 줄만.
+    같은 원문 id 재사용·정정·복원 앞 승인·형식 불량·짧은 SHA·SHA 불일치·만료·AI 권고는 관문이 막으므로 화면도 승인으로 안 본다."""
+    try:
+        import ledger
+        return ledger.check_rows(ledger_rows, str(a.get("task") or ""), str(a.get("target") or ""), str(head or ""), now, 0)
+    except Exception as e:  # noqa: BLE001 — 못 읽으면 승인으로 안 봄
+        return False, f"원장 검사 오류 ({type(e).__name__})"
 
 
 def advice_only(ledger_rows):
@@ -144,6 +160,14 @@ def advice_only(ledger_rows):
             if m:
                 out.add((m.group(1), int(m.group(2))))
     return out
+
+
+def _assurance(a):
+    try:
+        import ledger
+        return ledger.assurance_of(a)
+    except Exception:  # noqa: BLE001
+        return "UNKNOWN"
 
 
 def _parse(s):
@@ -177,15 +201,22 @@ def build(prs, failed, todos_text="", ledger_rows=None, cards=None, now=None, fr
             flags.append("원장에 AI 권고 줄 있음(승인 아님)")
         sources = []
         if a is not None:
-            exp, head = _parse(a.get("expires")), str(a.get("sha") or "")
-            same = bool(head) and bool(p["head"]) and (p["head"].startswith(head) or head.startswith(p["head"]))
             sources.append("승인 원장")
-            if a.get("decision") in ("거절", "보류"):
-                group, why = "rejected", f"원장: {a.get('decision')}"
-            elif a.get("decision") == "승인" and same and exp and now < exp:
-                group, why = "approved", "원장: 승인(HEAD 일치·만료 전) — 실행은 별도 관문"
+            if a.get("decision") == "거절":
+                group, why = "rejected", "원장: 거절"
+            elif a.get("decision") == "보류":
+                group, why = "hold", "원장: 보류(사용자 결정)"
             elif a.get("decision") == "승인":
-                group, why = "expired", "원장 승인이 만료됐거나 HEAD 가 달라짐 → 다시 승인 필요"
+                ok, gwhy = gate_check(ledger_rows, a, p["head"], now)
+                if ok:
+                    group, why = "approved", "원장 검사 통과(실행 관문과 같은 검사) — 실행은 별도 관문"
+                    if _assurance(a) != "VERIFIED":
+                        flags.append("서명 없음(채팅 인용만)")
+                elif "실행 중" in gwhy or "이미 완료" in gwhy:
+                    group, why = "approved", "승인됨 · " + gwhy
+                    flags.append("실행 중·완료 기록")
+                else:
+                    group, why = "expired", "승인 무효·재승인 필요: " + gwhy
             else:
                 group, why = "unclassified", "원장 결정 값을 못 읽음"
         elif key in held:

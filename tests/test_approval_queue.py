@@ -9,6 +9,7 @@ HQ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HQ / "dashboard"))
 
 import approval_queue as aq  # noqa: E402
+import ledger as ledger_mod  # noqa: E402
 
 PAGE = (HQ / "dashboard" / "page.html").read_text(encoding="utf-8")
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
@@ -29,9 +30,21 @@ TODOS = """| 날짜 | 할 일 | 저장소 | 근거 |
 """
 
 
-def ledger(target, decision="승인", sha=H1, expires="2026-12-15T13:00:00Z", at="2026-12-15T11:00:00Z", actor="user", provenance="chat_cited"):
-    return {"kind": "승인", "target": target, "decision": decision, "sha": sha, "expires": expires, "at": at,
-            "actor": actor, "provenance": provenance}
+_SEQ = [0]
+
+
+def ledger(target, decision="승인", sha=H1, expires="2026-12-15T13:00:00Z", at="2026-12-15T11:00:00Z", actor="user", provenance="chat_cited",
+           msg=None, task=None):
+    """실제 원장 줄 모양(ledger.approval_entry)으로 만든다. 화면의 '승인됨' 은 실행 관문과 같은 검사를 통과해야 하므로 형식·키가 진짜여야 한다."""
+    _SEQ[0] += 1
+    n = _SEQ[0]
+    if actor is None or provenance not in ("chat_cited", "UNVERIFIED"):  # 형식 불량 줄(출처 모름)은 직접 만든다
+        return {"kind": "승인", "target": target, "decision": decision, "sha": sha, "expires": expires, "at": at, "actor": actor,
+                "provenance": provenance, "seq": n, "source": "chat", "task": task or f"t{n}", "msg": ""}
+    r = ledger_mod.approval_entry(task or f"task{n}", msg or (f"cmsg_{n:04d}abcdefgh" if actor == "user" else ""), f"req{n}", decision, actor, target,
+                                  sha, "범위", 0, expires, at=at, provenance=provenance)
+    r["seq"] = n
+    return r
 
 
 def rows_by(model):
@@ -77,7 +90,7 @@ class Build(unittest.TestCase):
         r = rows_by(aq.build(prs, {}, "", led, now=NOW))
         self.assertEqual(r[("r", 1)]["group"], "approved")
         self.assertEqual(r[("r", 2)]["group"], "expired")  # HEAD 달라짐
-        self.assertEqual(r[("r", 3)]["group"], "rejected")
+        self.assertEqual(r[("r", 3)]["group"], "hold")  # 보류는 거절이 아님
         self.assertEqual(r[("r", 4)]["group"], "expired")  # 만료
         self.assertFalse(aq.waiting(r[("r", 1)]))
 
@@ -93,6 +106,58 @@ class Build(unittest.TestCase):
     def test_ai_line_does_not_override_real_user_approval_or_rejection(self):
         led = [ledger("r#1", at="2026-12-15T10:00:00Z"), ledger("r#1", decision="거절", actor="ai", at="2026-12-15T11:00:00Z")]
         self.assertEqual(rows_by(aq.build([pr("r", 1)], {}, "", led, now=NOW))[("r", 1)]["group"], "approved")
+
+    # ---- 과제 15: 화면의 '승인됨' 은 실행 관문(ledger.check_rows)보다 느슨하면 안 된다 ----
+    def group(self, led, head=H1, n=1):
+        return rows_by(aq.build([pr("r", n, head=head)], {}, "", led, now=NOW))[("r", n)]
+
+    def test_short_sha_prefix_is_not_an_approval_of_the_head(self):
+        a = ledger("r#1")
+        a["sha"] = H1[:7]
+        self.assertNotEqual(self.group([a])["group"], "approved")
+
+    def test_same_message_used_for_two_approvals_is_not_approved(self):
+        led = [ledger("r#1", msg="cmsg_sharedmsg01"), ledger("r#2", msg="cmsg_sharedmsg01")]
+        m = rows_by(aq.build([pr("r", 1), pr("r", 2)], {}, "", led, now=NOW))
+        self.assertNotEqual(m[("r", 1)]["group"], "approved")
+        self.assertNotEqual(m[("r", 2)]["group"], "approved")
+
+    def test_user_row_without_a_real_user_message_id_is_not_approved(self):
+        a = ledger("r#1")
+        a["msg"] = "no-message"
+        self.assertNotEqual(self.group([a])["group"], "approved")
+
+    def test_hand_edited_row_is_not_approved(self):
+        a = ledger("r#1")
+        a["cost_usd"] = 99   # key 가 내용과 달라짐 = 손으로 고친 줄
+        self.assertNotEqual(self.group([a])["group"], "approved")
+
+    def test_correction_voids_the_approval(self):
+        a = ledger("r#1")
+        c = {"kind": "정정", "of": a["seq"], "source": "chat", "seq": a["seq"] + 100, "at": "2026-12-15T11:30:00Z"}
+        self.assertNotEqual(self.group([a, c])["group"], "approved")
+
+    def test_restore_row_after_approval_voids_it(self):
+        a = ledger("r#1")
+        rs = {"kind": "복원", "source": "chat", "seq": a["seq"] + 100, "at": "2026-12-15T11:30:00Z"}
+        self.assertNotEqual(self.group([a, rs])["group"], "approved")
+
+    def test_old_head_approval_is_not_reused_for_new_head(self):
+        led = [ledger("r#1", sha=H1)]
+        self.assertEqual(self.group(led, head=H1)["group"], "approved")
+        g = self.group(led, head=H2)
+        self.assertEqual(g["group"], "expired")
+        self.assertTrue(aq.waiting(g))
+        self.assertIn("재승인", g["why"])
+
+    def test_later_hold_decision_replaces_approval(self):
+        led = [ledger("r#1", task="same"), ledger("r#1", decision="보류", task="same")]
+        self.assertEqual(self.group(led)["group"], "hold")
+
+    def test_approved_without_signature_is_flagged(self):
+        g = self.group([ledger("r#1")])
+        self.assertEqual(g["group"], "approved")
+        self.assertIn("서명 없음(채팅 인용만)", g["flags"])
 
     def test_expired_needs_reapproval_so_it_waits(self):
         r = rows_by(aq.build([pr("r", 1, head=H2)], {}, "", [ledger("r#1")], now=NOW))[("r", 1)]
