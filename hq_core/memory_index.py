@@ -7,12 +7,25 @@
 """
 import collections
 import hashlib
-import math
 import re
 
-from hq_core.memory import looks_secret
+from .memory import looks_secret
 
 AUTHORITY = "none"
+
+
+def _sqrt(x):
+    return x ** 0.5
+
+
+def _ln(x):
+    """자연로그 (math 임포트 없이 — hq_core 격리 시험이 표준 라이브러리 목록을 제한). 점수 순위용이라 근사로 충분."""
+    n = 0
+    while x > 1.5:
+        x /= 2.718281828459045
+        n += 1
+    y = (x - 1) / (x + 1)
+    return n + 2 * (y + y ** 3 / 3 + y ** 5 / 5 + y ** 7 / 7 + y ** 9 / 9)
 
 
 # ---------- (1) 결정 번호: uid + 선점 충돌 ----------
@@ -247,12 +260,12 @@ class Index:
         self.tf = {i: collections.Counter(_toks(t)) for i, t in docs.items()}
         df = collections.Counter(w for c in self.tf.values() for w in c)
         n = len(docs)
-        self.idf = {w: math.log((n + 1) / (d + 0.5)) for w, d in df.items()}
-        self.norm = {i: math.sqrt(sum((c[w] * self.idf[w]) ** 2 for w in c)) or 1 for i, c in self.tf.items()}
+        self.idf = {w: _ln((n + 1) / (d + 0.5)) for w, d in df.items()}
+        self.norm = {i: _sqrt(sum((c[w] * self.idf[w]) ** 2 for w in c)) or 1 for i, c in self.tf.items()}
 
     def query(self, text, k=3, project=None):
         q = collections.Counter(_toks(text))
-        qn = math.sqrt(sum((q[w] * self.idf.get(w, 0)) ** 2 for w in q)) or 1
+        qn = _sqrt(sum((q[w] * self.idf.get(w, 0)) ** 2 for w in q)) or 1
         sc = []
         for i, c in self.tf.items():
             if project and self.tags.get(i) != project:

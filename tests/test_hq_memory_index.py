@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hq_core import memory_index as m  # noqa: E402
+from hq_core import memory_index as m  # noqa  # noqa: E402
 
 
 def row(i, at, subject="s", **kw):
