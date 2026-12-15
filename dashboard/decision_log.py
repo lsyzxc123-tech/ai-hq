@@ -46,7 +46,7 @@ def load(dirpath=None):
                 continue
             try:
                 r = json.loads(ln)
-            except ValueError:
+            except (ValueError, RecursionError):  # 깊게 중첩된 줄(RecursionError)도 그 줄만 건너뜀
                 skipped += 1
                 continue
             if not isinstance(r, dict) or not isinstance(r.get("id"), str) or not isinstance(r.get("at"), str):

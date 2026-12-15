@@ -78,7 +78,7 @@ def decision_log_rows():
         import decision_log
         d = decision_log.load()
         return None if d is None else [d]
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError) as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, RecursionError) as e:
         print("결정 장부 읽기 실패:", type(e).__name__)
         return None
 

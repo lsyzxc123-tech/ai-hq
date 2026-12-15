@@ -52,6 +52,12 @@ class Load(unittest.TestCase):
         self.assertEqual(r["D-3"]["corrects"], ["D-2"])
         self.assertEqual(r["D-4"]["corrects"], [])
 
+    def test_deeply_nested_line_is_skipped_not_fatal(self):
+        """GPT 독립 검토 12-15: 깊게 중첩된 JSON 줄이 RecursionError 로 게시 전체를 멈추던 문제"""
+        self.write("[" * 100000 + "]" * 100000, line("D-1", "2026-12-01T00:00:00Z"))
+        r = decision_log.load(self.d)
+        self.assertEqual((r["total"], r["skipped"]), (1, 1))
+
     def test_only_summary_fields_leave_the_module(self):
         self.write(line("D-1", "2026-12-01T00:00:00Z"))
         blob = json.dumps(decision_log.load(self.d), ensure_ascii=False)
