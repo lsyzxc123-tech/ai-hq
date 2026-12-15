@@ -32,6 +32,7 @@ CAPS = {"pta": 10**9, "sec": 10**9, "chart": 10**9}
 def disp(**kw):
     kw.setdefault("unit_status", ACTIVE)
     kw.setdefault("unit_caps", CAPS)
+    kw.setdefault("allow_paid", True)      # tests of the paid paths; the default (False) has its own test below
     d = Dispatcher(pool(**{k: kw.pop(k) for k in list(kw) if k in ("sub", "api")}), **kw)
     d.seed(HIST)
     return d
@@ -114,6 +115,42 @@ class Dispatch(unittest.TestCase):
         self.assertNotEqual(d.decide(T(2, quality=2))["resource"], first)
 
 
+class NoPaidWithoutApproval(unittest.TestCase):
+    """통합 지시 5: 무료 자원 소진을 이유로 승인 없이 유료 자원을 쓰지 않는다 / 정형 코드로 되는 일은 AI 를 부르지 않는다."""
+
+    def run_fuzz(self, allow_paid, approved):
+        rng = random.Random(11)
+        d = Dispatcher(pool(sub=12), unit_status=ACTIVE, unit_caps=CAPS, allow_paid=allow_paid, approved_ids=approved)
+        d.seed(HIST)
+        out = []
+        for i in range(500):
+            arith = rng.random() < 0.3
+            t = T(i, kind="tally" if arith else "write", caps=["arith"] if arith else ["text"], deterministic_ok=arith,
+                  quality=rng.choice([2, 3, 5]), risk=rng.choice([1, 2, 3]), calls=rng.choice([1, 2]),
+                  deadline_s=rng.choice([60, 86_400]), input_hash=rng.choice([None] + ["h%d" % rng.randint(0, 40)]))
+            out.append((t, d.decide(t)))
+        return d, out
+
+    def test_paid_never_runs_without_approval_by_default(self):
+        d, out = self.run_fuzz(False, set())
+        paid = [it for _, it in out if it["status"] == RUN and it["resource"] == "api"]
+        self.assertEqual(paid, [])
+        self.assertEqual(d.total, 0)                                   # no money planned at all
+
+    def test_paid_runs_only_for_approved_tasks_when_enabled_but_free_was_possible(self):
+        ids = {"t%d" % i for i in range(0, 500, 7)}
+        _, out = self.run_fuzz(True, ids)
+        for t, it in out:
+            if it["status"] == RUN and it["resource"] == "api":
+                # either approved by a human, or no free resource could have taken it (engine meaning)
+                self.assertTrue(t["id"] in ids or t["quality"] > 3 or t["risk"] > 2, (t, it))
+
+    def test_code_handles_arithmetic_without_ai(self):
+        _, out = self.run_fuzz(False, set())
+        tally = [it for t, it in out if t["kind"] == "tally" and it["status"] == RUN]
+        self.assertTrue(tally and all(it["resource"] == "calc" for it in tally))
+
+
 class Shadow(Base):
     def test_shadow_records_router_divergence_without_changing_decisions(self):
         d = Dispatcher([R(id="sub", kind="subscription", caps=["text", "arith"]),
@@ -139,7 +176,7 @@ class Parity317(unittest.TestCase):
         tasks = sim.workload(seed=1, n=60)
         res = sim.resources()
         want = planner.plan(tasks, res, planner.budget_state(0), unit_status=ACTIVE, unit_caps=CAPS)["items"]
-        d = Dispatcher(res, unit_status=ACTIVE, unit_caps=CAPS)
+        d = Dispatcher(res, unit_status=ACTIVE, unit_caps=CAPS, allow_paid=True)
         d.seed([{"resource": r["id"], "kind": k, "runs": 12, "success_pm": 950} for r in res for k in ("write", "tally")])
         got = [d.decide(t)["status"] for t in sorted(tasks, key=lambda t: (tuple(-x for x in planner.priority(t)), t["id"]))]
         same = sum(1 for a, b in zip(want, got) if a["status"] == b)

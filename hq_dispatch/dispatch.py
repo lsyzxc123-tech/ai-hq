@@ -39,7 +39,7 @@ def to_res(d):
 
 class Dispatcher:
     def __init__(self, resources, spend_total=0, unit_spent=None, unit_caps=None, pressure_slots=2, book=None,
-                 approved_ids=(), now=0, unit_status=None):
+                 approved_ids=(), now=0, unit_status=None, allow_paid=False):
         self.raw = {r["id"]: dict(r) for r in resources}
         self.res = [to_res(r) for r in resources]
         self.left = {r["id"]: r["calls_left"] for r in resources}
@@ -49,6 +49,7 @@ class Dispatcher:
         self.unit_caps = dict(unit_caps or {})
         self.slots = pressure_slots
         self.approved = set(approved_ids)
+        self.allow_paid = allow_paid      # flow/v1: false by default (extra cost $0); a paid pick then needs a human, always
         self.unit_status = dict(unit_status or {})   # registry state per project; unknown or not 'active' = DENIED (fail closed)
         self.now = now
         self.seen = {}
@@ -91,6 +92,8 @@ class Dispatcher:
                 return dict(out, status=DEFER, reason="window exhausted", retry_at=reset)
             return dict(out, status=NEEDS_APPROVAL, reason="all free resources exhausted before deadline")
         paid = r.cost_per_call > 0
+        if paid and not self.allow_paid and t["id"] not in self.approved:
+            return dict(out, status=NEEDS_APPROVAL, reason="paid resource not enabled (needs approval)")
         if info["needs_human"] and t["id"] not in self.approved:
             return dict(out, status=NEEDS_APPROVAL, reason="paid fallback needs approval")
         if paid:
