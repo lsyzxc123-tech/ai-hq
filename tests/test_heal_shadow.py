@@ -20,12 +20,19 @@ def run(rid, hours_ago, event="schedule", concl="success", branch="main", path="
 SCHED = [run(10 + i, 20.5 + 8 * i) for i in range(4)]
 
 
-def go(extra, jobs=lambda rid: [{"conclusion": "success"}], repo="price-tag-atlas-pipeline", sched_concl="success"):
+import base64  # noqa: E402
+
+CRON_FILE = base64.b64encode('on:\n  schedule:\n    - cron: "13 22 * * *"\n'.encode()).decode()  # 예정 22:13 UTC → 2시간 전 실행이 정시 깨우기
+
+
+def go(extra, jobs=lambda rid: [{"conclusion": "success"}], repo="price-tag-atlas-pipeline", sched_concl="success", cron=CRON_FILE):
     sched = [dict(r, conclusion=sched_concl) for r in SCHED]
     runs = sorted(sched + extra, key=lambda r: r["created_at"], reverse=True)
     posts = []
 
     def get(path):
+        if "/contents/" in path:
+            return {"content": cron} if cron else None
         if "/jobs" in path:
             j = jobs(int(path.split("/runs/")[1].split("/")[0]))
             return None if j is None else {"jobs": j}
@@ -58,7 +65,7 @@ class HealShadow(unittest.TestCase):
         self.assertIn("업무 LATE", self.shadow(go([])[0])[0])
 
     def test_old_dispatch_beyond_same_threshold_is_late(self):
-        s = self.shadow(go([run(98, 40, event="workflow_dispatch")])[0])[0]
+        s = self.shadow(go([run(98, 26, event="workflow_dispatch")])[0])[0]
         self.assertIn("업무 LATE", s)
         self.assertIn("일치", s)
 
@@ -69,11 +76,29 @@ class HealShadow(unittest.TestCase):
         self.assertIn("업무 NONE", self.shadow(go(extra, sched_concl="cancelled")[0])[0])
 
     def test_skipped_job_run_not_counted(self):
-        log, _, _ = go([run(97, 1, event="workflow_dispatch")], jobs=lambda rid: [{"conclusion": "success"}, {"conclusion": "skipped"}], sched_concl="cancelled")
+        log, _, _ = go([run(97, 2, event="workflow_dispatch")], jobs=lambda rid: [{"conclusion": "success"}, {"conclusion": "skipped"}], sched_concl="cancelled")
         self.assertIn("업무 NONE", self.shadow(log)[0])
 
+    def test_manual_dispatch_off_slot_not_counted(self):
+        # 예정 시각(22:13)과 상관없는 시각의 수동 시험 실행 → 업무로 안 셈 → 알림 유지
+        log, alerts, _ = go([run(89, 5, event="workflow_dispatch")], sched_concl="cancelled")
+        self.assertIn("업무 NONE", self.shadow(log)[0])
+        self.assertEqual(len(alerts), 1)
+
+    def test_empty_run_not_counted(self):
+        # 작업(job)이 하나도 없이 끝난 실행·취소된 작업이 섞인 실행 = 빈 실행
+        for jobs in ([], [{"conclusion": "success"}, {"conclusion": "cancelled"}]):
+            log, alerts, _ = go([run(88, 2, event="workflow_dispatch")], jobs=lambda rid, j=jobs: j, sched_concl="cancelled")
+            self.assertIn("업무 NONE", self.shadow(log)[0])
+            self.assertEqual(len(alerts), 1)
+
+    def test_cron_unreadable_is_unknown_and_alert_kept(self):
+        log, alerts, _ = go([run(87, 2, event="workflow_dispatch")], sched_concl="cancelled", cron=None)
+        self.assertIn("업무 UNKNOWN", self.shadow(log)[0])
+        self.assertEqual(len(alerts), 1)
+
     def test_jobs_lookup_failure_is_unknown_not_ok(self):
-        log, alerts, _ = go([run(96, 1, event="workflow_dispatch")], jobs=lambda rid: None, sched_concl="cancelled")
+        log, alerts, _ = go([run(96, 2, event="workflow_dispatch")], jobs=lambda rid: None, sched_concl="cancelled")
         self.assertIn("업무 UNKNOWN", self.shadow(log)[0])
         self.assertEqual(len(alerts), 1)
 
