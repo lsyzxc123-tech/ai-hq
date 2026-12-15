@@ -553,6 +553,17 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 .hq-why{font-size:12px;color:var(--ds-fg-3);font-weight:400}
 .hq-how{margin-top:4px}.hq-how>summary{font-size:12px;color:var(--ds-accent);min-height:28px}.hq-how .hq-small{white-space:pre-wrap;margin-top:4px}
 .ds-quick{display:flex;gap:8px}.ds-quick input{flex:1;min-width:0;min-height:44px;font:inherit;font-size:16px;padding:0 12px;border-radius:10px;border:1px solid var(--ds-line-2);background:var(--ds-bg);color:var(--ds-fg)}
+/* 천축 구조 도식: 폰은 세로로 쌓고 넓으면 같은 줄에 나란히 */
+.hq-arch{display:grid;gap:8px;margin-bottom:var(--ds-gap)}
+.ar-box{border:1px solid var(--ds-line-2);border-radius:12px;padding:10px 12px;background:linear-gradient(180deg,var(--ds-surface-2),var(--ds-surface));display:grid;gap:4px}
+.ar-box.syn,.ar-box.part{border-style:dashed}.ar-box.plan{opacity:.8}
+.ar-h{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between}
+.ar-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.ar-arrow{text-align:center;color:var(--ds-accent);font-size:13px;line-height:1}
+.ar-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.ar-chip{font-size:12px;border:1px solid var(--ds-line-2);border-radius:99px;padding:3px 10px}.ar-chip.dim{opacity:.55;border-style:dashed}
+.ar-gov{border:1px solid var(--ds-warn);border-radius:12px;padding:8px 12px;font-size:12px;color:var(--ds-fg-2)}
+.ar-note{margin:0;text-align:center}
+.ar-prin{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:6px}.ar-prin>b{grid-column:1/-1}.ar-p{border-left:2px solid var(--ds-accent);padding:2px 10px;display:grid;gap:2px}
 </style>
 
 <div class='hq'>
@@ -1666,6 +1677,37 @@ const cell = (label, text, cls) => { const td = mk('td', cls); td.dataset.l = la
 const STATE = { '움직임': 'ok', '조용함': 'warn', '중단': '', '못 읽음': 'bad' };
 
 const HEALTH = { '좋음': 'ok', '주의': 'warn', '나쁨': 'bad' };
+// ---- 천축 계층형 오케스트레이션 구조 (기준 문서 docs/ARCHITECTURE.md, 12-15). '목표'와 '현재 상태'를 같이 표시: 상자가 있다 = 운영 중이 아님 ----
+const ARCH_STATE = { ok: ['운영 중', 'ok'], syn: ['합성 시험만', 'warn'], part: ['부분', 'warn'], plan: ['준비·계획', ''] };
+const archPanel = (units) => {
+  const root = mk('section', 'hq-arch');
+  root.append(mk('h3', null, '천축 구조 — 목표와 현재'), mk('p', 'hq-small', '위에서 아래로 지시가 내려가고 기록이 올라옵니다. 칩 = 지금 실제 상태 (설계됨 ≠ 운영 중). 기준: docs/ARCHITECTURE.md 12-15'));
+  const chip = (k) => mk('span', 'hq-tag ' + ARCH_STATE[k][1], ARCH_STATE[k][0]);
+  const box = (name, what, k, extra) => { const b = mk('div', 'ar-box ' + (k || '')); const h = mk('div', 'ar-h'); h.append(mk('b', null, name)); if (k) h.append(chip(k)); b.append(h, mk('div', 'hq-small', what)); if (extra) b.append(extra); return b; };
+  const row = (...bs) => { const r = mk('div', 'ar-row'); r.append(...bs); return r; };
+  const arrow = (t) => mk('div', 'ar-arrow', t || '↓');
+  // 동적 명부: 부서는 명부에서 자동 (이름·수를 코드에 안 적음)
+  const uChips = mk('div', 'ar-chips');
+  units.filter((u) => u.parent && u.depth === 1 && u.status !== 'idea').forEach((u) => { const c = mk('span', 'ar-chip' + (u.status === 'active' ? '' : ' dim'), u.name + (u.status === 'active' ? '' : ' · ' + (u.status_ko || u.status))); uChips.append(c); });
+  const infra = mk('div', 'ar-chips');
+  [['GitHub', 'ok'], ['Cloudflare', 'part'], ['A1 서버', 'plan'], ['Micro 서버', 'part'], ['SQLite', 'syn']].forEach(([n, k]) => { const c = mk('span', 'ar-chip'); c.append(n + ' ', chip(k)); infra.append(c); });
+  root.append(
+    box('대표 이성윤', '목표·예산·권한·최종 승인', 'ok'), arrow(),
+    box('천축 대시보드', '지시·승인/거절·통합 관제. 권한 판단은 하지 않음', 'ok'), arrow(),
+    box('비서실장', '목표 해석·업무 분해·우선순위·보고. 본사 공통 기능 (지금은 Claude 세션이 임시로 대신함)', 'part'), arrow('↕ 통제'),
+    row(box('장기 기억', '프로젝트 이력·결정·교훈', 'syn'), box('중앙 실행 엔진', '권한·정책·예산·승인·대기열 · AI 가 상한을 못 바꿈', 'syn'), box('성과·재무·감사', '비용 집계·원장·검증', 'syn')), arrow(),
+    box('모델 라우터', '업무별 모델 배정: 능력·비용·가용성·독립성 · 실제 호출 연결은 아직', 'syn'), arrow(),
+    row(box('GPT', '전략·독립 검토·감사', 'part'), box('Claude', '개발·운영·구현', 'ok'), box('정형 코드', '예약·수집·분석 (AI 안 부름)', 'ok')),
+    mk('p', 'hq-small ar-note', 'GPT·Claude 는 지휘권자가 아니라 배정받는 실행 자원. 지금은 사람이 연 세션·예약으로 쓰는 중이고 라우터가 배정하지는 않음'), arrow(),
+    box('동적 조직 명부 → 사업 부서', '명부 한 줄로 부서가 생기고 권한·예산을 물려받음. 부서는 AI 에 직접 연결되지 않고 본사를 거침', 'ok', uChips), arrow(),
+    box('공통 인프라', '실행 호스트·저장·접속', null, infra),
+    mk('div', 'ar-gov', '통제 계층 · 권한 · 비용 게이트(월/프로젝트) · 동결·보류 · 수익화 제한(2027-11-25까지) · 보안 · 변경 기록'));
+  const pr = mk('div', 'ar-prin'); pr.append(mk('b', null, '핵심 5원칙'));
+  [['중앙집권적 통제', '권한·예산·승인은 본사 한 곳에서'], ['분산형 자율 실행', '부서는 자기 영역을 스스로 실행'], ['동적 AI 배정', '업무마다 알맞은 AI·코드를 배정'], ['지속적 자기 개선', '결과를 기록하고 규칙·방법을 고침'], ['수익률', '모의·실험 성과만 표시 (실제 매출 0, 수익화 금지)']].forEach(([t, d]) => { const x = mk('div', 'ar-p'); x.append(mk('b', null, t), mk('span', 'hq-small', d)); pr.append(x); });
+  root.append(pr);
+  return root;
+};
+
 hq('orgTree', (el) => {
   const d = dash.data('units');
   if (d.status !== 'ok') return failed(el, d, '조직도');
@@ -1710,7 +1752,7 @@ hq('orgTree', (el) => {
     if (!body.childNodes.length) body.append(mk('div', 'hq-small', '적힌 상세가 없습니다.'));
     det.append(sum, body); return det;
   }));
-  el.replaceChildren(tree, note, mk('h3', null, '상세'), detail);
+  el.replaceChildren(archPanel(all), mk('h3', null, '조직도 (명부에서 자동 생성)'), tree, note, mk('h3', null, '상세'), detail);
 });
 
 hq('repoRows', (el) => {
