@@ -106,17 +106,13 @@ class QueueMapping(QueueBase):
     def test_source_error_is_visible_then_recovers(self):
         self.q.register("claude")
         self.view()
-        moved = []
-        for ext in ("", "-wal", "-shm"):
-            p = Path(str(self.db) + ext)
-            if p.exists():
-                p.rename(str(p) + ".gone"); moved.append(p)
+        real = self.db
+        self.db = real.with_name("missing.sqlite3")       # 원본이 사라진 상황 (Windows 는 열린 DB 파일을 못 옮겨서 경로만 바꿈)
         v = self.view()
         self.assertEqual({u["unit"]: u["state"] for u in v["units"]}["hub"], "FAIL")           # 빈 화면으로 위장하지 않음
         self.assertEqual(self.hub.errors, {"queue": "FileNotFoundError"})
         self.assertIsNotNone(self.task(v, "ai:claude"))                                         # 마지막 값은 남되 장애와 같이 보임
-        for p in moved:
-            Path(str(p) + ".gone").rename(p)
+        self.db = real
         v = self.view()
         self.assertEqual(self.hub.errors, {})
         self.assertNotIn("hub", {u["unit"] for u in v["units"] if u["state"] == "FAIL"})        # 복구되면 장애 해제
