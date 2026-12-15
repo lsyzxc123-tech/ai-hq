@@ -16,7 +16,7 @@ TODAY = date(2026, 12, 15)
 BASE = {
     "points": {"none": 0.0, "design": 0.15, "code": 0.35, "synthetic": 0.6, "real": 1.0, "stable": 1.0},
     "thresholds": {"stale_days": 14, "roi_floor": 0.08, "unknown_share_max": 0.34, "churn_days": 30,
-                   "churn_file_commits": 3, "churn_subject_commits": 3},
+                   "churn_file_commits": 3, "churn_subject_commits": 3, "stable_min_days": 30},
     "dimension_weights": {"dev": 0.25, "stability": 0.25, "security": 0.2, "performance": 0.1, "automation": 0.2},
 }
 STAGES = {"stages": [{"id": "S1", "completion": "SYNTHETIC_PASS", "flags": []}], "gates": []}
@@ -100,6 +100,45 @@ class Evidence(Fixture):
         r = self.run_cfg(cfg_of(crit("x", ev=[doc(result="FAIL")])))
         self.assertEqual(r["criteria"][0]["state"], "FAIL")
         self.assertEqual(r["scores"]["dev"], 0.0)
+
+
+class ReviewFixes(Fixture):
+    """GPT 12-15 #318 검토: 성과 근거 정책 채점 시점 적용 · 미래 관측일 · stable 유효기간."""
+
+    def ops(self, ev):
+        return self.run_cfg(cfg_of(crit("x", dim="stability", axis="ops", target="real", ev=[ev])))["criteria"][0]
+
+    def test_future_observation_date_is_unknown(self):
+        r = self.ops(doc(level="real", at="2027-01-01", basis_note="n"))
+        self.assertEqual(r["state"], "UNKNOWN")
+
+    def test_bad_date_is_unknown(self):
+        self.assertEqual(self.ops(doc(level="real", at="어제", basis_note="n"))["state"], "UNKNOWN")
+
+    def test_stable_needs_span_and_fresh_last_observation(self):
+        ev = lambda since, at: doc(level="stable", since=since, at=at, basis_note="n")
+        self.assertEqual(self.ops(ev("2026-11-01", "2026-12-14"))["level"], "stable")
+        self.assertEqual(self.ops(ev("2026-12-10", "2026-12-14"))["level"], "real")   # 기간 짧음
+        self.assertEqual(self.ops(ev("2026-10-01", "2026-11-01"))["level"], "code")   # 마지막 관측이 낡음
+        self.assertEqual(self.ops(ev("2026-12-14", "2026-12-01"))["state"], "UNKNOWN")  # 시작일이 관측일보다 뒤
+
+    def test_performance_non_doc_evidence_ignored_at_scoring(self):
+        """검증을 건너뛰고 평가기에 직접 넘겨도 단계 근거로 성과 점수를 못 올린다."""
+        c = cfg_of(crit("x", dim="performance", axis="ops", target="synthetic", ev=[dict(kind="stage", ids=["S1"])]), kind="simulated")
+        r = M.criterion_state(c["projects"]["p"]["criteria"][0], {"cfg": c, "root": self.root, "today": TODAY, "stages": STAGES}, "simulated")
+        self.assertNotEqual(r["state"], "MET")
+        self.assertEqual(r["level"], "none")
+
+    def test_performance_requires_flag_at_scoring(self):
+        c = cfg_of(crit("x", dim="performance", axis="ops", target="synthetic", ev=[doc(level="synthetic")]), kind="simulated")
+        r = M.criterion_state(c["projects"]["p"]["criteria"][0], {"cfg": c, "root": self.root, "today": TODAY, "stages": STAGES}, "simulated")
+        self.assertEqual(r["state"], "UNKNOWN")
+
+    def test_validate_rejects_non_doc_performance_and_stable_without_since(self):
+        c = cfg_of(crit("x", dim="performance", ev=[dict(kind="stage", ids=["S1"])]))
+        self.assertTrue(any("doc 근거만" in e for e in M.validate(c, {"p": {}})))
+        c = cfg_of(crit("x", ev=[doc(level="stable", at="2026-12-01", basis_note="n")]))
+        self.assertTrue(any("since" in e for e in M.validate(c, {"p": {}})))
 
 
 class Verdicts(Fixture):

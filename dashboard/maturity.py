@@ -90,6 +90,10 @@ def validate(cfg, units=None):
                     errs.append(f"{cid}: 근거 종류 '{e.get('kind')}' 는 받지 않음 (수익 근거 포함)")
                 if e.get("kind") == "doc" and e.get("level") not in LADDER[1:]:
                     errs.append(f"{cid}: doc 근거 level 없음")
+                if c.get("dim") == "performance" and e.get("kind") != "doc":
+                    errs.append(f"{cid}: 성과 조건은 doc 근거만 받음")
+                if e.get("kind") == "doc" and e.get("level") == "stable" and not e.get("since"):
+                    errs.append(f"{cid}: stable 근거는 since(관측 시작일) 필요")
                 if e.get("kind") == "doc" and e.get("level") in ("real", "stable") and not (e.get("at") and e.get("basis_note")):
                     errs.append(f"{cid}: real 근거는 at(관측일)·basis_note(관측 범위) 필요")
                 if c.get("dim") == "performance" and e.get("kind") == "doc":
@@ -146,11 +150,21 @@ def eval_evidence(e, ctx):
         if e.get("simulated"):
             lvl = lvl if lv(lvl) <= lv("synthetic") else "synthetic"  # 모의는 합성 점수가 상한
         res = e.get("result", "PASS")
-        if lv(lvl) >= lv("real") and e.get("at"):
-            age = (ctx["today"] - date.fromisoformat(e["at"])).days
-            if age >= ctx["cfg"]["thresholds"]["stale_days"] and lvl != "stable":
+        if lv(lvl) >= lv("real"):
+            th = ctx["cfg"]["thresholds"]
+            try:
+                at = date.fromisoformat(e["at"])
+                since = date.fromisoformat(e["since"]) if lvl == "stable" else None
+            except (KeyError, ValueError, TypeError):
+                return {"ok": False, "why": "관측일(at)·시작일(since) 형식 오류 또는 없음 — 근거로 안 씀"}
+            if at > ctx["today"] or (since and since > at):
+                return {"ok": False, "why": "관측일이 미래이거나 시작일보다 앞섬 — 근거로 안 씀"}
+            age = (ctx["today"] - at).days
+            if age >= th["stale_days"]:  # stable 도 마지막 관측이 낡으면 낮춤
                 return {"ok": True, "level": "code", "result": res, "stale": True,
-                        "why": f"관측 {age}일 전(기한 {ctx['cfg']['thresholds']['stale_days']}일 이상이면 낡음) — 낡아 코드 수준으로 낮춤"}
+                        "why": f"관측 {age}일 전(기한 {th['stale_days']}일 이상이면 낡음) — 낡아 코드 수준으로 낮춤"}
+            if lvl == "stable" and (at - since).days < th["stable_min_days"]:
+                lvl = "real"  # 관측 기간이 짧으면 stable 로 안 침
         return {"ok": True, "level": lvl, "result": res, "why": f"{e['repo']}:{e['path']}"}
     if kind == "roadmap":
         stats = roadmap_stats(e["repo"], e["path"], ctx["root"])
@@ -173,8 +187,23 @@ def roadmap_stats(repo, path, root):
     return {"done": done, "progress": prog, "open": len(todo), "open_user": len(user), "total": total}
 
 
-def criterion_state(c, ctx):
-    results = [eval_evidence(e, ctx) for e in c.get("evidence", [])]
+def perf_evidence_ok(e, kind):
+    """성과 조건에 받는 근거: 문서(doc)만. 매매 부서는 simulated, 그 밖은 non_revenue 표시 필수 (채점 직전에도 확인)."""
+    if e.get("kind") != "doc":
+        return False
+    return bool(e.get("simulated")) if kind == "simulated" else bool(e.get("non_revenue"))
+
+
+def criterion_state(c, ctx, perf_kind=None):
+    results = []
+    for e in c.get("evidence", []):
+        if c["dim"] == "performance" and not perf_evidence_ok(e, perf_kind):
+            results.append({"ok": False, "why": "성과 근거 규칙 위반(문서·모의/비수익 표시 필요) — 근거로 안 씀"})
+            continue
+        r = eval_evidence(e, ctx)
+        if c["dim"] == "performance" and r.get("ok") and perf_kind == "simulated" and lv(r["level"]) > lv("synthetic"):
+            r["level"] = "synthetic"  # 모의 성과는 합성 점수가 상한
+        results.append(r)
     valid = [r for r in results if r["ok"] and r["result"] != "FAIL" and "level" in r]
     failed = [r for r in results if r["ok"] and r["result"] == "FAIL"]
     best = max((r["level"] for r in valid if not r.get("stats")), key=lv, default="none")
@@ -256,7 +285,7 @@ def churn(repo, root, days, today, cfg):
 # ---------- 판정 ----------
 def evaluate_project(pid, p, unit, ctx):
     cfg, th = ctx["cfg"], ctx["cfg"]["thresholds"]
-    states = [criterion_state(c, ctx) for c in p["criteria"]]
+    states = [criterion_state(c, ctx, p.get("performance_kind")) for c in p["criteria"]]
     dims = score(states, cfg)
     req = [s for s in states if s["required"]]
     unmet = [s for s in req if s["state"] != "MET"]

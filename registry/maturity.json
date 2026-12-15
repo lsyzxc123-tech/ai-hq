@@ -1,6 +1,6 @@
 {
  "version": 1,
- "about": "프로젝트 성숙도·종결 판정 초안의 기준. 점수·문턱은 판정 결과를 보기 전에 이 커밋으로 고정했고, 결과가 나빠도 여기서 바꿔 맞추지 않는다(바꾸려면 따로 PR·승인). 읽는 곳 dashboard/maturity.py. 공개 저장소라 수치는 점수·문턱만 적고 전략 수치·비밀값·성과 숫자는 없다.",
+ "about": "프로젝트 성숙도·종결 판정 초안의 기준. 점수·문턱은 판정 결과를 보기 전에 이 커밋으로 고정했고, 결과가 나빠도 여기서 바꿔 맞추지 않는다(바꾸려면 따로 PR·승인). 읽는 곳 dashboard/maturity.py. 공개 저장소라 수치는 점수·문턱만 적고 전략 수치·비밀값·성과 숫자는 없다. [12-15 GPT #318 검토 반영: stable_min_days 30 추가 — 결과를 본 뒤의 조정이 아니라 검토 지적(stable 유효기간 검증 없음)에 따른 신설이며 기존 문턱·점수는 그대로.]",
  "points": {
   "none": 0.0,
   "design": 0.15,
@@ -15,7 +15,8 @@
   "unknown_share_max": 0.34,
   "churn_days": 30,
   "churn_file_commits": 6,
-  "churn_subject_commits": 4
+  "churn_subject_commits": 4,
+  "stable_min_days": 30
  },
  "dimension_weights": {
   "dev": 0.25,
