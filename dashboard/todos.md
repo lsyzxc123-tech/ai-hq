@@ -13,3 +13,4 @@
 | 지금 | OCI 백업·점검 1회 (Cloud Shell) | oci-auto-retry | https://github.com/lsyzxc123-tech/oci-auto-retry/blob/main/docs/확보_순서.md |
 | 지금 | 서명 키 만들기 + 저장소 변수 HQ_APPROVER_FP 등록 | ai-hq | https://github.com/lsyzxc123-tech/ai-hq/settings/variables/actions |
 | 날짜 없음 | momentum-bot v2 PR #1 "승인" 여부 (사용량 초기화 뒤) | momentum-bot | https://github.com/lsyzxc123-tech/momentum-bot/pull/1 |
+| 12-19 판정 뒤 | #281 (UTC 자정 경계 kick_due, 증권사 score 누락 자동 깨우기가 처음 가능해짐) 승인 여부 — 추천: 판정 뒤. 되돌리기: PR 닫기 | ai-hq | https://github.com/lsyzxc123-tech/ai-hq/pull/281 |
