@@ -288,6 +288,7 @@
 .hq-fnote{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);margin:0}
 .hq-main.even{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .hq-toast{bottom:calc(max(20px,env(safe-area-inset-bottom)) + 62px)}
+@media (pointer:fine){
 @container (min-width:900px){
 .hq-app{grid-template-columns:196px minmax(0,1fr);align-items:start;gap:var(--cds-gap-lg)}
 .hq-nav{grid-column:1;grid-row:1;top:16px;bottom:auto;flex-direction:column;gap:2px;padding:12px 8px;border:1px solid var(--color-border-line);border-radius:var(--cds-radius)}
@@ -299,6 +300,7 @@
 .hq-tbadge{position:static}
 .hq-toast{bottom:max(20px,env(safe-area-inset-bottom))}
 }
+}
 @container (max-width:1000px){.hq-main.even{grid-template-columns:minmax(0,1fr)}}
 @container (max-width:560px){
 .hq .prt td:nth-child(1){width:auto}
@@ -308,8 +310,9 @@
 }
 @media (prefers-reduced-motion:no-preference){
 .hq-pie{animation:hq-ringin .9s cubic-bezier(.2,.7,.2,1) both}
-.hq-svg .ln{stroke-dasharray:1;stroke-dashoffset:1;animation:hq-draw2 1s ease-out .1s forwards}
-@keyframes hq-draw2{to{stroke-dashoffset:0}}
+.hq-svg .ln{animation:hq-draw2 .8s ease-out .1s}
+@keyframes hq-draw2{from{opacity:0}}
+.hq-bars{display:grid;gap:8px;margin:0;padding:0;list-style:none}.hq-bars li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;font-size:14px}.hq-bars .b{grid-column:1/-1;height:10px;border-radius:5px;background:color-mix(in srgb,var(--color-fg) 8%,transparent);overflow:hidden}.hq-bars .b i{display:block;height:100%;border-radius:5px}
 .hq-view:not([hidden]){animation:hq-pop .25s ease-out both}
 }
 .hq-sec{display:grid;gap:var(--cds-gap-md)}
@@ -348,6 +351,30 @@
 .hq-day h3{flex-direction:row;align-items:baseline;gap:8px}
 .hq-day li,.hq-prs li{grid-template-columns:minmax(0,1fr)}
 .hq-dec{justify-content:flex-start}
+.hq .sc{width:100%;border-collapse:collapse}
+.hq .sc tr.thin td{opacity:.62}
+.hq .sc tr[role=button]{cursor:default}
+.hq .hq-ref{margin-left:6px;font-size:11px;padding:1px 6px;border:1px solid var(--color-border-line);border-radius:999px;color:var(--color-fg-muted);white-space:nowrap}
+.hq .hq-sctip{display:none}
+@media (pointer:coarse){
+.hq .sc tr[role=button]{cursor:pointer}
+.hq .sc .x{display:none}
+.hq .sc tr{display:grid;grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr));gap:2px 8px;padding-block:10px;border-bottom:1px solid var(--color-border-line)}
+.hq .sc thead tr{padding-block:6px}
+.hq .sc th,.hq .sc td{border:0;padding:2px 0}
+.hq .sc tr.open .x{display:flex;grid-column:1/-1;justify-content:space-between;gap:8px}
+.hq .sc tr.open .x::before{content:attr(data-l);color:var(--color-fg-muted)}
+.hq .hq-sctip{display:block}
+}
+@container (max-width:760px){
+.hq .sc tr[role=button]{cursor:pointer}
+.hq .sc .x{display:none}
+.hq .sc tr{display:grid;grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr));gap:2px 8px;padding-block:10px;border-bottom:1px solid var(--color-border-line)}
+.hq .sc th,.hq .sc td{border:0;padding:2px 0}
+.hq .sc tr.open .x{display:flex;grid-column:1/-1;justify-content:space-between;gap:8px}
+.hq .sc tr.open .x::before{content:attr(data-l);color:var(--color-fg-muted)}
+.hq .hq-sctip{display:block}
+}
 .hq .stack thead{display:none}
 .hq .stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--color-border-line)}
 .hq .stack td{border:0;padding:3px 0;display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:8px;text-align:left}
@@ -594,7 +621,6 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 </div>
 <details class='hq-fold ds-detail'><summary>더 보기: 개발 단계 · 자율 운영 · 부서 표 · 지시 · 오래된 승인</summary>
 <div class='ds-grid'>
-<section class='hq-card'><div class='hq-h'><h2>긴급한 문제</h2><p class='hq-small'>위험 먼저 · 최대 6건</p></div><div data-draw='urgent' data-source='alerts runs leaks actions_usage tokens prs costs built'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>개발 단계</h2><p class='hq-small'>AI Enterprise OS · 칸 = 완료 항목 비율</p></div><div data-draw='phases' data-source='stages gates cutover built'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>자율 운영</h2><p class='hq-small'>단계별 상태와 실제 결과</p></div><div data-draw='autonomy' data-source='stages gates built'></div></section>
 <section class='hq-card ds-span2'><div class='hq-h'><h2>부서 상태</h2><p class='hq-small'>줄을 누르면 그 부서만 봄 · 부서는 명부에서</p></div><div data-draw='matrix' data-source='units runs repos project_status roadmap_projects costs prs built cost_unknown'></div></section>
@@ -1052,7 +1078,7 @@ const costUnk = () => {
   if (uc && !(gaps || []).some((g) => Number(g.unknown_records) > 0)) parts.push('비용 모름 ' + uc + '건');
   return { any: gaps == null || gaps.length > 0 || uc > 0, gaps: gaps || [], missing: gaps == null, text: parts.join(', ') };
 };
-const failed = (el, d, what) => { el.replaceChildren(...(d.status === 'error' ? [mk('p', 'hq-empty', what + ' 자료를 읽지 못했습니다.')] : [mk('div', 'hq-sk'), mk('div', 'hq-sk'), mk('div', 'hq-sk')])); };
+const failed = (el, d, what) => { el.replaceChildren(...(d.status === 'error' ? [mk('p', 'hq-empty', what + ' 자료를 읽지 못했습니다. 이 칸의 숫자는 믿지 말고, 새로고침해도 같으면 요약의 "자료" 경고를 확인하세요.')] : [mk('div', 'hq-sk'), mk('div', 'hq-sk'), mk('div', 'hq-sk')])); };
 
 hq('bars', (el) => {
   const d = { ...dash.data('cost_by_project') }; if (d.status === 'ok' && d.data) d.data = d.data.filter((r) => projOk(r.project));
@@ -2121,76 +2147,109 @@ hq('limitPanel', (el) => {
 });
 
 // ---- 매매 부서 성적표 (원본 dashboard/scorecard.py) ----
-const scFmt = (v, suf, plus) => v == null ? '—' : (plus && v > 0 ? '+' : '') + v + (suf || '');
+const scFmt = (v, suf, plus, dec) => v == null ? '—' : (plus && v > 0 ? '+' : '') + (dec == null ? v : Number(v).toFixed(dec)) + (suf || '');
 const scCls = (v) => v == null ? '' : v > 0 ? 'ok' : v < 0 ? 'bad' : '';
+const SC_TERM = { '신호': '부서가 낸 매수 신호 수 (신호일 기준)', '10일 초과(%p)': '신호 다음 거래일부터 5~10일 뒤 수익률 − SPY 수익률 (%p)', '적중': '10일 초과가 +인 신호의 비율', '거래': '청산까지 끝난 가상 거래 수. 표본이 30건 미만이면 참고용', '승률': '거래 중 이익으로 끝난 비율', '평균 수익': '거래 1건당 평균 수익률 (비용·손절 반영 전 신호 품질 지표)', '순위상관': '점수와 20일 SPY 대비 초과수익의 순위 일치도 (−1~+1, 높을수록 점수가 잘 맞음)', '평균 초과(%)': '20일 가상매매 SPY 대비 초과수익 평균' };
+const scHead = (hr, h, cls) => { const th = mk('th', cls || null, h); if (SC_TERM[h]) { th.title = SC_TERM[h]; } hr.append(th); };
+const scWrap = (t) => { const w = mk('div', 'hq-scroll'); w.append(t); return w; };
+const scTap = (tr, extra) => { tr.tabIndex = 0; tr.setAttribute('role', 'button'); tr.setAttribute('aria-expanded', 'false'); const tg = () => { const o = tr.classList.toggle('open'); tr.setAttribute('aria-expanded', o ? 'true' : 'false'); }; tr.addEventListener('click', tg); tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tg(); } }); };
 const scTable = (rows, minN) => {
-  const t = mk('table', 'stack'), hd = mk('thead'), hr = mk('tr');
-  ['부서', '신호', '10일 초과(%p)', '적중', '거래', '승률', '평균 수익'].forEach((h) => hr.append(mk('th', null, h)));
+  const t = mk('table', 'sc'), hd = mk('thead'), hr = mk('tr');
+  [['부서'], ['신호', 'x'], ['10일 초과(%p)', 'x'], ['적중', 'x'], ['거래'], ['승률'], ['평균 수익']].forEach(([h, c]) => scHead(hr, h, c));
   hd.append(hr); t.append(hd);
   const tb = mk('tbody');
   rows.forEach((r) => {
     const s = r.signal || {}, x = r.trades, tr = mk('tr');
-    const cell = (l, v, cls) => { const td = mk('td', 'n' + (cls ? ' ' + cls : ''), v); td.dataset.l = l; return td; };
+    const thin = x && x.n > 0 && x.n < minN;
+    if (thin) tr.classList.add('thin');
+    const cell = (l, v, cls, hid) => { const td = mk('td', 'n' + (cls ? ' ' + cls : '') + (hid ? ' x' : ''), v); td.dataset.l = l; return td; };
     const nm = mk('td', null, r.name); nm.style.whiteSpace = 'nowrap'; nm.dataset.l = '부서';
-    tr.append(nm, cell('신호', s.n == null ? '—' : String(s.n)), cell('10일 초과', scFmt(s.ex10, '', true), scCls(s.ex10)), cell('적중', scFmt(s.hit10, '%')),
-      cell('거래', x ? String(x.n) + (x.n > 0 && x.n < minN ? ' *' : '') : '—'), cell('승률', x ? scFmt(x.win, '%') : '—'), cell('평균 수익', x ? scFmt(x.ret, '%', true) : '—', x ? scCls(x.ret) : ''));
+    const nn = cell('거래', x ? String(x.n) : '—'); if (thin) nn.append(mk('span', 'hq-ref', '참고용'));
+    tr.append(nm, cell('신호', s.n == null ? '—' : String(s.n), '', 1), cell('10일 초과', scFmt(s.ex10, '', true, 2), scCls(s.ex10), 1), cell('적중', scFmt(s.hit10, '%', false, 1), '', 1),
+      nn, cell('승률', x ? scFmt(x.win, '%', false, 1) : '—'), cell('평균 수익', x ? scFmt(x.ret, '%', true, 2) : '—', x ? scCls(x.ret) : ''));
+    scTap(tr);
     tb.append(tr);
   });
   t.append(tb);
-  const w = mk('div', 'hq-scroll'); w.append(t); return w;
+  const kids = [scWrap(t), mk('p', 'hq-small hq-sctip', '모바일: 행을 누르면 신호·10일 초과·적중이 펼쳐짐')];
+  if (rows.some((r) => r.trades && r.signal && r.signal.n != null && r.trades.n > r.signal.n)) kids.push(mk('p', 'hq-small', '신호보다 거래가 많은 줄: 신호는 신호일, 거래는 청산일 기준이라 지난 기간 신호가 이번 기간에 청산돼 생김.'));
+  return kids;
 };
 hq('scoreBoard', (el) => {
   const d = dash.data('scorecard');
   if (d.status !== 'ok' || !d.data || !d.data[0]) return failed(el, d, '성적표');
   const sc = d.data[0], kids = [];
+  const keep = (r) => !F.unit || subtree(F.unit).some((u) => u.id === r.id);
   const acct = (sc.cumulative.find((r) => r.account && r.account.total != null) || {}).account;
   if (acct) {
-    const p = mk('p', 'hq-small', '본사 섀도 계좌 ' + scFmt(acct.total, '%', true) + ' · SPY ' + scFmt(acct.spy_total, '%', true) + ' · 최대 낙폭 ' + scFmt(acct.mdd, '%') + ' (SPY ' + scFmt(acct.spy_mdd, '%') + ') · ' + acct.days + '거래일');
+    const p = mk('p', 'hq-small', '본사 섀도 계좌 ' + scFmt(acct.total, '%', true, 2) + ' · SPY ' + scFmt(acct.spy_total, '%', true, 2) + ' · 최대 낙폭 ' + scFmt(acct.mdd, '%', false, 2) + ' (SPY ' + scFmt(acct.spy_mdd, '%', false, 2) + ') · ' + acct.days + '거래일');
     kids.push(p);
   }
-  const wk = (sc.weeks || []).find((w) => !w.partial);
-  const add = (title, rows, open) => { const dt = mk('details'); if (open) dt.open = true; dt.append(mk('summary', null, title), scTable(rows, sc.min_n)); kids.push(dt); };
-  (sc.weeks || []).forEach((w, i) => add((w.partial ? '이번 주(진행 중) ' : '') + w.start.slice(5) + ' ~ ' + w.end.slice(5), w.rows, i === 0 || w === wk));
+  const lim = F.range === 'all' ? Infinity : Number(F.range) * 864e5, nowT = Date.now();
+  const weeks = (sc.weeks || []).filter((w, i) => i === 0 || nowT - Date.parse(w.end) <= lim);
+  const hid = (sc.weeks || []).length - weeks.length;
+  kids.push(mk('p', 'hq-small', '기간 ' + (F.range === 'all' ? '전체' : F.range + '일') + ' → 주별 표 ' + weeks.length + '개 표시' + (hid ? ' (더 오래된 ' + hid + '개 숨김)' : '') + ' · "처음부터 지금까지"는 기간과 무관' + (F.unit ? ' · 부서 필터 적용 중' : '')));
+  const wk = weeks.find((w) => !w.partial);
+  const add = (title, rows, open) => { const rs = rows.filter(keep); if (!rs.length) return; const dt = mk('details'); if (open) dt.open = true; dt.append(mk('summary', null, title), ...scTable(rs, sc.min_n)); kids.push(dt); };
+  weeks.forEach((w, i) => add((w.partial ? '이번 주(진행 중) ' : '') + w.start.slice(5) + ' ~ ' + w.end.slice(5), w.rows, i === 0 || w === wk));
   add('처음부터 지금까지', sc.cumulative, true);
-  (sc.models || []).forEach((m) => {
-    const t = mk('table', 'stack'), hr = mk('tr');
-    ['모델', '채점', '비용($)', '건당($)', '성과 건수', '평균 초과(%)', '승률'].forEach((h) => hr.append(mk('th', null, h)));
+  const tbl = (heads, build, rows) => {
+    const t = mk('table', 'sc'), hr = mk('tr');
+    heads.forEach((h, i) => scHead(hr, h, i > 0 && i < 3 && heads.length > 4 ? 'x' : null));
     const hd = mk('thead'); hd.append(hr); t.append(hd);
-    const tb = mk('tbody');
-    m.rows.forEach((r) => {
-      const tr = mk('tr'), c = (l, v, cls) => { const td = mk('td', 'n' + (cls ? ' ' + cls : ''), v); td.dataset.l = l; return td; };
+    const tb = mk('tbody'); rows.forEach((r) => tb.append(build(r))); t.append(tb); return t;
+  };
+  const mkTd = (l, v, cls, x) => { const td = mk('td', 'n' + (cls ? ' ' + cls : '') + (x ? ' x' : ''), v); td.dataset.l = l; return td; };
+  (sc.models || []).forEach((m) => {
+    const rs = m.rows.filter((r) => keep({ id: m.id }));
+    if (!rs.length) return;
+    const t = tbl(['모델', '채점', '비용($)', '건당($)', '성과 건수', '평균 초과(%)', '승률'], (r) => {
+      const tr = mk('tr'); if (r.done > 0 && r.done < sc.min_n) tr.classList.add('thin');
       const nm = mk('td', null, r.model.replace('claude-', '')); nm.dataset.l = '모델'; nm.style.whiteSpace = 'nowrap';
-      tr.append(nm, c('채점', String(r.scored)), c('비용', r.cost.toFixed(2)), c('건당', r.cost_per == null ? '—' : r.cost_per.toFixed(4)),
-        c('성과 건수', String(r.done) + (r.done < sc.min_n ? ' *' : '')), c('평균 초과', scFmt(r.ex, '', true), scCls(r.ex)), c('승률', scFmt(r.win, '%')));
-      tb.append(tr);
-    });
-    t.append(tb);
-    const w = mk('div', 'hq-scroll'); w.append(t);
-    const dt = mk('details'); dt.open = true; dt.append(mk('summary', null, '모델별 · ' + m.name), w, mk('p', 'hq-small', m.note)); kids.push(dt);
+      const dn = mkTd('성과 건수', String(r.done)); if (r.done < sc.min_n) dn.append(mk('span', 'hq-ref', '참고용'));
+      tr.append(nm, mkTd('채점', String(r.scored), '', 1), mkTd('비용', r.cost.toFixed(2), '', 1), mkTd('건당', r.cost_per == null ? '—' : r.cost_per.toFixed(4), '', 0), dn, mkTd('평균 초과', scFmt(r.ex, '', true, 2), scCls(r.ex)), mkTd('승률', scFmt(r.win, '%', false, 1)));
+      scTap(tr); return tr;
+    }, rs);
+    const dt = mk('details'); dt.open = true; dt.append(mk('summary', null, '모델별 · ' + m.name), scWrap(t), mk('p', 'hq-small', m.note)); kids.push(dt);
   });
   (sc.compare || []).forEach((c) => {
-    const t = mk('table', 'stack'), hr = mk('tr');
-    ['모델', '건수', '순위상관', '점수>0 고른 수', '평균 초과(%)', '적중', '건당($)'].forEach((h) => hr.append(mk('th', null, h)));
-    const hd = mk('thead'); hd.append(hr); t.append(hd);
-    const tb = mk('tbody');
-    c.rows.forEach((r) => {
-      const tr = mk('tr'), k = (l, v, cls) => { const td = mk('td', 'n' + (cls ? ' ' + cls : ''), v); td.dataset.l = l; return td; };
+    if (!keep({ id: c.id })) return;
+    const t = tbl(['모델', '건수', '순위상관', '점수>0 고른 수', '평균 초과(%)', '적중', '건당($)'], (r) => {
+      const tr = mk('tr'); if (r.n < sc.min_n) tr.classList.add('thin');
       const nm = mk('td', null, r.model.replace('claude-', '')); nm.dataset.l = '모델'; nm.style.whiteSpace = 'nowrap';
-      tr.append(nm, k('건수', String(r.n) + (r.n < sc.min_n ? ' *' : '')), k('순위상관', scFmt(r.rank_corr, '', true)), k('고른 수', String(r.picks)), k('평균 초과', scFmt(r.pick_ex, '', true), scCls(r.pick_ex)), k('적중', scFmt(r.pick_hit, '%')), k('건당', r.cost_per.toFixed(4)));
-      tb.append(tr);
-    });
-    t.append(tb);
-    const w = mk('div', 'hq-scroll'); w.append(t);
-    const dt = mk('details'); dt.open = true; dt.append(mk('summary', null, '같은 발표 모델 비교 · ' + c.name), w, mk('p', 'hq-small', '같은 기준·같은 발표문·같은 발표 묶음(고정 규칙으로 뽑음). 순위상관 = 점수와 20일 SPY 대비 초과수익의 순위 일치도')); kids.push(dt);
+      const nn = mkTd('건수', String(r.n)); if (r.n < sc.min_n) nn.append(mk('span', 'hq-ref', '참고용'));
+      tr.append(nm, nn, mkTd('순위상관', scFmt(r.rank_corr, '', true, 3), '', 1), mkTd('고른 수', String(r.picks), '', 1), mkTd('평균 초과', scFmt(r.pick_ex, '', true, 2), scCls(r.pick_ex)), mkTd('적중', scFmt(r.pick_hit, '%', false, 1)), mkTd('건당', r.cost_per.toFixed(4), '', 1));
+      scTap(tr); return tr;
+    }, c.rows);
+    const dt = mk('details'); dt.open = true; dt.append(mk('summary', null, '같은 발표 모델 비교 · ' + c.name), scWrap(t), mk('p', 'hq-small', '같은 기준·같은 발표문·같은 발표 묶음(고정 규칙으로 뽑음). 순위상관 = 점수와 20일 SPY 대비 초과수익의 순위 일치도')); kids.push(dt);
   });
-  kids.push(mk('p', 'hq-small', '* = 표본 30건 미만, 참고용')); (sc.notes || []).forEach((n) => kids.push(mk('p', 'hq-small', n)));
+  if (!kids.some((k) => k.tagName === 'DETAILS')) kids.push(mk('p', 'hq-empty', '이 부서에는 매매 성적표가 없습니다. 위 필터를 "전체"로 바꾸세요.'));
+  const lg = mk('details', 'hq-fold'); lg.append(mk('summary', null, '용어 보기'), ...Object.keys(SC_TERM).map((k) => mk('p', 'hq-small', k + ': ' + SC_TERM[k])), mk('p', 'hq-small', '참고용 = 표본 30건 미만이라 흐리게 표시, 판단 근거로 쓰지 않음'));
+  kids.push(lg); (sc.notes || []).forEach((n) => kids.push(mk('p', 'hq-small', n)));
   el.replaceChildren(...kids);
 });
 hq('scoreGaps', (el) => {
   const d = dash.data('scorecard');
   if (d.status !== 'ok' || !d.data || !d.data[0]) return failed(el, d, '성적표');
   const g = d.data[0].gaps || [];
-  el.replaceChildren(...(g.length ? g : ['빈 곳 없음']).map((t) => { const li = mk('li'); li.append(mk('span', null, t)); return li; }));
+  if (!g.length) return el.replaceChildren(mk('li', null, '빈 곳 없음'));
+  const grp = new Map();
+  g.forEach((t) => {
+    const s = String(t), i = s.indexOf(' — '), j = s.indexOf(': ');
+    const subj = i > 0 ? s.slice(0, i) : j > 0 ? s.slice(0, j) : s;
+    const why = (i > 0 ? s.slice(i + 3) : j > 0 ? s.slice(j + 2) : '기타').replace(/\d+/g, 'N');
+    if (!grp.has(why)) grp.set(why, []);
+    grp.get(why).push({ subj, text: s });
+  });
+  const units = unitsData();
+  const goto = (subj) => { const u = units.filter((x) => subj.startsWith(x.name)).sort((a, b) => b.name.length - a.name.length)[0]; if (!u) return; setFilter({ unit: u.id }); const sb = document.getElementById('scorecard'); if (sb) sb.scrollIntoView({ block: 'start' }); };
+  el.replaceChildren(...[...grp.entries()].sort((a, b) => b[1].length - a[1].length).map(([why, items], k) => {
+    const li = mk('li'), dt = mk('details'); if (k === 0) dt.open = true;
+    dt.append(mk('summary', null, why + ' · ' + items.length + '건'));
+    const ul = mk('ul', 'hq-olist');
+    items.forEach((it) => { const l = mk('li'), b = mk('button', 'hq-pill', it.text); b.type = 'button'; b.title = '누르면 이 부서만 성적표에 표시'; b.onclick = () => goto(it.subj); l.append(b); ul.append(l); });
+    dt.append(ul); li.append(dt); return li;
+  }));
 });
 
 // ---- 지시 템플릿 버튼 (누르면 지시 칸에 채움, 자동으로 보내지 않음) ----
@@ -2213,6 +2272,13 @@ const md = (n) => Number(dayStr(n).slice(5, 7)) + '/' + Number(dayStr(n).slice(8
 const niceMax = (v) => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const m = v / p; return ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((s) => m <= s) || 10) * p; };
 // series: [{name, color, ys: Map(day → 값)}], o: {x0, x1, ymax, fmt, refs, label}
 const lineChart = (series, o) => {
+  // 점이 2개 미만이면 선이 안 그려지므로 가로 막대로 대신 보여줌
+  if (!series.some((s) => [...s.ys.keys()].filter((d) => d >= o.x0 && d <= o.x1).length >= 2)) {
+    const last = series.map((s) => { const e = [...s.ys.entries()].filter(([d]) => d >= o.x0 && d <= o.x1).sort((a, b) => a[0] - b[0]).pop(); return { s, v: e ? e[1] : 0 }; }).sort((a, b) => b.v - a.v);
+    const top = Math.max(...last.map((r) => r.v), 1e-9), ul = mk('ul', 'hq-bars');
+    last.forEach((r) => { const li = mk('li'), b = mk('div', 'b'), i = mk('i'); i.style.width = Math.max(2, r.v / top * 100) + '%'; i.style.background = r.s.color; b.append(i); li.append(mk('span', null, r.s.name), mk('b', null, o.fmt(r.v, true)), b); ul.append(li); });
+    return ul;
+  }
   const W = 600, H = 220, R = 14, T = 14, B = 26;
   // 글자를 화면 크기와 상관없이 읽기 좋게: 그려질 너비를 어림해서 글자 크기를 보정
   const bw = (document.querySelector('.hq-body') || document.body).clientWidth || W, shown = Math.max(240, bw > 700 ? bw / 2 - 56 : bw - 48);
@@ -2232,7 +2298,7 @@ const lineChart = (series, o) => {
   series.forEach((s) => {
     const pts = [...s.ys.entries()].filter(([d]) => d >= o.x0 && d <= o.x1).sort((a, b) => a[0] - b[0]);
     if (!pts.length) return;
-    svg.append(sv('path', { d: pts.map(([d, v], i) => (i ? 'L' : 'M') + x(d).toFixed(1) + ' ' + y(v).toFixed(1)).join(''), class: 'ln', stroke: s.color, pathLength: 1 }));
+    svg.append(sv('path', { d: pts.map(([d, v], i) => (i ? (o.step ? 'H' + x(d).toFixed(1) + 'V' : 'L' + x(d).toFixed(1) + ' ') : 'M' + x(d).toFixed(1) + ' ') + y(v).toFixed(1)).join(''), class: 'ln', stroke: s.color, pathLength: 1 }));
     const [ld, lv] = pts[pts.length - 1]; svg.append(sv('circle', { cx: x(ld), cy: y(lv), r: 3.5, fill: s.color }));
   });
   const vl = sv('line', { class: 'vl', y1: T, y2: H - B, x1: L, x2: L }); svg.append(vl);
@@ -2291,7 +2357,7 @@ hq('actLine', (el) => {
   const top = Math.max(...ys.values(), 1);
   const refs = F.unit ? [] : [{ y: u.included, label: '무료 ' + u.included.toLocaleString('ko-KR') + '분', color: 'var(--color-bad)' }, { y: u.warn_at, label: '경고선', color: 'var(--color-warn)' }];
   const ymax = niceMax(Math.max(top, ...refs.map((r) => r.y)) * 1.05);
-  el.replaceChildren(lineChart([{ name: F.unit ? '선택한 부서' : '비공개 저장소 합계', color: LINES[0], ys }], { x0, x1: e1, ymax, fmt: (v) => Math.round(v).toLocaleString('ko-KR') + '분', refs, label: '이번 달 Actions 누적 사용 분' }));
+  el.replaceChildren(lineChart([{ name: F.unit ? '선택한 부서' : '비공개 저장소 합계', color: LINES[0], ys }], { x0, x1: e1, ymax, fmt: (v) => Math.round(v).toLocaleString('ko-KR') + '분', refs, step: true, label: '이번 달 Actions 누적 사용 분' }));
 });
 // ================= 디자인 시스템 v1 첫 화면 개요 (2026-12-07): 운영 상태 · KPI · 긴급 · 개발 단계 · 자율 운영 · 부서 상태 표 · 지시 =================
 // 원칙: 모르는 값은 0·정상으로 그리지 않는다(미수집·모름), 카드마다 출처·갱신 시각·실제/합성/추정 표시, 같은 자료를 두 번 그리지 않는다
@@ -2427,7 +2493,7 @@ hq('phases', (el) => {
     r.title = verifyText(p) + (gs.length ? '\n' + gs.map((g) => (g.status === 'open' ? '○ ' : g.closable === false ? '⚠ 증거 없이 닫힘 ' : '✓ ') + GK_KO[g.kind] + ': ' + g.title + gateEv(g)).join('\n') : '');
     const tag = p.synthetic && p.state === 'done' ? '합성 완료' : ST_KO[p.state] || p.state;
     const pb = mk('span', 'p'); pb.append(st7('stage', p.state, p.synthetic && p.state === 'done' ? '합성' : null, true)); pb.title = tag;
-    r.append(mk('span', 'n', p.id), tr, pb, mk('span', 'lb', p.name + (open.length ? ' · 남은 관문 ' + open.length : '') + (p.state === 'done' ? ' · ' + verifyText(p) : '')));
+    r.append(mk('span', 'n', p.id), tr, pb, mk('span', 'lb', p.name + (open.length ? ' · 남은 관문 ' + open.length : '')));
     box.append(r);
   }
   const openG = gt.filter((g) => g.status === 'open' && rows.some((p) => p.id === g.stage));
@@ -2439,7 +2505,10 @@ hq('phases', (el) => {
   const co = (dget('cutover') || []).filter((c) => c.kind !== 'activation'), ac = (dget('cutover') || []).filter((c) => c.kind === 'activation');
   const cot = co.length ? [mk('p', 'hq-small', '운영 전환: ' + co.map((c) => c.step + ' ' + c.name + '(' + (ST_KO[c.state] || c.state) + (c.state !== 'done' && c.blocking ? ', 진입 전 ' + c.blocking : '') + (c.state !== 'done' && c.first_run ? ', 최초 실행 전 ' + c.first_run : '') + (c.state !== 'done' && c.exit_gaps ? ', 종료 전 ' + c.exit_gaps : '') + ')').join(' → ') + ' · 합성 PASS 는 실제 PASS 아님' + (co[0].registry_errors ? ' · ⚠ 관문 명부 오류 ' + co[0].registry_errors + '건' : ''))] : [];
   if (ac.length) cot.push(mk('p', 'hq-small', '기능 활성화 (각자 서명 승인): ' + ac.map((a) => a.step + ' ' + (a.state === 'on' ? '켬' : a.may_start ? '켤 수 있음' : '꺼짐 · 남은 ' + a.blocking)).join(' · ')));
-  el.replaceChildren(box, ...cot, mk('p', 'hq-small', '막대 = 개발 상태 · 빗금 = 열린 운영 관문 (승인·차단 조건·운영 전 검증, 개발과 따로) · 열린 관문 ' + openG.length + '개'), gl, ...gw, ...(more > 0 ? [mk('p', 'hq-small', '그 밖에 관문 ' + more + '개 (줄에 마우스를 올리면 전체)')] : []), prov('registry/stages.json', 'real', ['stages', 'gates']), goBtn('로드맵 전체', 'road'));
+  // 한 줄 요약만 보이고, 관문 목록·운영 전환 문장·범례는 '자세히' 안에 접음 (긴 설명이 첫 화면을 밀지 않게)
+  const det = mk('details', 'hq-fold'); det.dataset.k = 'phdet'; det.open = !!el.querySelector('details[data-k="phdet"][open]');
+  det.append(mk('summary', null, '자세히: 열린 관문 ' + openG.length + '개 · 운영 전환'), ...cot, mk('p', 'hq-small', '막대 = 개발 상태 · 빗금 = 열린 운영 관문 (승인·차단 조건·운영 전 검증, 개발과 따로)'), gl, ...gw, ...(more > 0 ? [mk('p', 'hq-small', '그 밖에 관문 ' + more + '개 (줄에 마우스를 올리면 전체)')] : []), prov('registry/stages.json', 'real', ['stages', 'gates']));
+  el.replaceChildren(box, det, goBtn('로드맵 전체', 'road'));
 });
 
 // ---- 자율 운영: 단계 명부의 A1~A4 실제 상태·검증 결과 + 관문 ----
