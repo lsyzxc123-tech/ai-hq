@@ -495,13 +495,37 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 .ds-mx td .hq-st7+.hq-st7{margin-left:6px}
 .ds-legend .hq-st7{font-weight:500}
 .hq-dot.run{background:var(--ds-accent);opacity:1}
+/* 천축 CHEONCHUK 테마 (2026-12-15): 색·배경·머리말만 바꾼다. 자료 칸·버튼·id 는 그대로 */
+.hq{--ds-bg:#050a14;--ds-surface:#0b1628;--ds-surface-2:#10213a;--ds-line:#1c3350;--ds-line-2:#2a4a70;
+--ds-fg:#e6eefc;--ds-fg-2:#b6c4dc;--ds-fg-3:#8497b6;--ds-accent:#4fd6e8;--ds-accent-strong:#1f8fb0;--ds-accent-soft:rgba(79,214,232,.14);
+--ds-ok:#4fe0a0;--ds-warn:#e8b04f;--ds-bad:#f06a6a;--cds-chart-grid:#12233b;
+background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),var(--ds-bg)}
+.hq-head{position:relative;display:grid;width:100%;grid-template-columns:minmax(0,1fr);justify-items:center;text-align:center;gap:4px;padding:14px 0 4px}
+.hq-head .hq-ext{position:absolute;right:0;top:0}
+@container (max-width:640px){.hq-head{padding-top:48px}.hq-head .hq-ext{right:auto;left:50%;transform:translateX(-50%);white-space:nowrap}}
+.hq-eyebrow{font-size:11px;letter-spacing:.3em;color:var(--ds-fg-3);margin:0}
+.hq-head .hq-title{font-weight:300;font-size:clamp(26px,7cqi,46px);letter-spacing:.3em;margin-right:-.3em;line-height:1.15}
+.hq-core{width:96px;height:96px;position:relative;margin:4px 0}
+.hq-core i{position:absolute;inset:0;border-radius:50%;border:1px dashed #2b5a80;animation:hqsp 24s linear infinite}
+.hq-core i+i{inset:12px;border:1px solid #3b86a8;border-top-color:var(--ds-accent);animation-direction:reverse;animation-duration:16px}
+.hq-core b{position:absolute;inset:32px;border-radius:50%;background:radial-gradient(circle,#fff 0,var(--ds-accent) 30%,#2a6aa8 60%,transparent 72%);animation:hqpu 4s ease-in-out infinite}
+@keyframes hqsp{to{transform:rotate(360deg)}}@keyframes hqpu{50%{transform:scale(1.12);opacity:.8}}
+@media(prefers-reduced-motion:reduce){.hq-core i,.hq-core b{animation:none}}
+.hq-card,.hq-unit{position:relative;background:linear-gradient(180deg,var(--ds-surface),#08111f);border-radius:14px}
+.hq-card:before,.hq-card:after{content:"";position:absolute;width:12px;height:12px;border:2px solid #2d6a8a;pointer-events:none}
+.hq-card:before{left:5px;top:5px;border-right:0;border-bottom:0}.hq-card:after{right:5px;bottom:5px;border-left:0;border-top:0}
+.hq h2{letter-spacing:.04em}
+.hq-pill{border-radius:999px;min-height:36px}.hq-pill.on{background:transparent;color:var(--ds-accent);border-color:var(--ds-accent);box-shadow:0 0 12px rgba(79,214,232,.2)}
+.hq-btn{background:#0d2a3e;color:var(--ds-accent);border-color:var(--ds-accent)}
 </style>
 
 <div class='hq'>
 <div class='hq-app'>
 <div class='hq-body'>
 <header class='hq-head'>
-  <h1 class='hq-title' id='title'>AI 본사 상황판</h1>
+  <p class='hq-eyebrow'>天軸 · 모든 조직을 움직이는 중심축</p>
+  <div class='hq-core' aria-hidden='true'><i></i><i></i><b></b></div>
+  <h1 class='hq-title' id='title'>CHEONCHUK</h1>
   <a class='hq-ext' href='https://lsyzxc123-tech.github.io/ai-securities-dashboard/' target='_blank' rel='noopener noreferrer'>증권사 대시보드 ↗</a>
   <p class='hq-small' id='built'><span data-draw='builtAt' data-source='built' data-field='built_kst' data-row='0'>—</span> KST 자료 기준 · 지시 진행은 실시간</p>
 </header>
