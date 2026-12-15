@@ -576,6 +576,11 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
   <div class='hq-h'><h2>내가 보낸 결정 요청</h2><p class='hq-small'>이 브라우저에서 보낸 요청 카드 (72시간 뒤 사라짐) · 효력 없음 — 확정은 채팅 결정 카드</p></div>
   <ul class='hq-tl' data-draw='reqCards' data-source='prs'></ul>
 </section>
+<section class='hq-card' id='decisionLog'>
+  <div class='hq-h'><h2>결정 기록 (결정 장부)</h2><p class='hq-small'>보관함 결정 장부에서 읽은 읽기 전용 기록 · 기록일 뿐 승인·실행의 근거가 아님</p></div>
+  <p class='hq-small' data-draw='decisionLogNote' data-source='decision_log'>—</p>
+  <ul class='hq-olist' data-draw='decisionLog' data-source='decision_log'></ul>
+</section>
 <section class='hq-card' id='todos'>
     <div class='hq-h'><h2>내가 할 일</h2><p class='hq-small'>승인·보류를 누르면 Claude 가 다음 회차(09:13·15:13·21:13 KST)에 처리합니다</p></div>
     <p class='hq-small' id='unsaved' hidden>저장되지 않았습니다. 다시 눌러 주세요.</p>
@@ -1862,6 +1867,37 @@ hq('orderUnified', (el) => {
     const a = i.answer || {};
     for (const [k, lab] of [['reply', '답'], ['rec', '추천'], ['change', '변화']]) if (a[k]) li.append(mk('div', 'a', lab + ': ' + String(a[k])));
     if (i.approval) li.append(mk('div', 'hq-small', '승인 요청 — 눌러서 승인하는 칸이 아님, 채팅 결정 카드에서만 결정'));
+    return li;
+  }));
+});
+
+// ---- 결정 기록 (보관함 결정 장부, 읽기 전용) ----
+const DLOG_STALE_D = 3;  // 마지막 기록이 이보다 오래되면 '멈췄을 수 있음' 표시
+const dlogView = () => { const u = dash.data('decision_log'); return u.status === 'ok' && u.data && u.data[0] ? u.data[0] : null; };
+hq('decisionLogNote', (el) => {
+  const u = dash.data('decision_log');
+  if (u.status === 'loading') return;
+  const v = dlogView();
+  if (!v) return el.replaceChildren(document.createTextNode('결정 장부 자료 미수집 — 기록이 없다는 뜻 아님.'));
+  const age = v.latest_at ? Math.floor((Date.now() - Date.parse(v.latest_at)) / 86400e3) : null;
+  const old = age != null && age >= DLOG_STALE_D;
+  el.replaceChildren(document.createTextNode('전체 ' + v.total + '건 · 마지막 기록 ' + (v.latest_at ? fmtT(v.latest_at) + ' (' + age + '일 전)' : '없음') + (old ? ' — 결정이 있었는데 아직 안 적었을 수 있음' : '') + (v.skipped ? ' · ⚠ 읽지 못해 건너뛴 줄 ' + v.skipped + '개' : '')));
+  el.classList.toggle('bad', old || v.skipped > 0);
+});
+hq('decisionLog', (el) => {
+  const u = dash.data('decision_log');
+  if (u.status === 'loading') return;
+  const v = dlogView();
+  if (!v) return el.replaceChildren(mk('li', 'hq-empty', '자료 미수집'));
+  if (!v.rows.length) return el.replaceChildren(mk('li', 'hq-empty', '기록이 없습니다.'));
+  el.replaceChildren(...v.rows.slice(0, 20).map((d) => {
+    const li = mk('li'), top = mk('div', 'top');
+    top.append(mk('b', null, String(d.id)), mk('span', 'hq-small', fmtT(d.at)));
+    if (d.corrected_by && d.corrected_by.length) top.append(mk('span', 'hq-small bad', '정정됨 → ' + d.corrected_by.join(', ')));
+    if (d.corrects && d.corrects.length) top.append(mk('span', 'hq-small', '정정: ' + d.corrects.join(', ')));
+    li.append(top, mk('div', 'q', String(d.subject)), mk('div', 'a', '결정: ' + String(d.ruling)));
+    if (d.result) li.append(mk('div', 'hq-small', '실행 결과: ' + String(d.result)));
+    if (d.cost_usd && d.cost_usd !== '0') li.append(mk('div', 'hq-small', '비용 $' + String(d.cost_usd)));
     return li;
   }));
 });

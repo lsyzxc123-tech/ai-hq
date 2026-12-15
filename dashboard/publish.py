@@ -72,12 +72,26 @@ def orders_unified_rows():
         return None
 
 
+def decision_log_rows():
+    """보관함 결정 장부(읽기 전용) → 자료 decision_log. 못 읽거나 장부가 없으면 None (화면은 '미수집', 0건으로 위장 안 함)."""
+    try:
+        import decision_log
+        d = decision_log.load()
+        return None if d is None else [d]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, RecursionError) as e:
+        print("결정 장부 읽기 실패:", type(e).__name__)
+        return None
+
+
 def main():
     pw = os.environ.get("HQ_DASHBOARD_PASSWORD", "")
     if len(pw) < 8:
         sys.exit("HQ_DASHBOARD_PASSWORD 가 없거나 8자 미만이라 멈춤")
     data = {n: json.loads((HERE / "data" / f"{n}.json").read_text(encoding="utf-8")) for n in NAMES}
     data.update(stage_rows())
+    dl = decision_log_rows()
+    if dl is not None:
+        data["decision_log"] = dl
     ou = orders_unified_rows()
     if ou is not None:
         data["orders_unified"] = [ou]
