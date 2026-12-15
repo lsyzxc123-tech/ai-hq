@@ -13,6 +13,27 @@ from .memory_index import AUTHORITY, Index, decision_states, grade, handoff, pro
 DEC_FIELDS = ("ruling", "scope", "excluded", "conditions", "execution_result")
 
 
+# 내보낼 필드 허용 목록 (GPT 검토 보완): 여기에 없는 칸은 어떤 출력에도 나가지 않는다. 결정 줄의 자유 글 칸
+# (source_doc·actor·conditions 등)은 원본에 있어도 나가지 않고, 나가는 글은 subject·ruling 뿐(가림 처리 뒤, 200자).
+EXPORT = {
+    "plan_context": {"authority", "data_only", "decisions", "failures", "reports", "lessons", "needs_human_review", "lessons_guidance_only"},
+    "decisions": {"id", "score", "subject", "bound"}, "failures": {"id", "score"}, "reports": {"id", "score"}, "lessons": {"id", "score", "grade"},
+    "handoff": {"authority", "data_only", "current", "superseded", "needs_bind", "open_issues", "review_lessons"},
+    "current": {"id", "uid", "subject", "ruling", "bound"},
+}
+
+
+def export(view, name):
+    """허용 목록에 없는 키는 버린다(중첩 포함). 모르는 이름이면 거부."""
+    if name not in EXPORT:
+        raise ValueError("unknown export view")
+    out = {k: v for k, v in view.items() if k in EXPORT[name]}
+    for key in ("decisions", "failures", "reports", "lessons", "current"):
+        if key in out and out[key] and isinstance(out[key][0], dict):
+            out[key] = [{k: v for k, v in it.items() if k in EXPORT[key]} for it in out[key]]
+    return out
+
+
 class MemoryBridge:
     def __init__(self, decisions=(), reports=(), issues=(), lessons=(), now=0):
         self.now = now
@@ -61,13 +82,13 @@ class MemoryBridge:
                 out[kind + "s"].append(item)
         out["needs_human_review"] = [d["id"] for d in out["decisions"] if not d["bound"]]   # 구조 칸 없는 결정은 근거로 못 씀
         out["lessons_guidance_only"] = [i for i in self.served["guidance"] if "les:" + i in {x["id"] for x in out["lessons"]}]
-        return out
+        return export(out, "plan_context")
 
     def handoff_packet(self, words, limit=10):
         h = handoff(self.decisions, words, limit)
         h["open_issues"] = [i for i, k in self.kind.items() if k == "failure" and any(w in self.docs[i] for w in words)][:limit]
         h["review_lessons"] = self.served["review"]
-        return h
+        return export(h, "handoff")
 
     def all_output_clean(self, packet):
         """내보낼 묶음에 민감 값이 남았는지 점검 (종류 목록, 빈 목록이 정상)."""

@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hq_core import memory_index as mi  # noqa: E402
-from hq_core.memory_bridge import MemoryBridge, flow_memory_row, parse_known_issues  # noqa: E402
+from hq_core.memory_bridge import MemoryBridge, export, flow_memory_row, parse_known_issues  # noqa: E402
 
 
 def dec(i, subject, ruling, **kw):
@@ -48,6 +48,22 @@ class Synth(unittest.TestCase):
     def test_unrelated_task_gets_nothing(self):
         ctx = self.b.plan_context("완전히 무관한 요리 레시피")
         self.assertFalse(ctx["decisions"] or ctx["failures"] or ctx["reports"])
+
+
+class Export(unittest.TestCase):
+    def test_unknown_keys_dropped_nested(self):
+        v = {"authority": "none", "secret_extra": 1, "decisions": [{"id": "a", "score": 1, "subject": "s", "bound": True, "actor": "x", "source_doc": "y"}]}
+        o = export(v, "plan_context")
+        self.assertNotIn("secret_extra", o)
+        self.assertEqual(set(o["decisions"][0]), {"id", "score", "subject", "bound"})
+        with self.assertRaises(ValueError):
+            export(v, "nope")
+
+    def test_real_shapes_only_allowed_keys(self):
+        b = MemoryBridge([dec("D-20261212-02", "예약 지연", "예약 누락 조사", source_doc="내부 문서 원문", actor="x")])
+        ctx = b.plan_context("예약 누락 조사 지연", floor=0.0)
+        self.assertLessEqual(set(ctx), {"authority", "data_only", "decisions", "failures", "reports", "lessons", "needs_human_review", "lessons_guidance_only"})
+        self.assertNotIn("내부 문서 원문", str(ctx) + str(b.handoff_packet(["예약"])))
 
 
 class FlowRows(unittest.TestCase):
