@@ -281,11 +281,25 @@ class Hub(Router):
             return []
         return [r[0] for r in sorted(rows, key=lambda r: (-1 if r[1] is None else r[1], r[0]))]
 
+    def _runnable_units(self, worker):
+        """Units with a job this worker could take right now (due already, route bound to the worker's principal).
+        A unit whose work is waiting for a window, a later retry or another resource would only cost a futile write
+        transaction in the fair-share loop, so claim() skips it there; the final plain claim still sees everything."""
+        return {r[0] for r in self.db.execute("""SELECT DISTINCT a.unit FROM authorizations a JOIN jobs j ON j.id=a.job
+            JOIN unit_links l ON l.unit=a.unit AND l.state='connected'
+            JOIN routes r ON r.job=j.id JOIN worker_principals w ON w.session=?
+            JOIN bindings b ON b.principal=w.principal AND b.resource=r.resource
+            WHERE j.state IN ('queued','retry_wait') AND j.due<=?""", (worker, self.clock()))}
+
     def claim(self, worker):
         """Round robin between units that have work waiting: each pass offers the claim to one unit, the one
         served longest ago first, so one unit's backlog cannot hold every executor while another unit waits.
         Work-conserving: if no preferred unit's job can run now, the claim falls back to plain order."""
-        for unit in self._fair_order():
+        order = self._fair_order()
+        if order:
+            runnable = self._runnable_units(worker)
+            order = [u for u in order if u in runnable] if len(runnable) >= 2 else []
+        for unit in order:
             self._prefer = unit
             try:
                 c = super().claim(worker)
