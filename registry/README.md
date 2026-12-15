@@ -65,6 +65,6 @@
 
 ## 동결 통합표 (`registry/freezes.json`)
 흩어진 동결·보류를 한 표로 가리킨다(범위·시작·해제일·해제 조건·원본 위치). 원본은 고치지 않고, 공개 저장소라 기준·수치는 적지 않는다.
-- 칸: `id`·`name`·`scope`·`since`·`until`(날짜 또는 null)·`release_condition`·`source_repo`·`source_path`·`verified_by`(`checked`=원본을 직접 읽어 대조, `unchecked`=대화 지시 등 파일 없음)·`note`.
+- 칸: `id`·`name`·`scope`·`since`·`until`(날짜 또는 null)·`release_condition`·`source_repo`·`source_path`·`verified_by`(`checked`=원본을 직접 읽어 대조, `unchecked`=대화 지시 등 파일 없음)·`note`. 선택 칸 `prs`(동결 대상 PR 목록 `["저장소#번호"]`, 기간 안에서만 승인 대기 화면이 '동결' 로 분류, 글 해석 X).
 - 검사: `python dashboard/freezes.py check [형제저장소폴더]` — 칸·날짜 형식·id 중복, `a2_freeze.json`(시작일)·`numleak_pending.json`(해제일)과 일치, ai-hq 원본 파일·날짜 존재. 형제 폴더를 주면 다른 저장소 원본도 대조, 없으면 건너뜀(NOT_RUN)으로 표시. 보기: `python dashboard/freezes.py show`.
 - 동결이 생기거나 날짜가 바뀌면 원본과 이 표를 같은 PR 에서 고친다. 대시보드·예약 연결은 A2 판정(12-21) 뒤.
