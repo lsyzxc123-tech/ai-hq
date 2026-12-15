@@ -622,7 +622,7 @@ def reuse_catalog(root=HQ, dirs=("prototype", "hq_core", "dashboard")):
                 continue
             m = re.match(r'\s*(?:#[^\n]*\n\s*)*[rub]*"""(.*?)(?:"""|\n\n)', head, re.S)
             if m and m.group(1).strip():
-                out.append({"path": str(p.relative_to(root)), "doc": " ".join(m.group(1).split())[:400]})
+                out.append({"path": p.relative_to(root).as_posix(), "doc": " ".join(m.group(1).split())[:400]})
     return out
 
 
