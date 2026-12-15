@@ -124,5 +124,16 @@ class PaidGate(unittest.TestCase):
         self.assertTrue(r["invariants_ok"], r["invariants"])
 
 
+class EngineVariant(unittest.TestCase):
+    """트윈 안 개선 후보(hq_twin.variants)는 결과가 기준 엔진과 같아야 한다 (같은 시드, 합성)."""
+    def test_fair_due_bound_same_outcome(self):
+        for cfg in (replace(BASE, rate_per_hour=5, claude_calls=20, gpt_calls=15),
+                    replace(BASE, rate_per_hour=4, faults=[Fault(HOUR, "server_down", 45 * MIN)])):
+            a, b = run(cfg), run(replace(cfg, engine="fair_due_bound"))
+            for k in ("admitted", "jobs", "routes", "approvals", "denied", "blame", "links", "latency"):
+                self.assertEqual(a[k], b[k], k)
+            self.assertTrue(b["invariants_ok"], b["invariants"])
+
+
 if __name__ == "__main__":
     unittest.main()

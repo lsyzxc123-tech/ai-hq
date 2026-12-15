@@ -98,6 +98,7 @@ class Config:
     faults: list = field(default_factory=list)
     policy_changes: list = field(default_factory=list)
     departments: int | None = None             # None = ceil(projects/10)
+    engine: str = "baseline"                   # hq_twin.variants.VARIANTS 이름 (엔진 개선 후보 전후 비교용)
 
 
 class NetworkBlocked(RuntimeError):
@@ -171,7 +172,8 @@ class Twin:
     # ---------- setup ----------
     def _setup(self, directory):
         cfg = self.cfg
-        self.q = Hub(directory, keys=self.keys, owner=CEO, clock=lambda: self.clock["wall"],
+        from .variants import VARIANTS
+        self.q = VARIANTS[cfg.engine](directory, keys=self.keys, owner=CEO, clock=lambda: self.clock["wall"],
                      monotonic=lambda: self.clock["mono"], boot=lambda: "twin")
         self.q.bootstrap(CEO, "hq")
         self.admin("policy", approval_actions=list(cfg.approval_actions), auto_limit=cfg.auto_limit)
@@ -529,7 +531,7 @@ class Twin:
         return {
             "config": {"projects": cfg.projects, "hours": cfg.hours, "seed": cfg.seed, "approval_mode": cfg.approval_mode,
                        "allow_paid": cfg.allow_paid, "auto_limit": cfg.auto_limit, "claude_calls": cfg.claude_calls,
-                       "gpt_calls": cfg.gpt_calls, "cost_gate": cfg.cost_gate,
+                       "gpt_calls": cfg.gpt_calls, "cost_gate": cfg.cost_gate, "engine": cfg.engine,
                        "faults": [f.__dict__ for f in cfg.faults], "policy_changes": [p.__dict__ for p in cfg.policy_changes]},
             "requested": m["requested"], "admitted": m["admitted"], "denied": m["denied"],
             "jobs": states, "succeeded_rate": round(states.get("succeeded", 0) / m["admitted"], 3) if m["admitted"] else None,

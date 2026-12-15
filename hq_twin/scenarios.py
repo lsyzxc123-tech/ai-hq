@@ -37,15 +37,18 @@ def scale(hours=24.0, sizes=(10, 50, 100), seed=7):
 
 
 def faults(base: Config):
+    # 자원 장애·외부 429 는 그 자원이 실제로 쓰이는 조건(창 넉넉)에서 봐야 한다: 창이 다 찬 시각에 주입하면 아무 일도
+    # 안 일어난 것처럼 보인다 (12-15 첫 실행에서 그렇게 잘못 읽을 뻔함). 비교 기준은 'roomy-baseline'.
     h = base.hours
     at = int(h * HOUR / 3)
     return {
+        "roomy-baseline": replace(base, claude_calls=5000, gpt_calls=5000),
         "usage-exhaust-window": replace(base, claude_calls=40, gpt_calls=30),
-        "usage-429-external": replace(base, faults=[Fault(at, "quota_429", int(2 * HOUR), "claude", "사용자 대화가 구독 한도 소진")]),
+        "usage-429-external": replace(base, claude_calls=5000, gpt_calls=5000, faults=[Fault(at, "quota_429", int(2 * HOUR), "claude", "사용자 대화가 구독 한도 소진")]),
         "server-outage-45m": replace(base, faults=[Fault(at, "server_down", 45 * MIN, None, "A1 정지 가정")]),
         "server-outage-busy": replace(base, rate_per_hour=3.0, faults=[Fault(at + 7 * MIN, "server_down", 45 * MIN, None,
                                                                             "작업이 도는 중 정지")]),
-        "resource-down-claude-1h": replace(base, faults=[Fault(at, "resource_down", HOUR, "claude")]),
+        "resource-down-claude-1h": replace(base, claude_calls=5000, gpt_calls=5000, faults=[Fault(at, "resource_down", HOUR, "claude")]),
         "unit-fault-p003": replace(base, faults=[Fault(at, "unit_fault", int(h * HOUR), "p003", "한 부서 코드 결함")]),
         "kill-drill-30m": replace(base, faults=[Fault(at, "kill", 30 * MIN, None, "비상 정지 훈련")]),
         "unit-archive-p002": replace(base, faults=[Fault(at, "unit_close", 0, "p002", "프로젝트 종료·보관")]),
