@@ -51,3 +51,7 @@
 1. **부서 상태**: 계획기가 부서 상태를 몰라 격리·보관 부서 업무를 무료 자원으로 계획했다 → `unit_status` 필수(없거나 `active` 아니면 DENIED, 닫힌 쪽).
 2. **한도 줄 없음 = 무제한 구멍**: `unit_caps` 에 줄이 없으면 유료가 제한 없이 통과했다 → 줄 없으면 DENIED(`no project cap row`). 무료 자원은 줄 불필요.
 3. **모의 vs 실제 구분(GPT 조건)**: 결과 `basis` 에 비용=ESTIMATE·한도=SIMULATED·enforced=False, 실제 게이트 천장($50)과 모의 천장($100)을 따로 싣고, 모의를 통과해도 게이트 천장을 넘으면 `over_enforced_ceiling` 표시.
+
+## 9. 부서 이름 정합 (통합 4번)
+- project 는 명부 부서 id(`securities`, `securities.chart` …)만 쓴다. 옛 짧은 이름은 `hq_resource/ids.py` ALIASES 로만 변환, 명부에 없으면 거부.
+- 엔진 대기열 키는 `hq_core.connect.unit_key(id)` 하나, 저장소→부서는 `hq_unify.facts.repo_to_unit` 과 같은 규칙(`ids.repo_to_unit`). 시험 `UnitIds`.

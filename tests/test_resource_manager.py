@@ -437,3 +437,38 @@ class RouterConsistency(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnitIds(unittest.TestCase):
+    """같은 부서 비용이 다른 키로 갈라지지 않게: 명부 id · 엔진 unit_key · 저장소→부서가 한 갈래."""
+
+    @classmethod
+    def setUpClass(cls):
+        from dashboard import registry as R
+        cls.reg = R.load()
+        cls.units = R.units(cls.reg)
+        cls.ids = {u["id"] for u in cls.units}
+
+    def test_analyze_and_sim_use_registry_ids_and_engine_key_is_one_to_one(self):
+        from hq_core.connect import unit_key
+        from hq_resource import analyze, ids
+        for _rel, project, _c in analyze.LEDGERS:
+            self.assertIn(project, self.ids)
+        r = sim.managed([{"id": "x", "project": "securities.chart", "kind": "write", "caps": ["text"],
+                          "quality": 1, "risk": 1, "sensitivity": 0, "calls": 1, "value": 1}], [], 0)
+        self.assertIsInstance(r, dict)
+        keys = {unit_key(i) for i in self.ids}
+        self.assertEqual(len(keys), len(self.ids))
+        self.assertEqual(unit_key("securities.chart"), "securities_chart")
+        self.assertEqual(ids.canonical("chart", self.ids), "securities.chart")
+        self.assertEqual(ids.canonical("sec", self.ids), "securities")
+        with self.assertRaises(ValueError):
+            ids.canonical("secu", self.ids)
+
+    def test_repo_to_unit_matches_registry_and_rejects_split_repo(self):
+        from hq_resource import ids
+        m = ids.repo_to_unit(self.units)
+        self.assertEqual(m["chart-ai"], "securities.chart")
+        self.assertEqual(m["ai-securities-engine"], "securities")
+        with self.assertRaises(ValueError):
+            ids.repo_to_unit([{"id": "a", "repos": [{"name": "r"}]}, {"id": "b", "repos": [{"name": "r"}]}])

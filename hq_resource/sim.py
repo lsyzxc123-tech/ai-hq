@@ -33,7 +33,7 @@ def workload(seed=1, n=60, dup_rate=0.2, code_rate=0.25):
         else:
             h = "h%d" % i
             hashes.append(h)
-        tasks.append({"id": "t%03d" % i, "project": rnd.choice(["pta", "sec", "chart"]),
+        tasks.append({"id": "t%03d" % i, "project": rnd.choice(["pta", "securities", "securities.chart"]),
                       "kind": "tally" if arith else "write", "caps": ["arith"] if arith else ["text"],
                       "deterministic_ok": arith, "quality": rnd.choice([2, 3, 3, 4]), "risk": 1, "sensitivity": 0,
                       "calls": rnd.choice([1, 1, 2, 3]), "value": rnd.randint(5, 95),
@@ -72,8 +72,8 @@ def naive(tasks, res, total_micro):
 
 def managed(tasks, res, total_micro, pressure="OK", max_running=2):
     r = planner.plan(tasks, res, planner.budget_state(total_micro), pressure=pressure, max_running=max_running,
-                     unit_status={p: "active" for p in ("pta", "sec", "chart")},
-                     unit_caps={p: 50 * MICRO for p in ("pta", "sec", "chart")})
+                     unit_status={p: "active" for p in ("pta", "securities", "securities.chart")},
+                     unit_caps={p: 50 * MICRO for p in ("pta", "securities", "securities.chart")})
     c = planner.summarize(r)
     ran = [i for i in r["items"] if i["status"] == "RUN"]
     by = {t["id"]: t for t in tasks}
