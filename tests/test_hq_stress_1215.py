@@ -97,13 +97,26 @@ class LoadAndKillTests(unittest.TestCase):
         self.ctx = multiprocessing.get_context("spawn")
         self.q = Queue(self.directory, clock=file_clock(self.clockfile), timeout=30)
         self.addCleanup(self.q.close)
+        self.children = []
+        self.addCleanup(self.reap)
+
+    def reap(self):
+        for p in self.children:  # a failed assertion must never leave a sleeping child behind
+            if p.is_alive():
+                p.kill()
+            p.join(10)
+
+    def spawn(self, **kwargs):
+        p = self.ctx.Process(daemon=True, **kwargs)
+        self.children.append(p)
+        return p
 
     def test_multiprocess_load_completes_each_job_exactly_once(self):
         total = 400
         for i in range(total):
             self.q.submit("j%d" % i, {"value": i}, priority=i % 10)
         out = self.ctx.Queue()
-        procs = [self.ctx.Process(target=drain_worker, args=(self.directory, self.clockfile, "w%d" % n, out))
+        procs = [self.spawn(target=drain_worker, args=(self.directory, self.clockfile, "w%d" % n, out))
                  for n in range(6)]
         started = time.monotonic()
         for p in procs:
@@ -118,11 +131,12 @@ class LoadAndKillTests(unittest.TestCase):
         invariants(self, self.q)
         self.assertLess(elapsed, 100)  # coarse guard against a livelock, not a performance claim
 
+    @unittest.skipUnless(os.name == "posix", "SIGKILL semantics are POSIX; Windows has no equivalent signal")
     def test_sigkill_of_workers_midjob_loses_nothing(self):
         for i in range(8):
             self.q.submit("k%d" % i, {"value": i})
         ready = self.ctx.Queue()
-        victims = [self.ctx.Process(target=hold_worker, args=(self.directory, self.clockfile, "v%d" % n, ready))
+        victims = [self.spawn(target=hold_worker, args=(self.directory, self.clockfile, "v%d" % n, ready))
                    for n in range(4)]
         for p in victims:
             p.start()
@@ -136,7 +150,7 @@ class LoadAndKillTests(unittest.TestCase):
         set_clock(self.clockfile, 1_000_000 + WORKER_TTL + 1)
         self.assertEqual(self.q.recover(), 4, "dead workers' jobs are released after the lease")
         out = self.ctx.Queue()
-        survivor = self.ctx.Process(target=drain_worker, args=(self.directory, self.clockfile, "s", out))
+        survivor = self.spawn(target=drain_worker, args=(self.directory, self.clockfile, "s", out))
         set_clock(self.clockfile, 1_000_000 + WORKER_TTL + 60_000)  # past retry back-off
         survivor.start()
         survivor.join(60)
@@ -146,11 +160,12 @@ class LoadAndKillTests(unittest.TestCase):
         self.assertEqual(self.q.db.execute("SELECT max(attempt) FROM jobs").fetchone()[0], 2)
         invariants(self, self.q)
 
+    @unittest.skipUnless(os.name == "posix", "SIGKILL semantics are POSIX; Windows has no equivalent signal")
     def test_sigkill_of_writer_in_transactions_leaves_consistent_state(self):
         rounds = 12
         rng = random.Random(1215)
         for n in range(rounds):
-            p = self.ctx.Process(target=churn_writer, args=(self.directory, self.clockfile))
+            p = self.spawn(target=churn_writer, args=(self.directory, self.clockfile))
             p.start()
             time.sleep(0.3 + rng.random() * 0.4)  # land the kill at a random point
             os.kill(p.pid, signal.SIGKILL)
