@@ -550,6 +550,8 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 .hq-sheet .ls{display:grid;gap:4px}.hq-sheet .v{color:var(--ds-fg)}
 .hq-sheet .fl{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.hq-sheet .fl span{border:1px solid var(--ds-line-2);border-radius:99px;padding:2px 10px;font-size:12px}.hq-sheet .fl i{color:var(--ds-fg-3);font-style:normal}.hq-sheet .cp{margin-top:6px;font-size:12px;color:var(--ds-fg-3)}
 @container (max-width:640px){.ds-units{grid-template-columns:repeat(2,minmax(0,1fr))}.hq-core{width:56px;height:56px}.hq-core i+i{inset:7px}.hq-core b{inset:19px}.hq-head{padding-top:44px;gap:2px}.hq-head .hq-title{font-size:26px}.hq-eyebrow{display:none}.ds-u{min-height:84px;padding:10px}}
+.hq-why{font-size:12px;color:var(--ds-fg-3);font-weight:400}
+.hq-how{margin-top:4px}.hq-how>summary{font-size:12px;color:var(--ds-accent);min-height:28px}.hq-how .hq-small{white-space:pre-wrap;margin-top:4px}
 </style>
 
 <div class='hq'>
@@ -1000,10 +1002,10 @@ dash.draw('builtAt', (el) => {
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 // ---- 상태 7종 (12-12): 기존 판정 값은 바꾸지 않고 보여 주는 이름만 7종으로 맞춘다. 원래 표시는 title 에 남김 ----
 const ST7 = {
-  PASS: ['✓', '정상', '정상 · 검증 통과'], FAIL: ['✕', '실패', '실패 · 바로 확인 필요'],
-  HOLD: ['‖', '보류', '보류 · 조건이 풀릴 때까지 멈춤 또는 확인 대기'], RUNNING: ['▶', '실행 중', '실행 중 · 운영 또는 진행 중'],
-  UNKNOWN: ['?', '미확인', '미확인 · 자료가 없거나 못 읽음 (0 이나 정상으로 보지 않음)'], NOT_RUN: ['–', '미실행', '미실행 · 아직 안 돌렸거나 예정'],
-  APPROVAL_REQUIRED: ['!', '승인 필요', '승인 필요 · 사용자 결정 전에는 진행 안 함'],
+  PASS: ['✓', '정상', '정상 (PASS) · 검증 통과'], FAIL: ['✕', '실패', '실패 (FAIL) · 바로 확인 필요'],
+  HOLD: ['‖', '주의', '주의 (HOLD) · 확인할 게 있거나 조건이 풀릴 때까지 멈춤'], RUNNING: ['▶', '운영 중', '운영 중 (RUNNING) · 돌아가는 중'],
+  UNKNOWN: ['?', '확인 안 됨', '확인 안 됨 (UNKNOWN) · 자료가 없거나 못 읽음 (0 이나 정상으로 보지 않음)'], NOT_RUN: ['–', '대기', '대기 (NOT_RUN) · 아직 안 돌렸거나 예정'],
+  APPROVAL_REQUIRED: ['!', '승인 필요', '승인 필요 (APPROVAL_REQUIRED) · 사용자 결정 전에는 진행 안 함'],
 };
 const ST7_MAP = {  // 막힘·BLOCKED 는 실패가 아니라 보류로 통일
   lamp: { '초록': 'PASS', '노랑': 'HOLD', '빨강': 'FAIL', '막힘': 'HOLD', '모름': 'UNKNOWN' },
@@ -1020,10 +1022,10 @@ const st7Dot = (kind, raw) => ({ PASS: 'ok', FAIL: 'bad', HOLD: 'warn', RUNNING:
 const st7 = (kind, raw, ko, compact) => {
   const code = st7Code(kind, raw), s = ST7[code], e = mk('span', 'hq-st7 ' + code);
   e.dataset.i = s[0]; e.title = s[2] + (raw != null && raw !== '' ? ' · 원래 표시: ' + raw : '');
-  e.append(document.createTextNode(code)); if (!compact || ko) e.append(mk('span', 'ko', ko || s[1]));
+  e.append(mk('span', 'ko', ko || s[1]));  // 화면에는 한글 한 단어만, 영어 상태어는 마우스를 올리면(툴팁) 나옴
   return e;
 };
-const st7Legend = () => { const lg = mk('div', 'ds-legend'); for (const c of Object.keys(ST7)) { const e = mk('span', 'hq-st7 ' + c); e.dataset.i = ST7[c][0]; e.title = ST7[c][2]; e.append(document.createTextNode(c), mk('span', 'ko', ST7[c][1])); lg.append(e); } return lg; };
+const st7Legend = () => { const lg = mk('div', 'ds-legend'); for (const c of Object.keys(ST7)) { const e = mk('span', 'hq-st7 ' + c); e.dataset.i = ST7[c][0]; e.title = ST7[c][2]; e.append(mk('span', 'ko', ST7[c][1])); lg.append(e); } return lg; };
 // ---- 비용 미확인 (12-12): 못 읽은 장부·비용 모름 기록. 합계 계산은 그대로, 0원처럼 보이지 않게 따로 표시 ----
 // null = 미확인 자료 자체를 못 읽음(없음·오류·불러오는 중) → 합계를 완전한 것으로 보지 않음. [] = 정상으로 읽었고 미확인 없음
 const costGaps = () => { const d = dash.data('cost_unknown'); if (d.status !== 'ok' || !Array.isArray(d.data)) return null; return d.data.filter((g) => (g.unreadable_ledgers || []).length || Number(g.unknown_records) > 0 || Number(g.undated_unknown) > 0); };
@@ -1580,30 +1582,37 @@ hq('todo', (el) => {
   if (!d.data.length) return el.replaceChildren(mk('p', 'hq-empty', '지금 할 일이 없습니다.'));
   const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+  const isD = (w) => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(w);
+  // 묶음: 지금(날짜 지남 포함) / 보류(조건 대기) / 예정(앞으로 날짜) / 날짜 없음. 기본은 '지금'만 펼침
+  const kindOf = (r) => { const w = String(r.when); if (/^지금/.test(w) && /보류/.test(w + String(r.task))) return 'hold'; if (w === '지금' || /^지금/.test(w) || (isD(w) && w <= today)) return 'now'; if (isD(w)) return 'plan'; return 'later'; };
+  // 제목 한 줄: 콜론·괄호 앞까지, 길면 자름. 나머지(방법·근거·명령)는 '방법 보기'로 접음
+  const shortOf = (t) => { const x = String(t).replace(/^\[?(지금\s*)?\[?보류\]?\]?\s*/, '').split(/[:：(（]/)[0].trim(); return x.length > 42 ? x.slice(0, 42) + '…' : x; };
   const groups = [];
-  d.data.forEach((r, i) => { if (!repoOk(r.repo)) return; let g = groups.find((x) => x.when === r.when); if (!g) groups.push(g = { when: r.when, items: [] }); g.items.push([r, i]); });
-  const wasOpen = !!el.querySelector('details[open]');
+  d.data.forEach((r, i) => { if (!repoOk(r.repo)) return; const k = kindOf(r); let g = groups.find((x) => x.when === r.when && x.k === k); if (!g) groups.push(g = { when: r.when, k, items: [] }); g.items.push([r, i]); });
+  const wasOpen = new Set([...el.querySelectorAll('details[open]')].map((x) => x.dataset.k));
   const boxes = groups.map((g) => {
-    const box = mk('div', 'hq-day');
+    const box = mk('div', 'hq-day'); box.dataset.kind = g.k;
     const h = mk('h3');
-    const isDate = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(g.when);
-    if (isDate) {
+    if (isD(g.when)) {
       const [y, m, dd] = g.when.split('-').map(Number);
       h.append(m + '월 ' + dd + '일 (' + DOW[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()] + ')');
       if (g.when === today) { h.append(mk('span', 'hq-tag warn', '오늘')); box.classList.add('today'); }
       else if (g.when < today) { h.append(mk('span', 'hq-tag bad', '날짜 지남')); box.classList.add('now'); }
     } else {
-      h.append(String(g.when));
+      h.append(String(g.when).replace(/\[?보류\]?/, '').trim() || '조건 대기');
       if (g.when === '지금') { h.append(mk('span', 'hq-tag bad', '먼저')); box.classList.add('now'); }
     }
     const ul = mk('ul');
     ul.append(...g.items.map(([r, i]) => {
       const li = mk('li');
-      const t = String(r.link).startsWith('https://') ? mk('a', null, String(r.task)) : mk('span', null, String(r.task));
+      const full = String(r.task), title = shortOf(full);
+      const t = String(r.link).startsWith('https://') ? mk('a', null, title) : mk('span', null, title);
       if (t.tagName === 'A') { t.href = r.link; t.target = '_blank'; t.rel = 'noopener'; }
-      t.dataset.source = 'todos'; t.dataset.field = 'task'; t.dataset.row = String(i);
       const txt = mk('div');
       txt.append(t, mk('div', 'repo', String(r.repo) + (r.ref ? ' · ' + r.ref : '')));
+      const how = mk('details', 'hq-how'); how.dataset.k = 'how' + i; how.open = wasOpen.has('how' + i);
+      const body = mk('div', 'hq-small', full); body.dataset.source = 'todos'; body.dataset.field = 'task'; body.dataset.row = String(i);
+      how.append(mk('summary', null, '방법 보기'), body); if (full.length > title.length + 3) txt.append(how);
       li.append(txt);
       const pr = prOf(r.link);
       const info = pr ? prInfo(pr.repo, pr.num) : null;
@@ -1613,17 +1622,15 @@ hq('todo', (el) => {
       return li;
     }));
     box.append(h, ul);
-    box.dataset.later = g.when === '날짜 없음' ? '1' : '';
     return box;
   });
-  const later = boxes.filter((x) => x.dataset.later);
-  const out = boxes.filter((x) => !x.dataset.later);
-  if (later.length) {
-    const n = later.reduce((s, x) => s + x.querySelectorAll('li').length, 0);
-    const det = mk('details', 'hq-more'); det.open = wasOpen || !out.length;
-    det.append(mk('summary', null, '날짜를 정하지 않은 일 ' + n + '개'));
-    later.forEach((x) => { x.querySelector('h3').remove(); x.style.gridTemplateColumns = 'minmax(0,1fr)'; det.append(x); });
-    out.push(det);
+  const out = boxes.filter((x) => x.dataset.kind === 'now');
+  for (const [k, label] of [['hold', '보류 (조건이 풀리면)'], ['plan', '예정 (날짜 정해진 일)'], ['later', '날짜를 정하지 않은 일']]) {
+    const bs = boxes.filter((x) => x.dataset.kind === k); if (!bs.length) continue;
+    const n = bs.reduce((a, x) => a + x.querySelectorAll(':scope > ul > li').length, 0);
+    const det = mk('details', 'hq-more'); det.dataset.k = 'grp' + k; det.open = wasOpen.has('grp' + k) || (!out.length && k === 'hold');
+    det.append(mk('summary', null, label + ' ' + n + '개'));
+    bs.forEach((x) => det.append(x)); out.push(det);
   }
   el.replaceChildren(...out);
 });
@@ -1684,8 +1691,11 @@ hq('orgTree', (el) => {
     const det = mk('details', 'hq-od ' + (HEALTH[u.health] || '') + (u.status === 'idea' ? ' idea' : '')); det.dataset.k = u.id;
     det.style.marginLeft = ((u.depth - base) * 14) + 'px'; det.open = wasOpen.has(u.id);
     const sum = mk('summary'); sum.append(mk('b', null, String(u.name)), mk('span', 'hq-tag', String(u.type_ko)));
-    sum.append(st7('unit', u.status, String(u.status_ko || u.status)));
-    if (u.health && u.health !== '—') { const h = st7('health', u.health, '건강 ' + u.health, true); sum.append(h); }
+    // 배지 1개: 운영 중이면 건강 상태로(정상·주의·위험), 아니면 부서 상태(멈춤·격리·보관·아이디어). 원래 값은 마우스를 올리면
+    if (u.status === 'active' && u.health && u.health !== '—') {
+      const hb = st7('health', u.health, { '좋음': '정상', '주의': '주의', '나쁨': '위험' }[u.health] || u.health); hb.title += ' · 부서 상태: ' + (u.status_ko || u.status); sum.append(hb);
+      if (u.health !== '좋음' && u.health_note) sum.append(mk('span', 'hq-why', String(u.health_note).split(' · ')[0].slice(0, 36)));
+    } else sum.append(st7('unit', u.status, String(u.status_ko || u.status)));
     const body = mk('div', 'hq-obody');
     if (u.role) body.append(mk('div', null, String(u.role)));
     if (u.repos) body.append(mk('div', 'hq-small', '저장소: ' + u.repos));
