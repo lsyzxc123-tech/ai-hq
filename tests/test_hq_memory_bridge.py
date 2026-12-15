@@ -50,6 +50,35 @@ class Synth(unittest.TestCase):
         self.assertFalse(ctx["decisions"] or ctx["failures"] or ctx["reports"])
 
 
+class NewSessionHandoff(unittest.TestCase):
+    """세션 A 가 쓴 줄만 가지고 세션 B 가 이어받는다 (메모리 객체 공유 없음)."""
+
+    def rows(self):
+        mk = lambda t, st, at, reason="": flow_memory_row("o-9", {"task": t, "unit": "securities", "state": st, "reason": reason}, at)
+        return [mk("t1", "DONE", "2026-12-15T01:00:00Z"), mk("t2", "HOLD_UNCERTAIN", "2026-12-15T02:00:00Z", "실행 중 연결 끊김"),
+                mk("t3", "REVIEW_FAILED", "2026-12-15T02:10:00Z"), mk("t4", "CANCELLED", "2026-12-15T02:20:00Z"),
+                mk("t3", "DONE", "2026-12-15T03:00:00Z", "재검토 통과")]
+
+    def test_holds_survive_and_resolved_ones_drop(self):
+        rows = json.loads(json.dumps(self.rows()))          # 직렬화 왕복 = 다른 세션
+        p = MemoryBridge(rows).handoff_packet(["securities"])
+        holds = {h["task"] for h in p["open_holds"]}
+        self.assertEqual(holds, {"t2"})                      # t3 는 나중에 DONE → 열린 보류 아님
+        self.assertEqual(p["open_holds"][0]["state_text"], "결과 불확실(사람 정산 필요)")
+
+    def test_cancelled_and_done_are_current_records_not_holds(self):
+        p = MemoryBridge(self.rows()).handoff_packet(["securities"])
+        ids = {c["id"] for c in p["current"]}
+        self.assertIn("F-o-9-t4", ids)
+        self.assertNotIn("t4", {h["task"] for h in p["open_holds"]})
+
+    def test_handoff_has_no_extra_keys_and_is_clean(self):
+        b = MemoryBridge(self.rows())
+        p = b.handoff_packet(["securities"])
+        self.assertEqual(b.all_output_clean(p), [])
+        self.assertEqual(p["authority"], "none")
+
+
 class Export(unittest.TestCase):
     def test_unknown_keys_dropped_nested(self):
         v = {"authority": "none", "secret_extra": 1, "decisions": [{"id": "a", "score": 1, "subject": "s", "bound": True, "actor": "x", "source_doc": "y"}]}

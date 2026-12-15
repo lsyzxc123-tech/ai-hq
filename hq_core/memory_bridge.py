@@ -18,7 +18,8 @@ DEC_FIELDS = ("ruling", "scope", "excluded", "conditions", "execution_result")
 EXPORT = {
     "plan_context": {"authority", "data_only", "decisions", "failures", "reports", "lessons", "needs_human_review", "lessons_guidance_only"},
     "decisions": {"id", "score", "subject", "bound"}, "failures": {"id", "score"}, "reports": {"id", "score"}, "lessons": {"id", "score", "grade"},
-    "handoff": {"authority", "data_only", "current", "superseded", "needs_bind", "open_issues", "review_lessons"},
+    "handoff": {"authority", "data_only", "current", "superseded", "needs_bind", "open_issues", "review_lessons", "open_holds"},
+    "open_holds": {"id", "order_id", "task", "unit", "state_text"},
     "current": {"id", "uid", "subject", "ruling", "bound"},
 }
 
@@ -28,7 +29,7 @@ def export(view, name):
     if name not in EXPORT:
         raise ValueError("unknown export view")
     out = {k: v for k, v in view.items() if k in EXPORT[name]}
-    for key in ("decisions", "failures", "reports", "lessons", "current"):
+    for key in ("decisions", "failures", "reports", "lessons", "current", "open_holds"):
         if key in out and out[key] and isinstance(out[key][0], dict):
             out[key] = [{k: v for k, v in it.items() if k in EXPORT[key]} for it in out[key]]
     return out
@@ -37,7 +38,11 @@ def export(view, name):
 class MemoryBridge:
     def __init__(self, decisions=(), reports=(), issues=(), lessons=(), now=0):
         self.now = now
-        self.decisions = list(decisions)
+        latest = {}
+        for r in decisions:                    # 같은 id(흐름 줄은 order+task 로 고정) = 늦은 줄이 이긴다 (취소·재시도 뒤 상태)
+            if r["id"] not in latest or str(r["at"]) >= str(latest[r["id"]]["at"]):
+                latest[r["id"]] = r
+        self.decisions = list(latest.values())
         self.state = decision_states(self.decisions)
         docs, tags, self.kind = {}, {}, {}
         for r in self.decisions:
@@ -88,6 +93,11 @@ class MemoryBridge:
         h = handoff(self.decisions, words, limit)
         h["open_issues"] = [i for i, k in self.kind.items() if k == "failure" and any(w in self.docs[i] for w in words)][:limit]
         h["review_lessons"] = self.served["review"]
+        # 새 세션이 꼭 알아야 하는 것: 사람 확인이 필요한 흐름 줄(결과 불확실·검토 실패·예산 보류). 가장 늦은 상태만.
+        h["open_holds"] = [{"id": r["id"], "order_id": r["order_id"], "task": r["task"], "unit": r.get("scope", ""),
+                            "state_text": redact(str(r["ruling"]).split(":")[0])}
+                           for r in sorted(self.decisions, key=lambda x: str(x["at"]))
+                           if r.get("source") == "flow" and r.get("needs_human")]
         return export(h, "handoff")
 
     def all_output_clean(self, packet):
