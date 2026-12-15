@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dr_backup import LEDGER_REPO, ledger_head, refs_digest, refs_of, sha256_file, sh  # noqa: E402
+from dr_backup import ledger_head, refs_digest, refs_of, sha256_file, sh  # noqa: E402
 
 
 def is_encrypted_identity(path):
@@ -61,9 +61,7 @@ def restore_one(name, info, src, dst, identity, tmp):
             sh(["git", "init", "--quiet", "--bare", str(vrepo)])
         if subprocess.run(["git", "--git-dir", str(vrepo), "bundle", "verify", "--quiet", str(plain)], capture_output=True).returncode:
             return {**r, "why": "git bundle verify 실패"}
-        g = dst / f"{name}.git"
-        if g.exists():
-            return {**r, "why": "복원 폴더에 이미 있음 — 덮어쓰지 않음"}
+        g = dst / f"{name}.git"  # dst = 임시 staging 폴더 (모두 통과해야 최종 위치로 옮김)
         sh(["git", "clone", "--quiet", "--mirror", str(plain), str(g)])
         sh(["git", "--git-dir", str(g), "remote", "remove", "origin"])  # 복원본에서 실수로 push 못 하게
         got = refs_of(g)
@@ -97,38 +95,59 @@ def main(argv=None):
     ap.add_argument("--unlock-once", action="store_true", help="비밀번호 보호 키(key.age)를 한 번만 풀어 쓴다. 풀린 키는 임시 폴더에 잠깐 있다가 지워짐")
     a = ap.parse_args(argv)
     src, dst = Path(a.src), Path(a.to)
+
+    def fail(why, **extra):
+        print(json.dumps({"ok": False, "why": why, **extra}, ensure_ascii=False))
+        return 1
+
     mp = src / "manifest.json"
     if sha256_file(mp) != a.manifest_sha.lower():
-        print(json.dumps({"ok": False, "why": "manifest sha256 불일치 — 백업 목록이 바뀜, 아무것도 풀지 않음"}, ensure_ascii=False))
-        return 1
+        return fail("manifest sha256 불일치 — 백업 목록이 바뀜, 아무것도 풀지 않음")
     man = json.loads(mp.read_text(encoding="utf-8"))
-    names = [n for n in man["repos"] if not a.only or n in a.only.split(",")]
-    dst.mkdir(parents=True, exist_ok=True)
+    wanted = [x for x in a.only.split(",") if x] if a.only else []
+    unknown = [x for x in wanted if x not in man["repos"]]
+    if unknown:
+        return fail("--only 에 manifest 에 없는 이름이 있음 — 아무것도 풀지 않음", unknown=len(unknown))
+    names = [n for n in man["repos"] if not wanted or n in wanted]
+    if not names:
+        return fail("복원할 저장소가 0개 — 성공 표식을 만들지 않음")
+    if dst.exists() and (not dst.is_dir() or any(dst.iterdir())):
+        return fail("복원 폴더가 비어 있지 않음 — 덮어쓰지 않음")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    stage = dst.parent / f".{dst.name}.dr-stage-{os.getpid()}"  # 같은 디스크 안 임시 폴더: 마지막에 통째로 한 번에 옮김
     t0 = time.time()
     res = []
     ledger = None
-    with tempfile.TemporaryDirectory() as tmp:
-        identity = Path(a.identity)
-        if a.unlock_once and is_encrypted_identity(identity):
-            identity = unlock_once(identity, tmp)
-        for n in names:
-            r = restore_one(n, man["repos"][n], src, dst, identity, tmp)
-            if r["ok"] and n == LEDGER_REPO and man.get("ledger"):
-                got = ledger_head(dst / f"{n}.git")
-                ledger = {**man["ledger"], "restored_lines": (got or {}).get("lines"), "restored_head_hash": (got or {}).get("head_hash")}
-                if man["ledger"].get("lines") is not None and got != {k: man["ledger"].get(k) for k in ("lines", "head_hash")}:
-                    r = {**r, "ok": False, "why": "복원한 원장 줄 수·마지막 hash 가 manifest 와 다름"}
-            if r["ok"] and a.remote_compare:
-                try:
-                    r["drift"] = remote_drift(man["owner"], n, man["repos"][n]["refs"])
-                except subprocess.CalledProcessError:
-                    r["drift"] = "UNKNOWN"
-            res.append(r)
-    ok = all(r["ok"] for r in res) and len(res) == len(names)
-    marker = {"restored_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "backup_created_at": man["created_at"],
-              "manifest_sha256": a.manifest_sha.lower(), "ledger": ledger, "repos_ok": sum(r["ok"] for r in res), "repos": len(names), "ok": ok}
-    (dst / "restore.json").write_text(json.dumps(marker, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(json.dumps({"ok": ok, "seconds": round(time.time() - t0, 2), "ledger": ledger, "results": res}, ensure_ascii=False))
+    try:
+        stage.mkdir()
+        with tempfile.TemporaryDirectory() as tmp:
+            identity = Path(a.identity)
+            if a.unlock_once and is_encrypted_identity(identity):
+                identity = unlock_once(identity, tmp)
+            for n in names:
+                r = restore_one(n, man["repos"][n], src, stage, identity, tmp)
+                if r["ok"] and n == man.get("ledger", {}).get("repo") and man["ledger"].get("lines") is not None:
+                    got = ledger_head(stage / f"{n}.git", man["ledger"].get("path"))
+                    ledger = {**man["ledger"], "restored_lines": (got or {}).get("lines"), "restored_head_hash": (got or {}).get("head_hash")}
+                    if got != {k: man["ledger"].get(k) for k in ("lines", "head_hash")}:
+                        r = {**r, "ok": False, "why": "복원한 원장 줄 수·마지막 hash 가 manifest 와 다름"}
+                if r["ok"] and a.remote_compare:
+                    try:
+                        r["drift"] = remote_drift(man["owner"], n, man["repos"][n]["refs"])
+                    except subprocess.CalledProcessError:
+                        r["drift"] = "UNKNOWN"
+                res.append(r)
+        ok = all(r["ok"] for r in res) and len(res) == len(names)
+        if ok:
+            marker = {"restored_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "backup_created_at": man["created_at"],
+                      "manifest_sha256": a.manifest_sha.lower(), "ledger": ledger, "repos_ok": len(res), "repos": len(names), "ok": True}
+            (stage / "restore.json").write_text(json.dumps(marker, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            if dst.exists():
+                dst.rmdir()  # 비어 있음을 위에서 확인
+            os.replace(stage, dst)  # 한 번에 게시: 실패하면 dst 는 생기지 않는다. restore.json 이 있으면 끝까지 성공한 것
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    print(json.dumps({"ok": ok, "seconds": round(time.time() - t0, 2), "ledger": ledger, "published": bool(ok), "results": res}, ensure_ascii=False))
     return 0 if ok else 1
 
 

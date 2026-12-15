@@ -4,7 +4,7 @@
 표준 라이브러리 + git + age 만 쓴다 (Windows 의 Git Bash·PowerShell 에서도 같은 명령).
 
   python dr_backup.py --repos repos.txt --cache MIRRORS --out OUT --recipient age1...   [--no-fetch]
-    repos.txt : 한 줄에 저장소 이름 하나 (owner 는 --owner, 기본 lsyzxc123-tech)
+    repos.txt : 한 줄에 저장소 이름 하나 (owner 는 --owner). 실제 목록 파일은 공개 저장소에 두지 않는다 (repos.sample.txt 참고)
     MIRRORS   : git clone --mirror 사본을 두는 곳 (다음 회차엔 fetch 만 → 빠름)
     OUT       : <이름>.bundle.age 와 manifest.json 을 쓰는 곳 (평문 번들은 여기 한 번도 안 씀 — USB 를 바로 OUT 으로 써도 됨)
     --recipient: age 공개키 (비밀키는 이 기계에 두지 않는 것이 원칙 → 오프라인 매체에만)
@@ -23,13 +23,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 VERSION = "dr-backup/1"
-LEDGER_REPO = "ai-hq-inbox"  # 승인 원장이 있는 저장소. 복구 때 기준점(ledger.py anchor --init-n/--init-hash)을 manifest 에서 옮겨 적는다
 
 
-def ledger_head(gitdir):
-    """백업하는 시점 main 의 ledger.jsonl → {"lines": N, "head_hash": 마지막 줄 hash}. 못 읽으면 None (백업은 계속)."""
+def ledger_head(gitdir, path):
+    """백업하는 시점 main 의 원장 파일(path) → {"lines": N, "head_hash": 마지막 줄 hash}. 못 읽으면 None (백업은 계속).
+    복구 때 기준점(ledger.py anchor --init-n/--init-hash)을 manifest 에서 옮겨 적는다. 저장소 이름·파일 경로는 실행 인자로만 받는다."""
     try:
-        txt = sh(["git", "--git-dir", str(gitdir), "show", "refs/heads/main:ledger.jsonl"])
+        txt = sh(["git", "--git-dir", str(gitdir), "show", f"refs/heads/main:{path}"])
         rows = [l for l in txt.splitlines() if l.strip()]
         return {"lines": len(rows), "head_hash": json.loads(rows[-1])["hash"]} if rows else {"lines": 0, "head_hash": None}
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError):
@@ -74,12 +74,16 @@ def mirror(owner, name, cache, fetch):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--repos", required=True)
-    ap.add_argument("--owner", default="lsyzxc123-tech")
+    ap.add_argument("--owner", required=True, help="저장소 소유자(GitHub 계정/조직) 이름")
+    ap.add_argument("--ledger-repo", default=None, help="승인 원장이 있는 저장소 이름(--repos 목록 안). 주면 manifest 에 원장 줄 수·hash 를 적음")
+    ap.add_argument("--ledger-path", default=None, help="그 저장소 안의 원장 파일 경로")
     ap.add_argument("--cache", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--recipient", required=True, help="age 공개키 age1…")
     ap.add_argument("--no-fetch", action="store_true")
     a = ap.parse_args(argv)
+    if bool(a.ledger_repo) != bool(a.ledger_path):
+        raise SystemExit("--ledger-repo 와 --ledger-path 는 같이 준다")
     if not a.recipient.startswith("age1"):
         raise SystemExit("--recipient 는 age 공개키(age1…)만. 비밀번호 방식은 쓰지 않음")
     cache, out = Path(a.cache), Path(a.out)
@@ -106,8 +110,8 @@ def main(argv=None):
         man["repos"][n] = {"bundle_sha256": psha, "bundle_bytes": psize, "enc_sha256": sha256_file(enc),
                            "enc_bytes": enc.stat().st_size, "refs": refs, "refs_sha256": refs_digest(refs),
                            "seconds": round(time.time() - t, 2)}
-        if n == LEDGER_REPO:
-            man["ledger"] = {"repo": n, "path": "ledger.jsonl", **(ledger_head(g) or {"lines": None, "head_hash": None})}
+        if a.ledger_repo and n == a.ledger_repo:
+            man["ledger"] = {"repo": n, "path": a.ledger_path, **(ledger_head(g, a.ledger_path) or {"lines": None, "head_hash": None})}
         print(f"{n}: refs {len(refs)} · {psize/1e6:.1f}MB · {man['repos'][n]['seconds']}s", file=sys.stderr)
     man["seconds_total"] = round(time.time() - t0, 2)
     mp = out / "manifest.json"
