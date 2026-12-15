@@ -159,6 +159,53 @@ class Build(unittest.TestCase):
         self.assertEqual(g["group"], "approved")
         self.assertIn("서명 없음(채팅 인용만)", g["flags"])
 
+    # ---- 대기 5종 (사용자 12-15): 🔴 만 대표 결정, 나머지는 AI 내부 대기 ----
+    def wait(self, prs, todos="", led=None, gpt=None, freezes=None):
+        m = aq.build(prs, {}, todos, led or [], now=NOW, gpt=gpt, freezes=freezes)
+        return rows_by(m), m
+
+    def test_wait_kinds_from_structured_sources(self):
+        t = "| 지금 | #300 승인 여부 | ai-hq | |\n"
+        gpt = {"rows": {"ai-hq#301": {"verdict": "HOLD", "sha": H1}}, "pending": {"ai-hq#302": {"sha": H1, "request": "X"}}}
+        prs = [pr("ai-hq", 300), pr("ai-hq", 301, ), pr("ai-hq", 302), pr("ai-hq", 303, draft=True), pr("ai-hq", 304), pr("ai-hq", 305)]
+        t += "| 지금 | #301 승인 | ai-hq | |\n| 지금 | #302 승인 | ai-hq | |\n"
+        r, m = self.wait(prs + [pr("ai-hq", 306)], t, [ledger("ai-hq#305")], gpt)
+        self.assertEqual(r[("ai-hq", 300)]["wait"], "ceo")
+        self.assertEqual(r[("ai-hq", 301)]["wait"], "prior")   # GPT HOLD(이 HEAD) → 수정 뒤
+        self.assertEqual(r[("ai-hq", 302)]["wait"], "gpt")
+        self.assertEqual(r[("ai-hq", 303)]["wait"], "prior")   # 초안
+        self.assertEqual(r[("ai-hq", 304)]["wait"], "unknown")  # 근거 없음 = 대표 결정으로 추측하지 않음
+        self.assertEqual(r[("ai-hq", 305)]["wait"], "auto")    # 승인됨 → 자동 실행
+        self.assertEqual((m["waits"]["ceo"], m["waits"]["unknown"]), (1, 2))  # 대표 결정은 근거 있는 #300 하나, 근거 없는 #304·#306 은 분류 안 됨
+        self.assertEqual(sorted(k for k, v in r.items() if aq.waiting(v)), [("ai-hq", 300), ("ai-hq", 304), ("ai-hq", 306)])
+
+    def test_only_ceo_and_unknown_count_as_waiting_on_ceo(self):
+        r, _ = self.wait([pr("a", 1, draft=True), pr("a", 2)], "", [])
+        self.assertFalse(aq.waiting(r[("a", 1)]))   # 초안 = AI 내부
+        self.assertTrue(aq.waiting(r[("a", 2)]))    # 모름은 숨기지 않음
+
+    def test_explicit_tag_decides_unless_ledger_fact_overrides(self):
+        t = "| 지금 | #1 승인 [대기:외부] | a | |\n| 지금 | #2 승인 [대기:GPT] | a | |\n| 지금 | #3 승인 [대기:대표] | a | |\n| 지금 | #4 승인 [대기:자동] | a | |\n"
+        r, _ = self.wait([pr("a", n) for n in (1, 2, 3, 4)], t, [ledger("a#4", decision="거절")])
+        self.assertEqual([r[("a", n)]["wait"] for n in (1, 2, 3)], ["external", "gpt", "ceo"])
+        self.assertEqual(r[("a", 4)]["wait"], "none")   # 원장의 거절이 꼬리표보다 앞
+
+    def test_expired_approval_goes_back_to_ceo(self):
+        r, _ = self.wait([pr("a", 1, head=H2)], "", [ledger("a#1")])
+        self.assertEqual(r[("a", 1)]["wait"], "ceo")
+
+    def test_freeze_and_external_words(self):
+        t = "| 12-19 판정 뒤 | #1 승인 | a | |\n| 지금 | #2 A1 접근 권한 뒤 승인 | a | |\n"
+        fz = {"items": [{"id": "f", "name": "동결", "until": "2099-01-01", "prs": ["a#3"]}]}
+        r, _ = self.wait([pr("a", 1), pr("a", 2), pr("a", 3)], t, [], freezes=fz)
+        self.assertEqual(r[("a", 1)]["wait"], "prior")
+        self.assertEqual(r[("a", 2)]["wait"], "external")
+        self.assertEqual(r[("a", 3)]["wait"], "prior")
+
+    def test_failed_lookup_is_external_wait(self):
+        m = aq.build([], {"x": "RuntimeError"}, "", [], now=NOW)
+        self.assertEqual(m["rows"][0]["wait"], "external")
+
     def test_expired_needs_reapproval_so_it_waits(self):
         r = rows_by(aq.build([pr("r", 1, head=H2)], {}, "", [ledger("r#1")], now=NOW))[("r", 1)]
         self.assertEqual(r["group"], "expired")
