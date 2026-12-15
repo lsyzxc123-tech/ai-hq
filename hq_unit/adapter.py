@@ -119,7 +119,7 @@ class UnitAdapter:
         if task["unit"] != p.unit:
             return "wrong_unit", "task is for another unit"
         if p.status != "active":
-            return "unit_not_active", "registry status is " + str(p.status)
+            return "unit_not_active", "registry status is " + str(p.status)[:60]
         if self.link() != "connected":
             return "unit_not_linked", "link is %s" % self.link()
         h = self.handlers.get(task["kind"])
