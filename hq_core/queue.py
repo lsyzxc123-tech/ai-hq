@@ -853,6 +853,37 @@ class Queue:
                 WHERE session=? AND state IN ('active','draining') AND heartbeat>?""",
                 (session,session,now-WORKER_TTL)).rowcount)
 
+    def purge_workers(self, older_than_ms):
+        """Delete worker rows that are stopped or lost and silent for `older_than_ms`; returns how many.
+
+        The table otherwise grows by one row per registration for ever. Rows that still own a running job,
+        and live ones, are never touched. Job history is not affected (finished jobs keep no worker)."""
+        if type(older_than_ms) is not int or older_than_ms < WORKER_TTL:
+            raise ValueError("retention must be an integer of at least the worker TTL")
+        with self.transaction():
+            now = self._now()
+            if self._halted() or self._uncontrolled():
+                return 0  # no cleanup against a suspect clock (or outside the Controller)
+            old = """SELECT session FROM workers WHERE state IN ('stopped','lost') AND heartbeat<=?
+                     AND NOT EXISTS (SELECT 1 FROM jobs WHERE worker=workers.session AND state='running')"""
+            self.db.execute("DELETE FROM worker_principals WHERE session IN (" + old + ")", (now - older_than_ms,))
+            return self.db.execute("DELETE FROM workers WHERE session IN (" + old + ")",
+                                   (now - older_than_ms,)).rowcount
+
+    def retention_report(self, older_than_ms):
+        """Read-only: how many finished jobs (and their events) are older than the retention, and the table sizes.
+        Nothing is deleted here: removing job history needs an approved export-then-delete procedure."""
+        if type(older_than_ms) is not int or older_than_ms <= 0:
+            raise ValueError("retention must be a positive integer")
+        cutoff = self._now() - older_than_ms
+        jobs = self.db.execute("""SELECT count(*) FROM jobs WHERE state IN ('succeeded','failed','cancelled')
+            AND due<=? AND NOT EXISTS (SELECT 1 FROM dependencies d JOIN jobs c ON c.id=d.job
+                WHERE d.parent=jobs.id AND c.state NOT IN ('succeeded','failed','cancelled'))""", (cutoff,)).fetchone()[0]
+        return {"jobs_total": self.db.execute("SELECT count(*) FROM jobs").fetchone()[0],
+                "finished_older_than_retention": jobs,
+                "events": self.db.execute("SELECT count(*) FROM events").fetchone()[0],
+                "workers": self.db.execute("SELECT count(*) FROM workers").fetchone()[0]}
+
     def worker_status(self, session):
         rows = self.db.execute("""SELECT w.*, j.id AS job FROM workers w
             LEFT JOIN jobs j ON j.worker=w.session AND j.state='running' WHERE w.session=? ORDER BY j.id""",
