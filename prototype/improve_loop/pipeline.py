@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import isolate  # noqa: E402
 import loop  # noqa: E402
 
 HQ = Path(__file__).resolve().parents[2]
@@ -74,11 +75,23 @@ def real_ports(p318, p322, sibling_root):
     """고정 HEAD 작업 폴더(#318 성숙도, #322 회귀)의 실제 코드를 읽어 연결. 쓰기 없음."""
     sys.path.insert(0, str(Path(p322) / "tools" / "regress"))
     mat = _load(Path(p318) / "dashboard" / "maturity.py", "maturity_pinned")
-    imp, mut, risk, done = (_load(Path(p322) / "tools" / "regress" / f"{n}.py", f"regress_{n}") for n in ("impact", "mutate", "risk", "donecheck"))
+    imp, risk, done = (_load(Path(p322) / "tools" / "regress" / f"{n}.py", f"regress_{n}") for n in ("impact", "risk", "donecheck"))
+    tool = str(Path(p322).resolve() / "tools" / "regress")
+
+    def isolated_mutate(r, src, n):
+        """결함 삽입은 후보 시험을 실제로 실행하므로 파일·네트워크 경계 안에서만 돌린다 (도구 폴더는 읽기 전용으로만 보임)."""
+        if not isolate.available():
+            return {"status": "ISOLATION_UNAVAILABLE", "score": None}
+        p = isolate.run(r, ["python3", "-I", "/regress/regress.py", "mutate", "/work", src, str(n)], ro_binds={"/regress": tool}, timeout=300)
+        try:
+            out = json.loads(p.stdout)
+        except ValueError:
+            return {"status": "TOOL_ERROR", "score": None, "why": p.stderr[-120:]}
+        return out
     return Ports(
         maturity=lambda root: mat.evaluate(root=root or sibling_root, churn_on=False),
         claim=mat.claim_check, impact=lambda r, ch: imp.impact(r, ch),
-        mutate=lambda r, s, n: mut.run(r, s, n), risk=risk.classify, donecheck=done.check, source="pinned-real")
+        mutate=isolated_mutate, risk=risk.classify, donecheck=done.check, source="pinned-real")
 
 
 def mock_ports():
@@ -144,17 +157,46 @@ def opportunities_from_flow_report(report):
             for (u, st, r), v in sorted(groups.items())]
 
 
+SECRET_NAME = __import__("re").compile(r"(^|/)(\.env[^/]*|.*\.(pem|key|p12|pfx)|id_(rsa|ed25519|ecdsa)|credentials[^/]*|.*secret.*|.*token.*)$", __import__("re").I)
+
+
+class TrackedListUnavailable(Exception):
+    pass
+
+
+def export_tracked(base, dst):
+    """git 이 추적하는 파일만 새 폴더로 내보낸다 (미추적 파일·.git·비밀 이름 제외, 링크 제외). 목록을 못 얻으면 대체 복사 없이 중단."""
+    try:
+        out = subprocess.run(["git", "-C", str(base), "-c", "core.quotepath=false", "ls-files", "-z"], capture_output=True, text=True,
+                             check=True, timeout=60, env=clean_env(dst)).stdout
+    except Exception as e:
+        raise TrackedListUnavailable(type(e).__name__)
+    n = 0
+    for f in (x for x in out.split("\0") if x):
+        src, to = Path(base) / f, Path(dst) / f
+        if SECRET_NAME.search(f) or src.is_symlink() or not src.is_file():
+            continue
+        to.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(src, to); n += 1
+    return n
+
+
+_SANDBOXES = []
+
+
 def sandbox(base, tag):
     d = Path(tempfile.mkdtemp(prefix=f"improve-{tag}-"))
-    shutil.copytree(base, d / "r")
-    r = d / "r"
-    _git(r, "checkout", "-q", "-b", f"cand-{tag}", env_home=d)
+    _SANDBOXES.append(d)
+    r = d / "r"; r.mkdir()
+    export_tracked(base, r)
+    _git(r, "init", "-q", "-b", f"cand-{tag}", env_home=d)
+    _git(r, "-c", "user.email=a@b", "-c", "user.name=x", "add", "-A", env_home=d)
+    _git(r, "-c", "user.email=a@b", "-c", "user.name=x", "commit", "-qm", "base", env_home=d)
     return r
 
 
 def run_tests(r):
-    p = subprocess.run([sys.executable, "-I", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"], cwd=r, capture_output=True, text=True,
-                       timeout=120, env=clean_env(Path(r).parent))
+    """후보 시험 실행은 격리 안에서만 (네트워크 없음·호스트 파일 안 보임). 격리가 없으면 호출 전에 이미 중단됨."""
+    p = isolate.run(r, ["python3", "-I", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"], timeout=120)
     last = [l for l in p.stderr.splitlines() if l.startswith("Ran ")]
     return p.returncode == 0, (last[0] if last else p.stderr[-120:])
 
@@ -170,7 +212,17 @@ def review_request(cand, head, grade):
             "targets: lsyzxc123-tech/ai-hq#0@%s\n```\n\n후보 %s (%s 등급) 독립 검토 요청. 물을 것: 차단 사유, 승인 필요 여부.\n" % (cand["id"].upper(), head.ljust(40, "0"), cand["id"], grade))
 
 
-def process(cand, base_repo, ports, reviewer, ledger, inbox, tried=None, claim=("hq", "SYNTHETIC_PASS"), seed=1):
+def process(*a, **k):
+    """_process 를 부르고, 이번에 만든 샌드박스 폴더는 결과와 상관없이 지운다(증거는 원장에 해시로 남음)."""
+    n = len(_SANDBOXES)
+    try:
+        return _process(*a, **k)
+    finally:
+        while len(_SANDBOXES) > n:
+            shutil.rmtree(_SANDBOXES.pop(), ignore_errors=True)
+
+
+def _process(cand, base_repo, ports, reviewer, ledger, inbox, tried=None, claim=("hq", "SYNTHETIC_PASS"), seed=1):
     """한 후보를 끝까지. 돌려주는 값 = 마지막 상태 + 이유. 중간에 막히면 그 단계에서 멈추고 원장에 이유를 남긴다."""
     key = f'{cand["target"]}|{cand["direction"]}'
     rec = {"id": cand["id"], "key": key, "target": cand["target"], "status": "PROPOSED", "week": 0}
@@ -192,8 +244,13 @@ def process(cand, base_repo, ports, reviewer, ledger, inbox, tried=None, claim=(
     if not (low > 0 and mean >= prereg["min_effect"]):
         return stop("REJECTED", "격리 평가 효과 부족", f"효과 {mean:.3f} 하한 {low:.3f}")
     assert loop.sha(prereg) == rec["prereg_sha"]
-    # 샌드박스 구현 (운영 저장소는 건드리지 않음)
-    r = sandbox(base_repo, cand["id"])
+    # 샌드박스 구현 (운영 저장소는 건드리지 않음). 경계를 못 만들면 아무것도 실행하지 않는다.
+    if not isolate.available():
+        return stop("HOLD_NO_ISOLATION", "격리 실행 불가(Linux 사용자 네임스페이스 필요) — 후보 시험을 실행하지 않음", "격리 가능한 환경에서 다시")
+    try:
+        r = sandbox(base_repo, cand["id"])
+    except TrackedListUnavailable as e:
+        return stop("HOLD_NO_TRACKED_LIST", f"추적 파일 목록을 못 얻음({e}) — 대체 복사 없이 중단", "git 저장소에서만 후보를 만든다")
     f = r / cand["file"]
     f.write_text(f.read_text().replace(cand["old"], cand["new"]))
     ok, ran = run_tests(r)

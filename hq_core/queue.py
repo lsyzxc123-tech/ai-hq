@@ -43,6 +43,7 @@ WORKER_SCHEMA = (
     "CREATE TABLE budgets (job INTEGER PRIMARY KEY REFERENCES jobs, attempts INTEGER NOT NULL CHECK(attempts BETWEEN 1 AND 16))",
 )
 WORKER_TTL = 30_000
+SCAN_CAP = 256  # rows the claim scan reads before falling back to a full sort
 
 # Phase 1B-3: wall-clock anomaly guard. One row records the last wall/monotonic/boot observation.
 CLOCK_SCHEMA = (
@@ -686,11 +687,7 @@ class Queue:
             for _ in range(64):
                 # A candidate the hook declines without moving it (e.g. not for this worker) is skipped,
                 # so it cannot hide the work behind it from this claim.
-                row = self.db.execute("""SELECT j.* FROM jobs j LEFT JOIN task_options o ON o.job=j.id
-                    WHERE j.state IN ('queued','retry_wait') AND j.due<=? AND NOT EXISTS
-                    (SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.job=j.id AND p.state!='succeeded')
-                    AND j.id NOT IN (SELECT value FROM json_each(?)) AND """ + self._claim_filter() + """
-                    ORDER BY j.due-coalesce(o.priority,0)*1000,j.id LIMIT 1""", (now, json.dumps(skipped))).fetchone()
+                row = self._best_ready(now, skipped)
                 if row is None or self._authorize_claim(row, worker, now) is None:
                     break
                 skipped.append(row["id"])
@@ -704,6 +701,47 @@ class Queue:
             self._event(row["id"], row["state"], "running", generation, now, "claimed")
             self._claimed(row["id"], generation, now)
             return row["id"], worker, generation, json.loads(row["payload"])["value"]
+
+    def _best_ready(self, now, skipped):
+        """The ready job with the smallest (due - 1000*priority, id), without sorting the backlog.
+
+        Priority is 0..9, so a job's key is at least due-9000. Rows are read in (due, id) order from the
+        ready_jobs index (one cursor per state, merged) and the scan stops once a row's due-9000 is past
+        the best key found: no later row can beat it. Same winner as ORDER BY key,id; cost is the rows
+        within 9 s of the oldest ready job instead of the whole backlog."""
+        sql = ("SELECT j.*, coalesce(o.priority,0) AS prio FROM jobs j LEFT JOIN task_options o ON o.job=j.id "
+               "WHERE j.state=? AND j.due<=? AND NOT EXISTS "
+               "(SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.job=j.id AND p.state!='succeeded') "
+               "AND j.id NOT IN (SELECT value FROM json_each(?)) AND " + self._claim_filter() +
+               " ORDER BY j.due,j.id")
+        encoded = json.dumps(skipped)
+        cursors = [self.db.execute(sql, (state, now, encoded)) for state in ("queued", "retry_wait")]
+        best, seen, finished = None, 0, True
+        def merged():
+            heads = [cursor.fetchone() for cursor in cursors]
+            while any(heads):
+                pick = min((i for i, h in enumerate(heads) if h), key=lambda i: (heads[i]["due"], heads[i]["id"]))
+                yield heads[pick]
+                heads[pick] = cursors[pick].fetchone()
+        for row in merged():
+            if best is not None and row["due"] - 9000 > best[0]:
+                break
+            seen += 1
+            if seen > SCAN_CAP:
+                finished = False  # a burst of near-equal due times: let SQL sort it instead
+                break
+            key = (row["due"] - row["prio"] * 1000, row["id"])
+            if best is None or key < (best[0], best[1]):
+                best = (key[0], key[1], row)
+        for cursor in cursors:
+            cursor.close()
+        if finished:
+            return best[2] if best else None
+        return self.db.execute("""SELECT j.* FROM jobs j LEFT JOIN task_options o ON o.job=j.id
+            WHERE j.state IN ('queued','retry_wait') AND j.due<=? AND NOT EXISTS
+            (SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.job=j.id AND p.state!='succeeded')
+            AND j.id NOT IN (SELECT value FROM json_each(?)) AND """ + self._claim_filter() + """
+            ORDER BY j.due-coalesce(o.priority,0)*1000,j.id LIMIT 1""", (now, encoded)).fetchone()
 
     def _claim_filter(self):
         """Extra SQL condition on candidate job j for claim() (a fixed string, never user data). Default: none."""
@@ -814,6 +852,37 @@ class Queue:
                 (SELECT 1 FROM jobs WHERE worker=? AND state='running') THEN 'draining' ELSE 'stopped' END
                 WHERE session=? AND state IN ('active','draining') AND heartbeat>?""",
                 (session,session,now-WORKER_TTL)).rowcount)
+
+    def purge_workers(self, older_than_ms):
+        """Delete worker rows that are stopped or lost and silent for `older_than_ms`; returns how many.
+
+        The table otherwise grows by one row per registration for ever. Rows that still own a running job,
+        and live ones, are never touched. Job history is not affected (finished jobs keep no worker)."""
+        if type(older_than_ms) is not int or older_than_ms < WORKER_TTL:
+            raise ValueError("retention must be an integer of at least the worker TTL")
+        with self.transaction():
+            now = self._now()
+            if self._halted() or self._uncontrolled():
+                return 0  # no cleanup against a suspect clock (or outside the Controller)
+            old = """SELECT session FROM workers WHERE state IN ('stopped','lost') AND heartbeat<=?
+                     AND NOT EXISTS (SELECT 1 FROM jobs WHERE worker=workers.session AND state='running')"""
+            self.db.execute("DELETE FROM worker_principals WHERE session IN (" + old + ")", (now - older_than_ms,))
+            return self.db.execute("DELETE FROM workers WHERE session IN (" + old + ")",
+                                   (now - older_than_ms,)).rowcount
+
+    def retention_report(self, older_than_ms):
+        """Read-only: how many finished jobs (and their events) are older than the retention, and the table sizes.
+        Nothing is deleted here: removing job history needs an approved export-then-delete procedure."""
+        if type(older_than_ms) is not int or older_than_ms <= 0:
+            raise ValueError("retention must be a positive integer")
+        cutoff = self._now() - older_than_ms
+        jobs = self.db.execute("""SELECT count(*) FROM jobs WHERE state IN ('succeeded','failed','cancelled')
+            AND due<=? AND NOT EXISTS (SELECT 1 FROM dependencies d JOIN jobs c ON c.id=d.job
+                WHERE d.parent=jobs.id AND c.state NOT IN ('succeeded','failed','cancelled'))""", (cutoff,)).fetchone()[0]
+        return {"jobs_total": self.db.execute("SELECT count(*) FROM jobs").fetchone()[0],
+                "finished_older_than_retention": jobs,
+                "events": self.db.execute("SELECT count(*) FROM events").fetchone()[0],
+                "workers": self.db.execute("SELECT count(*) FROM workers").fetchone()[0]}
 
     def worker_status(self, session):
         rows = self.db.execute("""SELECT w.*, j.id AS job FROM workers w
