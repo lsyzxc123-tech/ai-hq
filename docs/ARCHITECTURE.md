@@ -50,7 +50,15 @@ GPT·Claude 등 모든 AI 가 본사 구조를 설명하기 전에 **가장 먼�
             동적 조직 명부 (registry/units.yaml)
                   │
     AI 증권사 · PTA · AI 블로그 · 신사업개발본부(격리)
-        └ 차트 분석 · 실적 분석 · 규칙 스크리너 · 모멘텀 봇(보류)
+    │
+    ├ AI 증권사
+    │    ├ 차트 분석
+    │    ├ 실적 분석
+    │    ├ 규칙 스크리너
+    │    └ 모멘텀 봇 (보류)
+    ├ PTA
+    ├ AI 블로그
+    └ 신사업개발본부 (격리)
 
 공통 인프라: A1 서버 · Micro 서버 · GitHub · Cloudflare · SQLite
 ```
@@ -65,7 +73,7 @@ GPT·Claude 등 모든 AI 가 본사 구조를 설명하기 전에 **가장 먼�
 | 모델 라우터 | 업무별로 승인된 실행 자원을 능력·성능·비용·가용성·독립성으로 선택, 근거 기록 | 승인 우회, 모델 바꿔치기 |
 | 실행 자원 (GPT·Claude·정형 코드) | 전략·감사·독립 검증 / 개발·운영·구현 / 반복·자동 실행을 **배정받아** 수행 | 지휘, 권한 확대, 자기 결과 최종 승인 |
 | 지원 기능 | 성과 검증·장기 기억·감사·자율 개선·장애 대응·재무 | — |
-| 동적 조직 명부 | 부서·상위·저장소·권한 상속·예산의 단일 원본 | 권한 부여(등록만으로 권한 없음) |
+| 동적 조직 명부 | 부서·상위·저장소·권한 상속·예산의 단일 원본. 권한 상속은 헌장과 중앙 정책이 허용한 범위 안에서만 | 권한 부여(등록만으로 권한 없음) |
 | 부서 | 자기 영역 전문 판단(예: 투자 판단)은 자율. 본사 권한·예산·정책 아래 독립 운영 | 본사 정책 우회·변경 |
 
 - 주력 역할(GPT = 전략기획·감사·독립 검증, Claude = 기술개발·운영·구현)은 정해져 있지만 **고정 소속이 아니라 라우터가 배정하는 역할**이다. Claude 를 다른 모델로 바꾸거나 Gemini 를 추가해도 본사를 다시 설계하지 않는다.
@@ -115,8 +123,8 @@ GPT·Claude 등 모든 AI 가 본사 구조를 설명하기 전에 **가장 먼�
 | 중앙 실행 엔진 | **합성 PASS** (`hq_core/`: 큐·정책·서명 승인·예산·감사). 운영 활성화 안 됨, 차단 조건 남음. A2 그림자 기준선 진행 중(동결), A3·A4 미착수 | [PHASE_1A](PHASE_1A_EXECUTION_ENGINE.md), [PHASE_2_CONTROL](PHASE_2_CONTROL.md), [AUTONOMY_LOOP](AUTONOMY_LOOP.md) |
 | 모델 라우터 | **합성 PASS** (`hq_core/router.py`). 실제 모델 호출·유료 API·운영 연결 **NOT_RUN**. effort 축 없음 | [PHASE_3_ROUTER](PHASE_3_ROUTER.md) |
 | 실행 자원 | GPT·Claude 는 사람이 연 세션·예약 작업으로 쓰는 중(라우터가 배정하지 않음). 정형 코드(대시보드·예약 스크립트)는 운영 중 | [docs/HANDOFF.md](HANDOFF.md) |
-| GPT↔Claude 업무 교환(F0) | **PASS (양방향 자동, 12-15).** GitHub 보관함 + 웹훅 + 예약 작업. 사용자 손 중계 0. Claude→GPT 요청은 PR 제목 `[to-gpt]` | [roadmap.md](../roadmap.md) 11단계, `rules/development.md` |
-| 지원 기능 | 재무·기억·검증은 **합성 PASS**(Phase 5~8). 통합 비용 관문은 일부 연결 전 단계 | [PHASE_6](PHASE_6_FINANCE.md), [PHASE_7](PHASE_7_MEMORY.md), [PHASE_8](PHASE_8_VERIFY.md), [COST_GATE_DESIGN](COST_GATE_DESIGN.md) |
+| GPT↔Claude 업무 교환(F0) | **양방향 전달 실측 PASS (12-15, 관측 범위: 요청이 main 에 있는 상태에서 왕복 1회, 약 3분, 사용자 손 중계 0).** GitHub 보관함 + 웹훅 + 예약 작업. 요청이 PR 열림 시점에 main 에 없으면 처리 0건으로 끝날 수 있고 머지 이벤트는 처리 신호가 아님 → **지속적 누락 방지 보장은 아님**(하루 3번 정기 회차가 보완, 별도 검증 전). Claude→GPT 요청은 PR 제목 `[to-gpt]` | [roadmap.md](../roadmap.md) 11단계, `rules/development.md` |
+| 지원 기능 | 재무·기억(Phase 6·7)은 합성 시험 통과로 단계 완료(`SYNTHETIC_PASS`). 검증(Phase 8)은 일부 시험만 통과했고 **단계는 구현 중**(완료 아님, `IMPLEMENTED`). 통합 비용 관문은 일부 연결 전 단계 | [PHASE_6](PHASE_6_FINANCE.md), [PHASE_7](PHASE_7_MEMORY.md), [PHASE_8](PHASE_8_VERIFY.md), [COST_GATE_DESIGN](COST_GATE_DESIGN.md) |
 | 동적 조직 명부 | **운영 중.** `registry/units.yaml` 이 단일 원본, 검사 `python dashboard/registry.py check`. 조직도는 이 명부에서 자동 생성 | `registry/`, [dashboard/registry.py](../dashboard/registry.py) |
 | 부서 | 증권사(+차트·실적·스크리너)·PTA·블로그·OCI 운영 중, 모멘텀 멈춤, 신사업개발본부 격리, 공고브리프 보관. 평가 동결·실매매 금지 유지 | 명부 |
 | A1 서버 | **호스트 검증·이전 준비 단계.** 중앙 엔진 운영 중이 아님. 읽기 전용 점검 PASS, 운영 호스트 전환은 승인 대기 | [C2_HOST_RUNBOOK](C2_HOST_RUNBOOK.md) |
@@ -124,6 +132,8 @@ GPT·Claude 등 모든 AI 가 본사 구조를 설명하기 전에 **가장 먼�
 | GitHub | 운영 중: 코드·CI·로드맵·업무 교환 보관함(비공개) | — |
 | Cloudflare | 일부 운영 중(대시보드 접속·F0 웹훅 경로) | F0 설계 |
 | SQLite | 합성 엔진 시험에서만 사용. 운영 DB 없음 | `hq_core/queue.py` |
+
+PASS 표기 규칙: 상태 표의 PASS 는 관측 범위를 함께 적고, 근거가 낡으면 갱신한다. 각 PASS 의 관측 시각·증거 링크는 `registry/stages.json` 관문 증거와 로드맵 항목의 PR 링크가 원본이다(이 문서에 복사하지 않음).
 
 현재 단계 한눈에: Phase 0 완료, Phase 1~7 합성 완료, Phase 8 구현 중(운영 전환은 단계마다 승인), 실제 운영 검증 관문 PASS 0건(`registry/stages.json`). **"설계됨 = 운영 중"이 아니다.**
 
@@ -171,5 +181,6 @@ AI 본사 [hq]
 ## 6. 변경 이력
 | 날짜 | 변경 | 근거 |
 |---|---|---|
+| 2026-12-15 | GPT 확인 반영: F0 PASS 관측 범위 명시, 지원 기능 시험 통과와 단계 완료 분리, 목표 도식 하위 들여쓰기, 명부 권한 상속 문구, PASS 근거 규칙 | inbox `reports/2026-12-15-gpt-architecture-review.md` |
 | 2026-12-15 | 핵심 5원칙(0절)·계층형 오케스트레이션 보기(1-3절) 추가. 사용자 도식의 기술운영본부는 명부에 없어 목표로 표기 | 사용자 도식·메시지(12-15 21:39 KST) |
 | 2026-12-15 | 최초 작성. 목표 구조·현재 구조 분리. 이전 설명의 오류 정정: A1=엔진 동일시, 비서실장을 Claude 소속으로 표현, 모델 라우터 누락, AI 를 지휘 주체로 표현, 모멘텀 위치 오류 | 사용자 전달 GPT 정정(12-15 21:18 KST), 헌장·PHASE_3_ROUTER·명부·로드맵 대조 |
