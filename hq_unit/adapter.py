@@ -79,7 +79,7 @@ class UnitAdapter:
             safe = {"task_id": task.get("task_id") if isinstance(task, dict) and _ident(task.get("task_id")) else "invalid"}
             return self._store(safe, self._result(safe, C.digest(task) if _jsonable(task) else "0" * 64, "refused",
                                                   "contract", "; ".join(errors)[:C.MAX_TEXT], cost=0), replay_key=None)
-        tdigest = C.digest(task)
+        tdigest = C.task_digest(task)
         prev = self._seen.get(task["task_id"])
         if prev is not None:
             if prev[0] == tdigest:

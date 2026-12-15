@@ -326,12 +326,14 @@ class HubIntegration(HubBase):
 
 
 class FlowMapping(unittest.TestCase):
-    D = {"kind": "research", "unit": "securities", "text": "x"}
+    D = {"kind": "research", "unit": "securities", "text": "x", "actions": [], "writes": [], "grade": "B"}
 
     def test_flow_key_is_stable_and_content_bound(self):
         from hq_unit.flow_map import flow_key
         k = flow_key("o-1", "t1", self.D)
-        self.assertRegex(k, r"^flow:o-1:t1:[0-9a-f]{12}$")
+        self.assertRegex(k, r"^flow-o-1-t1-[0-9a-f]{12}$")
+        C.identifier(k)  # the engine alphabet accepts it
+        self.assertRegex(flow_key("o.1:x" + "z" * 30, "t.2:y" + "z" * 30, self.D), r"^flow-o_1_x[z]{15}-t_2_y[z]{11}-[0-9a-f]{12}$")
         self.assertEqual(k, flow_key("o-1", "t1", dict(self.D)))
         self.assertNotEqual(k, flow_key("o-1", "t1", dict(self.D, text="y")))
 
@@ -342,6 +344,8 @@ class FlowMapping(unittest.TestCase):
         r1 = a.execute(mk(self.D))
         self.assertEqual((r1["status"], r1["order_id"], r1["flow_task"], r1["authority"]), ("done", "o-1", "t1", "none"))
         self.assertIs(a.execute(mk(self.D)), r1)
+        later = mk(self.D); later["at"] += 5_000  # retry later = same work, same answer
+        self.assertIs(a.execute(later), r1)
         self.assertIsNot(a.execute(mk(dict(self.D, text="y"))), r1)
         self.assertEqual(len(a.results), 2)
 
@@ -361,6 +365,75 @@ class FlowMapping(unittest.TestCase):
         bad = to_flow_result(a.execute(task_from_flow("o-1", "t2", self.D, "securities", "boom", NOW, max_cost_micro=0)), 8, "calc")
         self.assertEqual((bad["status"], bad["cost"]), ("fail", None))
         self.assertTrue(bad["summary"].startswith("handler_error"))
+
+
+class StatusFleet(unittest.TestCase):
+    LINE = "2026-12-15 20:10 KST | %s | 한 일: 점검 PR #5 | 남은 일: 없음 | 막힌 점: 없음 | 비용: $0"
+
+    def setUp(self):
+        from hq_unit.status_probe import fleet
+        self.frozen = frozen_map(UNITS, FREEZES, date(2026, 12, 15))
+        self.lines = {u["id"]: [self.LINE % u["id"]] for u in UNITS if u["id"] not in ("blog",)}
+        self.fleet = fleet(UNITS, lambda uid: self.lines.get(uid, []), lambda: NOW, frozen=self.frozen)
+
+    def test_every_unit_has_one_adapter_and_only_a_read_handler(self):
+        self.assertEqual(set(self.fleet), {u["id"] for u in UNITS})
+        for a in self.fleet.values():
+            self.assertEqual({k: h.mode for k, h in a.handlers.items()}, {"status": "read"})
+
+    def test_poll_active_ok_inactive_refused_missing_line_failed(self):
+        from hq_unit.status_probe import poll
+        res = poll(self.fleet, NOW)
+        for u in UNITS:
+            r = res[u["id"]]
+            if u["status"] != "active":
+                self.assertEqual(r["reason"], "unit_not_active", u["id"])
+            elif u["id"] == "blog":
+                self.assertEqual(r["reason"], "handler_error", u["id"])  # no line = stale, not "fine"
+            else:
+                self.assertEqual((r["status"], r["cost_micro"]), ("done", 0), u["id"])
+        self.assertEqual(res["securities.chart"]["evidence"], ["chart-ai#5"])
+
+    def test_frozen_units_are_probed_read_only_and_poll_is_idempotent(self):
+        from hq_unit.status_probe import poll
+        self.assertIn("securities", self.frozen)
+        a = poll(self.fleet, NOW)
+        self.assertEqual(a["securities"]["status"], "done")
+        b = poll(self.fleet, NOW + 1000)  # same 5-minute bucket -> replay, no second run
+        self.assertIs(a["securities"], b["securities"])
+        self.assertEqual(len(self.fleet["securities"].results), 1)
+
+    def test_a_line_of_another_unit_is_not_taken(self):
+        from hq_unit.status_probe import poll
+        self.lines["oci"] = [self.LINE % "pta"]
+        self.assertEqual(poll(self.fleet, NOW)["oci"]["reason"], "handler_error")
+
+    def test_unlinked_unit_is_not_probed(self):
+        from hq_unit.status_probe import fleet, poll
+        f = fleet(UNITS, lambda uid: [self.LINE % uid], lambda: NOW, link=lambda uid: None)
+        self.assertTrue(all(r["reason"] in ("unit_not_linked", "unit_not_active") for r in poll(f, NOW).values()))
+
+
+class HexSecret(unittest.TestCase):
+    H = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+
+    def test_token_shapes_always_blocked(self):
+        self.assertTrue(C.has_secret({"k": "ghp_" + "A" * 30}))
+
+    @unittest.skipIf(C._kinds is None, "hex_blob detector arrives with #315 (hq_core.memory_index)")
+    def test_context_free_hex_blob_is_blocked_but_labelled_sha_is_not(self):
+        self.assertTrue(C.has_secret("값 " + self.H))
+        self.assertFalse(C.has_secret("머지 커밋 " + self.H[:40]))
+        r = adapter({"status": Handler("read", lambda p: {"summary": "x " + self.H})}).execute(task())
+        self.assertEqual(r["reason"], "secret_in_output")
+
+    def test_fallback_without_the_detector_keeps_working(self):
+        saved, C._kinds = C._kinds, None
+        try:
+            self.assertFalse(C.has_secret("plain text"))
+            self.assertTrue(C.has_secret("sk-" + "a" * 30))
+        finally:
+            C._kinds = saved
 
 
 class Independence(unittest.TestCase):

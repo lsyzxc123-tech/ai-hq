@@ -38,9 +38,25 @@ def digest(obj):
     return hashlib.sha256(canonical(obj).encode()).hexdigest()
 
 
+def task_digest(task):
+    """Replay identity of a task: everything except `at` (a retry of the same work later is the same task)."""
+    return digest({k: v for k, v in task.items() if k != "at"})
+
+
+try:  # one detector for the whole HQ: the long-memory module (#315) also catches context-free 40/64-hex blobs
+    from hq_core.memory_index import sensitive_kinds as _kinds
+except ImportError:  # until #315 is merged: token-shaped strings only (the 6 patterns above)
+    _kinds = None
+_SECRET_KINDS = {"token", "hex_blob", "secret"}
+
+
 def has_secret(value):
-    """True when a token-shaped string is anywhere in value (names/params/outputs are data, never carried)."""
-    return SECRET_RE.search(canonical(value)) is not None
+    """True when a secret-shaped string is anywhere in value (names/params/outputs are data, never carried).
+    A git SHA written without a 'sha/commit/#PR' word before it is also refused (fail closed, same rule as memory)."""
+    text = canonical(value)
+    if SECRET_RE.search(text):
+        return True
+    return _kinds is not None and bool(_SECRET_KINDS & set(_kinds(text)))
 
 
 def _plain(value, depth=0):

@@ -15,7 +15,7 @@
 | `hq.result.v1` | 부서 → 본사 | 일감 하나에 결과 하나. `status` done/failed/refused/deferred + `reason` 코드 16종, `cost_micro` null = 모름(0 아님), `authority` 항상 `none` |
 | `hq.report.v1` | 부서 → 본사 | 기존 그대로(Hub 가 이미 받음). 어댑터가 결과들에서 만든다. 모르는 비용이 하나라도 있으면 합계 null |
 
-flow/v1 대응(`hq_unit/flow_map.py`, `hq_flow` 는 건드리지 않음): 멱등 키 `flow:{order}:{task}:{digest12}` → `task_id`(해시), 모르는 flow 버전·`UNKNOWN` 비용은 제출 전 거부, 5단계 결과 `{job,task,resource,status ok|fail,summary,evidence,cost,calls}` 변환.
+flow/v1 대응(`hq_unit/flow_map.py`, `hq_flow` 는 건드리지 않음): 멱등 키 최종형 `flow-{order}-{task}-{digest12}`(엔진 identifier 에 ':' 불가, 통합 총괄 12-15) = `task_id`. 같은 규칙을 재서술했고 #329 머지 뒤 `hq_flow.adapters.idem_key` import 로 교체, 모르는 flow 버전·`UNKNOWN` 비용은 제출 전 거부, 5단계 결과 `{job,task,resource,status ok|fail,summary,evidence,cost,calls}` 변환.
 
 ## 3. 관문 순서 (`UnitAdapter.execute`, 예외를 던지지 않음)
 계약 → 부서 일치 → 명부 상태 active → Hub 연결 connected(없으면 닫힘) → 종류 → **trade·monetize 항상 금지**(실매매·수익화) → **동결 부서는 read 만** → write·spend 는 승인 id 필요 → 최악 비용 ≤ `max_cost_micro` → 부서 월 한도(모르는 비용은 최악으로 계산) → 재전송(같은 내용 = 저장된 답, 다른 내용 = `task_id_reused`) → 실행 → 출력 검사(모양·길이·비밀·비용 초과·시간 초과).
@@ -30,7 +30,7 @@ flow/v1 대응(`hq_unit/flow_map.py`, `hq_flow` 는 건드리지 않음): 멱등
 ## 6. 검증 (합성만, 실운영 0)
 | 항목 | 결과 |
 |---|---|
-| 단위·계약·관문·재전송·비용·격리 | PASS 41개 (`test_hq_unit_adapter.py`) |
+| 단위·계약·관문·재전송·비용·격리 | PASS 49개(1개는 #315 머지 뒤 실행) (`test_hq_unit_adapter.py`) |
 | 변이 7종(동결·금지·재전송·비밀·비용 누적·연결·상한 제거) | 7/7 시험이 잡음 |
 | Hub 합성 통합(요청→claim→어댑터→보고 저장·중복·분리 부서·잘못된 서명) | PASS |
 | 전체 `unittest discover` | 2112 OK (skip 2, expected failure 8) |
@@ -39,6 +39,8 @@ flow/v1 대응(`hq_unit/flow_map.py`, `hq_flow` 는 건드리지 않음): 멱등
 ## 7. 한계·남은 일
 - 한 프로세스 안 동기 실행만 가정. 어댑터 재시작 때 재전송 기억은 사라짐 → 영속화는 엔진 멱등 키(Hub)가 1차, 어댑터 기록 저장소는 연결 단계 과제.
 - 핸들러 시간 초과는 사후 판정(중단 못 함). 실제 연결 땐 프로세스 격리 필요.
-- 비밀 탐지는 토큰 모양 6종 정규식(40/64자리 16진수 비밀은 못 잡음 — 장기 기억과 같은 한계).
+- 비밀 탐지는 토큰 모양 정규식 + `hq_core.memory_index.sensitive_kinds`(#315, 맥락 없는 40/64자 hex = hex_blob)를 있으면 재사용(중복 구현 없음). #315 머지 전에는 정규식만. 그래서 SHA 앞에 'sha·커밋·#PR' 낱말 없이 적은 params 는 거부된다(fail closed).
+- 재전송 판정은 `at` 을 뺀 내용 해시(나중에 같은 일 재시도 = 같은 답).
+- `status_probe.py`: 부서별 읽기 전용 status 핸들러 + 전 부서 poll(5분 칸 멱등). 저장소를 열지 않고 호출자가 준 한 줄 보고 원천만 읽음 → 동결 저장소는 읽기도 쓰기도 0.
 - 연결 순서 제안: ① 읽기 전용 `status` 핸들러만 부서별 1개(동결 부서 포함) ② 한 줄 보고(`legacy.line_to_report`)를 어댑터 보고로 교체 — A2 고정 파일 `dashboard/status.py` 는 12-21 판정 뒤 ③ write·spend 핸들러는 승인 관문 뒤.
 - 승인 필요: 실제 연결(부서 저장소에 어댑터 적용)·`status.py` 교체(A2 동결)·Hub 서명 principal 부서별 등록.
