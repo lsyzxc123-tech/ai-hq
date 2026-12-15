@@ -2,11 +2,14 @@
 호스트의 홈·저장소·자격증명 파일·/etc 는 보이지 않고, /proc 은 새 PID 네임스페이스 것만 보인다. 경계를 만들 수 없으면 **실행하지 않는다**(available() 거짓 → 호출자가 중단).
 한계: 같은 커널을 쓰는 네임스페이스라 커널 취약점·CPU/메모리 소비는 못 막는다(rlimit 으로 일부만). 신뢰 못 할 코드를 돌리는 보증이 아니라
 '실수로 호스트 파일·네트워크를 만지지 않게' 하는 층이다."""
-import ctypes
 import os
-import resource
 import subprocess
 import sys
+
+try:                      # 유닉스 전용 모듈. 윈도에선 없어도 가져올 수 있어야 한다(그 환경에선 available() 가 거짓)
+    import resource
+except ImportError:
+    resource = None
 
 _OK = None
 SYSTEM_DIRS = ("bin", "sbin", "lib", "lib64", "lib32")
@@ -49,7 +52,7 @@ def run(workdir, argv, timeout=120, env=None, ro_binds=None, _probe=False):
            *sum([["--ro", x] for x in ro], []), "--", *argv]
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env or {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
-                              preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)))
+                              preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)) if resource else None)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -78,6 +81,7 @@ def _enter(workdir, argv, root, ro=()):
     _mount("-t", "proc", "-o", "nosuid,nodev,noexec", "proc", f"{root}/proc")        # 새 PID 네임스페이스의 /proc (호스트 프로세스는 안 보임; 도구가 중첩 unshare 를 쓰려면 필요)
     os.chdir(root)
     subprocess.run(["pivot_root", ".", "old"], check=True)
+    import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.umount2(b"/old", 2) != 0:
         raise OSError(ctypes.get_errno(), "umount old root")
