@@ -552,6 +552,7 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 @container (max-width:640px){.ds-units{grid-template-columns:repeat(2,minmax(0,1fr))}.hq-core{width:56px;height:56px}.hq-core i+i{inset:7px}.hq-core b{inset:19px}.hq-head{padding-top:44px;gap:2px}.hq-head .hq-title{font-size:26px}.hq-eyebrow{display:none}.ds-u{min-height:84px;padding:10px}}
 .hq-why{font-size:12px;color:var(--ds-fg-3);font-weight:400}
 .hq-how{margin-top:4px}.hq-how>summary{font-size:12px;color:var(--ds-accent);min-height:28px}.hq-how .hq-small{white-space:pre-wrap;margin-top:4px}
+.ds-quick{display:flex;gap:8px}.ds-quick input{flex:1;min-width:0;min-height:44px;font:inherit;font-size:16px;padding:0 12px;border-radius:10px;border:1px solid var(--ds-line-2);background:var(--ds-bg);color:var(--ds-fg)}
 </style>
 
 <div class='hq'>
@@ -577,6 +578,8 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 <div class='ds-one'>
 <section class='hq-card'><div class='hq-h'><h2>긴급한 문제</h2><p class='hq-small'>위험 먼저 · 상위 3건</p></div><div data-draw='urgent' data-source='alerts runs leaks actions_usage tokens prs costs built'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>부서</h2><p class='hq-small'>카드를 누르면 부서 상세</p></div><div class='ds-units' data-draw='unitCards' data-source='units runs repos costs prs roadmap_projects project_status'></div></section>
+<section class='hq-card'><div class='hq-h'><h2>서버·예약</h2><p class='hq-small'>돌아가는지 한눈에</p></div><div class='ds-srv' data-draw='servers' data-source='alerts runs built'></div></section>
+<section class='hq-card'><div class='hq-h'><h2>비서</h2><p class='hq-small'>한 줄로 지시하기</p></div><form class='ds-quick' id='quickAsk'><input id='quickText' maxlength='2000' placeholder='비서에게 한 줄로 말하기' aria-label='비서에게 한 줄로 말하기'><button class='hq-btn' type='submit'>입력 화면으로</button></form></section>
 </div>
 <details class='hq-fold ds-detail'><summary>더 보기: 개발 단계 · 자율 운영 · 부서 표 · 지시 · 오래된 승인</summary>
 <div class='ds-grid'>
@@ -584,7 +587,7 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 <section class='hq-card'><div class='hq-h'><h2>개발 단계</h2><p class='hq-small'>AI Enterprise OS · 칸 = 완료 항목 비율</p></div><div data-draw='phases' data-source='stages gates cutover built'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>자율 운영</h2><p class='hq-small'>단계별 상태와 실제 결과</p></div><div data-draw='autonomy' data-source='stages gates built'></div></section>
 <section class='hq-card ds-span2'><div class='hq-h'><h2>부서 상태</h2><p class='hq-small'>줄을 누르면 그 부서만 봄 · 부서는 명부에서</p></div><div data-draw='matrix' data-source='units runs repos project_status roadmap_projects costs prs built cost_unknown'></div></section>
-<section class='hq-card'><div class='hq-h'><h2>지시</h2><p class='hq-small'>통합 채팅 입구</p></div><div class='ds-chat' data-draw='chatEntry' data-source='orders built'></div></section>
+<section class='hq-card'><div class='hq-h'><h2>비서</h2><p class='hq-small'>최근 지시</p></div><div class='ds-chat' data-draw='chatEntry' data-source='orders built'></div></section>
 </div>
 <section class='hq-card'>
   <div class='hq-h'><h2>가장 오래 기다린 승인</h2><p class='hq-small'>색 = 기다린 날수</p></div>
@@ -795,7 +798,7 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 <nav class='hq-nav' aria-label='화면 나누기'>
   <div class='hq-brand'>AI 본사</div>
   <button type='button' class='hq-tab' data-v='summary'><svg viewBox='0 0 24 24' aria-hidden='true'><rect x='3' y='3' width='7' height='7' rx='1.5'/><rect x='14' y='3' width='7' height='7' rx='1.5'/><rect x='3' y='14' width='7' height='7' rx='1.5'/><rect x='14' y='14' width='7' height='7' rx='1.5'/></svg><span>요약</span></button>
-  <button type='button' class='hq-tab' data-v='orders'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M4 5h16v11H9l-5 4z'/></svg><span>지시</span></button>
+  <button type='button' class='hq-tab' data-v='orders'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M4 5h16v11H9l-5 4z'/></svg><span>비서</span></button>
   <button type='button' class='hq-tab' data-v='approve'><svg viewBox='0 0 24 24' aria-hidden='true'><circle cx='12' cy='12' r='9'/><path d='M8 12.5l3 3 5-6'/></svg><span>승인</span><span class='hq-tbadge' data-draw='navBadge' data-source='pr_waiting'></span></button>
   <button type='button' class='hq-tab' data-v='road'><svg viewBox='0 0 24 24' aria-hidden='true'><circle cx='6' cy='18' r='2'/><circle cx='18' cy='6' r='2'/><path d='M6 16V9a3 3 0 0 1 3-3h7'/></svg><span>로드맵</span></button>
   <button type='button' class='hq-tab' data-v='org'><svg viewBox='0 0 24 24' aria-hidden='true'><rect x='9' y='3' width='6' height='5' rx='1'/><rect x='3' y='16' width='6' height='5' rx='1'/><rect x='15' y='16' width='6' height='5' rx='1'/><path d='M12 8v4M6 16v-4h12v4'/></svg><span>조직도</span></button>
@@ -2506,6 +2509,35 @@ hq('unitCards', (el) => {
     if (i.lim > 0) { const b = mk('div', 'br'); const f = mk('i'); f.style.width = Math.min(100, i.sum / i.lim * 100) + '%'; if (i.sum > i.lim) f.classList.add('over'); b.append(f); c.append(b); }
     c.onclick = () => openUnit(u, c); return c;
   }));
+});
+
+// 요약의 한 줄 입력: 보내지 않고 '비서' 화면 입력칸에 옮겨 줌 (보내기·승인 동작은 그 화면 그대로)
+document.addEventListener('submit', (e) => {
+  if (!e.target || e.target.id !== 'quickAsk') return; e.preventDefault();
+  const v = document.getElementById('quickText').value; setView('orders'); window.scrollTo(0, 0);
+  const t = document.getElementById('askText'); if (t) { t.value = v; t.focus(); }
+});
+
+// ---- 서버·예약: 지금 읽을 수 있는 값만 실제로, 못 읽는 것은 '확인 안 됨 + 이유'. 새 비밀값·권한 없음, IP 같은 접속 정보는 표시하지 않음 ----
+hq('servers', (el) => {
+  const bt = dget('built'), built = bt && bt[0] ? String(bt[0].built_kst || '') : '';
+  const al = dget('alerts') || [], runs = dget('runs') || [];
+  const missed = al.filter((a) => /예약이 안 돔|예약 미실행/.test(String(a.text)));
+  const hqRun = runs.find((r) => r.repo === 'ai-hq');
+  const rows = [
+    ['GitHub 예약 실행', missed.length ? 'warn' : built ? 'ok' : '', missed.length ? '주의 · 안 도는 곳 ' + missed.length + '곳 (' + missed.map((a) => a.repo).join(', ') + ')' : built ? '정상 · 최근 판정에 안 돈 곳 없음' : '확인 안 됨', built ? built.slice(5, 16) : '—', '저장소마다 정해진 시각에 돌아야 하는 실행'],
+    ['본사 자동 실행(대시보드 갱신)', hqRun && hqRun.state === '초록' ? 'ok' : hqRun ? 'warn' : '', hqRun ? ({ '초록': '정상', '노랑': '주의', '빨강': '실패', '막힘': '막힘' }[hqRun.state] || hqRun.state) : '확인 안 됨', hqRun ? String(hqRun.last_kst || '—') : '—', '이 화면 자료를 만드는 실행'],
+    ['외부 예약(cron-job.org)', '', '확인 안 됨 · 읽는 권한 없음', '—', 'GitHub 예약이 늦을 때 깨우는 외부 시계'],
+    ['Cloudflare Worker(hq 도메인)', '', '확인 안 됨 · 상태를 읽는 연결 없음', '—', '로그인 문·지시 접수 창구'],
+    ['OCI 서버(Micro·A1)', '', '확인 안 됨 · A1 중앙 실행 승인 뒤 단계에서 살아 있음 신호를 붙임', '—', '자동 실행·감시용 서버'],
+    ['Claude 예약 작업', '', '확인 안 됨 · 직접 읽는 연결 없음 (실행 결과로만 간접 확인)', '—', '하루 3번 지시·승인 회차'],
+  ];
+  const ul = mk('ul', 'ds-list');
+  for (const [nm, c, st, at, what] of rows) {
+    const li = mk('li'), t = mk('span', 't'); t.append(mk('b', null, nm), mk('div', 'hq-small', st + ' · ' + what));
+    const m = mk('span', 'm', at); li.append(mk('span', 'dot ' + c), t, m); ul.append(li);
+  }
+  el.replaceChildren(ul, mk('p', 'hq-small', '마지막 확인은 자료를 만든 시각 기준 · 확인 안 됨 = 0이나 정상이 아니라 모른다는 뜻'));
 });
 
 hq('chatEntry', (el) => {
