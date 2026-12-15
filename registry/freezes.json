@@ -30,6 +30,7 @@
   {
    "id": "securities-review-freeze",
    "name": "증권사 재점검 동결",
+   "prs": ["ai-securities-engine#23"],
    "scope": "증권사 agents·prompts·firm 종목 목록 파일 전부(수정·삭제·이름 변경·새 파일). 증권사 엔진 의존성 고정 PR 도 이 날 뒤",
    "since": "2026-11-26",
    "until": "2026-12-19",

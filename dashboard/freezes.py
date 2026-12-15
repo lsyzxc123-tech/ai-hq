@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parent.parent
 PATH = ROOT / "registry" / "freezes.json"
 KEYS = {"id", "name", "scope", "since", "until", "release_condition",
         "source_repo", "source_path", "verified_by", "note"}
+OPTIONAL = {"prs"}  # 선택 칸: 동결 대상 PR 을 구조화해 적음 ["저장소#번호", …]. 승인 대기 화면이 읽음
+PR_REF = re.compile(r"^[\w.-]+#\d{1,5}$")
 ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 NO_FILE = {"project-memory"}  # 원본이 파일이 아닌 곳
@@ -48,8 +50,11 @@ def check(tbl, root=ROOT, siblings=None):
     seen = set()
     for it in items:
         i = it.get("id", "?")
-        if set(it) != KEYS:
-            err.append(f"{i}: 칸이 다름 (빠짐 {sorted(KEYS - set(it))} 더 있음 {sorted(set(it) - KEYS)})")
+        if not KEYS <= set(it) or set(it) - KEYS - OPTIONAL:
+            err.append(f"{i}: 칸이 다름 (빠짐 {sorted(KEYS - set(it))} 더 있음 {sorted(set(it) - KEYS - OPTIONAL)})")
+            continue
+        if "prs" in it and not (isinstance(it["prs"], list) and all(isinstance(x, str) and PR_REF.match(x) for x in it["prs"])):
+            err.append(f"{i}: prs 는 '저장소#번호' 문자열 목록")
             continue
         if not ID.match(i) or i in seen:
             err.append(f"{i}: id 형식 또는 중복")

@@ -69,6 +69,11 @@ class Breaks(unittest.TestCase):
         del t["items"][0]["note"]
         self.assertTrue(freezes.check(t)[0])
 
+    def test_optional_prs_field(self):
+        self.assertFalse(self.mut("revenue-ban", prs=["ai-securities-engine#23"]))
+        self.assertTrue(self.mut("revenue-ban", prs=["잘못"]))
+        self.assertTrue(self.mut("revenue-ban", prs="ai-hq#1"))
+
     def test_duplicate_id(self):
         t = copy.deepcopy(TBL)
         t["items"][1]["id"] = t["items"][0]["id"]

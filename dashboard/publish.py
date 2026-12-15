@@ -94,6 +94,16 @@ def approval_queue_model():
         return None
 
 
+def gpt_reviews_rows():
+    """PR 별 GPT 검토 한 줄(gpt_reviews, 읽기 전용, AI 권고일 뿐 승인 아님). 보관함이 없거나 실패하면 None → 화면은 '미수집'."""
+    try:
+        import gpt_reviews
+        return gpt_reviews.load()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, RecursionError, RuntimeError) as e:
+        print("GPT 검토 줄 만들기 실패:", type(e).__name__)
+        return None
+
+
 def main():
     pw = os.environ.get("HQ_DASHBOARD_PASSWORD", "")
     if len(pw) < 8:
@@ -108,6 +118,9 @@ def main():
     dl = decision_log_rows()
     if dl is not None:
         data["decision_log"] = dl
+    gr = gpt_reviews_rows()
+    if gr is not None:
+        data["gpt_reviews"] = [gr]
     ou = orders_unified_rows()
     if ou is not None:
         data["orders_unified"] = [ou]
