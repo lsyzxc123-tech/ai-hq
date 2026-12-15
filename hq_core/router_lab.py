@@ -193,7 +193,7 @@ def lab_rank(book, resources, tks, task, now, allow_paid, exclude=frozenset(), c
         plan.remove(pick)
         plan.insert(0, pick)
     chain = []
-    any_free = any(r.cost_per_call == 0 for _, r, _ in plan)
+    any_free = any(r.cost_per_call == 0 for r in el)      # engine meaning: ANY eligible free resource, before this gate
     for _, r, info in plan:
         # a paid pick while a free eligible one exists = Router's paid_fallback: a human decides
         info["needs_human"] = bool(r.needs_approval or (r.cost_per_call > 0 and any_free))
