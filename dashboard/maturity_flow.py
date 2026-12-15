@@ -36,14 +36,15 @@ def evidence_from_flow_report(report, observed_at, today):
         return bad("counts 상태 이름 모양 틀림")
     if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in counts.values()):
         return bad("counts 값 틀림")
-    if any(not isinstance(t, dict) or not isinstance(t.get("state"), str) or not t.get("task") for t in tasks):
-        return bad("tasks 항목에 task·state 없음")
+    if any(not isinstance(t, dict) or not isinstance(t.get("state"), str) or not isinstance(t.get("task"), str)
+           or not t["task"] for t in tasks):
+        return bad("tasks 항목의 task·state 는 비어 있지 않은 문자열이어야 함")
     if len({t["task"] for t in tasks}) != len(tasks):
         return bad("tasks 에 같은 업무 id 가 둘")
     by_state = Counter(t["state"] for t in tasks)
     if dict(by_state) != {k: v for k, v in counts.items() if v > 0}:
         return bad("상태별 집계가 tasks 상태와 다름")
-    if not report.get("order_id"):
+    if not isinstance(report.get("order_id"), str) or not report["order_id"]:
         return bad("order_id 없음")
     try:
         at = date.fromisoformat(observed_at)

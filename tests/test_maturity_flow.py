@@ -56,6 +56,25 @@ class FlowEvidence(unittest.TestCase):
         for r in bad:
             self.assertFalse(self.ev(r)["ok"], r)
 
+    def test_non_string_ids_and_states_reject_instead_of_crashing(self):
+        """JSON 컬렉션·숫자·널 ID/state 는 TypeError 가 아니라 정상 거절 (GPT R2 #342)."""
+        for bad in ([1], {"a": 1}, None, 7, True, "", ["x"]):
+            for key in ("task", "state"):
+                r = report()
+                r["tasks"][0][key] = bad
+                try:
+                    e = self.ev(r)
+                except Exception as exc:  # noqa: BLE001
+                    self.fail(f"{key}={bad!r} 에서 예외: {exc!r}")
+                self.assertFalse(e["ok"], (key, bad))
+        for field, bad in (("order_id", ["x"]), ("level", ["INTEGRATION"]), ("level", {"a": 1}), ("counts", {"DONE": [1]})):
+            r = report()
+            r[field] = bad
+            self.assertFalse(self.ev(r)["ok"], (field, bad))
+        r = report()
+        r["tasks"].append(["not", "a", "dict"])
+        self.assertFalse(self.ev(r)["ok"])
+
     def test_per_state_reconciliation_not_just_total(self):
         """합계만 맞고 상태별로 다른 보고는 거부 (GPT 12-16 #342)."""
         r = report(["DONE", "DONE", "FAILED"])
