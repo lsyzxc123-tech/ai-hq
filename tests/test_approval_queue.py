@@ -29,8 +29,9 @@ TODOS = """| 날짜 | 할 일 | 저장소 | 근거 |
 """
 
 
-def ledger(target, decision="승인", sha=H1, expires="2026-12-15T13:00:00Z", at="2026-12-15T11:00:00Z"):
-    return {"kind": "승인", "target": target, "decision": decision, "sha": sha, "expires": expires, "at": at}
+def ledger(target, decision="승인", sha=H1, expires="2026-12-15T13:00:00Z", at="2026-12-15T11:00:00Z", actor="user", provenance="chat_cited"):
+    return {"kind": "승인", "target": target, "decision": decision, "sha": sha, "expires": expires, "at": at,
+            "actor": actor, "provenance": provenance}
 
 
 def rows_by(model):
@@ -79,6 +80,24 @@ class Build(unittest.TestCase):
         self.assertEqual(r[("r", 3)]["group"], "rejected")
         self.assertEqual(r[("r", 4)]["group"], "expired")  # 만료
         self.assertFalse(aq.waiting(r[("r", 1)]))
+
+    def test_ai_advice_or_unknown_source_is_never_approved(self):
+        """독립 검토 12-15 차단: actor=ai 권고 줄이 HEAD 일치·만료 전이어도 '승인됨' 으로 보이면 안 됨"""
+        prs = [pr("r", 1), pr("r", 2), pr("r", 3)]
+        led = [ledger("r#1", actor="ai"), ledger("r#2", actor=None, provenance=None), ledger("r#3", provenance="inferred")]
+        r = rows_by(aq.build(prs, {}, "", led, now=NOW))
+        for n in (1, 2, 3):
+            self.assertNotIn(r[("r", n)]["group"], ("approved", "expired", "rejected"), n)
+        self.assertIn("원장에 AI 권고 줄 있음(승인 아님)", r[("r", 1)]["flags"])
+
+    def test_ai_line_does_not_override_real_user_approval_or_rejection(self):
+        led = [ledger("r#1", at="2026-12-15T10:00:00Z"), ledger("r#1", decision="거절", actor="ai", at="2026-12-15T11:00:00Z")]
+        self.assertEqual(rows_by(aq.build([pr("r", 1)], {}, "", led, now=NOW))[("r", 1)]["group"], "approved")
+
+    def test_expired_needs_reapproval_so_it_waits(self):
+        r = rows_by(aq.build([pr("r", 1, head=H2)], {}, "", [ledger("r#1")], now=NOW))[("r", 1)]
+        self.assertEqual(r["group"], "expired")
+        self.assertTrue(aq.waiting(r))
 
     def test_latest_ledger_line_wins(self):
         led = [ledger("r#1", at="2026-12-15T10:00:00Z"), ledger("r#1", decision="거절", at="2026-12-15T11:00:00Z")]

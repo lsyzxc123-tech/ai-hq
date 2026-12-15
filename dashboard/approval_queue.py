@@ -120,10 +120,11 @@ def frozen_prs(freezes, today):
 
 
 def approvals(ledger_rows):
-    """승인 원장 줄 → {(저장소, 번호): 마지막 승인 줄}. 대상은 'repo#N' 모양만 인정."""
+    """승인 원장 줄 → {(저장소, 번호): 마지막 승인 줄}. 대상은 'repo#N' 모양만 인정.
+    사용자 승인으로 인정하는 줄 = actor 가 user 이고 provenance 가 chat_cited 인 줄뿐. AI 권고(actor=ai)·출처 모를 줄은 승인이 아니다(advice_only 로 따로)."""
     last = {}
     for r in ledger_rows or []:
-        if not isinstance(r, dict) or r.get("kind") != "승인":
+        if not isinstance(r, dict) or r.get("kind") != "승인" or r.get("actor") != "user" or r.get("provenance") != "chat_cited":
             continue
         m = re.fullmatch(r"([\w.-]+)#(\d{1,5})", str(r.get("target") or ""))
         if not m:
@@ -132,6 +133,17 @@ def approvals(ledger_rows):
         if key not in last or str(r.get("at", "")) >= str(last[key].get("at", "")):
             last[key] = r
     return last
+
+
+def advice_only(ledger_rows):
+    """승인으로 인정 안 되는 원장 '승인' 줄(AI 권고 등)이 가리키는 PR 집합 — 화면에 '승인 아님' 으로만 표시."""
+    out = set()
+    for r in ledger_rows or []:
+        if isinstance(r, dict) and r.get("kind") == "승인" and not (r.get("actor") == "user" and r.get("provenance") == "chat_cited"):
+            m = re.fullmatch(r"([\w.-]+)#(\d{1,5})", str(r.get("target") or ""))
+            if m:
+                out.add((m.group(1), int(m.group(2))))
+    return out
 
 
 def _parse(s):
@@ -146,6 +158,7 @@ def build(prs, failed, todos_text="", ledger_rows=None, cards=None, now=None, fr
     now = now or datetime.now(timezone.utc)
     todos = todo_refs(todos_text, now.astimezone(timezone(timedelta(hours=9))).date())
     appr = approvals(ledger_rows)
+    advice = advice_only(ledger_rows)
     held = frozen_prs(freezes, now.astimezone(timezone(timedelta(hours=9))).date())
     req = {}
     for c in cards or []:
@@ -160,6 +173,8 @@ def build(prs, failed, todos_text="", ledger_rows=None, cards=None, now=None, fr
             flags.append("충돌")
         if "승인" in p["title"]:
             flags.append("제목에 승인(참고만)")
+        if key in advice:
+            flags.append("원장에 AI 권고 줄 있음(승인 아님)")
         sources = []
         if a is not None:
             exp, head = _parse(a.get("expires")), str(a.get("sha") or "")
@@ -205,7 +220,7 @@ def build(prs, failed, todos_text="", ledger_rows=None, cards=None, now=None, fr
 
 def waiting(row):
     """기존 waiting_approval 칸에 넣을 값: 대표가 볼 일(지금 결정·분류 안 됨)이면 True."""
-    return row["group"] in ("decide", "unclassified")
+    return row["group"] in ("decide", "unclassified", "expired")  # 만료·HEAD 변경은 다시 승인이 필요하므로 대기
 
 
 def merge_into_prs(prs_data, model):
@@ -238,12 +253,13 @@ def model(now=None):
     reg = registry.load()
     names = [r["name"] for r in registry.repos(reg) if r.get("status") != "archived"]
     prs, failed = collect(names)
-    led = []
+    led, led_status = [], "UNREADABLE"
     try:
         import orders_view
-        led, _ = orders_view.ledger_snapshot(orders_view.ledger.PATH)
+        led, st = orders_view.ledger_snapshot(orders_view.ledger.PATH)
+        led_status = st["status"]
     except Exception:  # noqa: BLE001
-        led = []
+        led, led_status = [], "UNREADABLE"
     cards, req_ok = [], True
     try:
         import decisions_web
@@ -257,6 +273,8 @@ def model(now=None):
         freezes = None
     m = build(prs, failed, todos, led, cards, now=now, freezes=freezes)
     m["requests_ok"] = req_ok
+    m["ledger"] = led_status
+    m["scope_repos"] = len(names)
     return m
 
 

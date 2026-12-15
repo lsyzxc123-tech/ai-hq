@@ -1917,8 +1917,8 @@ hq('approvalQueueNote', (el) => {
   if (!v) return el.replaceChildren(document.createTextNode('공통 모델 자료 없음 — 아래 옛 기준(제목에 승인) 목록만 보임. 이 칸이 비어 있다고 대기 0건이라는 뜻 아님.'));
   const s = v.summary || {};
   el.replaceChildren(document.createTextNode('기준 ' + fmtT(v.at) + ' · 열린 PR ' + v.open_prs + '개 · 지금 결정 ' + (s.decide || 0) + ' · 분류 안 됨 ' + (s.unclassified || 0) + ' · 동결·선행 대기 ' + (s.hold || 0) + ' · 초안 ' + (s.working || 0) +
-    (v.complete ? '' : ' · ⚠ 일부 저장소 조회 실패(' + (v.failed || []).join(', ') + ') — 그 저장소는 모름') + (v.requests_ok === false ? ' · 화면 결정 요청 카드는 못 읽음' : '')));
-  el.classList.toggle('bad', !v.complete);
+    (v.complete ? '' : ' · ⚠ 일부 저장소 조회 실패(' + (v.failed || []).join(', ') + ') — 그 저장소는 모름') + (v.requests_ok === false ? ' · 화면 결정 요청 카드는 못 읽음' : '') + (v.ledger && !['OK', 'EMPTY'].includes(v.ledger) ? ' · ⚠ 승인 원장 확인 못 함(' + v.ledger + ') — 승인됨 표시 없음' : '') + (v.scope_repos ? ' · 범위: 명부 저장소 ' + v.scope_repos + '개(명부에 없는 저장소는 안 봄)' : '')));
+  el.classList.toggle('bad', !v.complete || !!(v.ledger && !['OK', 'EMPTY'].includes(v.ledger)));
 });
 hq('approvalQueue', (el) => {
   const u = dash.data('approval_queue');
