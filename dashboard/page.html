@@ -567,6 +567,11 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 </section>
 
 <section class='hq-view' data-view='approve'>
+<section class='hq-card' id='approvalQueue'>
+  <div class='hq-h'><h2>승인 목록 (공통 읽기 모델)</h2><p class='hq-small'>열린 PR 전부를 PR 제목이 아니라 구조화된 근거로 나눈 읽기 전용 목록 · 승인·실행의 근거가 아님 — 확정은 채팅 결정 카드</p></div>
+  <p class='hq-small' data-draw='approvalQueueNote' data-source='approval_queue'>—</p>
+  <div data-draw='approvalQueue' data-source='approval_queue'></div>
+</section>
 <section class='hq-card' id='waitpr'>
   <div class='hq-h'><h2>승인 대기 PR</h2><p class='hq-small'>대기 시간 색: <span class='hq-tag hq-wait ok'>1일 이내</span> <span class='hq-tag hq-wait warn'>2~3일</span> <span class='hq-tag hq-wait bad'>4일 넘음</span></p></div>
   <div class='hq-bulk' data-draw='bulkBar' data-source='prs decisions'></div>
@@ -1902,6 +1907,44 @@ hq('decisionLog', (el) => {
   }));
 });
 
+// ---- 승인 목록 (공통 읽기 모델, 읽기 전용) ----
+const aqView = () => { const u = dash.data('approval_queue'); return u.status === 'ok' && u.data && u.data[0] ? u.data[0] : null; };
+const AQ_ORDER = ['decide', 'unclassified', 'hold', 'working', 'approved', 'expired', 'rejected', 'failed'];
+hq('approvalQueueNote', (el) => {
+  const u = dash.data('approval_queue');
+  if (u.status === 'loading') return;
+  const v = aqView();
+  if (!v) return el.replaceChildren(document.createTextNode('공통 모델 자료 없음 — 아래 옛 기준(제목에 승인) 목록만 보임. 이 칸이 비어 있다고 대기 0건이라는 뜻 아님.'));
+  const s = v.summary || {};
+  el.replaceChildren(document.createTextNode('기준 ' + fmtT(v.at) + ' · 열린 PR ' + v.open_prs + '개 · 지금 결정 ' + (s.decide || 0) + ' · 분류 안 됨 ' + (s.unclassified || 0) + ' · 동결·선행 대기 ' + (s.hold || 0) + ' · 초안 ' + (s.working || 0) +
+    (v.complete ? '' : ' · ⚠ 일부 저장소 조회 실패(' + (v.failed || []).join(', ') + ') — 그 저장소는 모름') + (v.requests_ok === false ? ' · 화면 결정 요청 카드는 못 읽음' : '')));
+  el.classList.toggle('bad', !v.complete);
+});
+hq('approvalQueue', (el) => {
+  const u = dash.data('approval_queue');
+  if (u.status === 'loading') return;
+  const v = aqView();
+  if (!v) return el.replaceChildren(mk('p', 'hq-empty', '자료 미수집'));
+  const box = [];
+  for (const g of AQ_ORDER) {
+    const rows = (v.rows || []).filter((r) => r.group === g && (g === 'failed' || repoOk(r.repo)));
+    if (!rows.length) continue;
+    const det = mk('details'); if (g === 'decide' || g === 'unclassified' || g === 'failed') det.open = true;
+    det.append(mk('summary', null, (rows[0].state || g) + ' · ' + rows.length));
+    const ul = mk('ul', 'hq-olist');
+    for (const r of rows) {
+      const li = mk('li'), top = mk('div', 'top');
+      const a = mk('a', null, r.repo + (r.number ? ' #' + r.number : '')); if (r.url) { a.href = r.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+      top.append(a, mk('span', 'hq-small', (r.head ? r.head.slice(0, 7) + ' · ' : '') + (r.opened || '')));
+      for (const f of r.flags || []) top.append(mk('span', 'hq-tag warn', f));
+      li.append(top, mk('div', 'q', String(r.title)), mk('div', 'hq-small', String(r.why) + (r.sources && r.sources.length ? ' · 근거: ' + r.sources.join(', ') : '')));
+      ul.append(li);
+    }
+    det.append(ul); box.push(det);
+  }
+  el.replaceChildren(...(box.length ? box : [mk('p', 'hq-empty', '열린 PR 이 없습니다.')]));
+});
+
 // ---- 활동 타임라인 (머지 + 승인·보류 기록 + 지시·답) ----
 hq('timeline', (el) => {
   const m = dash.data('merged'), ds = dash.data('decisions'), od = dash.data('orders'), al = dash.data('alerts');
@@ -2129,7 +2172,7 @@ const dsState = (id) => {
   const age = at ? (Date.now() - at) / 3600e3 : null;
   return { state: age == null ? 'unknown' : age > STALE_H ? 'stale' : f.partial ? 'partial' : 'ok', age, partial: f.partial || 0 };
 };
-const DS_NAME = { runs: '실행 신호등', leaks: '공개 점검', actions_usage: 'Actions 사용량', project_status: '한 줄 보고', alerts: '알림', tokens: '토큰', prs: 'PR', costs: '비용 기록', units: '명부', roadmap_projects: '로드맵', stages: '단계 명부', gates: '관문 명부', cutover: '운영 전환', orders: '지시', orders_unified: '지시 통합 목록', todos: '할 일' };
+const DS_NAME = { runs: '실행 신호등', leaks: '공개 점검', actions_usage: 'Actions 사용량', project_status: '한 줄 보고', alerts: '알림', tokens: '토큰', prs: 'PR', costs: '비용 기록', units: '명부', roadmap_projects: '로드맵', stages: '단계 명부', gates: '관문 명부', cutover: '운영 전환', orders: '지시', approval_queue: '승인 목록', orders_unified: '지시 통합 목록', todos: '할 일' };
 const prov = (src, kind, ids) => {
   const f = mk('div', 'ds-prov'); const [c, l] = KINDS[kind] || KINDS.real;
   f.append(mk('span', 'ds-badge ' + c, l), mk('span', null, '출처 ' + src));
