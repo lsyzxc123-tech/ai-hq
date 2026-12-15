@@ -7,6 +7,8 @@ import hashlib
 import json
 import re
 
+from hq_core.connect import unit_key
+
 FLOW_SCHEMA = "flow/v1"
 MICRO = 1_000_000
 
@@ -32,17 +34,16 @@ def canonical(obj):
 
 
 def engine_id(text):
-    """명부·계획 id(점 포함) → 엔진 identifier([A-Za-z0-9_-]{1,64}). 점은 '__' 로. 되돌릴 수 있게 다른 문자는 거부."""
-    if not isinstance(text, str) or not text:
-        raise ContractError("빈 id")
-    out = text.replace(".", "__")
-    if _ID_OK.search(out) or len(out) > 64:
-        raise ContractError("엔진 id 로 못 바꿈: " + text[:40])
-    return out
+    """명부 id → 엔진 부서 이름. 기존 hq_core.connect.unit_key('.'→'_', 1:1) 를 그대로 쓴다(따로 규칙을 만들지 않음).
+    명부 id 형식이 아니면 거부."""
+    try:
+        return unit_key(text)
+    except ValueError:
+        raise ContractError("명부 id 형식 아님: " + str(text)[:40]) from None
 
 
 def unit_of_engine(eid):
-    return eid.replace("__", ".")
+    return eid.replace("_", ".")  # 명부 id 에는 '_' 가 없으므로 되돌릴 수 있음 (connect.unit_key 주석)
 
 
 def task_digest(t):

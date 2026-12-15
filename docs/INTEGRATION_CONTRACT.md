@@ -16,7 +16,7 @@
 | 멱등 키 | 엔진 제출 키 = `flow-{order}-{task}-{digest12}` (엔진 identifier `[A-Za-z0-9_-]{1,64}` 안: order·task 의 그 밖 문자는 `_`, order 20자·task 16자에서 자름. 검토 업무는 접두 `rv-`). `digest12` = 정규 JSON `{kind,unit,actions,writes,text,grade}` sha256 앞 12자. 같은 지시를 두 번 넣으면 같은 키 → 엔진이 기존 일감을 돌려줌(중복 실행 0). 내용이 바뀌면 키가 달라짐. 구현 `hq_flow.adapters.idem_key` — 다른 모듈은 복사하지 말고 import. (v1 초안의 `:` 형식은 엔진이 전부 거부해서 정정, 12-15) |
 | 시간 | 정수 ms. 엔진 큐 시계가 기준. 화면 시계와 다르면 화면은 '모름'으로 내림(live_state TTL). |
 | 금액 | 정수 micro-USD(1 USD = 1,000,000). `UNKNOWN` 은 0 이 아니다 → 실행 거부. |
-| 부서 id | 명부 id 의 `.` 는 엔진 id 에서 `__` (`securities.chart` → `securities__chart`). `hq_flow.adapters.engine_id` / `unit_of_engine`. |
+| 부서 id | 명부 id → 엔진 부서 이름은 기존 `hq_core.connect.unit_key`(`.`→`_`, 1:1) 하나만 쓴다 (`securities.chart` → `securities_chart`). `hq_flow.adapters.engine_id` 는 그 함수를 부르는 얇은 포장. 모듈마다 따로 규칙을 만들지 않는다. |
 | 권한 | 단계 산출물은 **데이터**다. 기억·보고·계획 어떤 것도 승인·권한을 만들지 않는다(`authority: "none"`). 승인은 엔진의 서명 승인만. |
 | 신뢰 | 지시 글·AI 결과 글은 외부 입력이다. 길이만 자르고 실행하지 않는다(rules/agent-security.md). |
 | 유료 | `allow_paid = false` 고정(추가 비용 $0 통제). 유료 자원만 남으면 일감은 막힘으로 끝난다. |
@@ -99,7 +99,7 @@
 
 **보고**(`Report`):
 ```json
-{"schema": "flow/v1", "order_id": "...", "level": "INTEGRATION", "counts": {"DONE": 0, "FAILED": 0, "CANCELLED": 0, "REVIEW_FAILED": 0, "APPROVAL_REQUIRED": 0, "REJECTED": 0, "BLOCKED": 0, "NOT_SUBMITTED": 0, "HOLD_UNCERTAIN": 0, "HOLD_BUDGET": 0},
+{"schema": "flow/v1", "order_id": "...", "level": "INTEGRATION", "counts": {"DONE": 0, "FAILED": 0, "CANCELLED": 0, "REVIEW_FAILED": 0, "APPROVAL_REQUIRED": 0, "REJECTED": 0, "BLOCKED": 0, "NOT_SUBMITTED": 0, "HOLD_UNCERTAIN": 0, "HOLD_BUDGET": 0, "HOLD_DEPENDENCY": 0},
  "tasks": [{"task", "unit", "job", "resource", "state", "reason"}], "approvals_pending": [], "cost_micro": 0,
  "live_digest": "…", "memory_rows": 0, "audit_ok": true}
 ```
@@ -131,6 +131,15 @@
 | 보관·격리 부서 업무 | 제출 거부 |
 | 관제 사건 중복·순서 뒤섞임 | 같은 화면 지문(`live_state.digest`) |
 | 엔진 재시작(실행 중 끊김) | 끊긴 일감 자동 재실행 0, 부서 예산 동결 → 사람 정산 뒤 나머지 진행, 완료 일감 재실행 0 |
+
+## 3-1. ID 정합 (지시 4번, `hq_flow/integrity.py`)
+
+한 업무의 기록 연결을 대조한다(읽기만, 고치지 않음). 코드: I0 부서가 명부 id · I1 승인 기록 부서 = 업무 부서 · I2 배정 자원 = 보고 ·
+I3 흐름 대장 job↔업무 · I4 엔진 요청 키 = 업무 정의 키 · I5 예약 부서·비용 합계 = 정산 · I6 관제 업무가 대장에 있음·순번 누락 0 ·
+I7 기억 줄 (order_id, task) 1:1·상태 일치 · I8 승인/거절 결정 = 엔진 승인 상태 · I9 엔진에 job 존재 · I10 감사 사슬.
+
+부서 id 는 **명부 id 하나**를 쓴다. 저장 이름이 달라야 하면 기존 변환 하나만 쓴다: 엔진 = `hq_core.connect.unit_key`, 저장소 → 부서 = `hq_unify.facts.repo_to_unit`(#336).
+알려진 어긋남(12-15 실측): `hq_resource`(#317·#341) 의 장부·모의는 `chart`·`sec`·`securities` 같은 자체 이름을 써서 명부 id(`securities.chart` 등)와 바로 이어지지 않는다 → 담당 스레드에 전달, 명부 id 로 맞출 것.
 
 ## 4. 담당 (동시 수정 금지 경계)
 

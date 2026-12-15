@@ -47,8 +47,10 @@ class Contract(unittest.TestCase):
     def test_engine_unit_roundtrip(self):
         for u in ("hq", "securities.chart", "idea.12-selves"):
             self.assertEqual(A.unit_of_engine(A.engine_id(u)), u)
-        with self.assertRaises(A.ContractError):
-            A.engine_id("a:b")
+        self.assertEqual(A.engine_id("securities.chart"), "securities_chart")   # 기존 connect.unit_key 와 같은 규칙
+        for bad in ("a:b", "A", "a_b", ""):
+            with self.assertRaises(A.ContractError):
+                A.engine_id(bad)
 
     def test_unknown_cost_refused(self):
         with self.assertRaises(A.ContractError):
@@ -198,6 +200,11 @@ class EndToEnd(unittest.TestCase):
         st = {t["job"]: t["state"] for t in r["tasks"]}
         self.assertEqual(st[crashed], "HOLD_UNCERTAIN")
         self.assertNotIn("HOLD_BUDGET", st.values())
+        children = {j for (j,) in self.f.q.db.execute("SELECT job FROM dependencies WHERE parent=?", (crashed,))}
+        self.assertTrue(children)
+        for t in r["tasks"]:  # 끊긴 일의 뒤 업무는 QUEUED 가 아니라 선행 보류로 보임 (트윈 G2)
+            if t["job"] in children:
+                self.assertEqual(t["state"], "HOLD_DEPENDENCY")
         self.assertEqual([j for j, _ in self.f.executions].count(crashed), 0)
         jobs = [j for j, _ in self.f.executions]
         self.assertEqual(len(jobs), len(set(jobs)))
@@ -262,6 +269,51 @@ class EndToEnd(unittest.TestCase):
         self.run_order()
         with self.assertRaises(A.ContractError):
             self.f.report("o1", level="OPS_VERIFIED")
+
+
+@unittest.skipIf(DEPS, f"선행 PR 미머지: {DEPS}")
+class IdIntegrity(unittest.TestCase):
+    """지시 4번: 업무·부서·승인·실행·비용·관제·기억 기록 연결 대조. 모든 시나리오에서 0건, 일부러 어긋내면 잡는다."""
+
+    def scenarios(self):
+        def normal(f):
+            f.order("o1", ORDER); f.run()
+
+        def approve(f):
+            normal(f); f.approve("o1", "g2.t2"); f.approve_job(f.orders["o1"]["tasks"]["g2.t2"]["review_job"]); f.run()
+
+        def reject(f):
+            normal(f); f.reject("o1", "g2.t2"); f.run()
+
+        def fail(f):
+            f.fail = {"g1.t1": 99}; normal(f)
+
+        def dup(f):
+            normal(f); f.order("o1", ORDER); f.run()
+
+        def crash(f):
+            f.order("o1", ORDER); f.q.claim(f.worker()); f.tick(10 ** 6); f.recover(); f.run()
+        return {"normal": normal, "approve": approve, "reject": reject, "fail": fail, "dup": dup, "crash": crash}
+
+    def test_clean_in_all_scenarios(self):
+        from hq_flow import integrity
+        for name, go in self.scenarios().items():
+            with self.subTest(name), Flow() as f:
+                go(f)
+                self.assertEqual(integrity.check(f, "o1"), [], name)
+
+    def test_detects_tampering(self):
+        from hq_flow import integrity
+        with Flow() as f:
+            f.order("o1", ORDER)
+            f.run()
+            row = f.orders["o1"]["tasks"]["g1.t1"]
+            other = f.orders["o1"]["tasks"]["g1.t2"]["job"]
+            f.job_task[row["job"]], f.job_task[other] = f.job_task[other], f.job_task[row["job"]]   # 대장 뒤바뀜
+            f.decisions.append((f.clock["wall"], other, "approved"))                                 # 없는 승인 주장
+            codes = {c for c, _, _ in integrity.check(f, "o1")}
+        self.assertIn("I3", codes)
+        self.assertIn("I8", codes)
 
 
 if __name__ == "__main__":

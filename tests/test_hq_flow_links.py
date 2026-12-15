@@ -88,7 +88,7 @@ class MemoryBridge(unittest.TestCase):
     def test_flow_states_covered_by_bridge(self):
         """흐름 보고 상태 중 기억 다리가 모르는 것(→ 기록 안 됨). 차이는 계약 정합 과제로 보고."""
         flow_states = {"DONE", "FAILED", "REJECTED", "BLOCKED", "APPROVAL_REQUIRED", "NOT_SUBMITTED", "CANCELLED",
-                       "REVIEW_FAILED", "HOLD_UNCERTAIN", "HOLD_BUDGET"}
+                       "REVIEW_FAILED", "HOLD_UNCERTAIN", "HOLD_BUDGET", "HOLD_DEPENDENCY"}
         missing = sorted(s for s in flow_states if bridge.flow_memory_row(
             "o", {"task": "t", "state": s, "reason": "x", "unit": "hq"}, "2026-12-15") is None)
         self.assertLessEqual(set(missing), flow_states)

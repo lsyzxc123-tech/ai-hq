@@ -321,6 +321,14 @@ class Flow:
         last = self.q.db.execute("SELECT reason FROM events WHERE job=? ORDER BY id DESC LIMIT 1", (job,)).fetchone()
         if js == "blocked" and last and last[0] == "expired":
             return "HOLD_UNCERTAIN", "실행 중 끊김 — 외부 효과 미확인, 사람 확인(정산) 필요"
+        if js in ("queued", "blocked"):
+            # 트윈 G2: 선행이 끊김 보류(사람 확인 대기)면 이 업무는 '대기 중'이 아니라 선행 때문에 멈춘 것
+            held = self.q.db.execute("""SELECT d.parent FROM dependencies d JOIN jobs p ON p.id=d.parent
+                WHERE d.job=? AND p.state='blocked' ORDER BY d.parent""", (job,)).fetchall()
+            for (parent,) in held:
+                pl = self.q.db.execute("SELECT reason FROM events WHERE job=? ORDER BY id DESC LIMIT 1", (parent,)).fetchone()
+                if pl and pl[0] == "expired":
+                    return "HOLD_DEPENDENCY", f"선행 job {parent} 끊김 보류 — 선행 확인 뒤 진행"
         if js == "blocked" and last and last[0].startswith("policy: budget frozen"):
             return "HOLD_BUDGET", last[0]
         return js.upper(), last[0] if last else ""
