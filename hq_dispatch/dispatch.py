@@ -16,6 +16,8 @@ from hq_core import router_lab as L
 MICRO = 1_000_000
 TIERS = (("NORMAL", 0), ("WARN", 40 * MICRO), ("RESTRICT", 64 * MICRO), ("BLOCK_NEW", 80 * MICRO))
 HARD_CEILING = 100 * MICRO
+INTERNAL_CEILING = 50 * MICRO   # cost-gate code ceiling (stricter); runs above it are flagged, same as the planner
+ACTIVE_UNIT = "active"
 RUN, DEFER, DUPLICATE, NEEDS_APPROVAL, DENIED = "RUN", "DEFER", "DUPLICATE", "NEEDS_APPROVAL", "DENIED"
 FAR = 10**9
 
@@ -37,7 +39,7 @@ def to_res(d):
 
 class Dispatcher:
     def __init__(self, resources, spend_total=0, unit_spent=None, unit_caps=None, pressure_slots=2, book=None,
-                 approved_ids=(), now=0):
+                 approved_ids=(), now=0, unit_status=None):
         self.raw = {r["id"]: dict(r) for r in resources}
         self.res = [to_res(r) for r in resources]
         self.left = {r["id"]: r["calls_left"] for r in resources}
@@ -47,6 +49,7 @@ class Dispatcher:
         self.unit_caps = dict(unit_caps or {})
         self.slots = pressure_slots
         self.approved = set(approved_ids)
+        self.unit_status = dict(unit_status or {})   # registry state per project; unknown or not 'active' = DENIED (fail closed)
         self.now = now
         self.seen = {}
         self.log = []
@@ -57,7 +60,9 @@ class Dispatcher:
     def decide(self, t, router_pick=None):
         item = {"task": t["id"], "project": t["project"]}
         key = (t["project"], t["kind"], t["input_hash"]) if t.get("input_hash") else None
-        if key and key in self.seen:
+        if self.unit_status.get(t["project"]) != ACTIVE_UNIT:
+            item.update(status=DENIED, reason="unit not active: %s" % self.unit_status.get(t["project"], "UNKNOWN"))
+        elif key and key in self.seen:
             item.update(status=DUPLICATE, reason="same input already planned: %s" % self.seen[key])
         elif self.slots == 0 and not t.get("essential"):
             item.update(status=DEFER, reason="server critical")
@@ -97,7 +102,9 @@ class Dispatcher:
             if tier(after) in ("RESTRICT", "BLOCK_NEW") and not t.get("essential"):
                 return dict(out, status=DENIED, reason="non-essential blocked at %s" % tier(after))
             cap = self.unit_caps.get(t["project"])
-            if cap is not None and self.unit_spent.get(t["project"], 0) + est > cap:
+            if cap is None:                    # paid work needs a project cap row; no row is not "unlimited"
+                return dict(out, status=DENIED, reason="no project cap row")
+            if self.unit_spent.get(t["project"], 0) + est > cap:
                 return dict(out, status=DENIED, reason="project cap")
         self.left[r.id] -= calls
         if paid:
@@ -105,7 +112,10 @@ class Dispatcher:
             self.unit_spent[t["project"]] = self.unit_spent.get(t["project"], 0) + est
         if key:
             self.seen[key] = t["id"]
-        return dict(out, status=RUN)
+        out["status"] = RUN
+        if paid and self.total > INTERNAL_CEILING:
+            out["over_enforced_ceiling"] = True
+        return out
 
     def outcome(self, item, task, win, reworked=False, cost=0):
         """Feed a finished run back so the next decision learns (success, rework, cost)."""

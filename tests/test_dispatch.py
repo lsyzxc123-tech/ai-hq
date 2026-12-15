@@ -25,7 +25,13 @@ def T(i, **o):
                  "sensitivity": 0, "calls": 1, "value": 50}, **o)
 
 
+ACTIVE = {"pta": "active", "sec": "active", "chart": "active"}
+CAPS = {"pta": 10**9, "sec": 10**9, "chart": 10**9}
+
+
 def disp(**kw):
+    kw.setdefault("unit_status", ACTIVE)
+    kw.setdefault("unit_caps", CAPS)
     d = Dispatcher(pool(**{k: kw.pop(k) for k in list(kw) if k in ("sub", "api")}), **kw)
     d.seed(HIST)
     return d
@@ -33,7 +39,7 @@ def disp(**kw):
 
 class Dispatch(unittest.TestCase):
     def test_free_first_then_defer_inside_deadline(self):
-        d = Dispatcher(pool(sub=2)[:1] + pool()[2:])    # free resources only: nothing paid to fall back on
+        d = Dispatcher(pool(sub=2)[:1] + pool()[2:], unit_status=ACTIVE)    # free resources only: nothing paid to fall back on
         d.seed(HIST)
         self.assertEqual([d.decide(T(i))["status"] for i in range(2)], [RUN, RUN])
         out = d.decide(T(9, deadline_s=86_400))
@@ -76,9 +82,16 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(d.decide(T(1, quality=5, risk=3, calls=1))["status"], DENIED)
         d = disp(unit_caps={"pta": 10_000}, approved_ids={"t1"})
         self.assertEqual(d.decide(T(1, quality=5, risk=3))["reason"], "project cap")
+        d = disp(unit_caps={}, approved_ids={"t1"})
+        self.assertEqual(d.decide(T(1, quality=5, risk=3))["reason"], "no project cap row")
+
+    def test_unknown_or_inactive_unit_is_denied(self):
+        d = disp(unit_status={"pta": "quarantined"})
+        self.assertEqual(d.decide(T(1))["reason"], "unit not active: quarantined")
+        self.assertEqual(d.decide(T(2, project="ghost"))["reason"], "unit not active: UNKNOWN")
 
     def test_no_history_means_unproven_for_risky_work(self):
-        d = Dispatcher(pool())
+        d = Dispatcher(pool(), unit_status=ACTIVE)
         self.assertEqual(d.decide(T(1, risk=2))["status"], DENIED)   # no seed: nothing proven, fail closed
         self.assertEqual(d.decide(T(2, risk=1))["status"], RUN)
 
@@ -93,7 +106,7 @@ class Dispatch(unittest.TestCase):
         self.assertTrue(all(v >= 0 for v in d.left.values()))
 
     def test_outcome_feedback_moves_choice_away_from_a_failing_free_resource(self):
-        d = Dispatcher(pool() + [R(id="sub2", kind="subscription", caps=["text", "arith"])])
+        d = Dispatcher(pool() + [R(id="sub2", kind="subscription", caps=["text", "arith"])], unit_status=ACTIVE)
         d.seed(HIST + [{"resource": "sub2", "kind": "write", "runs": 12, "success_pm": 900}])
         first = d.decide(T(1, quality=2))["resource"]
         for _ in range(30):
@@ -104,7 +117,8 @@ class Dispatch(unittest.TestCase):
 class Shadow(Base):
     def test_shadow_records_router_divergence_without_changing_decisions(self):
         d = Dispatcher([R(id="sub", kind="subscription", caps=["text", "arith"]),
-                        R(id="api", kind="api", quality=5, max_risk=3, cost_per_call=20, caps=["text", "arith"])])
+                        R(id="api", kind="api", quality=5, max_risk=3, cost_per_call=20, caps=["text", "arith"])],
+                       unit_status=ACTIVE, unit_caps=CAPS)
         d.seed([{"resource": r, "kind": "summarize", "runs": 12, "success_pm": 900} for r in ("sub", "api")])
         t = T(1, kind="summarize")
         pick = self.q.select(self.c.wall, rtask(kind="summarize", difficulty=1, risk=1, quality=3), True)[0]["id"]
@@ -124,8 +138,8 @@ class Parity317(unittest.TestCase):
             self.skipTest("hq_resource not on this HEAD (#317 unmerged)")
         tasks = sim.workload(seed=1, n=60)
         res = sim.resources()
-        want = planner.plan(tasks, res, planner.budget_state(0))["items"]
-        d = Dispatcher(res)
+        want = planner.plan(tasks, res, planner.budget_state(0), unit_status=ACTIVE, unit_caps=CAPS)["items"]
+        d = Dispatcher(res, unit_status=ACTIVE, unit_caps=CAPS)
         d.seed([{"resource": r["id"], "kind": k, "runs": 12, "success_pm": 950} for r in res for k in ("write", "tally")])
         got = [d.decide(t)["status"] for t in sorted(tasks, key=lambda t: (tuple(-x for x in planner.priority(t)), t["id"]))]
         same = sum(1 for a, b in zip(want, got) if a["status"] == b)
