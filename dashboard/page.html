@@ -808,7 +808,7 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 </script>
 <div class='hq-main even'>
   <section class='hq-card' id='costs'>
-    <div class='hq-h'><h2>이번 달 AI 비용</h2><p class='hq-small'>세로선 = 월 한도 (기본 $5)</p></div>
+    <div class='hq-h'><h2>이번 달 AI 비용</h2><p class='hq-small'>세로선 = 월 한도 (한도 없으면 $5)</p></div>
     <div class='hq-bars' data-draw='bars' data-source='cost_by_project cost_unknown'></div>
     <div class='hq-trend' id='trend'>
       <h3>달마다</h3>
@@ -1373,7 +1373,7 @@ const decCard = (repo, num, info) => {
   const box = mk('div', 'hq-dec');
   const head = info && /^[0-9a-f]{40}$/.test(String(info.head || '')) ? String(info.head) : '';
   if (!head) { box.append(mk('span', 'hq-tag', '버전(HEAD)을 몰라 요청 불가')); return box; }
-  const first = () => ['승인', '거절', '보류'].map((d, i) => { const b = mk('button', 'hq-btn' + (i ? ' ghost' : ''), d === '승인' ? '승인 요청' : d); b.type = 'button'; b.onclick = () => ask(d); return b; });
+  const first = () => ['승인', '거절', '보류'].map((d, i) => { const b = mk('button', 'hq-btn' + (i ? ' ghost' : ''), d + ' 요청'); b.type = 'button'; b.onclick = () => ask(d); return b; });
   const ask = (d) => {
     const yes = mk('button', 'hq-btn', '예, ' + d + ' 요청 보내기'); yes.type = 'button';
     const no = mk('button', 'hq-btn ghost', '아니요'); no.type = 'button';
@@ -1494,7 +1494,7 @@ const drawOrders = (el) => {
   if (window.DS && window.DS.orders_via === 'github-issue' && !liveResumed) { liveResumed = true; setTimeout(liveResume, 0); }
   if (window.DS) {
     const b = window.DS.built && window.DS.built[0];
-    const off = window.DS.orders_via === 'github-issue' ? '' : window.DS.orders_off ? '이 사이트는 보기 전용 — 지시는 claude.ai 대시보드에서' : (b && b.orders_ready === false ? '비공개 보관함 토큰(HQ_INBOX_TOKEN) 없음' : '');
+    const off = window.DS.orders_via === 'github-issue' ? '' : window.DS.orders_off ? '이 사이트는 보기 전용 — 지시는 사이트 지시 칸 또는 채팅에서' : (b && b.orders_ready === false ? '비공개 보관함 토큰(HQ_INBOX_TOKEN) 없음' : '');
     document.querySelectorAll('#ask').forEach((f) => { f.hidden = !!off; });
     if (off) { el.replaceChildren(mk('li', 'hq-small', '지시 칸이 꺼져 있습니다 (' + off + ').')); return; }
   }
@@ -2078,14 +2078,14 @@ hq('decisionLog', (el) => {
 
 // ---- 승인 목록 (공통 읽기 모델, 읽기 전용) ----
 const aqView = () => { const u = dash.data('approval_queue'); return u.status === 'ok' && u.data && u.data[0] ? u.data[0] : null; };
-const AQ_ORDER = ['decide', 'unclassified', 'hold', 'working', 'approved', 'expired', 'rejected', 'failed'];
+const AQ_ORDER = ['ceo', 'unknown', 'gpt', 'prior', 'auto', 'external', 'none'];  // 🔴 만 최상단, 나머지는 AI 내부 업무 대기
 hq('approvalQueueNote', (el) => {
   const u = dash.data('approval_queue');
   if (u.status === 'loading') return;
   const v = aqView();
   if (!v) return el.replaceChildren(document.createTextNode('공통 모델 자료 없음 — 아래 옛 기준(제목에 승인) 목록만 보임. 이 칸이 비어 있다고 대기 0건이라는 뜻 아님.'));
-  const s = v.summary || {};
-  el.replaceChildren(document.createTextNode('기준 ' + fmtT(v.at) + ' · 열린 PR ' + v.open_prs + '개 · 지금 결정 ' + (s.decide || 0) + ' · 분류 안 됨 ' + (s.unclassified || 0) + ' · 동결·선행 대기 ' + (s.hold || 0) + ' · 초안 ' + (s.working || 0) +
+  const s = v.waits || {};
+  el.replaceChildren(document.createTextNode('기준 ' + fmtT(v.at) + ' · 열린 PR ' + v.open_prs + '개 · 🔴 대표 결정 ' + (s.ceo || 0) + ' · ❔ 분류 안 됨 ' + (s.unknown || 0) + ' · AI 내부 대기: 🟠 GPT 검토 ' + (s.gpt || 0) + ' · 🔵 선행·머지 ' + (s.prior || 0) + ' · 🟣 자동 실행 ' + (s.auto || 0) + ' · ⚪ 외부·권한 ' + (s.external || 0) +
     (v.complete ? '' : ' · ⚠ 일부 저장소 조회 실패(' + (v.failed || []).join(', ') + ') — 그 저장소는 모름') + (v.requests_ok === false ? ' · 화면 결정 요청 카드는 못 읽음' : '') + (v.ledger && !['OK', 'EMPTY'].includes(v.ledger) ? ' · ⚠ 승인 원장 확인 못 함(' + v.ledger + ') — 승인됨 표시 없음' : '') + (v.scope_repos ? ' · 범위: 명부 저장소 ' + v.scope_repos + '개(명부에 없는 저장소는 안 봄)' : '')));
   el.classList.toggle('bad', !v.complete || !!(v.ledger && !['OK', 'EMPTY'].includes(v.ledger)));
 });
@@ -2096,17 +2096,18 @@ hq('approvalQueue', (el) => {
   if (!v) return el.replaceChildren(mk('p', 'hq-empty', '자료 미수집'));
   const box = [];
   for (const g of AQ_ORDER) {
-    const rows = (v.rows || []).filter((r) => r.group === g && (g === 'failed' || repoOk(r.repo)));
+    const rows = (v.rows || []).filter((r) => r.wait === g && (r.group === 'failed' || repoOk(r.repo)));
     if (!rows.length) continue;
-    const det = mk('details'); if (g === 'decide' || g === 'unclassified' || g === 'failed') det.open = true;
-    det.append(mk('summary', null, (rows[0].state || g) + ' · ' + rows.length));
+    const det = mk('details'); if (g === 'ceo' || g === 'unknown') det.open = true;
+    det.append(mk('summary', null, (rows[0].wait_label || g) + ' · ' + rows.length));
     const ul = mk('ul', 'hq-olist');
     for (const r of rows) {
       const li = mk('li'), top = mk('div', 'top');
       const a = mk('a', null, r.repo + (r.number ? ' #' + r.number : '')); if (r.url) { a.href = r.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; }
       top.append(a, mk('span', 'hq-small', (r.head ? r.head.slice(0, 7) + ' · ' : '') + (r.opened || '')));
+      top.append(mk('span', 'hq-tag', String(r.state)));
       for (const f of r.flags || []) top.append(mk('span', 'hq-tag warn', f));
-      li.append(top, mk('div', 'q', String(r.title)), mk('div', 'hq-small', String(r.why) + (r.sources && r.sources.length ? ' · 근거: ' + r.sources.join(', ') : '')));
+      li.append(top, mk('div', 'q', String(r.title)), mk('div', 'hq-small', String(r.wait_why || '') + ' · ' + String(r.why) + (r.sources && r.sources.length ? ' · 근거: ' + r.sources.join(', ') : '')));
       if (r.number) li.append(gptLine(String(r.repo), r.number, r.head));
       ul.append(li);
     }
@@ -2674,7 +2675,7 @@ hq('chatEntry', (el) => {
   const rows = od.status === 'ok' && od.data ? od.data.slice(0, 3) : [];
   for (const o of rows) { const li = mk('li'), m = mk('span', 'm'); m.append(st7('order', String(o.status || ''), null, true)); li.append(mk('span', 'dot ' + (o.status === '완료' ? 'ok' : o.status === '막힘' ? 'bad' : 'warn')), mk('span', 't', String(o.text || '').slice(0, 60)), m); list.append(li); }
   if (!rows.length) list.append(mk('li', 'hq-empty', od.status === 'ok' ? '최근 지시 없음' : '지시 자료 없음 (미수집)'));
-  el.replaceChildren(list, mk('p', 'hq-small', off ? '이 사이트는 보기 전용 — 지시·승인은 claude.ai 대시보드에서' : '지시는 Claude 가 정해진 회차에 처리'), goBtn('지시 화면', 'orders'), prov('지시 기록', od.status === 'ok' ? 'real' : 'miss', ['orders']));
+  el.replaceChildren(list, mk('p', 'hq-small', off ? '이 사이트는 보기 전용 — 지시는 지시 칸 또는 채팅, 승인은 채팅 결정 카드에서 (화면 버튼은 효력 없음)' : '지시는 Claude 가 정해진 회차에 처리'), goBtn('지시 화면', 'orders'), prov('지시 기록', od.status === 'ok' ? 'real' : 'miss', ['orders']));
 });
 
 }

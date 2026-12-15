@@ -132,3 +132,41 @@ class SimSmoke(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CostRegression(unittest.TestCase):
+    def test_untried_equal_does_not_beat_incumbent(self):
+        """같은 선언 품질의 두 모델: 하나는 어려운 구간 실패를 관측, 다른 하나는 미관측 → 비싼 쪽으로 갈아타지 않는다."""
+        caps = FS({"text"})
+        pool = [Res("med", "api", caps, 5, 3, 1, 274_000), Res("high", "api", caps, 5, 3, 1, 440_000)]
+        b = Book()
+        for _ in range(12):     # 둘 다 쉬운 일 이력은 같음, 어려운 구간은 med 만 관측(절반 실패)
+            b.record("high", "t", True, False, 0, False, "easy")
+        for i in range(12):
+            b.record("med", "t", True, False, 0, False, "easy")
+            b.record("med", "t", i % 2 == 0, False, 0, False, "hard")
+        chain, _ = lab_rank(b, pool, TKS, tk(difficulty=3, quality=5, risk=2), 0, True)
+        self.assertEqual(chain[0][0].id, "med")
+
+
+class EngineAlignment(unittest.TestCase):
+    def test_paid_flag_counts_every_eligible_free_resource_like_the_engine(self):
+        """무료 자원이 증명 관문에 걸려 후보에서 빠져도, 엔진 기준(적격 무료가 있음)으로 유료는 사람 승인 표시."""
+        b = Book()
+        for i in ("mid", "cheap"):
+            for _ in range(PROVEN_RUNS + 2):
+                b.record(i, "t", True, False, 0, False, "easy")
+        chain, _ = lab_rank(b, reg(), TKS, tk(quality=3, risk=2), 0, True)   # 'free' unproven + risk 2 -> gated out
+        self.assertNotIn("free", [r.id for r, _ in chain])
+        self.assertTrue(all(i["needs_human"] for r, i in chain if r.cost_per_call > 0))
+
+    def test_exploration_is_low_risk_only_and_capped(self):
+        pool = reg() + [Res("new", "api", FS({"text"}), 3, 3, 1, 1)]
+        b = warm()
+        picked = 0
+        for _ in range(100):
+            chain, _ = lab_rank(b, pool, TKS, tk(risk=1, quality=2), 0, True)
+            first = chain[0][0].id
+            b.record(first, "t", True, False, 0, first == "new", "easy")
+            picked += first == "new"
+        self.assertLessEqual(picked, 12)
