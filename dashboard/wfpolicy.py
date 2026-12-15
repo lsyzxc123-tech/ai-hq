@@ -5,11 +5,13 @@
 저장소 파일은 고치지 않고, 예약·대시보드에도 아직 연결하지 않았다 (연결은 별도 결정).
 
 규칙 (id · 수준 · 내용)
+  P0 높음  워크플로 파일을 읽지 못함 (YAML 오류·jobs 없음. 검사를 못 했다는 뜻이라 표에서 빠지지 않게 센다)
   P1 높음  `uses:` 가 커밋 SHA(40자) 고정이 아님 (로컬 `./` action 은 제외)
   P2 중간  워크플로 맨 위 `permissions:` 선언 없음 (기본 토큰 권한을 그대로 받음)
   P3 참고  쓰기 권한(`write`)을 받는 워크플로·작업 (허용일 수 있음, 목록만)
   P4 높음  `pull_request_target`·`issue_comment` 로 돎 (남의 PR·댓글로 특권 실행)
-  P5 중간  이 저장소 `actions/checkout` 이 `persist-credentials: false` 없이 토큰을 남김 (쓰기 권한이 없는 워크플로만.
+  P5 중간  이 저장소 `actions/checkout` 이 `persist-credentials: false` 없이 토큰을 남김 (그 작업의 실제 권한에 쓰기가 없을 때만.
+           작업에 permissions 가 있으면 그것, 없으면 맨 위 permissions 를 본다.
            다른 저장소를 그 저장소 토큰으로 받는 checkout 은 결과를 거기에 쓰는 의도된 경로라 뺀다)
   P6 중간  시크릿을 워크플로·작업 전체 env 에 넣음 (모든 단계가 받음)
   P7 높음  `run:` 안에 외부 입력 식(`github.event.*`·자유 글자 `inputs.*`·`github.head_ref`)을 바로 넣음 (셸 주입).
@@ -28,6 +30,7 @@ from pathlib import Path
 import yaml
 
 RULES = {
+    "P0": ("높음", "워크플로 파일을 읽지 못함"),
     "P1": ("높음", "action 이 커밋 SHA 고정 아님"),
     "P2": ("중간", "맨 위 permissions 선언 없음"),
     "P3": ("참고", "쓰기 권한 받음"),
@@ -105,7 +108,6 @@ def check_workflow(name, text, public=False):
     top = doc.get("permissions")
     if top is None:
         out.append(("P2", name))
-    wf_writes = _writes(top) or any(_writes(j.get("permissions")) for j in jobs.values())
     if _writes(top):
         out.append(("P3", f"{name}: {top}"))
     for event in sorted(_on(doc) & set(RISKY_EVENTS)):
@@ -120,6 +122,7 @@ def check_workflow(name, text, public=False):
             out.append(("P3", f"{name}:{jid}: {job.get('permissions')}"))
         if SECRET.search(json.dumps(job.get("env") or {})):
             out.append(("P6", f"{name}:{jid} env"))
+        job_writes = _writes(job["permissions"] if "permissions" in job else top)  # 작업 권한이 맨 위 권한을 대신한다
         uses_job = job.get("uses")  # 재사용 워크플로 호출
         if isinstance(uses_job, str) and not uses_job.startswith("./") and not SHA.fullmatch(uses_job):
             out.append(("P1", f"{name}:{jid}: {uses_job}"))
@@ -130,7 +133,7 @@ def check_workflow(name, text, public=False):
                 if not uses.startswith("./") and not uses.startswith("docker://") and not SHA.fullmatch(uses):
                     out.append(("P1", f"{where}: {uses}"))
                 w = s.get("with") or {}
-                if uses.startswith("actions/checkout@") and not wf_writes and not ("repository" in w and "token" in w):
+                if uses.startswith("actions/checkout@") and not job_writes and not ("repository" in w and "token" in w):
                     if w.get("persist-credentials") is not False:
                         out.append(("P5", where))
                 if public and uses.startswith("actions/upload-artifact@"):

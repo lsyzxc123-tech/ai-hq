@@ -82,6 +82,14 @@ class Rules(unittest.TestCase):
         quiet = t.replace("permissions:", "defaults:\n  run:\n    shell: bash .engine/tools/quiet.sh {0}\npermissions:")
         self.assertEqual(rules(quiet, public=True), ["P8"])  # the artifact still publishes; the summary is redirected
 
+    def test_a_write_job_does_not_hide_the_token_left_by_a_read_job(self):
+        t = (f"on: push\npermissions: {{contents: read}}\njobs:\n  w:\n    permissions: {{contents: write}}\n"
+             f"    steps: [{{run: echo}}]\n  r:\n    steps:\n      - uses: actions/checkout@{SHA}\n")
+        self.assertEqual(rules(t), ["P3", "P5"])
+        read_only_job = t.replace("permissions: {contents: read}", "permissions: {contents: write}").replace(
+            "  r:\n", "  r:\n    permissions: {contents: read}\n")
+        self.assertEqual(rules(read_only_job), ["P3", "P3", "P5"])  # the job's own read-only permissions replace the top level
+
     def test_unreadable_file_is_reported_not_skipped(self):
         self.assertEqual(rules("jobs: [unclosed"), ["P0"])
         self.assertEqual(rules("name: x\n"), ["P0"])
@@ -98,7 +106,11 @@ class Scan(unittest.TestCase):
             self.assertEqual(r["workflows"], 2)
             self.assertEqual(sorted(x for x, _ in r["findings"]), ["P1", "P2", "P5"])
             line = wp.summary({"repo": r}).splitlines()[2]
-            self.assertTrue(line.startswith("| repo | 2 | 1 | 1 | 0 | 0 | 1 |"), line)
+            self.assertTrue(line.startswith("| repo | 2 | 0 | 1 | 1 | 0 | 0 | 1 |"), line)
+            (wf / "c.yml").write_text("jobs: [unclosed", encoding="utf-8")
+            broken = wp.summary({"repo": wp.scan_repo(wf.parents[1])}).splitlines()
+            self.assertIn("P0", broken[0])
+            self.assertTrue(broken[2].startswith("| repo | 3 | 1 |"), broken[2])
             self.assertEqual(wp.scan_repo(Path(d) / "none"), {"workflows": 0, "findings": []})
 
 
