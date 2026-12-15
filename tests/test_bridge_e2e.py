@@ -262,12 +262,12 @@ class Loop(unittest.TestCase):
         self.seed_claims(["2026-12-14T11:00:00Z"] * 3)  # 정확히 3600초 전
         self.assertEqual(self.judge_review(), b.HOLD)
         # 경계는 순수 집계 함수로 확인
-        rows = [{"claim": "bridge", "at": a} for a in ("2026-12-14T10:59:49Z", "2026-12-14T11:00:00Z")]
+        rows = [{"claim": "bridge", "at": a} for a in ("2026-12-14T10:58:49Z", "2026-12-14T11:00:00Z")]
         tmp = self.root / "edge.jsonl"
         tmp.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
         (_, (day, recent), _) = b.seen_from(tmp, NOW)
-        self.assertEqual((day, recent), (2, 1))  # 3611초 전은 60분 창 밖(24시간 안)
-        tmp.write_text(json.dumps({"claim": "bridge", "at": "2026-12-13T11:59:49Z"}) + "\n", encoding="utf-8")
+        self.assertEqual((day, recent), (2, 1))  # 3671초 전(오차+경과 여유 30초 넘음)은 60분 창 밖(24시간 안)
+        tmp.write_text(json.dumps({"claim": "bridge", "at": "2026-12-13T11:58:49Z"}) + "\n", encoding="utf-8")
         self.assertEqual(b.seen_from(tmp, NOW)[1], (0, 0))  # 24시간+오차 넘음
 
     def test_day_limit_is_rolling_not_calendar(self):
@@ -330,6 +330,32 @@ class Loop(unittest.TestCase):
         d = block(**{"id": "F0-GPT-REPORT-20261215-67", "kind": "report", "from": "gpt", "to": "claude", "expires": near})
         v, _ = b.judge(d, "reports/2026-12-15-gpt-near.md", now=NOW)
         self.assertEqual(v, b.REJECTED)
+
+    def test_monotonic_elapsed_binds_validity_margin(self):
+        """서버 시각을 읽은 뒤 실제 경과(단조 시계)가 커지면 120초 여유·경과 상한이 그만큼 줄어든다 — 기록 직전·push 직전 재판정."""
+        exp = NOW + timedelta(seconds=150)  # 읽은 시점엔 여유 150초(>120)
+        p = self.gpt_posts("2026-12-15-gpt-mono.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-71", reply_to="", reply_to_ref="",
+                                                                expires=exp.strftime("%Y-%m-%dT%H:%M:%S+00:00")))
+        tick = iter([0, 0, 0, 0, 0, 0, 0, 0])
+        # (1) 경과 10초: 여유 140초 → 기록됨
+        ok = b.claim_with_retry(self.session("m1"), p, origin_re=None, heads_fn=self.heads, sleep=lambda s: None,
+                                time_fn=lambda: NOW, mono=iter([0, 10, 10, 10, 10, 10]).__next__)
+        self.assertTrue(ok[1], ok)
+        # (2) 경과 40초: 여유 110초 < 120 → 보류, 기록 0
+        p2 = self.gpt_posts("2026-12-15-gpt-mono2.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-72", reply_to="", reply_to_ref="",
+                                                                   expires=(NOW + timedelta(seconds=170)).strftime("%Y-%m-%dT%H:%M:%S+00:00")))
+        r = b.claim_with_retry(self.session("m2"), p2, origin_re=None, heads_fn=self.heads, sleep=lambda s: None,
+                               time_fn=lambda: NOW, mono=iter([0, 25, 25, 25, 25, 25]).__next__)
+        self.assertFalse(r[1], r)  # 25초 경과 = 경과 상한(20초) 초과
+        self.assertEqual(len(self.claims_on_remote(p2)), 0)
+        # (3) 기록 때는 통과했지만 push 직전 시점에 경과가 넘으면 되돌리고 보류 (첫 호출 통과·둘째 호출 초과)
+        p3 = self.gpt_posts("2026-12-15-gpt-mono3.md", self.review(kind="report", id="F0-GPT-REPORT-20261215-73", reply_to="", reply_to_ref="",
+                                                                   expires=(NOW + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S+00:00")))
+        r = b.claim_with_retry(self.session("m3"), p3, origin_re=None, heads_fn=self.heads, sleep=lambda s: None,
+                               time_fn=lambda: NOW, mono=iter([0, 1, 30, 30, 30, 30]).__next__)
+        self.assertFalse(r[1], r)
+        self.assertEqual(len(self.claims_on_remote(p3)), 0)
+        self.assertEqual(self.g("status", "--porcelain", cwd=self.root / "m3").stdout.strip(), "")  # 로컬 되돌림
 
 
 if __name__ == "__main__":
