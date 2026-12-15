@@ -20,6 +20,8 @@ UNDERPERFORM = 0.25                           # proven resource trailing an equa
 PROVEN_RUNS = 8                               # attempts before a resource counts as proven for a kind
 EXPLORE_SHARE_PM = 100                        # at most 10% of a kind's tasks go to unproven resources
 PRIOR_STRENGTH = 4.0
+ATTEMPT_OVERHEAD = 500                        # micro-USD per call: a failed or redone free attempt still costs time, so a free
+                                              # resource that keeps failing ranks below one that works
 COST_TOLERANCE = 0.10                         # among available picks within this of the best cost-per-accepted, take the
                                               # cheapest per call: noisy estimates must not buy a pricier model for a tiny edge
 
@@ -124,10 +126,10 @@ def baseline_rank(book, resources, tks, task, now, allow_paid):
     return [r for _, r in out], calls
 
 
-def lab_rank(book, resources, tks, task, now, allow_paid, exclude=frozenset()):
+def lab_rank(book, resources, tks, task, now, allow_paid, exclude=frozenset(), calls=None):
     """Ordered plan: [(resource, info)], best first, then the fallback chain. Empty list = nothing eligible."""
     tk = tks[task["kind"]]
-    calls = tk.base_calls * task["difficulty"]
+    calls = tk.base_calls * task["difficulty"] if calls is None else calls   # explicit calls: caller knows the real size
     el = [r for r in resources if why_not(r, tk, task, calls) is None and (allow_paid or r.cost_per_call == 0)]
     if tk.deterministic_ok and any(r.kind == "deterministic" for r in el):
         el = [r for r in el if r.kind == "deterministic"]
@@ -178,7 +180,7 @@ def lab_rank(book, resources, tks, task, now, allow_paid, exclude=frozenset()):
             if wmean(r) < ref - UNDERPERFORM:
                 continue
         ok, _, _ = available(book, r, calls, now)
-        per_accepted = r.cost_per_call * calls / max(0.05, mean * (1 - rework))
+        per_accepted = (r.cost_per_call + (ATTEMPT_OVERHEAD if r.kind != "deterministic" else 0)) * calls / max(0.05, mean * (1 - rework))
         plan.append(((0 if ok else 1, per_accepted, r.latency_ms, r.id), r,
                      {"p": round(mean, 3), "lcb": round(lcb, 3), "rework": round(rework, 3), "available": ok,
                       "unproven": not proven, "est": int(per_accepted)}))
