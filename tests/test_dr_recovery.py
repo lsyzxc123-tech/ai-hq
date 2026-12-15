@@ -168,7 +168,7 @@ class BackupRestoreTool(unittest.TestCase):
         src = self.w / "src"
         src.mkdir()
         subprocess.run(["git", "init", "-q", "-b", "main", str(src)], check=True, env=env)
-        led = src / "ledger.jsonl"
+        led = src / "synthetic-ledger.jsonl"
         for i in range(3):
             L.record(L.order_entry(f"t{i}", f"cmsg_TOOL{i:010d}", "합성", at=iso(T0 + timedelta(minutes=i))), led)
         (src / "README.md").write_text("합성\n", encoding="utf-8")
@@ -176,16 +176,17 @@ class BackupRestoreTool(unittest.TestCase):
         subprocess.run(["git", "-C", str(src), "commit", "-q", "-m", "합성"], check=True, env=env)
         self.cache = self.w / "mirrors"
         self.cache.mkdir()
-        for name in ("ai-hq-inbox", "other"):  # 캐시에 미리 둠 → --no-fetch (네트워크 없음)
+        for name in ("ledger-repo", "other"):  # 캐시에 미리 둠 → --no-fetch (네트워크 없음)
             subprocess.run(["git", "clone", "-q", "--mirror", str(src), str(self.cache / f"{name}.git")], check=True, env=env)
-        (self.w / "repos.txt").write_text("ai-hq-inbox\nother\n", encoding="utf-8")
+        (self.w / "repos.txt").write_text("ledger-repo\nother\n", encoding="utf-8")
         key = self.w / "key.txt"
         r = subprocess.run(["age-keygen", "-o", str(key)], capture_output=True, text=True, check=True)
         self.pub = (r.stderr + r.stdout).split("ublic key:")[1].split()[0]
         self.key = key
         self.out = self.w / "out"
         b = self.run_tool("dr_backup.py", "--repos", str(self.w / "repos.txt"), "--cache", str(self.cache), "--out", str(self.out),
-                          "--recipient", self.pub, "--no-fetch")
+                          "--recipient", self.pub, "--no-fetch", "--owner", "owner-x", "--ledger-repo", "ledger-repo",
+                          "--ledger-path", "synthetic-ledger.jsonl")
         self.assertEqual(b.returncode, 0, b.stderr)
         self.msha = json.loads(b.stdout)["manifest_sha256"]
 
@@ -205,18 +206,21 @@ class BackupRestoreTool(unittest.TestCase):
         res = json.loads(r.stdout)
         self.assertTrue(res["ok"])
         self.assertEqual(res["ledger"]["restored_head_hash"], man["ledger"]["head_hash"])
+        self.assertTrue(res["published"])
         marker = json.loads((self.w / "r" / "restore.json").read_text(encoding="utf-8"))
         self.assertEqual(marker["manifest_sha256"], self.msha)
 
-    def test_corruption_truncation_and_manifest_swap_fail_without_partial_restore(self):
+    def test_corruption_truncation_and_manifest_swap_publish_nothing(self):
+        """GPT 12-15 #312 HOLD: 실패한 복원은 최종 경로에 아무것도(저장소·restore.json·임시 폴더) 남기지 않는다. 한 곳만 깨져도 전부 게시 안 함."""
         enc = self.out / "other.bundle.age"
         raw = enc.read_bytes()
         enc.write_bytes(raw[:len(raw) // 2] + bytes([raw[len(raw) // 2] ^ 1]) + raw[len(raw) // 2 + 1:])
         r = self.restore(to="r1")
         self.assertNotEqual(r.returncode, 0)
-        self.assertFalse((self.w / "r1" / "other.git").exists(), "실패한 저장소는 풀지 않음")
+        self.assertFalse((self.w / "r1").exists(), "한 저장소가 깨지면 멀쩡한 저장소도 게시하지 않음")
         enc.write_bytes(raw[:-100])
         self.assertNotEqual(self.restore(to="r2").returncode, 0)
+        self.assertFalse((self.w / "r2").exists())
         enc.write_bytes(raw)
         man = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
         man["created_at"] = "2020-01-01T00:00:00Z"
@@ -224,7 +228,40 @@ class BackupRestoreTool(unittest.TestCase):
         r = self.restore(to="r3")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("manifest sha256 불일치", r.stdout)
-        self.assertFalse((self.w / "r3" / "other.git").exists())
+        self.assertFalse((self.w / "r3").exists())
+        self.assertEqual([p.name for p in self.w.iterdir() if "stage" in p.name], [], "임시 폴더가 남지 않음")
+
+    def test_refs_mismatch_after_clone_publishes_nothing(self):
+        man = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
+        man["repos"]["other"]["refs"]["refs/heads/ghost"] = "0" * 40  # 목록과 실제 참조가 다름 → 복원 뒤 대조에서 걸림
+        # 바뀐 manifest 의 sha 를 새로 계산해 그대로 넘긴다 (manifest 자체는 믿는 상황에서 내용 불일치만 본다)
+        import hashlib
+        data = json.dumps(man, indent=1, sort_keys=True)
+        (self.out / "manifest.json").write_text(data, encoding="utf-8")
+        sha = hashlib.sha256(data.encode("utf-8")).hexdigest()
+        r = self.restore(msha=sha, to="r4")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse((self.w / "r4").exists())
+
+    def test_empty_or_unknown_selection_is_refused_without_marker(self):
+        r = self.run_tool("dr_restore.py", "--in", str(self.out), "--identity", str(self.key), "--to", str(self.w / "e1"),
+                          "--manifest-sha", self.msha, "--only", "no-such-repo")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse((self.w / "e1").exists(), "빈 선택·모르는 이름은 성공 표식을 만들지 않음")
+
+    def test_nonempty_destination_is_not_overwritten(self):
+        dest = self.w / "busy"
+        dest.mkdir()
+        (dest / "keep.txt").write_text("x", encoding="utf-8")
+        r = self.restore(to="busy")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual([p.name for p in dest.iterdir()], ["keep.txt"])
+
+    def test_success_publishes_once_with_marker(self):
+        r = self.restore(to="ok1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sorted(p.name for p in (self.w / "ok1").iterdir()), ["ledger-repo.git", "other.git", "restore.json"])
+        self.assertEqual([p.name for p in self.w.iterdir() if "stage" in p.name], [])
 
 
 if __name__ == "__main__":
