@@ -1,0 +1,44 @@
+# 하위 프로젝트 공통 인터페이스 (어댑터) — 격리 구현
+
+작성 Claude, 2026-12-15 KST. 범위: 합성·격리만. 실제 저장소·계정·모델 연결, 운영 전환, 비용 0. 머지 ≠ 운영 연결.
+코드 `hq_unit/`(새 파일만), 시험 `tests/test_hq_unit_adapter.py`. 계약 기준: `docs/INTEGRATION_CONTRACT.md` flow/v1 (#329).
+
+## 1. 무엇을 푸나
+증권사·차트·실적·스윙·PTA·OCI 등이 본사와 **같은 방식으로** 일을 받고 답하게 한다. 프로젝트는 자기 일(핸들러)만 만들고,
+계약 검사·신원·상태·동결·권한·재전송·비용·비밀 차단·실패 격리·상태 보고는 본사가 준 어댑터가 한다.
+어댑터는 **더 거부만** 한다. 승인·예산·연결의 결정과 검증은 Hub(`hq_core/connect.py`)가 한다 (방어 중복).
+
+## 2. 계약
+| 계약 | 방향 | 비고 |
+|---|---|---|
+| `hq.task.v1` | 본사 → 부서 | `task_id`·`order_id`·`flow_task`·`unit`·`kind`·`max_cost_micro`(정수 micro-USD, 0 = 유료 호출 금지)·`approval`·`params`(2KB, 토큰 모양 글 거부) |
+| `hq.result.v1` | 부서 → 본사 | 일감 하나에 결과 하나. `status` done/failed/refused/deferred + `reason` 코드 16종, `cost_micro` null = 모름(0 아님), `authority` 항상 `none` |
+| `hq.report.v1` | 부서 → 본사 | 기존 그대로(Hub 가 이미 받음). 어댑터가 결과들에서 만든다. 모르는 비용이 하나라도 있으면 합계 null |
+
+flow/v1 대응(`hq_unit/flow_map.py`, `hq_flow` 는 건드리지 않음): 멱등 키 `flow:{order}:{task}:{digest12}` → `task_id`(해시), 모르는 flow 버전·`UNKNOWN` 비용은 제출 전 거부, 5단계 결과 `{job,task,resource,status ok|fail,summary,evidence,cost,calls}` 변환.
+
+## 3. 관문 순서 (`UnitAdapter.execute`, 예외를 던지지 않음)
+계약 → 부서 일치 → 명부 상태 active → Hub 연결 connected(없으면 닫힘) → 종류 → **trade·monetize 항상 금지**(실매매·수익화) → **동결 부서는 read 만** → write·spend 는 승인 id 필요 → 최악 비용 ≤ `max_cost_micro` → 부서 월 한도(모르는 비용은 최악으로 계산) → 재전송(같은 내용 = 저장된 답, 다른 내용 = `task_id_reused`) → 실행 → 출력 검사(모양·길이·비밀·비용 초과·시간 초과).
+핸들러 예외는 클래스 이름만 남긴다(메시지에 비밀이 있을 수 있음), 비용은 모름.
+
+## 4. 명부가 원본
+부서 이름·상태·능력·월 한도는 `registry/units.yaml` 행에서만 온다(`adapter_for`). 동결은 `hq_unit/freeze.py`: `registry/freezes.json` 항목 id → 부서 하위 트리 표(코드), PTA 는 freezes.json 에 없어(사용자 지시, 미확인) 추가 인자. 날짜가 지나면 자동 해제, 명부에 새 부서가 들어오면 코드 수정 없이 적합성 시험 대상이 된다.
+
+## 5. 적합성 시험 (`hq_unit/conformance.py`)
+본사가 소유하는 20개 검사. 부서가 자기 핸들러로 `conformance.run(make, unit)` 을 통과해야 연결 후보가 된다. 시험이 실제 명부의 active 부서 전부(증권사·차트·실적·스윙·OCI·PTA·벤처·블로그 등)에 돌고, 비활성(paused·idea·archived) 부서는 전부 `unit_not_active` 로 거부되는지 본다.
+
+## 6. 검증 (합성만, 실운영 0)
+| 항목 | 결과 |
+|---|---|
+| 단위·계약·관문·재전송·비용·격리 | PASS 41개 (`test_hq_unit_adapter.py`) |
+| 변이 7종(동결·금지·재전송·비밀·비용 누적·연결·상한 제거) | 7/7 시험이 잡음 |
+| Hub 합성 통합(요청→claim→어댑터→보고 저장·중복·분리 부서·잘못된 서명) | PASS |
+| 전체 `unittest discover` | 2112 OK (skip 2, expected failure 8) |
+| 실제 저장소·모델·운영 | **NOT_RUN** |
+
+## 7. 한계·남은 일
+- 한 프로세스 안 동기 실행만 가정. 어댑터 재시작 때 재전송 기억은 사라짐 → 영속화는 엔진 멱등 키(Hub)가 1차, 어댑터 기록 저장소는 연결 단계 과제.
+- 핸들러 시간 초과는 사후 판정(중단 못 함). 실제 연결 땐 프로세스 격리 필요.
+- 비밀 탐지는 토큰 모양 6종 정규식(40/64자리 16진수 비밀은 못 잡음 — 장기 기억과 같은 한계).
+- 연결 순서 제안: ① 읽기 전용 `status` 핸들러만 부서별 1개(동결 부서 포함) ② 한 줄 보고(`legacy.line_to_report`)를 어댑터 보고로 교체 — A2 고정 파일 `dashboard/status.py` 는 12-21 판정 뒤 ③ write·spend 핸들러는 승인 관문 뒤.
+- 승인 필요: 실제 연결(부서 저장소에 어댑터 적용)·`status.py` 교체(A2 동결)·Hub 서명 principal 부서별 등록.
