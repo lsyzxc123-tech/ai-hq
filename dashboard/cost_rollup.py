@@ -253,7 +253,7 @@ def read_console(inbox):
     for ln in p.read_text(encoding="utf-8").splitlines():
         try:
             e = json.loads(ln)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(e, dict) and _num(e.get("spend_usd")) is not None:
             out.append(e)

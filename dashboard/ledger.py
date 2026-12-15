@@ -80,7 +80,7 @@ def _parse(text):
         if line.strip():
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):  # 깊은 중첩도 깨진 줄로 → verify 가 '몇 번째 줄 깨짐' 으로 막음 (완화 아님)
                 row = None
             rows.append(row if isinstance(row, dict) else {"_bad": n})  # 객체가 아닌 JSON 값([]·숫자·null·문자열)도 깨진 줄과 같이 취급 → verify 가 예외 대신 '몇 번째 줄 깨짐' 으로 막음
     return rows

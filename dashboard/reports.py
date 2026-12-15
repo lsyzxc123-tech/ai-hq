@@ -102,7 +102,7 @@ def seen(path=None):
             try:
                 r = json.loads(line)
                 out[(r["repo"], r["path"])] = r
-            except (json.JSONDecodeError, KeyError, TypeError):
+            except (json.JSONDecodeError, KeyError, TypeError, RecursionError):
                 continue
     return out
 

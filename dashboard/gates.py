@@ -217,7 +217,7 @@ def _ledger(key_path, ledger):
             continue
         try:
             x = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):  # 깊은 중첩도 검증 안 되는 줄로 셈 (센 줄을 승인으로 안 침)
             bad += 1
             continue
         if isinstance(x, dict) and _verified(pub, x):

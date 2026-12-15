@@ -39,7 +39,7 @@ def read_decisions(path=None):
         if ln.strip():
             try:
                 rows.append(json.loads(ln))
-            except ValueError:
+            except (ValueError, RecursionError):  # 깨진 줄·깊은 중첩 = 원장을 믿을 수 없음
                 return None  # 깨진 줄 = 원장을 믿을 수 없음 → 막음
     return rows
 
