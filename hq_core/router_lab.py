@@ -13,8 +13,7 @@ What it adds over Router.select (baseline = cheapest expected cost / smoothed su
      (same meaning as Router's paid_fallback), never taken silently.
 Money is integer micro-USD, like the router's cost_per_call.
 """
-from dataclasses import dataclass, field
-from math import sqrt
+from collections import namedtuple
 
 UNDERPERFORM = 0.25                           # proven resource whose success trails its own declared-quality prior by this
                                               # much is kept off risk>=2 work (catches overclaim and silent drift)
@@ -23,47 +22,26 @@ EXPLORE_SHARE_PM = 100                        # at most 10% of a kind's tasks go
 PRIOR_STRENGTH = 4.0
 
 
-@dataclass(frozen=True)
-class Res:
-    id: str
-    kind: str                 # deterministic | subscription | api
-    caps: frozenset
-    quality: int              # 1..5
-    max_risk: int             # 1..3
-    data_max: int             # 0..2
-    cost_per_call: int        # micro-USD
-    latency_ms: int = 1000
-    calls_per_window: int = 10**6
-    window_ms: int = 3_600_000
-    approved: bool = True
-    needs_approval: bool = False
-    model: str = ""
-    effort: str = ""
+Res = namedtuple("Res", "id kind caps quality max_risk data_max cost_per_call latency_ms calls_per_window window_ms "
+                 "approved needs_approval model effort", defaults=(1000, 10**6, 3_600_000, True, False, "", ""))
+# kind: deterministic | subscription | api; quality 1..5; max_risk 1..3; data_max 0..2; cost in micro-USD
 
 
-@dataclass(frozen=True)
-class TaskKind:
-    kind: str
-    caps: frozenset
-    deterministic_ok: bool
-    base_calls: int
+TaskKind = namedtuple("TaskKind", "kind caps deterministic_ok base_calls")
 
 
-@dataclass
 class Stat:
-    runs: int = 0
-    wins: int = 0
-    reworks: int = 0
-    cost: int = 0
+    def __init__(self):
+        self.runs = self.wins = self.reworks = self.cost = 0
 
 
-@dataclass
 class Book:
-    """Per (resource, kind) outcome statistics plus window usage."""
-    stats: dict = field(default_factory=dict)
-    used: dict = field(default_factory=dict)      # (resource, window_start) -> calls
-    explored: dict = field(default_factory=dict)  # kind -> [explore_runs, total_runs]
-    open_until: dict = field(default_factory=dict)
+    """Per (resource, kind, band) outcome statistics plus window usage."""
+    def __init__(self):
+        self.stats = {}
+        self.used = {}       # (resource, window_start) -> calls
+        self.explored = {}   # kind -> [explore_runs, total_runs]
+        self.open_until = {}
 
     def stat(self, rid, kind, band="*"):
         return self.stats.setdefault((rid, kind, band), Stat())
@@ -111,7 +89,7 @@ def rates(res, task, st):
     p0 = _prior(res, task)
     n = st.runs + PRIOR_STRENGTH
     mean = (st.wins + p0 * PRIOR_STRENGTH) / n
-    lcb = max(0.0, mean - 1.64 * sqrt(mean * (1 - mean) / n))
+    lcb = max(0.0, mean - 1.64 * (mean * (1 - mean) / n) ** 0.5)
     rework = (st.reworks + 0.1 * 2) / (st.wins + 2)
     return mean, lcb, rework
 

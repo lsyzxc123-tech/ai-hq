@@ -96,9 +96,9 @@ def run(policy, scenario, n, seed):
             book.open_until["api-opus-med"] = now + step
             book.open_until["api-opus-high"] = now + step
         if scenario == "exhausted" and i == n // 4:
-            res["sub-sonnet"] = Res(**{**res["sub-sonnet"].__dict__, "calls_per_window": 4})
+            res["sub-sonnet"] = res["sub-sonnet"]._replace(calls_per_window=4)
         if scenario == "exhausted" and i == n // 2:
-            res["sub-sonnet"] = Res(**{**res["sub-sonnet"].__dict__, "calls_per_window": 60})
+            res["sub-sonnet"] = res["sub-sonnet"]._replace(calls_per_window=60)
         pool = list(res.values())
         accepted, tried, waits, failed = False, 0, 0, set()
         while tried < 3 and waits < 4:
