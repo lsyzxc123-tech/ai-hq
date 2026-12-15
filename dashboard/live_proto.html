@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>실시간 통합 관제 (시제품)</title>
+<style>
+:root{--bg:#0f1419;--card:#1a2129;--txt:#e6edf3;--mut:#8b98a5;--line:#2b3641}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 system-ui,"Noto Sans KR",sans-serif;padding:12px}
+h1{font-size:16px;margin:0 0 8px}
+#bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 10px;border-radius:8px;background:var(--card);border:1px solid var(--line);margin-bottom:10px}
+#conn{font-weight:700}#conn.ok{color:#3fb950}#conn.lag{color:#d29922}#conn.down{color:#f85149}
+#verify.ok{color:#3fb950}#verify.bad{color:#f85149}
+#banner{display:none;margin-bottom:10px;padding:8px 10px;border-radius:8px;background:#3d1f1f;border:1px solid #f85149}
+body.down #banner{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin-bottom:12px}
+.unit{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--mut);border-radius:8px;padding:8px 10px}
+.unit .n{font-weight:700}.unit small{color:var(--mut)}
+.chip{display:inline-block;padding:0 7px;border-radius:10px;font-size:12px;font-weight:700;background:#30363d}
+[data-state=PASS]{--c:#3fb950}[data-state=FAIL]{--c:#f85149}[data-state=HOLD]{--c:#d29922}[data-state=RUNNING]{--c:#58a6ff}
+[data-state=UNKNOWN]{--c:#a371f7}[data-state=NOT_RUN]{--c:#8b98a5}[data-state=APPROVAL_REQUIRED]{--c:#db6d28}
+.unit[data-state]{border-left-color:var(--c)}.chip[data-state]{background:var(--c);color:#0f1419}
+body.down .unit,body.down tr.t,body.down #srcs,body.down #mode{opacity:.45}body.down .chip{background:#30363d;color:var(--mut)}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:8px;overflow:hidden}
+th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);font-size:13px}th{color:var(--mut);font-weight:600}
+.bar{height:6px;background:#30363d;border-radius:3px;width:80px;display:inline-block;vertical-align:middle}.bar i{display:block;height:100%;background:#58a6ff;border-radius:3px}
+.src{display:inline-block;margin-right:12px;color:var(--mut)}.src.LOST{color:#f85149}.src b{color:var(--txt)}
+</style></head><body>
+<h1>실시간 통합 관제 <small style="color:var(--mut)">시제품 · 합성 자료 · 읽기 전용</small></h1>
+<div id="bar"><span id="conn" class="lag">연결 중…</span><span id="age"></span><span id="verify"></span><span id="mode"></span><span id="srcs"></span></div>
+<div id="banner">연결이 끊겼다. 아래는 <b id="lastat">—</b> 의 마지막 값이고 지금 상태가 아니다. 자동으로 다시 연결 중.</div>
+<div class="grid" id="units"></div>
+<table><thead><tr><th>부서</th><th>일감</th><th>AI</th><th>상태</th><th>진행</th><th>비고</th></tr></thead><tbody id="tasks"></tbody></table>
+<script>
+"use strict";
+const LABEL={PASS:"완료",FAIL:"실패",HOLD:"보류",RUNNING:"실행 중",UNKNOWN:"모름",NOT_RUN:"미실행",APPROVAL_REQUIRED:"승인 필요"};
+const $=id=>document.getElementById(id);
+let lastMsg=0,lastView=null,errors=0,mode="stream",pollDelay=1000,es=null,pollTimer=null,lastEpoch=null;
+const STALE_MS=Math.max(1500,parseInt(new URLSearchParams(location.search).get("stale"))||6000);               // 서버가 2초마다 보내는데 이 시간 넘게 못 받으면 '연결 끊김'
+
+function el(tag,props,kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="text")e.textContent=props[k];else e.setAttribute(k,props[k])}
+  for(const c of kids||[])e.appendChild(c);return e}
+async function digestOf(v){      // 서버 digest 와 같은 식 (키 이름 순서 sources·tasks·units, 시간 칸 제외)
+  const core={sources:v.sources.map(s=>[s.src,s.state,s.missing]),
+    tasks:v.tasks.map(t=>[t.unit,t.task,t.actor,t.state,t.pct,t.detail]),
+    units:v.units.map(u=>[u.unit,u.state,u.tasks,u.stale,u.faults])};
+  const buf=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(core)));
+  return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,"0")).join("").slice(0,16)}
+function render(v){
+  const U=$("units");U.replaceChildren();
+  for(const u of v.units){
+    const sub=u.stale?"출처 끊김":(u.tasks+"개 일감");
+    U.appendChild(el("div",{class:"unit","data-unit":u.unit,"data-state":u.state},[
+      el("div",{class:"n",text:u.unit}),el("span",{class:"chip","data-state":u.state,text:LABEL[u.state]+" · "+u.state}),
+      el("div",{},[el("small",{text:sub+(u.faults.length?" · 장애: "+u.faults.join(", "):"")})])]))}
+  const T=$("tasks");T.replaceChildren();
+  for(const t of v.tasks){
+    T.appendChild(el("tr",{class:"t","data-unit":t.unit,"data-task":t.task,"data-state":t.state},[
+      el("td",{text:t.unit}),el("td",{text:t.task}),el("td",{text:t.actor}),
+      el("td",{},[el("span",{class:"chip","data-state":t.state,text:LABEL[t.state]})]),
+      el("td",{},[el("span",{class:"bar"},[el("i",{style:"width:"+t.pct+"%"})])]),el("td",{text:t.detail})]))}
+  const S=$("srcs");S.replaceChildren();
+  for(const s of v.sources)S.appendChild(el("span",{class:"src "+s.state,"data-src":s.src},[
+    document.createTextNode(s.src+" "),el("b",{text:s.state==="LIVE"?"연결":"끊김"}),
+    document.createTextNode(s.missing?" · 누락 "+s.missing:"")]));
+  if(v.approvals)$("mode").textContent="승인 대기 "+v.approvals+"건";else $("mode").textContent=""}
+async function onView(v){
+  if(lastEpoch&&v.epoch!==lastEpoch)$("mode").textContent="서버 다시 켜짐 — 처음부터 받음";
+  lastEpoch=v.epoch;lastMsg=Date.now();lastView=v;errors=0;pollDelay=1000;
+  render(v);
+  try{const d=await digestOf(v);const ok=d===v.digest;
+    $("verify").className=ok?"ok":"bad";$("verify").textContent=ok?"전송 검증 ✓":"전송 검증 ✗ (값이 바뀌어 도착)"}catch(e){$("verify").textContent="검증 못 함"}
+  window.__live={digest:v.digest,rev:v.rev,mode:mode};tickUi()}
+function tickUi(){
+  const age=Date.now()-lastMsg,down=!lastMsg||age>STALE_MS;
+  document.body.classList.toggle("down",!!lastMsg&&down);
+  const c=$("conn");
+  if(!lastMsg){c.className="lag";c.textContent="연결 중…"}
+  else if(down){c.className="down";c.textContent="연결 끊김";$("lastat").textContent=Math.round(age/1000)+"초 전"}
+  else{c.className="ok";c.textContent=(mode==="stream"?"실시간":"재시도 조회")+" 연결";}
+  $("age").textContent=lastMsg?Math.round(age/1000)+"초 전 갱신":"";
+  if(mode==="stream"&&lastMsg&&age>STALE_MS*2){if(es)es.close();startPoll()}}   // 실시간 길이 오래 죽어 있으면 조회 방식으로 내려감
+function startStream(){
+  mode="stream";es=new EventSource("/api/stream");
+  es.addEventListener("view",e=>onView(JSON.parse(e.data)));
+  es.onerror=()=>{errors++;if(errors>=3||es.readyState===2){es.close();startPoll()}}}   // 3번 실패하면 조회 방식으로 내려감
+function startPoll(){
+  if(mode==="poll")return;
+  mode="poll";clearTimeout(pollTimer);
+  (async function loop(){
+    try{const r=await fetch("/api/view",{cache:"no-store"});if(!r.ok)throw 0;await onView(await r.json());
+      if(errors===0&&mode==="poll"){pollTimer=setTimeout(loop,2000);return}}
+    catch(e){errors++;}
+    pollDelay=Math.min(pollDelay*2,15000);                          // 1·2·4·8·15초 (+흔들림) 로 늦춰 재시도
+    pollTimer=setTimeout(loop,pollDelay+Math.random()*500)})()}
+setInterval(tickUi,500);startStream();
+</script></body></html>
