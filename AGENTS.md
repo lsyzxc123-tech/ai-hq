@@ -6,6 +6,7 @@ Claude, ChatGPT/Codex, 그리고 이후 승인된 AI가 이 저장소에서 서�
 > **개발 담당 일원화 (사용자 2026-12-06 22:33 KST)**: 별도 지시가 있을 때까지 실제 개발·기술 운영은 **Claude·Claude Code 만** 한다. 다른 AI(ChatGPT/Codex 등)는 신규 개발에 참여하지 않고, ChatGPT 는 전략 자문·설계 검토·독립 보고서 분석만 한다. 멀티 AI 협력 헌장과 이 공통 문서는 그대로 유지해, 다시 참여할 때 이 규칙대로 이어받는다. 이 일원화는 미승인 머지·운영 활성화·권한 확대·비용을 승인하지 않는다.
 
 ## 1. 시작 전에 확인할 것 (매번)
+0. **구조를 설명하기 전에** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (천축 공식 아키텍처: 목표 구조·현재 구조·변경 이력). 목표와 현재를 섞지 않는다
 1. 최신 `main` HEAD, 내 작업 브랜치의 base SHA
 2. 열린 PR 전체: 누가(어느 AI) 어떤 파일을 고치는지. **다른 AI가 고치는 파일은 건드리지 않는다**
 3. 현재 단계와 남은 일: [roadmap.md](roadmap.md)의 AI 본사 칸, [공동 개발 로드맵](docs/HQ_DEVELOPMENT_ROADMAP.md)
@@ -29,7 +30,7 @@ Claude, ChatGPT/Codex, 그리고 이후 승인된 AI가 이 저장소에서 서�
 |---|---|
 | 입구·규칙 링크 | 이 파일, [CLAUDE.md](CLAUDE.md) |
 | 로드맵·진행률 | [roadmap.md](roadmap.md) (대시보드가 읽음), 단계 기준은 [HQ_DEVELOPMENT_ROADMAP](docs/HQ_DEVELOPMENT_ROADMAP.md) |
-| 아키텍처 | 단계별 설계 문서 `docs/PHASE_*`, 실행 엔진 코드 `hq_core/`, 조직 명부 [registry/units.yaml](registry/units.yaml) |
+| 아키텍처 | **공식 단일 문서 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**, 단계별 설계 문서 `docs/PHASE_*`, 실행 엔진 코드 `hq_core/`, 조직 명부 [registry/units.yaml](registry/units.yaml) |
 | 인수인계 | 공통 [docs/HANDOFF.md](docs/HANDOFF.md) (항상 최신), 단계 상세 `docs/PHASE_*_HANDOFF.md` |
 | 기술 결정 | [docs/DECISIONS.md](docs/DECISIONS.md) |
 | 시험 결과 | 각 PR 본문의 "시험" 칸 (대상 SHA, 직접 실행 여부, NOT_RUN 표시) |
