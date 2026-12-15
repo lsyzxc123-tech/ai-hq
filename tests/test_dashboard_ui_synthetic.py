@@ -66,9 +66,13 @@ class SyntheticUi(unittest.TestCase):
             html = Path(td) / "site" / "index.html"
             script = Path(td) / "ui.js"
             script.write_text(JS, encoding="utf-8")
-            env = {**os.environ, "NODE_PATH": subprocess.run(["npm", "root", "-g"], capture_output=True, text=True).stdout.strip()}
+            try:  # npm 이 없거나(윈도 npm.cmd 등) 실패하면 전역 경로 없이 시도하고, playwright 가 없으면 건너뜀
+                root = subprocess.run(["npm", "root", "-g"], capture_output=True, text=True, timeout=30).stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                root = ""
+            env = {**os.environ, **({"NODE_PATH": root} if root else {})}
             pr = subprocess.run(["node", str(script), str(html)], capture_output=True, text=True, env=env)
-            if "Cannot find module 'playwright'" in pr.stderr:
+            if "Cannot find module 'playwright'" in pr.stderr or "Executable doesn't exist" in pr.stderr:
                 self.skipTest("playwright 없음")
             self.assertEqual(pr.returncode, 0, pr.stderr[-500:])
             r = json.loads(pr.stdout.strip().splitlines()[-1])
