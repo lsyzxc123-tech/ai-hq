@@ -691,7 +691,9 @@ def _glue_check(d, cfg):
     hq_core/glue.py and its control tests (tests/test_hq_glue_ops.py) run in this kind — but nothing operating calls it yet:
     an operating runner going through it, on this host, is an operation fact no test shows. Stays NOT_RUN until then."""
     return [_check("glue_in_operation", None, "접착 함수(hq_core/glue.py)와 시험은 통과 대상이나 운영 실행기가 그것을 거쳐 일한다는 "
-                   "확인은 없음 — 운영 연결(승인 뒤) 전엔 NOT_RUN")]
+                   "확인은 없음 — 운영 연결(승인 뒤) 전엔 NOT_RUN. 알려진 갭: 경계 훅(Hub.boundary)은 프로세스 메모리라 같은 DB 를 연 "
+                   "다른 Hub 프로세스는 접착을 안 거치고 claim 가능(부모 Queue 는 정책 강제 뒤 이미 차단) — 호스트 권한 분리(C2 keys)나 "
+                   "DB 안 허가 표(스키마 변경, C4 설계 결정)로만 닫힘")]
 
 
 def _hub_detects_restore(d, cfg):
