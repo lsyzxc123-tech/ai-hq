@@ -24,6 +24,7 @@ import copy
 import hashlib
 import hmac
 import json
+import math
 import os
 import sys
 from contextlib import contextmanager
@@ -153,7 +154,7 @@ class SignedLog:
             return all(type(k) is str and SignedLog._plain(v, depth + 1) for k, v in x.items())
         if isinstance(x, (list, tuple)):
             return all(SignedLog._plain(v, depth + 1) for v in x)
-        return x is None or type(x) in (str, int, float, bool)
+        return x is None or type(x) in (str, int, bool) or (type(x) is float and math.isfinite(x))
 
     @contextmanager
     def _lock(self):
@@ -181,7 +182,7 @@ class SignedLog:
         """'stored' or 'duplicate'. Bad signature, replayed nonce or a refused entry raises; nothing is written then."""
         if not self._plain(entry):
             raise ValueError("entry must be plain JSON (str keys, no sets or bytes)")
-        entry = copy.deepcopy(entry)               # the caller keeps no handle into what was stored
+        entry = json.loads(canonical(entry))       # exactly what the file will say (tuples become lists); the caller keeps no handle
         self._check_signature(entry, nonce, sig)
         with self._lock():
             if nonce is not None and nonce in self._nonces:
@@ -247,6 +248,23 @@ class SignedLog:
                 return 0
             keep = raw[:raw.rfind(b"\n") + 1]
             fragment = raw[len(keep):]
+            try:
+                json.loads(fragment)
+                whole = True
+            except ValueError:
+                whole = False
+            if whole:                                  # a complete line that only lacks its newline: do not drop the entry
+                with open(self.path, "ab") as handle:
+                    handle.write(b"\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                try:
+                    self._load()
+                except ValueError:
+                    with open(self.path, "r+b") as handle:
+                        handle.truncate(len(raw))
+                    raise
+                return 1
             saved = self.path
             check = self.path + ".check"
             with open(check, "wb") as handle:
