@@ -312,6 +312,22 @@ def _since(now, h=HORIZON_H + 1):
     return (now - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+COMMIT_PAGES = 10  # 100개×10쪽. 보관함은 bridge claim·seen 줄로 하루 100커밋을 넘김 (12-16 실측: 31시간 158개)
+
+
+def _commits(gh, repo, since):
+    """since 이후 커밋 전부(쪽 넘김). 못 읽거나 상한까지 꽉 차면 None (일부만 보고 '미실행' 오탐하지 않게, fail closed)."""
+    out = []
+    for page in range(1, COMMIT_PAGES + 1):
+        c = gh(f"repos/{OWNER}/{repo}/commits?per_page=100&page={page}&since={since}")
+        if not isinstance(c, list):
+            return None
+        out.extend(c)
+        if len(c) < 100:
+            return out
+    return None
+
+
 def fetch(task, now, gh=_gh):
     """→ (evaluate 인자 dict, 못 읽은 것 목록)."""
     lost, kw = [], {}
@@ -328,12 +344,12 @@ def fetch(task, now, gh=_gh):
         kw.update(runs=runs, jobs=jobs)
         out = task.get("output")
         if out:
-            c = gh(f"repos/{OWNER}/{out['repo']}/commits?per_page=100&since={_since(now)}")
+            c = _commits(gh, out["repo"], _since(now))
             if c is None:
                 lost.append(out["repo"])
             kw["out_commits"] = c
     elif task["kind"] == "commits":
-        c = gh(f"repos/{OWNER}/{task['repo']}/commits?per_page=100&since={_since(now)}")
+        c = _commits(gh, task["repo"], _since(now))
         if c is None:
             return None, [task["repo"]]
         kw["commits"] = c
