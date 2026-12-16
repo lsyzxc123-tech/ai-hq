@@ -71,6 +71,8 @@ RESULT_SCOPE = {
     "anchor": ("anchor", "hub_restore_detect", "protect"),
     "migrate": ("migrate", "disk_alarm", "protect"),
     "single": ("single", "glue_in_operation", "protect"),
+    "sign": ("sign", "store_host_probe", "store_in_operation", "protect"),
+    "store": ("store", "store_host_probe", "store_in_operation", "protect"),
 }
 
 

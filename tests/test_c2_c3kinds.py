@@ -16,7 +16,8 @@ from test_c2_host import SHA  # noqa: E402
 from test_c2_kinds import FakeClock, Kinds  # noqa: E402
 
 KINDS = {"sidefx": ("G-1B-SIDEFX", ["V5"], c2_host.SIDEFX_TESTS), "anchor": ("G-P2-RESTORE", ["V5"], c2_host.ANCHOR_TESTS),
-         "migrate": ("G-P2-MIGRATE", [], c2_host.MIGRATE_TESTS), "single": ("G-P4-SINGLE", ["V1"], c2_host.SINGLE_TESTS)}
+         "migrate": ("G-P2-MIGRATE", [], c2_host.MIGRATE_TESTS), "single": ("G-P4-SINGLE", ["V1"], c2_host.SINGLE_TESTS),
+         "sign": ("G-P6-SIGN", [], c2_host.SIGN_TESTS), "store": ("G-P7-STORE", ["V8"], c2_host.STORE_TESTS)}
 
 
 def ran(kind, n=9, last="OK", rc=0):
@@ -62,11 +63,13 @@ class C3Kinds(Kinds):
         self.assertEqual(gates.structure_errors(reg), [])        # accepts ⊆ 관문 checks, require ⊆ accepts, 알려진 종류만
 
     def test_unproven_operation_fact_keeps_the_kind_from_passing(self):
-        for kind in ("sidefx", "single"):
+        for kind in ("sidefx", "single", "sign", "store"):
             res = self.go(kind, self.fresh(kind), run=ran(kind))
             self.assertEqual(res["kind"], kind)
             self.assertEqual(self.check(res, kind), "PASS")
-            self.assertEqual(self.check(res, "glue_in_operation"), "NOT_RUN")
+            self.assertEqual(self.check(res, "glue_in_operation" if kind in ("sidefx", "single") else "store_in_operation"), "NOT_RUN")
+            if kind in ("sign", "store"):
+                self.assertEqual(self.check(res, "store_host_probe"), "PASS")
             self.assertEqual(res["result"], "NOT_RUN", kind)
             self.scope_ok(res)
 
@@ -84,6 +87,16 @@ class C3Kinds(Kinds):
         for name, kw in (("f1", dict(run=ran("migrate", last="FAILED (failures=1)", rc=1))),
                          ("f0", dict(run=ran("migrate", n=0, last="NO TESTS RAN")))):
             self.assertEqual(self.go("migrate", self.fresh(name), **kw)["result"], "FAIL", name)
+
+    def test_host_probe_fails_when_the_log_stops_keeping_its_promises(self):
+        from unittest import mock
+        from hq_core.signed_log import SignedLog
+        for name, patch in (("mac", mock.patch.object(SignedLog, "_check_mac", lambda self, row: None)),
+                            ("lock", mock.patch.object(SignedLog, "_lock", lambda self: __import__("contextlib").nullcontext()))):
+            with patch:
+                res = self.go("sign", self.fresh("p" + name), run=ran("sign"))
+            self.assertEqual(self.check(res, "store_host_probe"), "FAIL", name)
+            self.assertEqual(res["result"], "FAIL", name)
 
     def test_skipped_control_tests_are_not_a_pass(self):
         for kind in KINDS:
