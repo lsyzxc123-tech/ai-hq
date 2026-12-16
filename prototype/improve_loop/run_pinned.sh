@@ -5,7 +5,7 @@
 set -e
 SMAIN=${1:-85cbdc912257e9e783fef351c68fc162d3cd0229}
 [ $# -gt 0 ] && shift
-MODS=${*:-tests.test_improve_pipeline}
+MODS=${*:-tests.test_improve_pipeline tests.test_improve_cycle}
 T=$(mktemp -d)
 trap 'git worktree remove --force "$T/main" 2>/dev/null || true; rm -rf "$T"' EXIT
 git fetch -q origin main
