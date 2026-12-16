@@ -107,6 +107,23 @@ class Ops(e2e.E2E):
             self.go(run, work=stop)
         self.assertEqual((run.status, self.attempts(run), self.hub_state(run)), ("UNKNOWN_OUTCOME", ["RUNNING"], "blocked"))
 
+    def test_plain_queue_on_the_same_db_cannot_claim_once_policy_is_enforced(self):
+        """부모 Queue 로 같은 DB 를 열어도(정책 강제 뒤) 집을 수 없다 — 주인 표를 안 거치는 길 하나는 이미 닫혀 있음."""
+        from hq_core.queue import Queue
+        run, _ = self.approved()
+        plain = Queue(self.dir, clock=lambda: self.c.wall, monotonic=lambda: self.c.mono, boot=lambda: "b")
+        self.addCleanup(plain.close)
+        self.assertIsNone(plain.claim("w"))
+
+    @unittest.expectedFailure
+    def test_known_gap_a_second_hub_process_is_not_bounded_by_the_glue(self):
+        """알려진 갭(C4 설계 결정): 경계 훅(Hub.boundary)은 프로세스 메모리라, 같은 DB 를 연 다른 Hub 객체(다른 프로세스)는
+        접착 함수를 안 거치고 claim 할 수 있다. DB 안 허가 표(스키마 변경)나 호스트 권한 분리로만 닫힌다. 닫히면 이 시험이
+        '예상 밖 성공'으로 바뀌어 알려준다."""
+        run, _ = self.approved()
+        other = self.open()
+        self.assertIsNone(other.claim(self.w))
+
     def test_certain_non_execution_closes_the_attempt(self):
         run, _ = self.approved()
         def never(c):
