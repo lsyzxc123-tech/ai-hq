@@ -1,10 +1,13 @@
 """tools/regress (전사 회귀 검증 체계) 시험. 임시 저장소만 쓰고 네트워크·비용 없음.
-결함 삽입(mutate)은 파일 격리 검토가 끝날 때까지 이 묶음에 없다."""
+결함 삽입·격리(jail)는 unshare·chroot 가 되는 Linux 에서만 돈다(안 되면 건너뜀 = NOT_RUN, 통과 아님)."""
 import importlib.util, json, os, subprocess, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'regress'))
-import catalog, donecheck, iface, impact, risk
+import catalog, donecheck, iface, impact, jail, mutate, risk
 from core import changed_files
+
+HAS_PYTEST = importlib.util.find_spec('pytest') is not None
+JAIL_OK = jail.available()[0]
 
 
 def mk(files, git=False):
@@ -56,6 +59,85 @@ class Impact(unittest.TestCase):
         open(os.path.join(d, '지시.md'), 'w').write('x')
         subprocess.check_call(['git', '-C', d, 'add', '-A']); subprocess.check_call(['git', '-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'y'])
         self.assertEqual(changed_files(d, 'HEAD~1'), ['지시.md'])
+
+@unittest.skipUnless(JAIL_OK, '격리 불가 = NOT_RUN')
+class Jail(unittest.TestCase):
+    def run_py(self, code, work=None):
+        work = work or tempfile.mkdtemp()
+        return jail.run(work, ['-c', 'import os\nos.chdir("/w")\n' + code], 30), work
+
+    def test_host_files_invisible_and_copy_visible(self):
+        outside = tempfile.mkdtemp(); p = os.path.join(outside, 'host.txt'); open(p, 'w').write('x')
+        work = tempfile.mkdtemp(); open(os.path.join(work, 'mine.txt'), 'w').write('y')
+        (rc, out), _ = self.run_py(f'print(os.path.exists({p!r}), os.path.exists("/w/mine.txt"), os.path.exists("/home/user"), os.path.exists("/root"))', work)
+        self.assertEqual(rc, 0, out); self.assertIn('False True False False', out)
+
+    def test_system_dirs_read_only_and_copy_writable(self):
+        (rc, out), work = self.run_py('try:\n    open("/usr/x", "w")\n    print("USR_WRITABLE")\nexcept OSError:\n    print("usr_ro")\nopen("/w/new.txt", "w").write("1")')
+        self.assertIn('usr_ro', out); self.assertTrue(os.path.exists(os.path.join(work, 'new.txt')))
+        self.assertFalse(os.path.exists('/usr/x'))
+
+    def test_environment_is_not_inherited(self):
+        os.environ['REGRESS_JAIL_PROBE'] = 'secret'
+        try: (rc, out), _ = self.run_py('print("LEAK" if "REGRESS_JAIL_PROBE" in os.environ else "clean")')
+        finally: del os.environ['REGRESS_JAIL_PROBE']
+        self.assertIn('clean', out)
+
+    def test_timeout_kills_and_reports(self):
+        (rc, out), _ = (jail.run(tempfile.mkdtemp(), ['-c', 'import time\ntime.sleep(30)'], 2), None)
+        self.assertEqual(rc, 'timeout')
+
+    def test_probe_passes_on_this_host(self):
+        self.assertTrue(jail.available(refresh=True)[0])
+
+
+@unittest.skipUnless(HAS_PYTEST and JAIL_OK, 'pytest 또는 격리(unshare·chroot) 불가 = NOT_RUN')
+class Mutation(unittest.TestCase):
+    def test_strong_tests_kill_and_weak_tests_survive(self):
+        strong = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True), 'lib.py', max_mutants=30)
+        weak = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': WEAK}, git=True), 'lib.py', max_mutants=30)
+        self.assertEqual(strong['status'], 'OK'); self.assertEqual(weak['status'], 'OK')
+        self.assertGreaterEqual(strong['score'], 0.8)
+        self.assertLess(weak['score'], strong['score'])      # 시험이 약하면 점수가 실제로 낮아져야 한다
+        self.assertTrue(weak['survivors'])
+
+    def test_original_untouched_and_baseline_failure_reported(self):
+        d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True)
+        mutate.run(d, 'lib.py', max_mutants=5)
+        self.assertEqual(open(os.path.join(d, 'lib.py'), encoding='utf-8').read(), LIB)
+        bad = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': 'import lib\ndef test_x():\n    assert False\n'}, git=True), 'lib.py')
+        self.assertEqual(bad['status'], 'BASELINE_FAIL')
+
+    def test_untracked_secret_and_caller_env_never_reach_tests(self):
+        probe = ('import os, lib\n'
+                 'def test_isolated():\n'
+                 '    assert "REGRESS_PROBE_TOKEN" not in os.environ\n'
+                 '    assert not os.path.exists("leak.env")\n'
+                 '    assert os.path.expanduser("~") != os.environ.get("REAL_HOME_MARK")\n'
+                 '    assert lib.limit(11) == 10\n    assert lib.limit(3) == 3\n')
+        d = mk({'lib.py': LIB, 'tests/test_lib.py': probe}, git=True)
+        open(os.path.join(d, 'leak.env'), 'w').write('x')           # 추적 안 된 비밀 모양 파일
+        os.environ['REGRESS_PROBE_TOKEN'] = 'x'
+        try: r = mutate.run(d, 'lib.py', max_mutants=3)
+        finally: del os.environ['REGRESS_PROBE_TOKEN']
+        self.assertEqual(r['status'], 'OK', r)                       # 기준선이 통과 = 시험 안에서 위 단언이 모두 참
+
+    def test_non_git_dir_aborts_instead_of_falling_back(self):
+        d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG})           # git 저장소 아님
+        open(os.path.join(d, 'leak.env'), 'w').write('x')
+        r = mutate.run(d, 'lib.py', max_mutants=3)
+        self.assertEqual(r['status'], 'TRACKED_LIST_UNAVAILABLE')      # 일반 순회 폴백 금지
+
+    def test_isolation_unavailable_means_no_run_at_all(self):
+        saved = jail.available; jail.available = lambda refresh=False: (False, 'forced')
+        try: r = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True), 'lib.py')
+        finally: jail.available = saved
+        self.assertEqual(r['status'], 'ISOLATION_UNAVAILABLE')
+        self.assertNotIn('allow_no_netns', mutate.run.__code__.co_varnames)   # 예외 인자 없음
+
+    def test_target_without_tests(self):
+        d = mk({'lib.py': LIB, 'x.py': 'A = 1\n', 'tests/test_lib.py': 'import lib\n'}, git=True)
+        self.assertEqual(mutate.run(d, 'x.py')['status'], 'NO_TESTS'); self.assertEqual(mutate.run(d, 'nope.py')['status'], 'NOT_A_SOURCE')
 
 class Risk(unittest.TestCase):
     def test_grades(self):
