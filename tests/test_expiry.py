@@ -286,5 +286,88 @@ class FailClosed(unittest.TestCase):
             self.assertEqual(fake.call_count, 1)
 
 
+class GhSurface(unittest.TestCase):
+    """gh 조회 함수의 입력 검사·반환값·메시지를 호출 기록으로 직접 확인한다.
+    (tools/regress 결함 삽입 실측에서 이 줄들을 바꿔도 시험이 안 깨졌다: 호출 안 됨을 '예외'로 확인하면 _gh_json 이 삼켜 가려진다)"""
+    def test_live_head_input_check_and_result(self):
+        import subprocess
+        from unittest import mock
+        fake = mock.Mock(return_value=subprocess.CompletedProcess(["gh"], 0, stdout=HEAD + "\n", stderr=""))
+        with mock.patch.object(expiry.subprocess, "run", fake):
+            for repo, num in (("../x", "7"), ("ai-hq", "7; rm"), ("ai-hq", ""), ("", "7"), ("a b", 7)):
+                self.assertIsNone(expiry.live_head(repo, num), (repo, num))
+            self.assertEqual(fake.call_count, 0)
+            self.assertEqual(expiry.live_head("ai-hq", 7), HEAD)
+            self.assertEqual(fake.call_count, 1)
+        fail = mock.Mock(return_value=subprocess.CompletedProcess(["gh"], 1, stdout=HEAD, stderr=""))
+        with mock.patch.object(expiry.subprocess, "run", fail):
+            self.assertIsNone(expiry.live_head("ai-hq", 7))        # 실패한 호출의 출력은 믿지 않는다
+        junk = mock.Mock(return_value=subprocess.CompletedProcess(["gh"], 0, stdout="not-a-sha", stderr=""))
+        with mock.patch.object(expiry.subprocess, "run", junk):
+            self.assertIsNone(expiry.live_head("ai-hq", 7))
+
+    def test_commit_parents_checks_both_inputs_before_calling(self):
+        import subprocess
+        from unittest import mock
+        import json
+        ok = json.dumps({"parents": [{"sha": "B" * 40}]})
+        fake = mock.Mock(return_value=subprocess.CompletedProcess(["gh"], 0, stdout=ok, stderr=""))
+        with mock.patch.object(expiry.subprocess, "run", fake):
+            self.assertIsNone(expiry.commit_parents("../x", HEAD))     # 저장소만 나쁨
+            self.assertIsNone(expiry.commit_parents("ai-hq", "zz"))    # SHA 만 나쁨
+            self.assertEqual(fake.call_count, 0)
+            self.assertEqual(expiry.commit_parents("ai-hq", HEAD), ["b" * 40])
+
+    def test_policy_changed_false_true_and_unknown(self):
+        import subprocess
+        from unittest import mock
+        import json
+        n = len(expiry.POLICY_PATHS)
+        empty = mock.Mock(return_value=subprocess.CompletedProcess(["gh"], 0, stdout="[]", stderr=""))
+        with mock.patch.object(expiry.subprocess, "run", empty):
+            self.assertIs(expiry.policy_changed("ai-hq", T0), False)   # 바뀐 것 없음은 None 이 아니라 False
+            self.assertEqual(empty.call_count, n)
+        hit = mock.Mock(return_value=subprocess.CompletedProcess(["gh"], 0, stdout=json.dumps([{"sha": "x"}]), stderr=""))
+        with mock.patch.object(expiry.subprocess, "run", hit):
+            self.assertIs(expiry.policy_changed("ai-hq", T0), True)
+        bad = mock.Mock(return_value=subprocess.CompletedProcess(["gh"], 0, stdout='{"message":"x"}', stderr=""))
+        with mock.patch.object(expiry.subprocess, "run", bad):
+            self.assertIsNone(expiry.policy_changed("ai-hq", T0))
+            self.assertIsNone(expiry.policy_changed("a b", T0))
+
+    def test_compare_accepts_only_wellformed_responses(self):
+        import subprocess
+        from unittest import mock
+        import json
+
+        def with_body(body):
+            return mock.patch.object(expiry.subprocess, "run", mock.Mock(
+                return_value=subprocess.CompletedProcess(["gh"], 0, stdout=json.dumps(body), stderr="")))
+        with with_body({"status": "ahead", "files": []}):
+            self.assertEqual(expiry.compare("ai-hq", "main", HEAD)["status"], "ahead")
+        for body in ({"status": "weird", "files": []}, {"status": "ahead", "files": "x"}, {"status": "ahead"}, []):
+            with with_body(body):
+                self.assertIsNone(expiry.compare("ai-hq", "main", HEAD), body)
+        calls = mock.Mock()
+        with mock.patch.object(expiry.subprocess, "run", calls):
+            self.assertIsNone(expiry.compare("../x", "main", HEAD))
+            self.assertIsNone(expiry.compare("ai-hq", "ma in", HEAD))
+            self.assertEqual(calls.call_count, 0)
+
+    def test_check_messages_show_seven_char_heads(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "decisions.csv"
+            expiry.append(row(), path)
+            pr = {"head": "c" * 40, "state": "open", "merged": False}
+            ok, msg = expiry.check("ai-hq", 7, "d" * 40, path, T0 + timedelta(hours=1), pr)
+            self.assertIn("ddddddd 가 PR 지금 head ccccccc 와 다름", msg)
+            self.assertNotIn("dddddddd", msg)
+            ok, msg = expiry.check("ai-hq", 7, HEAD, path, T0 + timedelta(hours=1), {"head": HEAD, "state": "open", "merged": False},
+                                   policy=lambda repo, at: False)
+            self.assertTrue(ok)
+            self.assertIn("묶인 head aaaaaaa = 지금 head aaaaaaa", msg)
+            self.assertNotIn("aaaaaaaa ", msg)
+
+
 if __name__ == "__main__":
     unittest.main()
