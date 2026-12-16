@@ -12,9 +12,9 @@ class SignedStore(SignedLog):
     op = "fin_entry"
     event = "finance_entry"
 
-    def __init__(self, path, instance, keys, approvers, expected_head=None, on_append=None):
+    def __init__(self, path, instance, keys, approvers, expected_head=None, on_append=None, chain_key=None, strict=False):
         self.approvers = tuple(approvers)
-        super().__init__(path, instance, keys, expected_head, on_append)
+        super().__init__(path, instance, keys, expected_head, on_append, chain_key, strict)
 
     @property
     def ledger(self):
