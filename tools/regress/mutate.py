@@ -66,13 +66,28 @@ def copy_tracked(root, work):
 class IsolationFailed(Exception):
     pass
 
+class RunnerError(Exception):
+    pass
+
+COLLECT_MARK = re.compile(r'(error during collection|ERROR collecting|Interrupted: \d+ errors? during collection)')
+
+def classify(rc, out):
+    """pytest 종료 코드를 시험 결과와 실행기 문제로 가른다.
+    pass(0) · fail(1: 시험 실패) · collect_error(2 + 수집 오류 문구: 변이가 import·수집을 깨뜨림 = 잡힌 것으로 세되 따로 표시) ·
+    timeout · runner_error(3 내부 오류, 4 사용법 오류, 5 수집 0건, 수집 문구 없는 2, 그 밖의 코드 = 점수에 넣지 않음)."""
+    if rc == 'timeout': return 'timeout'
+    if rc == 0: return 'pass'
+    if rc == 1: return 'fail'
+    if rc == 2 and COLLECT_MARK.search(out or ''): return 'collect_error'
+    return 'runner_error'
+
 def run_tests(work, tests, timeout):
-    """시험은 항상 jail(파일·네트워크 격리) 안에서만 돈다. 격리가 안 되면 run() 이 시작 전에 멈춘다."""
+    """시험은 항상 jail(파일·네트워크 격리) 안에서만 돈다. 격리가 안 되면 run() 이 시작 전에 멈춘다. (분류, 걸린 시간)"""
     t0 = time.time()
     argv, token = jail.pytest_argv(tests)
     rc, out = jail.run(work, argv, timeout, require=token)
     if rc == 'jail_fail': raise IsolationFailed(str(out))      # 격리 오류는 시험 결과가 아니다: 점수에 섞지 않고 전체를 중단
-    return rc, time.time() - t0
+    return classify(rc, out), time.time() - t0
 
 def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):
     c = c or build(root)
@@ -98,8 +113,8 @@ def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):
         # 기준선: 시험 파일마다 따로 돌려, 원본에서 이미 실패하는 파일(예: 의존 패키지 없음)은 빼고 알린다
         good, env_fail, secs = [], [], 0.0
         for tf in tests:
-            rc, sec = run_tests(work, [tf], timeout * 3)
-            (good if rc == 0 else env_fail).append(tf); secs += sec
+            kind, sec = run_tests(work, [tf], timeout * 3)
+            (good if kind == 'pass' else env_fail).append(tf); secs += sec
         if not good: return {'target': target, 'status': 'BASELINE_FAIL', 'tests': tests, 'baseline_failed': env_fail}
         tests = good
         path = os.path.join(work, target)
@@ -107,7 +122,7 @@ def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):
         tree = ast.parse(orig)
         ss = sites(tree)
         random.Random(seed).shuffle(ss)
-        res = {'killed': 0, 'survived': 0, 'timeout': 0, 'skipped': 0, 'survivors': []}
+        res = {'killed': 0, 'killed_collect': 0, 'survived': 0, 'timeout': 0, 'skipped': 0, 'survivors': []}
         tmo = max(10, min(timeout, int(secs * 4) + 5))
         for kind, i in ss[:max_mutants]:
             try: src = ast.unparse(apply(tree, kind, i))
@@ -115,16 +130,21 @@ def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):
             if ast.unparse(tree) == src: res['skipped'] += 1; continue
             node = list(ast.walk(tree))[i]
             with open(path, 'w', encoding='utf-8') as fh: fh.write(src)
-            rc, _ = run_tests(work, tests, tmo)
-            if rc == 'timeout': res['timeout'] += 1       # 무한 루프 = 잡힌 것으로 보지만 따로 센다
-            elif rc == 0:
+            outcome, _ = run_tests(work, tests, tmo)
+            if outcome == 'runner_error': raise RunnerError(f'{kind}@L{getattr(node, "lineno", "?")}')   # 실행기 문제는 killed 가 아니다
+            if outcome == 'timeout': res['timeout'] += 1       # 무한 루프 = 잡힌 것으로 보지만 따로 센다
+            elif outcome == 'pass':
                 res['survived'] += 1; res['survivors'].append(f'{kind}@L{getattr(node, "lineno", "?")}')
-            else: res['killed'] += 1
+            else:
+                res['killed'] += 1
+                if outcome == 'collect_error': res['killed_collect'] += 1   # 변이가 수집·import 를 깨뜨린 경우(killed 에 포함, 별도 표시)
         with open(path, 'w', encoding='utf-8') as fh: fh.write(orig)
         tot = res['killed'] + res['survived']
         res.update(target=target, status='OK', isolation='chroot+mount ns+net ns (jail.available() 확인)', tests=tests, baseline_failed=env_fail, sites=len(ss), tried=min(len(ss), max_mutants),
                    score=(res['killed'] / tot) if tot else None)
         return res
+    except RunnerError as e:
+        return {'target': target, 'status': 'RUNNER_ERROR', 'why': f'기준선 통과 뒤 실행기 오류(종료 코드 3·4·5 또는 수집 문구 없는 2): {e}'}
     except IsolationFailed as e:
         # 격리 설정이 실패한 실행의 부분 결과는 버린다(killed/survived 를 하나도 내지 않음)
         return {'target': target, 'status': 'ISOLATION_FAILED', 'why': str(e)[:200]}

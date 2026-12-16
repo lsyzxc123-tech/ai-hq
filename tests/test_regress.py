@@ -171,6 +171,42 @@ class Mutation(unittest.TestCase):
         finally: jail.pytest_argv = real
         self.assertEqual(r['status'], 'ISOLATION_FAILED'); self.assertNotIn('score', r); self.assertNotIn('killed', r)
 
+    def test_classify_pytest_exit_codes(self):
+        c = mutate.classify
+        self.assertEqual(c(0, ''), 'pass'); self.assertEqual(c(1, ''), 'fail'); self.assertEqual(c('timeout', ''), 'timeout')
+        self.assertEqual(c(2, '!!! Interrupted: 1 error during collection !!!'), 'collect_error')   # 변이가 수집을 깨뜨림 = 잡힘(별도 표시)
+        for rc in (2, 3, 4, 5, 6, 127, -11):                                                          # 문구 없는 2·내부 오류·사용법·수집 0건·그 밖 = 실행기 문제
+            self.assertEqual(c(rc, 'nothing'), 'runner_error', rc)
+
+    def test_runner_errors_after_session_start_never_become_kills(self):
+        """세션 시작 표식은 찍혔지만 수집 0건(5)·내부 오류(3)·사용법 오류(4)인 경우: 기준선 정상 뒤 변이 단계에서 나와도 killed 가 늘지 않고 점수 없이 중단."""
+        for rc in (3, 4, 5):
+            d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True)
+            real = jail.pytest_argv; calls = {'n': 0}
+
+            def fake(tests, rc=rc):
+                calls['n'] += 1
+                if calls['n'] >= 3:
+                    argv, token = real(tests)
+                    return ['-c', 'import sys\nsys.stderr.write(%r + "\\n")\nsys.exit(%d)' % (token, rc)], token
+                return real(tests)
+            jail.pytest_argv = fake
+            try: r = mutate.run(d, 'lib.py', max_mutants=10)
+            finally: jail.pytest_argv = real
+            self.assertEqual(r['status'], 'RUNNER_ERROR', (rc, r)); self.assertNotIn('killed', r); self.assertNotIn('score', r)
+
+    def test_real_empty_collection_in_mutation_phase_is_runner_error(self):
+        d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG, 'tests/test_empty.py': 'X = 1\n'}, git=True)
+        real = jail.pytest_argv; calls = {'n': 0}
+
+        def fake(tests):
+            calls['n'] += 1
+            return real(['tests/test_empty.py']) if calls['n'] >= 3 else real(tests)      # 실제 pytest 가 '수집 0건'(종료 코드 5)을 낸다
+        jail.pytest_argv = fake
+        try: r = mutate.run(d, 'lib.py', max_mutants=10)
+        finally: jail.pytest_argv = real
+        self.assertEqual(r['status'], 'RUNNER_ERROR', r); self.assertNotIn('score', r)
+
     def test_mid_run_isolation_failure_discards_partial_scores(self):
         d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True)
         real = jail.run; calls = {'n': 0}
