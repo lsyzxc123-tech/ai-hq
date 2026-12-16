@@ -39,10 +39,10 @@ class MemoryStore(SignedLog):
     op = "lesson_entry"
     event = "lesson_entry"
 
-    def __init__(self, path, instance, keys, approvers, verify, expected_head=None, on_append=None):
+    def __init__(self, path, instance, keys, approvers, verify, expected_head=None, on_append=None, chain_key=None, strict=False):
         self.approvers = tuple(approvers)
         self._verifier = _Verifier(verify)
-        super().__init__(path, instance, keys, expected_head, on_append)
+        super().__init__(path, instance, keys, expected_head, on_append, chain_key, strict)
 
     @property
     def memory(self):
