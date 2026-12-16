@@ -13,7 +13,7 @@
 실행:
   python dashboard/brief.py            # 브리핑 JSON 을 화면에만 (파일 안 씀)
   python dashboard/brief.py write      # 보관함 brief.json 에 씀 (--out 으로 다른 곳)
-  python dashboard/brief.py --no-net   # 예약 감시(GitHub 읽기)를 건너뜀 → 그 칸은 '미검증'
+  python dashboard/brief.py --no-net   # 예약 감시·Actions 사용량 실시간 측정(GitHub 읽기)을 건너뜀 → 예약 칸은 '미검증', 사용량은 스냅샷 파일
 """
 import argparse
 import json
@@ -34,6 +34,9 @@ LEDGER_STALE_H = 72  # 승인 유효 기간(72h)과 같게: 이보다 오래 새
 RECONCILE_STALE_H = 13  # 정상 회차 간격 최대 12시간(09:13→15:13→21:13→다음 09:13) + 여유 1시간
 FREEZE_SOON_D = 7
 USAGE_STALE_H = 48  # Actions 사용량 측정이 이보다 오래되면 값은 '모름' (12-03 측정값이 그대로 남아 있던 적 있음)
+# 저장소의 data/actions_usage.json 은 스냅샷이다: 12-03 #35 뒤로 대시보드 실행(contents: read)은 매회 재기만 하고 파일에 쓰지 않는다.
+# 그래서 네트워크를 켠 실행(main)은 usage.measure() 로 그 자리에서 다시 잰다(읽기만). 실패하면 스냅샷으로 돌아가고 그렇게 적는다.
+USAGE_SNAPSHOT_WHY = "저장소 스냅샷(data/actions_usage.json)은 자동 갱신 경로가 없음 — 대시보드 실행은 매회 재지만 파일에 쓰지 않음"
 DECISIONS_SHOWN = 3
 MAX_LIST = 5
 
@@ -125,6 +128,35 @@ def default_watch(now):
     import schedwatch
     found, lost = schedwatch.run_all(now)
     return schedwatch.pick(found, now, all_=True), lost
+
+
+def default_usage(now):
+    """Actions 사용량을 지금 다시 잰다 (usage.measure — GitHub 읽기만, 파일 안 씀)."""
+    import usage
+    return usage.measure(now)
+
+
+def read_usage(now, path, runner):
+    """→ (상태, 자료). runner 가 있으면 실시간 측정을 먼저 쓰고, 못 재거나 일부가 지난 값이면 스냅샷 파일로 돌아간다.
+    상태의 source: live(실시간) | snapshot(파일). live_status: skipped | ok | unreadable | partial."""
+    live = "skipped"
+    if runner is not None:
+        try:
+            got = runner(now)
+            if isinstance(got, list) and got and isinstance(got[0], dict) and isinstance(got[0].get("by_repo"), list):
+                if not got[0].get("stale"):
+                    return {"name": "actions_usage", "status": "ok", "asof": _iso(now), "source": "live", "live_status": "ok"}, got
+                live = "partial"
+            else:
+                live = "unreadable"
+        except Exception:  # noqa: BLE001 — 실시간 측정이 죽어도 스냅샷으로 브리핑은 낸다
+            live = "unreadable"
+    st, data = read_json("actions_usage", path, now)
+    return {**st, "source": "snapshot", "live_status": live}, data
+
+
+def _usage_ev(st):
+    return ["actions_usage(실시간 측정)"] if st.get("source") == "live" else ["actions_usage.json"]
 
 
 def default_det_hash():
@@ -298,7 +330,7 @@ def freeze_items(it, fz_st, fz, now, hash_now):
 
 
 def cost_items(it, st, usage, now):
-    ev = ["actions_usage.json"]
+    ev = _usage_ev(st)
     if st["status"] != "ok" or not isinstance(usage, list) or not usage or not isinstance(usage[0], dict):
         it.add("unverified", "cost", f"GitHub Actions 사용량 자료를 못 읽음 또는 모양 이상({st['status']}) — 무료 한도 잔량은 모름", ev)
         return
@@ -310,13 +342,18 @@ def cost_items(it, st, usage, now):
     future = any(t and t > now + timedelta(minutes=5) for t in times)
     if oldest is None or future or now - oldest > timedelta(hours=USAGE_STALE_H):
         when = (f"가장 오래된 측정 {oldest.strftime('%Y-%m-%d %H:%M KST')}" if oldest else "측정 시각이 없거나 읽히지 않는 저장소 있음") + (", 미래 시각 있음" if future else "")
-        a = it.add("unverified", "cost", f"Actions 사용량 자료가 낡았거나 믿기 어려움({when}) — 지금 한도 상태는 모름", ev)
-        it.add("recommendation", "cost", "비공개 저장소 Actions 는 계속 금지하고, 사용량 측정을 새로 돌려 확인 (공개 저장소 시험만 사용)", basis=[a])
+        why = f" · {USAGE_SNAPSHOT_WHY}, 실시간 측정 {st.get('live_status', 'skipped')}" if st.get("source") == "snapshot" else ""
+        a = it.add("unverified", "cost", f"Actions 사용량 자료가 낡았거나 믿기 어려움({when}{why}) — 지금 한도 상태는 모름", ev)
+        it.add("recommendation", "cost", "비공개 저장소 Actions 는 계속 금지하고, 네트워크를 켠 채 brief 를 다시 돌리거나 `python dashboard/usage.py` 로 새로 재서 확인 (공개 저장소 시험만 사용)", basis=[a])
         return
     if u.get("month") != now.astimezone(KST).strftime("%Y-%m"):
         it.add("unverified", "cost", f"Actions 사용량 자료의 달({u.get('month')})이 이번 달이 아님 — 이번 달 한도는 모름", ev)
         return
-    f = it.add("fact", "cost", f"Actions {u.get('month')} 사용 {u.get('used')}/{u.get('included')}분 ({u.get('state')}, 가장 오래된 측정 {oldest.strftime('%m-%d %H:%M')} KST)", ev)
+    src = "실시간 측정" if st.get("source") == "live" else "스냅샷"
+    f = it.add("fact", "cost", f"Actions {u.get('month')} 사용 {u.get('used')}/{u.get('included')}분 ({u.get('state')}, {src}, 가장 오래된 측정 {oldest.strftime('%m-%d %H:%M')} KST)", ev)
+    lost = [str(x) for x in (u.get("unreadable") or []) if x]
+    if lost:
+        it.add("unverified", "cost", f"Actions 사용량: 못 읽은 저장소 {len(lost)}곳({', '.join(lost[:5])}) — 그 저장소 사용분은 합계에 없음", ev)
     if u.get("state") in ("초과", "경고"):
         it.add("recommendation", "cost", "비공개 저장소 Actions 실행 금지 유지, 추가 과금 여부는 사용자가 확인", basis=[f])
 
@@ -432,9 +469,12 @@ def panel_cost(st, usage, now):
     times = [t.replace(tzinfo=KST) if t else None for t in times]
     if not times or not all(times) or max(times) > now + timedelta(minutes=5) or now - min(times) > timedelta(hours=USAGE_STALE_H) \
             or u.get("month") != now.astimezone(KST).strftime("%Y-%m"):
-        return _unknown(["actions_usage.json"], "Actions 사용량이 낡았거나 이번 달 것이 아니거나 시각을 믿을 수 없음", ["GitHub Actions"] + unknown)
-    row = {"text": f"Actions {u.get('month')} {u.get('used')}/{u.get('included')}분 ({u.get('state')})", "evidence": ["actions_usage.json"]}
-    return _panel([row], ["actions_usage.json"], st["asof"], unknown)
+        why = f" ({USAGE_SNAPSHOT_WHY})" if st.get("source") == "snapshot" else ""
+        return _unknown(_usage_ev(st), "Actions 사용량이 낡았거나 이번 달 것이 아니거나 시각을 믿을 수 없음" + why, ["GitHub Actions"] + unknown)
+    ev = _usage_ev(st)
+    src = "실시간 측정" if st.get("source") == "live" else "스냅샷"
+    row = {"text": f"Actions {u.get('month')} {u.get('used')}/{u.get('included')}분 ({u.get('state')}, {src})", "evidence": ev}
+    return _panel([row], ev, st["asof"], unknown)
 
 
 def read_risk_counts(path):
@@ -878,8 +918,9 @@ def os_ok(ords):
 
 
 def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=None, table_path=None, usage_path=None, det_hash=default_det_hash,
-          stages_path=None, risk_path=None, orders_path=None, units_path=None, roadmap_path=None, schedules_path=None):
-    """브리핑 dict. 모든 입력은 읽기만. watch_runner=None 이면 예약 감시를 건너뜀."""
+          stages_path=None, risk_path=None, orders_path=None, units_path=None, roadmap_path=None, schedules_path=None, usage_runner=None):
+    """브리핑 dict. 모든 입력은 읽기만. watch_runner=None 이면 예약 감시를 건너뜀.
+    usage_runner(now) 가 있으면 Actions 사용량을 실시간으로 재고(읽기만), 없거나 실패하면 스냅샷 파일을 쓴다."""
     import orders
     now = now or _now()
     ledger_path = ledger_path or (orders.INBOX / "ledger.jsonl")
@@ -897,7 +938,7 @@ def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=No
     except Exception:  # noqa: BLE001
         h = None
     _guard(it, "freeze", "A2 고정", freeze_items, it, fs, fz, now, h)
-    cs, cu = read_json("actions_usage", usage_path or HERE / "data" / "actions_usage.json", now)
+    cs, cu = read_usage(now, usage_path or HERE / "data" / "actions_usage.json", usage_runner)
     inputs.append(cs)
     _guard(it, "cost", "Actions 사용량", cost_items, it, cs, cu, now)
     ts, tb = read_json("freezes", table_path or HQ / "registry" / "freezes.json", now)
@@ -1042,7 +1083,7 @@ def main(argv=None):
     ap.add_argument("--out")
     a = ap.parse_args(argv)
     import orders
-    b = build(watch_runner=None if a.no_net else default_watch)
+    b = build(watch_runner=None if a.no_net else default_watch, usage_runner=None if a.no_net else default_usage)
     if a.cmd == "write":
         try:
             p = write(b, a.out or (orders.INBOX / "brief.json"))
