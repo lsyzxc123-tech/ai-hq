@@ -275,7 +275,7 @@ def _publish_empty_queue(path):
 
 class Queue:
     def __init__(self, directory, clock=None, timeout=2, *, lock_retries=0, allow_unregistered=False,
-                 monotonic=None, boot=None):
+                 monotonic=None, boot=None, anchor=None):
         if type(lock_retries) is not int or not 0 <= lock_retries <= 3:
             raise ValueError("lock retry budget must be 0 through 3")
         if type(allow_unregistered) is not bool:
@@ -293,6 +293,15 @@ class Queue:
         self.clock = clock if clock is not None else lambda: time.time_ns() // 1_000_000
         self.monotonic = monotonic if monotonic is not None else _default_monotonic
         self.boot = boot if boot is not None else (_default_boot if clock is None else (lambda: None))
+        # G-P2-RESTORE: an optional anchor file OUTSIDE the queue directory holds the highest write position seen. A
+        # DB restored from an older copy is below it → the queue halts by itself (see _anchor_anomaly).
+        self.anchor = None
+        if anchor is not None:
+            self.anchor = Path(anchor).resolve()
+            if self.anchor.parent == path.resolve().parent or path.resolve().parent in self.anchor.parents:
+                raise ValueError("anchor must live outside the queue directory")
+            if not self.guard:
+                raise ValueError("anchor needs the clock guard")
         self.db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None, timeout=timeout)
         self.db.row_factory = sqlite3.Row
         try:
@@ -363,9 +372,84 @@ class Queue:
                     for statement in BLAME_SCHEMA:
                         self.db.execute(statement)
                     self.db.execute("PRAGMA user_version=9")
+            if self.anchor is not None and not self.anchor.exists():
+                pos = self._anchor_position()
+                if not any(pos.values()):      # a brand-new queue: first anchor. An existing queue needs adopt_anchor()
+                    self._anchor_write(pos)
         except BaseException:
             self.db.close()
             raise
+
+    # ---- restore detection (G-P2-RESTORE) ----
+    def _anchor_position(self):
+        def top(sql):
+            try:
+                return self.db.execute(sql).fetchone()[0] or 0
+            except sqlite3.OperationalError:
+                return 0
+        return {"events": top("SELECT max(id) FROM events"), "clock": top("SELECT max(id) FROM clock_log"),
+                "audit": top("SELECT max(id) FROM audit")}
+
+    def _anchor_read(self):
+        """None when the file does not exist; ValueError when it cannot be trusted."""
+        try:
+            raw = self.anchor.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except (OSError, UnicodeDecodeError) as error:
+            raise ValueError("anchor unreadable") from error
+        try:
+            a = json.loads(raw)
+        except (ValueError, RecursionError) as error:
+            raise ValueError("anchor corrupt") from error
+        if not isinstance(a, dict) or set(a) != {"events", "clock", "audit"} or any(type(v) is not int or v < 0 for v in a.values()):
+            raise ValueError("anchor corrupt")
+        return a
+
+    def _anchor_write(self, pos):
+        tmp = self.anchor.with_name(".%s.%d.tmp" % (self.anchor.name, os.getpid()))
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(pos, sort_keys=True))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, self.anchor)
+
+    def _anchor_anomaly(self):
+        """Inside _observe: the reason to halt, or None. Fail closed: a lost or damaged anchor halts too."""
+        try:
+            a = self._anchor_read()
+        except ValueError:
+            return "anchor lost"
+        pos = self._anchor_position()
+        if a is None:
+            return "anchor lost" if any(pos.values()) else None
+        return "restore" if any(pos[k] < a[k] for k in pos) else None
+
+    def _anchor_sync(self):
+        """After a commit: move the anchor forward (never back, never while halted, never from a DB that is behind it)."""
+        try:
+            if self._halted():
+                return
+            a = self._anchor_read()
+            pos = self._anchor_position()
+            if a is not None and pos != a and all(pos[k] >= a[k] for k in pos):
+                self._anchor_write(pos)
+        except (ValueError, OSError, sqlite3.Error):
+            pass       # the anchor only lags; the next observation decides (a lagging anchor weakens detection, never allows more)
+
+    def adopt_anchor(self, reason):
+        """Operator step for a queue that already has history and no anchor file (first deployment). Never replaces one."""
+        identifier(reason)
+        if self.anchor is None:
+            raise ValueError("no anchor configured")
+        if self.anchor.exists():
+            raise ValueError("anchor exists: it is moved only by an approved resume")
+        with self.transaction():
+            if self._enforced() or self._uncontrolled():
+                raise PermissionError("adopt the anchor before policy enforcement starts")
+            now = self._now()
+            self._clock_log(now, "anchor", "adopt:" + reason)
+            self._anchor_write(self._anchor_position())
 
     @contextmanager
     def transaction(self):
@@ -384,6 +468,8 @@ class Queue:
         except BaseException:
             self.db.rollback()
             raise
+        if self.anchor is not None:
+            self._anchor_sync()
 
     def close(self):
         self.db.close()
@@ -418,7 +504,9 @@ class Queue:
         g = self.db.execute("SELECT * FROM clock_guard WHERE id=1").fetchone()
         halted, stable, ref_offset, ref_mono = g["halted"], g["stable_since"], g["ref_offset"], g["ref_mono"]
         anomaly = None
-        if g["wall_ms"] is not None:
+        if self.anchor is not None and halted is None:
+            anomaly = self._anchor_anomaly()
+        if anomaly is None and g["wall_ms"] is not None:
             if g["boot"] is not None and g["boot"] != boot:
                 anomaly = "restart"  # includes a boot id that can no longer be read
             elif mono < g["mono_ms"]:
@@ -542,6 +630,8 @@ class Queue:
             ref_offset=wall_ms-mono_ms,ref_mono=mono_ms WHERE id=1""")
         self._clock_log(now, "resume", json.dumps({"request": request, "was": g["halted"], "reconciled": len(rows),
                                                    "revoked": revoked}, separators=(",", ":")))
+        if self.anchor is not None:      # the only way the anchor moves back: an approved resume of a halted queue
+            self._anchor_write(self._anchor_position())
         return True
 
     def _event(self, job, previous, state, generation, now, reason):

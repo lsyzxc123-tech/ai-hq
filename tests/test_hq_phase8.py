@@ -35,7 +35,7 @@ ENTRY = {
     "signed": {"admin", "approve", "request", "request_model", "reroute", "register_worker", "report"},
     "owner_once": {"bootstrap"},
     "refused": {"submit", "issue_approval", "resume", "cancel", "request_cancel", "add_dependency", "resume_clock",
-                "register"},
+                "register", "adopt_anchor"},
     "executor": {"claim", "act", "heartbeat", "drain", "recover", "run_synthetic", "purge_workers"},  # 등록된 실행기·임대만
     "safe": {"kill", "halt_clock", "close"},  # 멈추는 방향만
     "read": {"budget", "blame_summary", "circuit_alerts", "clock_status", "explain", "links", "reports", "select", "verify_audit",
@@ -55,7 +55,8 @@ class V1ExecutionPaths(HubBase):
         calls = {"submit": lambda: q.submit("k", {"value": 1}), "issue_approval": lambda: q.issue_approval("r", 1, 1, 1),
                  "resume": lambda: q.resume("r", 1, 1), "cancel": lambda: q.cancel(1),
                  "request_cancel": lambda: q.request_cancel(1), "add_dependency": lambda: q.add_dependency(1, 2),
-                 "resume_clock": lambda: q.resume_clock("r"), "register": lambda: q.register("x")}
+                 "resume_clock": lambda: q.resume_clock("r"), "register": lambda: q.register("x"),
+                 "adopt_anchor": lambda: q.adopt_anchor("x")}
         self.assertEqual(set(calls), ENTRY["refused"])
         for name, call in calls.items():
             with self.assertRaises((PermissionError, ValueError), msg=name):
