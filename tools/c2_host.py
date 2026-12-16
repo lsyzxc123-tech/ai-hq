@@ -57,6 +57,12 @@ SCOPE = {   # result kind -> checks it must contain, all PASS (dashboard/gates.p
     "suite": ("suite", "protect"),
     "precall": ("precall", "protect"),
     "leak": ("scanned", "findings", "protect"),
+    # C3 entry kinds: the control tests of the gate run on the host (like precall) + one host/operation fact that
+    # tests cannot show. A check that is not provable yet stays NOT_RUN, so the kind cannot PASS by itself.
+    "sidefx": ("sidefx", "glue_in_operation", "protect"),
+    "anchor": ("anchor", "hub_restore_detect", "protect"),
+    "migrate": ("migrate", "disk_alarm", "protect"),
+    "single": ("single", "glue_in_operation", "protect"),
 }
 
 
@@ -220,6 +226,11 @@ def _check(cid, ok, detail):
     return {"id": cid, "result": "PASS" if ok is True else "FAIL" if ok is False else "NOT_RUN", "detail": detail}
 
 
+def _disk_check(data, min_free_mb):
+    free = shutil.disk_usage(data).free
+    return _check("disk", free >= min_free_mb * 2 ** 20, "여유 %dMB" % (free // 2 ** 20))
+
+
 def preflight(data, protect, commit, expect, cfg=None):
     cfg = dict(DEFAULTS, **(cfg or {}))
     data = Path(data)
@@ -269,8 +280,7 @@ def preflight(data, protect, commit, expect, cfg=None):
     out.append(_check("limits", ok if lim["mem"] is not None or lim["pids"] is not None else None,
                       "메모리 %s · 프로세스 %s (상한 %dMB · %d)" % (lim["mem"], lim["pids"], cfg["max_mem_mb"], max_pids)))
     if data.is_dir():
-        free = shutil.disk_usage(data).free
-        out.append(_check("disk", free >= cfg["min_free_mb"] * 2 ** 20, "여유 %dMB" % (free // 2 ** 20)))
+        out.append(_disk_check(data, cfg["min_free_mb"]))
     # 6 safe stop
     out.append(_check("stop", data.is_dir() and not (data / STOP).exists() and os.access(data, os.W_OK),
                       "중지 파일 %s 로 멈춤" % (data / STOP)))
@@ -628,13 +638,15 @@ def leak(data, protect, commit, expect, scan, cfg=None):
     return _guarded("leak", data, protect, commit, expect, cfg, body)
 
 
-def _unittest(kind, args, data, protect, commit, expect, cfg, run):
+def _unittest(kind, args, data, protect, commit, expect, cfg, run, extra=None):
     def body(d):
         log = d / (kind + ".log")
         cmd = [sys.executable, "-m", "unittest", *(args or ["discover", "-s", "tests"])]
         tmp = d / "tmp"
         tmp.mkdir()
         env = dict(os.environ, TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp))   # test temp files stay in the data dir
+        if extra is not None:        # the C3 entry kinds import sibling test modules by bare name
+            env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tests")] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
 
         def default(env):
             with log.open("wb") as fh:
@@ -645,8 +657,93 @@ def _unittest(kind, args, data, protect, commit, expect, cfg, run):
         ran = next((t for t in tail if t.startswith("Ran ")), "")
         m = re.match(r"Ran (\d+) test", ran)
         ok = rc == 0 and m is not None and int(m.group(1)) > 0 and bool(tail) and tail[-1].startswith("OK")
-        return [_check(kind, ok, (ran + " · 종료 코드 %d" % rc).strip(" ·"))]     # 0 tests run is not a PASS
+        if ok and extra is not None and "skipped=" in tail[-1]:
+            ok = False         # C3 entry kinds: a skipped control test did not run on this host → not a PASS
+        out = [_check(kind, ok, (ran + " · 종료 코드 %d" % rc).strip(" ·"))]     # 0 tests run is not a PASS
+        return out + (extra(d, cfg) if extra else [])
     return _guarded(kind, data, protect, commit, expect, cfg, body)
+
+
+# ---- C3 entry kinds (dashboard/gates.py RESULT_SCOPE has the same names). Same pattern as `precall`: the control
+# tests of the gate, run on this host; plus a check for what a test cannot show. Not-yet-provable = NOT_RUN. ----
+SIDEFX_TESTS = ["tests.test_hq_phase8.V5EmergencyStop", "tests.test_hq_router.VerifierRound2.test_unsigned_submit_refused_and_conflict_audited",
+                "tests.test_dr_integration.DrEngine.test_server_stop_mid_job_is_not_rerun_and_unit_frozen_until_signed_reconcile"]
+ANCHOR_TESTS = ["tests.test_ledger_faults.Anchor", "tests.test_ledger_faults.DisasterRestore", "tests.test_ledger_faults.TailDamage",
+                "tests.test_dr_recovery.LedgerRecovery"]
+MIGRATE_TESTS = ["tests.test_hq_tasks.TaskManagement.test_migration_atomicity",
+                 "tests.test_hq_workers.WorkerTests.test_v2_migration_failure_reopen", "tests.test_dr_recovery.BackupRestoreTool",
+                 "tests.test_ledger_faults.DiskFull",
+                 "tests.test_dr_integration.DrEngine.test_corrupted_queue_file_fails_closed"]
+SINGLE_TESTS = ["tests.test_hq_phase8.V1ExecutionPaths", "tests.test_hq_workers.WorkerTests.test_concurrent_capacity_drain_and_session_identity",
+                "tests.test_hq_claim_order"]
+
+
+def _glue_check(d, cfg):
+    """G-P4-SINGLE / G-1B-SIDEFX are finished only by the operating glue (docs/OPS_GLUE_DESIGN.md G6~G8: one runner per
+    task kind enforced where the runner takes work, effect only after the idempotency key and a confirmed result).
+    The glue exists only as test code (tests/test_hq_glue.py) — re-running that on a host proves nothing about operation.
+    This stays NOT_RUN until a real check for the operating glue is added here (a reviewed change of this tool)."""
+    return [_check("glue_in_operation", None, "운영 접착 함수(G6~G8) 없음 — 시험 안 코드뿐. 운영 코드가 생기고 이 도구에 그 점검이 "
+                   "붙기 전엔 NOT_RUN (docs/OPS_GLUE_DESIGN.md S1, G-A4 승인 뒤)")]
+
+
+def _hub_detects_restore(d, cfg):
+    """G-P2-RESTORE needs a restored copy of a LIVE queue to stop by itself (anchor outside the DB). Measured, not
+    assumed: PASS the day hq_core does it, NOT_RUN until then (the `restore` kind records the same as self_detected)."""
+    clk = (cfg or {}).get("clock") or RealClock()
+    (d / MARKER).write_text(TOOL, encoding="utf-8")
+    q = _queue(d / "anchor-live", clk)
+    try:
+        w = q.register("c2-anchor", capacity=2)
+        q.submit("a-0", {"value": 0})
+        q.claim(w)
+        dst = sqlite3.connect(str(d / "anchor-snap.sqlite3"))
+        try:
+            q.db.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        q.close()
+    (d / "anchor-restored").mkdir()
+    shutil.copyfile(d / "anchor-snap.sqlite3", d / "anchor-restored" / "synthetic-queue.sqlite3")
+    r = _queue(d / "anchor-restored", clk)
+    try:
+        halted = r.clock_status()["halted"] is not None
+    finally:
+        r.close()
+    return [_check("hub_restore_detect", True if halted else None,
+                   "복원본이 스스로 정지함" if halted else "복원본이 스스로 멈추지 않음 — DB 밖 기준점 없음 (운영자 정지에만 의존)")]
+
+
+def _disk_alarm(d, cfg):
+    free_mb = shutil.disk_usage(d).free // 2 ** 20
+    fires = _disk_check(d, free_mb + 1024)["result"] == "FAIL"        # a floor above the free space must alarm
+    quiet = _disk_check(d, 1)["result"] == "PASS"                      # and a floor below it must not
+    # Only the floor arithmetic is shown here (always true on a sane host). That the alarm reaches the watch/notice
+    # path is an operation fact nothing measures yet → NOT_RUN; a broken floor is FAIL.
+    return [_check("disk_alarm", None if fires and quiet else False,
+                   "여유 기준 계산만 확인(경보 %s·평상시 조용 %s) — 감시·알림에 연결된 경보는 없음" %
+                   ("울림" if fires else "안 울림", "예" if quiet else "아니오"))]
+
+
+def sidefx(data, protect, commit, expect, cfg=None, run=None):
+    """External side effects: idempotency key, stop → no rerun of the job in flight → settled only by a human."""
+    return _unittest("sidefx", SIDEFX_TESTS, data, protect, commit, expect, cfg, run, extra=_glue_check)
+
+
+def anchor(data, protect, commit, expect, cfg=None, run=None):
+    """Ledger anchor outside the file (tail cut, rewrite, old backup blocked) + does the queue stop a restored copy itself."""
+    return _unittest("anchor", ANCHOR_TESTS, data, protect, commit, expect, cfg, run, extra=_hub_detects_restore)
+
+
+def migrate(data, protect, commit, expect, cfg=None, run=None):
+    """Migration is atomic, backup → restore round trip and corruption/disk-full fail closed, disk floor alarm."""
+    return _unittest("migrate", MIGRATE_TESTS, data, protect, commit, expect, cfg, run, extra=_disk_alarm)
+
+
+def single(data, protect, commit, expect, cfg=None, run=None):
+    """Every entry point is classified, claims are exclusive; one runner per task kind in operation = NOT_RUN for now."""
+    return _unittest("single", SINGLE_TESTS, data, protect, commit, expect, cfg, run, extra=_glue_check)
 
 
 def _drill_body(data, cfg):
@@ -743,7 +840,7 @@ def main(argv=None):
     p.add_argument("--commit", required=True)
     p.add_argument("--expect", required=True)
     p.add_argument("--out", required=True)
-    extra = {"drill": [], "suite": [], "restore": [], "precall": [],
+    extra = {"drill": [], "suite": [], "restore": [], "precall": [], "sidefx": [], "anchor": [], "migrate": [], "single": [],
              "keys": [("--approval-key", {}), ("--control-db", {})], "soak": [("--minutes", {"type": int})],
              "reboot": [("--previous", {})], "leak": [("--scan", {"action": "append"})]}
     for name, more in extra.items():
@@ -769,8 +866,9 @@ def main(argv=None):
     if a.cmd == "preflight":
         return _write(preflight(a.data, a.protect, a.commit, a.expect), a.out, a.protect)
     common = (a.data, a.protect, a.commit, a.expect) if a.cmd != "record" else ()
-    if a.cmd in ("drill", "suite", "restore", "precall"):
-        return _write({"drill": drill, "suite": suite, "restore": restore, "precall": precall}[a.cmd](*common),
+    if a.cmd in ("drill", "suite", "restore", "precall", "sidefx", "anchor", "migrate", "single"):
+        return _write({"drill": drill, "suite": suite, "restore": restore, "precall": precall, "sidefx": sidefx,
+                       "anchor": anchor, "migrate": migrate, "single": single}[a.cmd](*common),
                       a.out, a.protect)
     if a.cmd == "keys":
         return _write(keys(*common, a.approval_key, a.control_db), a.out, a.protect)
