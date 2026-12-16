@@ -41,12 +41,13 @@ def reviewer_ok(c, head): return {"blocking": []}
 def reviewer_block(c, head): return {"blocking": ["재시도 상한 변경이 비용 한도 해석을 바꿈"]}
 
 
-import isolate  # noqa: E402
-need_iso = unittest.skipUnless(isolate.available(), "NOT_RUN: 격리 실행 불가 환경(Linux 사용자 네임스페이스 필요) — 이 환경에선 흐름이 HOLD_NO_ISOLATION 으로 멈춤")
+import pipeline as _pl  # noqa: E402
+need_iso = unittest.skipUnless(_pl.iso_available(), "NOT_RUN: 격리 실행 불가 환경(Linux 사용자 네임스페이스 필요) — 이 환경에선 흐름이 HOLD_NO_ISOLATION 으로 멈춤")
 HOST_PROBE = ("\nclass H(unittest.TestCase):\n    def test_host_hidden(self):\n        import os, socket\n"
-              "        for p in ('/home', '/etc', '/root', '/old'): self.assertFalse(os.path.exists(p), p)\n"
-              "        self.assertLess(len([x for x in os.listdir('/proc') if x.isdigit()]), 20)     # 호스트 프로세스가 안 보임(새 PID 네임스페이스)\n\n"
-              "        self.assertFalse(os.path.exists('/work/.env')); self.assertFalse(os.path.exists('/work/untracked.txt'))\n"
+              "        for p in ('/etc', '/root', '/old', '/var'): self.assertFalse(os.path.exists(p), p)\n"
+              "        self.assertEqual(os.listdir('/home'), [])      # 호스트 홈 안 보임(빈 폴더만)\n"
+              "        self.assertFalse(os.path.exists('/proc/1'))      # 호스트 프로세스 정보 없음\n"
+              "        self.assertFalse(os.path.exists('/w/.env')); self.assertFalse(os.path.exists('/w/untracked.txt'))\n"
               "        with self.assertRaises(OSError): socket.create_connection(('1.1.1.1', 80), 2)\n")
 
 
@@ -163,9 +164,9 @@ class Flow:
     def test_fail_closed_without_isolation(self):
         import glob, tempfile
         before = set(glob.glob(os.path.join(tempfile.gettempdir(), "improve-*")))
-        saved = pipeline.isolate.available
-        pipeline.isolate.available = lambda: False
-        self.addCleanup(setattr, pipeline.isolate, "available", saved)
+        saved = pipeline.iso_available
+        pipeline.iso_available = lambda: False
+        self.addCleanup(setattr, pipeline, "iso_available", saved)
         r = self.go(cand("g2"))
         self.assertEqual(r["status"], "HOLD_NO_ISOLATION", r)
         self.assertEqual(set(glob.glob(os.path.join(tempfile.gettempdir(), "improve-*"))), before)       # 샌드박스도 안 만듦
@@ -177,7 +178,7 @@ class Flow:
         (plain / "svc.py").write_text(SVC)
         r = self.go(cand("g3"), base=plain)
         self.assertIn(r["status"], ("HOLD_NO_TRACKED_LIST", "HOLD_NO_ISOLATION"), r)
-        if pipeline.isolate.available(): self.assertEqual(r["status"], "HOLD_NO_TRACKED_LIST")
+        if pipeline.iso_available(): self.assertEqual(r["status"], "HOLD_NO_TRACKED_LIST")
 
     @need_iso
     def test_review_request_format_ok(self):

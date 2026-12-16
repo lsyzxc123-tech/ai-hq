@@ -1,0 +1,31 @@
+"""보류 중인 시험 (S등급 귀책 패치 승인 전, 사용자 12-10 규칙: 선행 수정 승인 대기 중이면 그 동작 고정 시험은 머지 보류).
+tests/ 밖이라 자동 수집되지 않음. 패치(docs/proposals/hub_resource_outage.patch) 승인·적용 PR 에서 tests/test_dr_integration.py 의
+DrEngine 클래스 안으로 옮기고 @unittest.expectedFailure 줄을 지운다. 패치를 적용한 사본에서 통과 확인함(12-15)."""
+# DrEngine 클래스 본문 조각
+    @unittest.expectedFailure
+    def test_shared_resource_outage_after_healthy_period_opens_circuit_and_quarantines_nobody(self):
+        """[알려진 결함 후보 D-1] 건강했던 공용 자원이 죽으면 앞선 실패가 부서 탓으로 적혀 뒤따른 실패도 계속 부서 탓이 되고,
+        회로는 안 열리며 두 부서가 격리된다. 원하는 동작: 회로가 열리고(=작업 보류) 아무 부서도 격리되지 않음.
+        """
+        self.prove_healthy()
+        self.run_ok("media", "ok1", MEDIA)
+        for i in range(8):
+            unit, who = ("media", MEDIA) if i % 2 == 0 else ("securities", AI)
+            try:
+                self.run_fail(unit, f"f{i}", who)
+            except PermissionError:
+                pass                                                           # 격리 뒤 요청 거절
+        health = self.q_all("SELECT open_until FROM resource_health WHERE resource='sub'")
+        self.assertTrue(health and health[0][0] > self.c.wall, "자원 회로가 열려야 함")
+        self.assertEqual((self.state("media"), self.state("securities")), ("connected", "connected"))
+
+
+    @unittest.expectedFailure
+    def test_p1_no_success_after_another_units_failure_is_not_proof_of_healthy_resource(self):
+        """다른 부서가 이 자원에서 실패한 뒤 성공이 없으면, 이어지는 실패를 부서 탓(UNIT)으로 적지 않는다(UNKNOWN 유지)."""
+        self.prove_healthy()
+        self.run_ok("media", "p1ok", MEDIA)
+        self.run_fail("securities", "p1a", AI)      # 건강했던 직후 첫 실패 = 부서 탓으로 볼 수 있음
+        self.run_fail("media", "p1b", MEDIA)        # 다른 부서가 실패한 뒤 성공 없음 → 부서 탓 금지
+        self.assertNotEqual(self.blames()[-1], "UNIT")
+

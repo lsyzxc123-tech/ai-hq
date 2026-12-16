@@ -56,9 +56,9 @@ class Cycle:
         self.assertEqual(r["memory_rows"], [])                                                  # 승인 대기 후보는 '교훈'이 아니다
 
     def test_without_isolation_good_idea_holds_and_leaves_no_lesson(self):
-        saved = pipeline.isolate.available
-        pipeline.isolate.available = lambda: False
-        self.addCleanup(setattr, pipeline.isolate, "available", saved)
+        saved = pipeline.iso_available
+        pipeline.iso_available = lambda: False
+        self.addCleanup(setattr, pipeline, "iso_available", saved)
         r = self.run_(true=0.15)
         self.assertEqual(r["outcomes"][0]["status"], "HOLD_NO_ISOLATION")           # 경계를 못 만들면 실행도 승인 대기도 없음
         self.assertEqual(r["inbox"]["files"], [])
