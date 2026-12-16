@@ -187,6 +187,10 @@ class Claim(unittest.TestCase):
         self.a, self.b = r / "a", r / "b"
         for c in (self.a, self.b):
             G(r, "clone", "-q", "-b", "main", str(self.bare), str(c))
+            # gw.claim 은 환경 변수 없이 git 을 부른다 → 저장소 자체 설정으로 신원·줄바꿈 고정 (Windows CI 엔 전역 신원 없음)
+            G(c, "config", "user.name", "t")
+            G(c, "config", "user.email", "t@example.invalid")
+            G(c, "config", "core.autocrlf", "false")
 
     def tearDown(self):
         self.td.cleanup()
