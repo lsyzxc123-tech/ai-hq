@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -221,6 +222,51 @@ class Cost(Base):
         b = self.build(usage_path=self.usage("2026-12-09 20:00"))
         self.assertTrue(any("2029/2000" in t for t in self.texts(b, "fact")))
         self.assertTrue(any("Actions 실행 금지" in t for t in self.texts(b, "recommendation")))
+
+    def live(self, measured="2026-12-09 20:00", stale=False, unreadable=()):
+        return lambda now: [{"month": "2026-12", "used": 2029, "included": 2000, "state": "초과", "stale": stale,
+                             "unreadable": list(unreadable), "by_repo": [{"repo": "r", "measured_kst": measured, "stale": stale}]}]
+
+    def test_live_usage_beats_old_snapshot(self):
+        # 12-03 스냅샷이 남아 있어도 실시간 측정이 되면 그 값을 사실로 쓴다 (근거 이름이 실시간임을 밝힘)
+        self.ledger()
+        b = self.build(usage_path=self.usage("2026-12-03 09:15"), usage_runner=self.live(unreadable=["x-repo"]))
+        facts = [x for x in b["items"] if x["kind"] == "fact" and "2029/2000" in x["text"]]
+        self.assertTrue(facts and "실시간 측정" in facts[0]["text"])
+        self.assertEqual(facts[0]["evidence"], ["actions_usage(실시간 측정)"])
+        self.assertTrue(any("못 읽은 저장소 1곳" in t and "x-repo" in t for t in self.texts(b, "unverified")))
+        self.assertEqual(b["panels"]["cost"]["status"], "ok")
+        src = [i for i in b["inputs"] if i["name"] == "actions_usage"][0]
+        self.assertEqual((src["source"], src["live_status"]), ("live", "ok"))
+        self.assertEqual(brief.check_brief(b), [])
+
+    def test_live_failure_falls_back_to_snapshot_and_says_why(self):
+        self.ledger()
+        def boom(now):
+            raise RuntimeError("gh 없음")
+        for runner, status in ((boom, "unreadable"), (lambda now: None, "unreadable"), (self.live(stale=True), "partial"), (None, "skipped")):
+            b = self.build(usage_path=self.usage("2026-12-03 09:15"), usage_runner=runner)
+            un = [t for t in self.texts(b, "unverified") if "낡았" in t]
+            self.assertTrue(un and "자동 갱신 경로가 없음" in un[0] and f"실시간 측정 {status}" in un[0], (status, un))
+            self.assertFalse([t for t in self.texts(b, "fact") if "Actions" in t])
+            self.assertEqual(b["panels"]["cost"]["status"], "UNKNOWN")
+            self.assertIn("자동 갱신 경로가 없음", b["panels"]["cost"]["why"])
+            self.assertEqual(brief.check_brief(b), [])
+
+    def test_main_no_net_skips_live_usage(self):
+        seen = {}
+        orig = brief.build
+        try:
+            brief.build = lambda **kw: seen.update(kw) or orig(now=NOW, ledger_path=self.d / "l.jsonl", usage_path=self.d / "n.json",
+                                                              det_hash=lambda: "h" * 16, watch_runner=None)
+            with mock.patch("sys.stdout"):
+                brief.main(["--no-net"])
+            self.assertIsNone(seen["usage_runner"])
+            with mock.patch("sys.stdout"):
+                brief.main([])
+            self.assertIs(seen["usage_runner"], brief.default_usage)
+        finally:
+            brief.build = orig
 
     def test_missing_usage(self):
         self.ledger()
