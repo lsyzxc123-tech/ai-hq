@@ -127,16 +127,24 @@ class Judge(unittest.TestCase):
         self.b.add("2026-12-16-claude-gpt-wake-1100.md", t, 90)
         self.assertEqual(self.b.scan()["due"], [])  # 메모 자체는 깨울 대상이 아님 (무한 반복 X)
 
-    def test_write_memo_refuses_already_woken_and_not_due(self):
-        self.b.add("2026-12-16-claude-a-review-request.md", req("T-A"), 60)
-        self.b.add("2026-12-16-claude-b-review-request.md", req("T-B"), 5)
-        rel = gw.write_memo(self.b.root, ["T-A"], NOW, added_at=self.b.added_at)
-        self.assertTrue(rel.startswith("reports/2026-12-16-claude-gpt-wake-"))
-        self.b.times[rel] = NOW
-        with self.assertRaises(ValueError):
-            gw.write_memo(self.b.root, ["T-A"], NOW + timedelta(minutes=30), added_at=self.b.added_at)
-        with self.assertRaises(ValueError):
-            gw.write_memo(self.b.root, ["T-B"], NOW, added_at=self.b.added_at)
+    def test_marker_counts_as_woken_and_notified_24h(self):
+        self.b.add("2026-12-16-claude-a-review-request.md", req("T-A"), 90)
+        (self.b.root / "wakes").mkdir()
+        mk = gw.marker_text("T-A", NOW - timedelta(minutes=60))
+        (self.b.root / "wakes" / "T-A.md").write_text(mk, encoding="utf-8")
+        s = self.b.scan()
+        self.assertEqual((s["due"], s["exhausted"]), ([], ["T-A"]))
+        (self.b.root / "wakes" / "T-A.md").write_text(mk + f"notified: {(NOW - timedelta(hours=2)).isoformat()}\n", encoding="utf-8")
+        self.assertEqual(self.b.scan()["exhausted"], [])  # 24시간 안엔 다시 안 알림
+        self.assertEqual(self.b.scan(NOW + timedelta(hours=23))["exhausted"], ["T-A"])
+
+    def test_marker_bad_or_future_time_counts_as_now(self):
+        self.b.add("2026-12-16-claude-a-review-request.md", req("T-A"), 90)
+        (self.b.root / "wakes").mkdir()
+        (self.b.root / "wakes" / "T-A.md").write_text("wake_for: T-A\nat: 2099-01-01T00:00:00+00:00\n", encoding="utf-8")
+        s = self.b.scan()
+        self.assertTrue(s["cooldown"])
+        self.assertEqual((s["due"], s["exhausted"]), ([], []))
 
     def test_memo_id_validation(self):
         with self.assertRaises(ValueError):
@@ -145,6 +153,84 @@ class Judge(unittest.TestCase):
             gw.memo_text(["a b"], NOW)
         with self.assertRaises(ValueError):
             gw.memo_text([f"T-{i:03d}" for i in range(gw.MAX_IDS + 1)], NOW)
+
+
+def _env(date=None):
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+    if date:
+        env.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
+    return env
+
+
+def G(cwd, *args, date=None):
+    return subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=cwd, env=_env(date), check=True,
+                          capture_output=True, text=True)
+
+
+class Claim(unittest.TestCase):
+    """표식 push 선점: 두 세션이 같은 id 를 동시에 깨우려 하면 한쪽만 성공."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        r = Path(self.td.name)
+        self.bare = r / "inbox.git"
+        G(r, "init", "-q", "--bare", "-b", "main", str(self.bare))
+        seed = r / "seed"
+        G(r, "clone", "-q", str(self.bare), str(seed))
+        G(seed, "checkout", "-q", "-b", "main")
+        (seed / "reports").mkdir()
+        (seed / "reports" / "2026-12-16-claude-a-review-request.md").write_text(req("T-A"), encoding="utf-8")
+        G(seed, "add", ".")
+        G(seed, "commit", "-q", "-m", "req", date="2026-12-16T02:00:00+00:00")
+        G(seed, "push", "-q", "origin", "main")
+        self.a, self.b = r / "a", r / "b"
+        for c in (self.a, self.b):
+            G(r, "clone", "-q", "-b", "main", str(self.bare), str(c))
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def test_two_sessions_only_one_wins(self):
+        ok_a, memo = gw.claim(self.a, ["T-A"], NOW, git="git", origin_re=None)
+        ok_b, why = gw.claim(self.b, ["T-A"], NOW, git="git", origin_re=None)
+        self.assertTrue(ok_a, memo)
+        self.assertIn("wake_for: T-A", memo)
+        self.assertFalse(ok_b)
+        self.assertEqual(G(self.b, "status", "--porcelain").stdout, "")  # 진 쪽은 로컬 커밋 되돌림
+        G(self.b, "pull", "-q", "origin", "main")
+        ok_b2, why2 = gw.claim(self.b, ["T-A"], NOW + timedelta(minutes=30), git="git", origin_re=None)
+        self.assertFalse(ok_b2)  # 표식이 main 에 있어 PR 이 열린 채·머지 전이어도 다시 안 깨움
+        self.assertIn("깨울 대상 아님", why2)
+
+    def test_both_scan_due_before_any_push_still_one(self):
+        """둘 다 due 를 본 뒤(TOCTOU) 동시에 push 해도 non-ff 로 한쪽만."""
+        self.assertEqual(gw.scan(self.a, NOW)["due"], ["T-A"])
+        self.assertEqual(gw.scan(self.b, NOW)["due"], ["T-A"])
+        res = [gw.claim(c, ["T-A"], NOW, git="git", origin_re=None)[0] for c in (self.a, self.b)]
+        self.assertEqual(sorted(res), [False, True])
+
+    def test_notified_records_and_dirty_refused(self):
+        self.assertTrue(gw.claim(self.a, ["T-A"], NOW, git="git", origin_re=None)[0])
+        later = NOW + timedelta(minutes=30)
+        self.assertEqual(gw.scan(self.a, later)["exhausted"], ["T-A"])
+        self.assertTrue(gw.mark_notified(self.a, ["T-A"], later, git="git", origin_re=None)[0])
+        self.assertEqual(gw.scan(self.a, later)["exhausted"], [])
+        (self.a / "junk.txt").write_text("x", encoding="utf-8")
+        self.assertFalse(gw.mark_notified(self.a, ["T-A"], later, git="git", origin_re=None)[0])
+
+    def test_origin_check(self):
+        ok, why = gw.claim(self.a, ["T-A"], NOW, git="git")  # 기본 origin 검사: 임시 저장소는 보관함이 아님
+        self.assertFalse(ok)
+        self.assertIn("origin", why)
+
+    def test_shallow_flag(self):
+        self.assertFalse(gw.scan(self.a, NOW)["shallow"])
+        sh = Path(self.td.name) / "sh"
+        G(Path(self.td.name), "clone", "-q", "--depth", "1", f"file://{self.bare.as_posix()}", str(sh))
+        s = gw.scan(sh, NOW)
+        self.assertTrue(s["shallow"])
+        self.assertEqual(s["due"], [])  # 경계 커밋 = 시각 모름 → 안 깨움
 
 
 class RealGit(unittest.TestCase):
