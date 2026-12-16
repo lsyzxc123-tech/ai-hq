@@ -63,10 +63,14 @@ def copy_tracked(root, work):
         shutil.copy2(src, dst)
     return n_skip
 
+class IsolationFailed(Exception):
+    pass
+
 def run_tests(work, tests, timeout):
     """시험은 항상 jail(파일·네트워크 격리) 안에서만 돈다. 격리가 안 되면 run() 이 시작 전에 멈춘다."""
     t0 = time.time()
-    rc, _out = jail.run(work, jail.pytest_argv(tests), timeout)
+    rc, out = jail.run(work, jail.pytest_argv(tests), timeout)
+    if rc == 'jail_fail': raise IsolationFailed(str(out))      # 격리 오류는 시험 결과가 아니다: 점수에 섞지 않고 전체를 중단
     return rc, time.time() - t0
 
 def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):
@@ -120,5 +124,8 @@ def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):
         res.update(target=target, status='OK', isolation='chroot+mount ns+net ns (jail.available() 확인)', tests=tests, baseline_failed=env_fail, sites=len(ss), tried=min(len(ss), max_mutants),
                    score=(res['killed'] / tot) if tot else None)
         return res
+    except IsolationFailed as e:
+        # 격리 설정이 실패한 실행의 부분 결과는 버린다(killed/survived 를 하나도 내지 않음)
+        return {'target': target, 'status': 'ISOLATION_FAILED', 'why': str(e)[:200]}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

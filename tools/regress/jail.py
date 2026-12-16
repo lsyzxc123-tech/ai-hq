@@ -1,5 +1,5 @@
 """시험 실행 격리 (Linux 전용, 표준 라이브러리만). `unshare -rnm` 안에서 임시 루트를 만들고 chroot 한다.
-보이는 것: 시스템 폴더(/usr /lib /lib64 /bin /sbin)와 파이썬 설치 폴더(모두 읽기 전용), 시험용 복사본(/w, 쓰기 가능),
+보이는 것: 고정된 시스템 폴더(/usr /lib /lib64 /bin /sbin, 읽기 전용·비재귀 바인드; 실행 환경에 따라 늘어나지 않음), 시험용 복사본(/w, 쓰기 가능),
 빈 /tmp·/home, /dev/null·/dev/urandom. 안 보이는 것: 호스트의 나머지 전부(/home /root /etc /var /tmp 의 다른 파일, 토큰·SSH 설정).
 네트워크 없음. 만들 수 없으면 실행하지 않는다(대체 경로 없음). 같은 커널을 쓰므로 커널 취약점 탈출·CPU/메모리 소모는 못 막는다."""
 import os, shlex, signal, subprocess, sys, tempfile, time
@@ -7,30 +7,35 @@ import os, shlex, signal, subprocess, sys, tempfile, time
 SYSTEM_DIRS = ('/usr', '/lib', '/lib64', '/bin', '/sbin')
 RO_MARK = 'RO_FAIL'
 
-def _py_dirs():
-    """파이썬 실행·pytest 임포트에 필요한 설치 폴더 중 시스템 폴더 밖에 있는 것."""
-    cands = {os.path.realpath(p) for p in (sys.prefix, sys.base_prefix, sys.exec_prefix)}
+def _runtime_ok():
+    """노출 경로는 실행 환경과 무관하게 SYSTEM_DIRS 로 고정한다. 파이썬 실행 파일과 pytest 가 그 안에 없으면
+    (가상환경·홈 폴더 설치 등) 폴더를 더 노출하지 않고 격리를 쓸 수 없다고 답한다."""
+    import importlib.util
+    paths = [os.path.realpath(sys.executable)]
     try:
-        import importlib.util
         sp = importlib.util.find_spec('pytest')
-        if sp and sp.origin: cands.add(os.path.dirname(os.path.dirname(os.path.realpath(sp.origin))))
-    except Exception: pass
-    out = []
-    for d in sorted(cands):
-        if d == '/' or any(d == s or d.startswith(s + '/') for s in SYSTEM_DIRS): continue
-        out.append(d)
-    return out
+        if sp and sp.origin: paths.append(os.path.realpath(sp.origin))
+    except Exception: return False, 'pytest 없음'
+    if len(paths) < 2: return False, 'pytest 없음'
+    for p in paths:
+        if not any(p == d or p.startswith(d + '/') for d in SYSTEM_DIRS):
+            return False, f'실행 환경이 고정 노출 폴더 밖: {p}'
+    return True, 'ok'
+
+READY = 'JAIL_READY'
 
 def _script(root, work, argv):
-    ro = [d for d in (*SYSTEM_DIRS, *_py_dirs()) if os.path.isdir(d)]
+    ro = [d for d in SYSTEM_DIRS if os.path.isdir(d)]
     lines = ['set -e', f'R={shlex.quote(root)}']
     for d in ro:
         q = shlex.quote(d)
-        lines += [f'mkdir -p "$R"{q}', f'mount --rbind {q} "$R"{q}', f'mount -o remount,ro,bind "$R"{q} || echo {RO_MARK} >&2']
+        # 하위 마운트를 끌고 오지 않도록 비재귀 바인드 + 읽기 전용 재마운트. 어느 단계든 실패하면 set -e 로 시험 시작 전에 끝난다.
+        lines += [f'mkdir -p "$R"{q}', f'mount --bind {q} "$R"{q}', f'mount -o remount,ro,bind "$R"{q}',
+                  f'if touch "$R"{q}/.jail_write_probe 2>/dev/null; then echo {RO_MARK} >&2; exit 97; fi']
     lines += ['mkdir -p "$R/w" "$R/tmp" "$R/home" "$R/dev"',
               f'mount --bind {shlex.quote(work)} "$R/w"',
               'touch "$R/dev/null" "$R/dev/urandom"', 'mount --bind /dev/null "$R/dev/null"', 'mount --bind /dev/urandom "$R/dev/urandom"',
-              'export -n R']
+              f'echo {READY} >&2']          # 여기까지 오지 못하면 시험 코드는 한 줄도 실행되지 않은 것
     inner = ['/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/home', 'TMPDIR=/tmp',
              'PYTHONDONTWRITEBYTECODE=1', 'LANG=C.UTF-8', sys.executable, *argv]
     lines.append('exec chroot "$R" ' + ' '.join(shlex.quote(a) for a in inner))
@@ -50,8 +55,9 @@ def run(work, argv, timeout):
             try: os.killpg(p.pid, signal.SIGKILL)
             except Exception: pass
             p.communicate(); return 'timeout', ''
-        if RO_MARK in err: return 'jail_fail', 'read-only remount failed'
-        return p.returncode, out + err
+        if READY not in err or RO_MARK in err:       # 격리 설정이 끝나지 않았다 = 시험은 시작되지 않았다
+            return 'jail_fail', err.strip()[-200:] or f'rc={p.returncode}'
+        return p.returncode, out + err.replace(READY + '\n', '')
     except Exception as e:
         return 'jail_fail', type(e).__name__
     finally:
@@ -63,6 +69,8 @@ def available(refresh=False):
     global _OK
     if _OK is not None and not refresh: return _OK
     if sys.platform != 'linux': _OK = (False, 'linux 아님'); return _OK
+    ok, why = _runtime_ok()
+    if not ok: _OK = (False, why); return _OK
     outside = tempfile.mkdtemp(prefix='jail_out_'); work = tempfile.mkdtemp(prefix='jail_w_')
     secret = os.path.join(outside, 'host_secret.txt'); open(secret, 'w').write('x')
     code = ('import os, socket, sys\n'

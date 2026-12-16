@@ -128,6 +128,49 @@ class Mutation(unittest.TestCase):
         r = mutate.run(d, 'lib.py', max_mutants=3)
         self.assertEqual(r['status'], 'TRACKED_LIST_UNAVAILABLE')      # 일반 순회 폴백 금지
 
+    def test_setup_failure_aborts_before_any_test_runs_and_never_scores(self):
+        """격리 설정 도중 실패(여기서는 존재하지 않는 폴더 바인드)하면 시험 코드가 시작되지 않고, 점수는 하나도 나오지 않는다."""
+        marker = os.path.join(tempfile.mkdtemp(), 'ran')
+        work = tempfile.mkdtemp()
+        self.addCleanup(setattr, jail, '_OK', jail.available()[0] and (True, 'ok'))   # 사전 점검 캐시를 시험이 오염시키지 않게
+        orig = jail._script
+        jail._script = lambda root, w, argv: orig(root, w, argv).replace('mkdir -p "$R/w"', 'mount --bind /nonexistent_jail_dir "$R"; mkdir -p "$R/w"')
+        try:
+            rc, out = jail.run(work, ['-c', f'open({marker!r}, "w").write("x")'], 30)
+        finally: jail._script = orig
+        self.assertEqual(rc, 'jail_fail'); self.assertFalse(os.path.exists(marker))
+        jail._script = lambda root, w, argv: orig(root, w, argv).replace('mkdir -p "$R/w"', 'mount --bind /nonexistent_jail_dir "$R"; mkdir -p "$R/w"')
+        jail._OK = (True, 'ok')      # 사전 점검은 통과했는데 실행 시점에 설정이 실패하는 경우(매 실행 재확인)
+        try: r = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True), 'lib.py', max_mutants=5)
+        finally: jail._script = orig
+        self.assertEqual(r['status'], 'ISOLATION_FAILED')
+        self.assertNotIn('killed', r); self.assertNotIn('score', r)
+
+    def test_mid_run_isolation_failure_discards_partial_scores(self):
+        d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True)
+        real = jail.run; calls = {'n': 0}
+        def flaky(work, argv, timeout):
+            calls['n'] += 1
+            return ('jail_fail', 'inject') if calls['n'] >= 4 else real(work, argv, timeout)
+        jail.run = flaky
+        try: r = mutate.run(d, 'lib.py', max_mutants=10)
+        finally: jail.run = real
+        self.assertEqual(r['status'], 'ISOLATION_FAILED'); self.assertNotIn('score', r)
+
+    def test_exposed_dirs_are_fixed_and_read_only(self):
+        self.assertEqual(jail.SYSTEM_DIRS, ('/usr', '/lib', '/lib64', '/bin', '/sbin'))
+        s = jail._script('/r', '/w', ['-c', 'pass'])
+        self.assertNotIn('--rbind', s)                       # 하위 마운트를 끌고 오지 않는다
+        self.assertEqual(s.count('remount,ro,bind'), len([d for d in jail.SYSTEM_DIRS if os.path.isdir(d)]))
+
+    def test_runtime_outside_fixed_dirs_is_refused_not_exposed(self):
+        saved = sys.executable; jail._OK = None
+        try:
+            sys.executable = '/home/someone/venv/bin/python'
+            ok, why = jail._runtime_ok()
+        finally: sys.executable = saved; jail._OK = None
+        self.assertFalse(ok); self.assertIn('고정 노출 폴더 밖', why)
+
     def test_isolation_unavailable_means_no_run_at_all(self):
         saved = jail.available; jail.available = lambda refresh=False: (False, 'forced')
         try: r = mutate.run(mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True), 'lib.py')
