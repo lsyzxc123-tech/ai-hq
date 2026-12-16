@@ -92,6 +92,8 @@ class C3Kinds(Kinds):
         from unittest import mock
         from hq_core.signed_log import SignedLog
         for name, patch in (("mac", mock.patch.object(SignedLog, "_check_mac", lambda self, row: None)),
+                            ("signature", mock.patch.object(SignedLog, "_check_signature", lambda self, e, n, g: None)),
+                            ("nonce", mock.patch.object(SignedLog, "_take_nonce", lambda self, n: None)),
                             ("lock", mock.patch.object(SignedLog, "_lock", lambda self: __import__("contextlib").nullcontext()))):
             with patch:
                 res = self.go("sign", self.fresh("p" + name), run=ran("sign"))

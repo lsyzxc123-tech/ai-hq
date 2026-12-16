@@ -810,7 +810,7 @@ def _signed_log_probe(d, cfg):
         row["entry"] = {"v": 99}
         row["hash"] = _digest(row)                                               # re-hashed but no chain key
         path.write_bytes(lines[0] + b"\n" + canonical(row).encode() + b"\n")
-        got["rewrite"] = refused(lambda: open_(), PermissionError, ValueError)
+        got["rewrite"] = refused(lambda: open_(), PermissionError)
         forged = {"seq": 4, "prev": head[1], "entry": {"v": 7}, "nonce": None, "sig": None}
         forged["hash"] = _digest(forged)
         path.write_bytes(good + canonical(forged).encode() + b"\n")
@@ -830,6 +830,32 @@ def _signed_log_probe(d, cfg):
         with mock.patch("hq_core.signed_log.os.write", half):
             got["write_failed"] = refused(lambda: put(s2, 4), OSError)
         got["write_clean"] = path.read_bytes() == good
+        # the same promises without the chain key: a re-hashed rewrite is found only by the head kept elsewhere, a second
+        # line reusing a nonce and a wrong signature only by the checks of each line
+        p2 = work / "plain.jsonl"
+
+        def plain(**kw):
+            return Probe(p2, "c2-probe", {"a": key}, **kw)
+        q = plain()
+        put(q, 1), put(q, 2), put(q, 3, signed=False)
+        base = p2.read_bytes()
+        phead = (q.n, q.head)
+        rows = [json.loads(x) for x in base.split(b"\n") if x]
+        last = dict(rows[-1])
+        last["entry"] = {"v": 98}                                  # the last line has no signer: only the kept head can tell
+        last["hash"] = _digest(last)
+        p2.write_bytes(b"\n".join([canonical(rows[0]).encode(), canonical(rows[1]).encode(), canonical(last).encode()]) + b"\n")
+        got["head_kept_elsewhere"] = refused(lambda: plain(expected_head=phead), ValueError)
+        e3 = {"v": 4, "by": "a"}
+        dup = {"seq": 4, "prev": rows[-1]["hash"], "entry": e3, "nonce": "n1", "sig": sign(key, "probe_entry", e3, "n1", "c2-probe")}
+        dup["hash"] = _digest(dup)
+        p2.write_bytes(base + canonical(dup).encode() + b"\n")
+        got["nonce_twice"] = refused(lambda: plain(), ValueError)
+        bad = dict(rows[1])
+        bad["sig"] = "0" * 64
+        bad["hash"] = _digest(bad)
+        p2.write_bytes(canonical(rows[0]).encode() + b"\n" + canonical(bad).encode() + b"\n")
+        got["wrong_signature"] = refused(lambda: plain(), PermissionError)
         done = []
         a, b = open_(expected_head=head), open_(expected_head=head)
         with a._lock():
