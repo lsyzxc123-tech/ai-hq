@@ -556,6 +556,21 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 .hq a:focus-visible,.hq button:focus-visible,.hq-pill:focus-visible{outline:2px solid var(--ds-accent);outline-offset:2px}
 /* 요약 = 진짜 요약 + 부서 카드 + 상세 시트 */
 .ds-one{display:grid;gap:var(--ds-gap)}
+/* 대표 첫 화면 3칸 (12-16): 내 결정(🔴·분류 안 됨) · AI 처리 중(🟣·🟠·초안·지시 처리) · 막힘(선행·동결·⚪·보고 막힘·Actions 막힘). 자료는 게시 때 만든 것만, 화면 계산 */
+.ds-split{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--ds-gap)}
+.ds-col{display:grid;gap:8px;align-content:start;padding:12px;border:1px solid var(--ds-line);border-top:3px solid var(--ds-fg-3);border-radius:12px;background:var(--ds-surface-2);min-width:0}
+.ds-col.me{border-top-color:var(--ds-appr)}.ds-col.ai{border-top-color:var(--ds-accent)}.ds-col.stuck{border-top-color:var(--ds-warn)}
+.ds-col .ch{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.ds-col .ch b{font-size:15px}.ds-col .ch .n{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
+.ds-col .ch .n.na{font-size:15px;color:var(--ds-fg-3)}
+.ds-col .chips{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11px;color:var(--ds-fg-3)}
+.ds-col ul{list-style:none;margin:0;padding:0;display:grid}
+.ds-col li{display:grid;gap:2px;padding:7px 0;border-top:1px solid var(--ds-line);min-width:0}
+.ds-col li:first-child{border-top:0}
+.ds-col li .t{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ds-col li .m{font-size:11px;color:var(--ds-fg-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ds-col .gap{font-size:11px;color:var(--ds-warn)}
+@container (max-width:900px){.ds-split{grid-template-columns:minmax(0,1fr)}.ds-col li .t{white-space:normal}}
 .ds-units{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .ds-u{position:relative;text-align:left;font:inherit;color:var(--ds-fg);cursor:pointer;display:grid;gap:4px;align-content:start;min-height:92px;padding:12px;border-radius:12px;border:1px solid var(--ds-line);background:linear-gradient(180deg,var(--ds-surface-2),var(--ds-surface))}
 .ds-u:hover,.ds-u:focus-visible{border-color:var(--ds-accent)}
@@ -612,6 +627,7 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 
 <section class='hq-view' data-view='summary'>
 <div class='ds-status' role='status' data-draw='opsStatus' data-source='built alerts runs leaks actions_usage tokens prs costs'></div>
+<section class='hq-card ds-split-card' id='ceoSplit'><div class='hq-h'><h2>한눈에: 내 결정 · AI 처리 중 · 막힘</h2><p class='hq-small'>읽기 전용 · 이 칸은 승인·실행의 근거가 아님 — 확정은 채팅 결정 카드</p></div><div class='ds-split' data-draw='ceoSplit' data-source='approval_queue orders_unified project_status runs todos units built'></div></section>
 <div class='ds-kpis' data-draw='dsKpis' data-source='prs todos cost_total costs cost_month roadmap_total cost_unknown'></div>
 <div class='ds-one'>
 <section class='hq-card'><div class='hq-h'><h2>긴급한 문제</h2><p class='hq-small'>위험 먼저 · 상위 3건</p></div><div data-draw='urgent' data-source='alerts runs leaks actions_usage tokens prs costs built'></div></section>
@@ -2473,6 +2489,108 @@ hq('urgent', (el) => {
   if (is.length > 3) kids.push(mk('p', 'hq-small', '그 밖에 ' + (is.length - 3) + '건 · 아래 "더 보기"와 로드맵·비용 탭'));
   kids.push(prov('알림·실행 신호등·공개 점검·토큰·PR·비용 기록', 'real', ['alerts', 'runs', 'leaks', 'actions_usage', 'tokens', 'prs', 'costs']));
   el.replaceChildren(...kids);
+});
+
+// ---- 대표 첫 화면 3칸 (12-16, GPT 권고): 내 결정 · AI 처리 중 · 막힘. 읽기 전용, 버튼으로 승인하지 않음 ----
+// 분류는 승인 목록 공통 읽기 모델(approval_queue)의 대기 종류(wait)·상세 상태(group)를 그대로 쓴다. 화면이 새로 판정하지 않는다.
+// 🔵 은 원래 상태로 나눈다: 초안·수정 중(group=working)은 AI 가 하는 일이라 'AI 처리 중', 동결·선행 조건(group=hold)은 '막힘'.
+// 자료가 없거나 아직 불러오는 중이면 0건이 아니라 '모름'으로 둔다 (UNKNOWN 은 0 이 아님). 자료를 다 읽었고 해당이 없을 때만 0.
+const SPLIT_SHOW = 3;
+// 깨진 시각은 그 항목만 '시각 모름' (fmtT 예외로 3칸 전체가 비지 않게)
+const splitT = (iso) => { try { return fmtT(iso); } catch (e) { return '시각 모름'; } };
+const splitAge = (d) => { const n = ageDays(d); return isFinite(n) ? n + '일째' : '시각 모름'; };
+// 자료 하나가 없거나 불러오는 중이면 그 자료를 쓰는 칸들의 수는 '모름'
+const splitMiss = (cols, id, what, zero) => { const loading = dash.data(id).status === 'loading'; for (const c of cols) { c.unknown = true; c.gaps.push(what + (loading ? ' 불러오는 중 — ' : ' 자료 없음 — ') + zero + ' 0건이 아니라 모름'); } };
+const splitCol = (key) => {
+  const meName = { me: '내 결정', ai: 'AI 처리 중', stuck: '막힘' }[key];
+  return { key, meName, items: [], chips: {}, gaps: [], unknown: false };
+};
+const splitAdd = (c, chip, item) => { c.chips[chip] = (c.chips[chip] || 0) + 1; if (item) c.items.push(item); };
+const ceoSplitModel = () => {
+  const me = splitCol('me'), ai = splitCol('ai'), stuck = splitCol('stuck');
+  const v = aqView();
+  if (!v) splitMiss([me, ai, stuck], 'approval_queue', '승인 목록', 'PR 은');
+  else {
+    for (const r of v.rows || []) {
+      if (r.group !== 'failed' && !repoOk(r.repo)) continue;
+      const it = { t: String(r.title), url: r.url, at: r.opened || '', m: String(r.repo) + (r.number ? ' #' + r.number : '') + (r.opened ? ' · ' + splitAge(r.opened) : '') + ' · ' + String(r.wait_why || r.why || '') };
+      if (r.wait === 'ceo') splitAdd(me, '🔴 대표 결정', { ...it, c: 'APPROVAL_REQUIRED', ko: '🔴 대표 결정' });
+      else if (r.wait === 'unknown') splitAdd(me, '❔ 분류 안 됨', { ...it, c: 'UNKNOWN', ko: '❔ 분류 안 됨' });
+      else if (r.wait === 'auto') splitAdd(ai, '🟣 자동 실행', { ...it, c: 'RUNNING', ko: '🟣 자동 실행' });
+      else if (r.wait === 'gpt') splitAdd(ai, '🟠 AI 검토 중', { ...it, c: 'RUNNING', ko: '🟠 GPT 검토' });
+      else if (r.wait === 'prior' && r.group === 'working') splitAdd(ai, '🔵 초안·수정 중', { ...it, c: 'RUNNING', ko: '🔵 수정 중' });
+      else if (r.wait === 'prior') splitAdd(stuck, '🔵 선행·동결', { ...it, c: 'HOLD', ko: '🔵 선행·동결' });
+      else if (r.wait === 'external') splitAdd(stuck, '⚪ 외부·권한', { ...it, c: r.group === 'failed' ? 'UNKNOWN' : 'HOLD', ko: r.group === 'failed' ? '⚪ 조회 실패' : '⚪ 외부·권한' });
+    }
+    // 일부 저장소 조회 실패면 그 저장소의 대표 결정·처리 중·막힘 PR 을 모르므로 세 칸 모두 수는 '모름' (0 으로 새지 않게)
+    if (!v.complete) for (const c of [me, ai, stuck]) { c.unknown = true; c.gaps.push('일부 저장소 PR 조회 실패(' + (v.failed || []).join(', ') + ') — 그 저장소는 모름'); }
+  }
+  // 지시: 원장 상태로 나눈다 (부서 필터를 고르면 지시는 부서를 몰라 뺀다)
+  const ou = dget('orders_unified'), items = ou && ou[0] && Array.isArray(ou[0].items) ? ou[0].items : null;
+  if (!F.unit) {
+    if (!items) splitMiss([me, ai], 'orders_unified', '지시', '지시는');
+    else for (const o of items) {
+      const it = { t: String(o.title || '(제목 없음 · ' + String(o.source || '원장') + ')'), url: '', at: o.updated || o.at || '', m: '지시 ' + (o.issue ? '#' + o.issue + ' · ' : '') + (o.at ? splitT(o.at) : '시각 모름') };
+      const idleH = (Date.now() - Date.parse(o.updated || o.at || '')) / 3600e3;  // 접수·처리 중인데 48시간 넘게 기록이 없으면 '처리 중'으로 단정하지 않음
+      if (['RECEIVED', 'QUEUED', 'RUNNING'].includes(o.state) && !(idleH <= 48)) { splitAdd(ai, '지시 진행 기록 없음', { ...it, m: it.m + ' · ' + (isFinite(idleH) ? Math.round(idleH / 24) + '일째 기록 없음' : '시각 모름'), c: 'UNKNOWN', ko: '진행 기록 없음' }); continue; }
+      if (o.state === 'AWAITING_APPROVAL') splitAdd(me, '지시 승인 필요', { ...it, c: 'APPROVAL_REQUIRED', ko: '지시 승인 필요' });
+      else if (o.state === 'RUNNING') splitAdd(ai, '지시 처리 중', { ...it, c: 'RUNNING', ko: '지시 처리 중' });
+      else if (o.state === 'RECEIVED' || o.state === 'QUEUED') splitAdd(ai, '지시 접수', { ...it, c: 'NOT_RUN', ko: '지시 접수' });
+      else if (o.state === 'BLOCKED') splitAdd(stuck, '지시 막힘', { ...it, c: 'HOLD', ko: '지시 막힘' });
+    }
+  }
+  // 프로젝트 한 줄 보고의 '막힌 점'
+  const ps = dget('project_status');
+  if (ps) {
+    const inUnit = (u) => !F.unit || subtree(F.unit).some((x) => x.id === u);
+    let none = 0;
+    for (const p of ps) {
+      if (!inUnit(p.unit)) continue;
+      const b = String(p.blocked || '').trim();
+      if (!b && (p.state === '보고 없음' || p.state === '오래됨')) { none++; continue; }
+      if (b && !/^(없음|—|-|none)$/i.test(b)) splitAdd(stuck, '보고 막힘', { t: b, url: '', at: p.at_kst || '', m: String(p.name) + ' 한 줄 보고' + (p.at_kst ? ' · ' + p.at_kst : ''), c: 'HOLD', ko: '보고 막힘' });
+    }
+    if (none) stuck.gaps.push('한 줄 보고 없음·오래됨 ' + none + '곳 — 막힘 여부 모름');
+  } else splitMiss([stuck], 'project_status', '한 줄 보고', '보고 막힘은');
+  // 실행 신호등 '막힘' = 무료 한도로 시작 못 함 (코드 오류 아님)
+  const runs = dget('runs');
+  if (!runs) splitMiss([stuck], 'runs', '실행 신호등', 'Actions 막힘은');
+  else for (const r of runs) if (r.state === '막힘' && repoOk(r.repo)) splitAdd(stuck, '⚪ Actions 막힘', { t: String(r.repo) + ' — ' + String(r.note || ''), url: '', at: '', m: '실행 신호등' + (r.last_kst ? ' · ' + r.last_kst : ''), c: 'HOLD', ko: '⚪ Actions 막힘' });
+  // 자료에 없는 것: 지금 도는 Actions·Claude 작업 목록, 분류 꼬리표 없는 '내가 할 일'
+  ai.gaps.push('지금 도는 Actions·Claude 작업 목록은 자료에 없음 — 모름');
+  const td = dget('todos');
+  if (td) { const n = td.filter((r) => !/#\d+/.test(String(r.task))).length; if (n) me.gaps.push('대기 종류 꼬리표 없는 "내가 할 일" ' + n + '건은 여기 안 넣음 → 승인 탭'); }
+  me.items.sort((a, b) => (a.c === b.c ? String(a.at).localeCompare(String(b.at)) : a.c === 'APPROVAL_REQUIRED' ? -1 : 1));
+  ai.items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  stuck.items.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  return [me, ai, stuck];
+};
+// 대기 종류 기호(🔴🟠🔵🟣⚪❔)가 있으면 상태 기호는 겹치지 않게 뺌
+const st7c = (code, ko) => { const s = ST7[code] || ST7.UNKNOWN, e = mk('span', 'hq-st7 ' + code); e.dataset.i = /^\p{Extended_Pictographic}/u.test(String(ko || '')) ? '' : s[0]; e.title = s[2]; e.append(mk('span', 'ko', ko || s[1])); return e; };
+hq('ceoSplit', (el) => {
+  const cols = ceoSplitModel();
+  el.replaceChildren(...cols.map((c) => {
+    const box = mk('div', 'ds-col ' + c.key), ch = mk('div', 'ch'), n = c.items.length;
+    box.setAttribute('role', 'region'); box.setAttribute('aria-label', c.meName);
+    ch.append(mk('b', null, c.meName), c.unknown ? mk('span', 'n na', '모름') : mk('span', 'n', String(n)));
+    box.append(ch);
+    const chips = Object.entries(c.chips);
+    if (chips.length) { const cp = mk('div', 'chips'); for (const [k, x] of chips) cp.append(mk('span', null, k + ' ' + x)); box.append(cp); }
+    if (c.unknown) box.append(st7c('UNKNOWN', '모름'));  // 수는 모름이어도 읽은 자료에서 잡힌 항목은 아래에 그대로 보임
+    if (!n) { if (!c.unknown) box.append(mk('p', 'hq-empty', c.key === 'me' ? '지금 대표가 결정할 것 없음 (읽은 자료 기준)' : c.key === 'ai' ? '처리 중으로 잡힌 것 없음 (읽은 자료 기준)' : '막힌 것 없음 (읽은 자료 기준)')); } else {
+      const ul = mk('ul');
+      for (const it of c.items.slice(0, SPLIT_SHOW)) {
+        const li = mk('li'), top = mk('div', 't');
+        top.append(st7c(it.c, it.ko), document.createTextNode(' '));
+        if (String(it.url).startsWith('https://')) { const a = mk('a', null, it.t); a.href = it.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; top.append(a); } else top.append(mk('span', null, it.t));
+        li.append(top, mk('div', 'm', it.m)); ul.append(li);
+      }
+      box.append(ul);
+      if (n > SPLIT_SHOW) box.append(goBtn('외 ' + (n - SPLIT_SHOW) + '건 승인 목록에서', 'approve'));
+    }
+    for (const g of c.gaps) box.append(mk('p', 'gap', g));
+    return box;
+  }));
 });
 
 // ---- 개발 단계·운영 관문: 단계 명부(registry/stages.json)만 읽음. 개발 상태와 관문(승인·차단 조건·운영 전 검증)을 따로 그림 ----
