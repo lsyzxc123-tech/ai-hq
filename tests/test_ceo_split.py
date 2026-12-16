@@ -48,6 +48,8 @@ const { chromium } = require('playwright');
   const errs = []; p.on('pageerror', (e) => errs.push(String(e)));
   await p.goto('file://' + process.argv[2]); await p.fill('#pw', 'p'.repeat(16)); await p.click('#gate button');
   await p.waitForSelector('#app:not([hidden])', { timeout: 90000 }); await p.waitForTimeout(500);
+  const loading = JSON.parse(process.argv[3] || '[]');  // 이 자료들은 '불러오는 중'으로 흉내 내고 다시 그림
+  if (loading.length) { await p.evaluate((ids) => { const real = window.dash.data; window.dash.data = (id) => ids.includes(id) ? { status: 'loading', data: [] } : real(id); window.HQ_RUN(); }, loading); await p.waitForTimeout(300); }
   const r = await p.$$eval('#ceoSplit .ds-col', (cols) => cols.map((c) => ({ key: c.className, n: c.querySelector('.ch .n').textContent, items: [...c.querySelectorAll('li .t')].map((x) => x.textContent), text: c.innerText })));
   const english = await p.evaluate(() => (document.querySelector('#ceoSplit').innerText.match(/\b(RUNNING|HOLD|NOT_RUN|APPROVAL_REQUIRED|UNKNOWN)\b/g) || []).length);
   r.push({ errs, english }); console.log(JSON.stringify(r)); await b.close();
@@ -73,7 +75,7 @@ UNITS = [{"id": "hq", "name": "본사", "type": "hq", "type_ko": "본사", "pare
 
 @unittest.skipUnless(shutil.which("node"), "node 없음")
 class Browser(unittest.TestCase):
-    def run_site(self, aq, ou):
+    def run_site(self, aq, ou, extra=None, loading=()):
         with tempfile.TemporaryDirectory() as td:
             here = Path(td) / "dashboard"
             (here / "data").mkdir(parents=True)
@@ -81,6 +83,7 @@ class Browser(unittest.TestCase):
                 (here / "data" / f"{n}.json").write_text("[]", encoding="utf-8")
             data = {"units": UNITS, "project_status": PS, "runs": [{"repo": "x-a", "state": "막힘", "note": "합성 한도", "last_kst": "12-16 09:00"}],
                     "built": [{"built_kst": "2099-01-01 00:00"}]}
+            data.update(extra or {})  # 값 None = 자료 없음
             for n, v in data.items():
                 (here / "data" / f"{n}.json").write_text(json.dumps(v, ensure_ascii=False), encoding="utf-8")
             shutil.copy(HQ / "dashboard" / "page.html", here / "page.html")
@@ -96,7 +99,7 @@ class Browser(unittest.TestCase):
             except (OSError, subprocess.SubprocessError):
                 root = ""
             env = {**os.environ, **({"NODE_PATH": root} if root else {})}
-            pr = subprocess.run(["node", str(script), str(Path(td) / "site" / "index.html")], capture_output=True, text=True, env=env)
+            pr = subprocess.run(["node", str(script), str(Path(td) / "site" / "index.html"), json.dumps(list(loading))], capture_output=True, text=True, env=env)
             if "Cannot find module 'playwright'" in pr.stderr or "Executable doesn't exist" in pr.stderr:
                 self.skipTest("playwright 없음")
             self.assertEqual(pr.returncode, 0, pr.stderr[-500:])
@@ -124,7 +127,73 @@ class Browser(unittest.TestCase):
         self.assertEqual(meta["errs"], [])
         self.assertEqual(me["n"], "모름")
         self.assertEqual(ai["n"], "모름")
-        self.assertIn("지시는 모름", me["text"])
+        self.assertIn("지시는 0건이 아니라 모름", me["text"])
+
+    def test_missing_orders_is_unknown_not_zero(self):
+        # 승인 목록은 있고 지시 자료만 없음 → 지시를 쓰는 두 칸(내 결정·AI 처리 중)은 수가 '모름', 읽은 항목은 그대로 보임. 막힘은 숫자
+        me, ai, stuck, meta = self.run_site(AQ, None)
+        self.assertEqual(meta["errs"], [])
+        self.assertEqual(me["n"], "모름")
+        self.assertEqual(ai["n"], "모름")
+        self.assertIn("지시는 0건이 아니라 모름", me["text"])
+        self.assertIn("합성 PR 1", me["items"][0])  # 승인 목록에서 읽은 것은 계속 보임
+        self.assertEqual(stuck["n"], "4")
+
+    def test_missing_status_is_unknown_not_zero(self):
+        # 한 줄 보고 자료 없음 → 막힘 수가 '모름' (0 아님). 다른 칸은 숫자
+        me, ai, stuck, meta = self.run_site(AQ, OU, extra={"project_status": None})
+        self.assertEqual(meta["errs"], [])
+        self.assertEqual(stuck["n"], "모름")
+        self.assertIn("한 줄 보고 자료 없음", stuck["text"])
+        self.assertEqual(me["n"], "3")
+        self.assertEqual(ai["n"], "4")
+
+    def test_missing_runs_is_unknown_not_zero(self):
+        me, ai, stuck, meta = self.run_site(AQ, OU, extra={"runs": None})
+        self.assertEqual(stuck["n"], "모름")
+        self.assertEqual(me["n"], "3")
+
+    def test_loading_is_unknown_not_zero(self):
+        # 지시·한 줄 보고가 아직 불러오는 중 → 0 이 아니라 '모름'
+        me, ai, stuck, meta = self.run_site(AQ, OU, loading=["orders_unified", "project_status"])
+        self.assertEqual(meta["errs"], [])
+        self.assertEqual(me["n"], "모름")
+        self.assertEqual(ai["n"], "모름")
+        self.assertEqual(stuck["n"], "모름")
+        self.assertIn("지시 불러오는 중", me["text"])
+        self.assertIn("한 줄 보고 불러오는 중", stuck["text"])
+
+    def test_loading_queue_is_unknown(self):
+        me, ai, stuck, meta = self.run_site(AQ, OU, loading=["approval_queue"])
+        self.assertEqual([me["n"], ai["n"], stuck["n"]], ["모름", "모름", "모름"])
+        self.assertIn("승인 목록 불러오는 중", me["text"])
+
+    def test_broken_time_only_that_item(self):
+        # 지시 시각이 깨져도 3칸 전체가 비지 않고, 그 항목만 '시각 모름'
+        ou = json.loads(json.dumps(OU))
+        ou["items"][1]["at"] = "깨진-시각"
+        ou["items"][1]["updated"] = "깨진-시각"
+        aq = json.loads(json.dumps(AQ))
+        aq["rows"][0]["opened"] = "깨진-날짜"
+        me, ai, stuck, meta = self.run_site(aq, ou)
+        self.assertEqual(meta["errs"], [])
+        self.assertEqual(me["n"], "3")
+        self.assertEqual(ai["n"], "4")
+        self.assertEqual(stuck["n"], "4")
+        self.assertIn("시각 모름", me["text"])
+        self.assertNotIn("NaN", me["text"] + ai["text"] + stuck["text"])
+        self.assertIn("합성 지시 처리 중", ai["text"])  # 나머지는 정상
+
+    def test_true_zero_is_zero(self):
+        # 자료를 다 읽었고 해당이 없을 때만 0
+        aq = {**AQ, "rows": [], "open_prs": 0}
+        ou = {**OU, "items": []}
+        ps = [{"unit": "a", "name": "합성 부서 A", "state": "정상", "blocked": "없음", "at_kst": "2026-12-16 09:00"}]
+        me, ai, stuck, meta = self.run_site(aq, ou, extra={"project_status": ps, "runs": []})
+        self.assertEqual(meta["errs"], [])
+        self.assertEqual([me["n"], ai["n"], stuck["n"]], ["0", "0", "0"])
+        self.assertIn("없음 (읽은 자료 기준)", me["text"])
+        self.assertNotIn("0건이 아니라 모름", me["text"] + ai["text"] + stuck["text"])
 
 
 if __name__ == "__main__":

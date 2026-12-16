@@ -2494,8 +2494,13 @@ hq('urgent', (el) => {
 // ---- 대표 첫 화면 3칸 (12-16, GPT 권고): 내 결정 · AI 처리 중 · 막힘. 읽기 전용, 버튼으로 승인하지 않음 ----
 // 분류는 승인 목록 공통 읽기 모델(approval_queue)의 대기 종류(wait)·상세 상태(group)를 그대로 쓴다. 화면이 새로 판정하지 않는다.
 // 🔵 은 원래 상태로 나눈다: 초안·수정 중(group=working)은 AI 가 하는 일이라 'AI 처리 중', 동결·선행 조건(group=hold)은 '막힘'.
-// 자료가 없으면 0건이 아니라 '모름'으로 둔다.
+// 자료가 없거나 아직 불러오는 중이면 0건이 아니라 '모름'으로 둔다 (UNKNOWN 은 0 이 아님). 자료를 다 읽었고 해당이 없을 때만 0.
 const SPLIT_SHOW = 3;
+// 깨진 시각은 그 항목만 '시각 모름' (fmtT 예외로 3칸 전체가 비지 않게)
+const splitT = (iso) => { try { return fmtT(iso); } catch (e) { return '시각 모름'; } };
+const splitAge = (d) => { const n = ageDays(d); return isFinite(n) ? n + '일째' : '시각 모름'; };
+// 자료 하나가 없거나 불러오는 중이면 그 자료를 쓰는 칸들의 수는 '모름'
+const splitMiss = (cols, id, what, zero) => { const loading = dash.data(id).status === 'loading'; for (const c of cols) { c.unknown = true; c.gaps.push(what + (loading ? ' 불러오는 중 — ' : ' 자료 없음 — ') + zero + ' 0건이 아니라 모름'); } };
 const splitCol = (key) => {
   const meName = { me: '내 결정', ai: 'AI 처리 중', stuck: '막힘' }[key];
   return { key, meName, items: [], chips: {}, gaps: [], unknown: false };
@@ -2503,12 +2508,12 @@ const splitCol = (key) => {
 const splitAdd = (c, chip, item) => { c.chips[chip] = (c.chips[chip] || 0) + 1; if (item) c.items.push(item); };
 const ceoSplitModel = () => {
   const me = splitCol('me'), ai = splitCol('ai'), stuck = splitCol('stuck');
-  const v = aqView(), aqLoading = dash.data('approval_queue').status === 'loading';
-  if (!v) { for (const c of [me, ai, stuck]) { c.unknown = !aqLoading; c.gaps.push(aqLoading ? '승인 목록 불러오는 중' : '승인 목록 자료 없음 — PR 은 0건이 아니라 모름'); } }
+  const v = aqView();
+  if (!v) splitMiss([me, ai, stuck], 'approval_queue', '승인 목록', 'PR 은');
   else {
     for (const r of v.rows || []) {
       if (r.group !== 'failed' && !repoOk(r.repo)) continue;
-      const it = { t: String(r.title), url: r.url, at: r.opened || '', m: String(r.repo) + (r.number ? ' #' + r.number : '') + (r.opened ? ' · ' + ageDays(r.opened) + '일째' : '') + ' · ' + String(r.wait_why || r.why || '') };
+      const it = { t: String(r.title), url: r.url, at: r.opened || '', m: String(r.repo) + (r.number ? ' #' + r.number : '') + (r.opened ? ' · ' + splitAge(r.opened) : '') + ' · ' + String(r.wait_why || r.why || '') };
       if (r.wait === 'ceo') splitAdd(me, '🔴 대표 결정', { ...it, c: 'APPROVAL_REQUIRED', ko: '🔴 대표 결정' });
       else if (r.wait === 'unknown') splitAdd(me, '❔ 분류 안 됨', { ...it, c: 'UNKNOWN', ko: '❔ 분류 안 됨' });
       else if (r.wait === 'auto') splitAdd(ai, '🟣 자동 실행', { ...it, c: 'RUNNING', ko: '🟣 자동 실행' });
@@ -2522,9 +2527,9 @@ const ceoSplitModel = () => {
   // 지시: 원장 상태로 나눈다 (부서 필터를 고르면 지시는 부서를 몰라 뺀다)
   const ou = dget('orders_unified'), items = ou && ou[0] && Array.isArray(ou[0].items) ? ou[0].items : null;
   if (!F.unit) {
-    if (!items) { if (dash.data('orders_unified').status !== 'loading') for (const c of [me, ai]) c.gaps.push('지시 자료 없음 — 지시는 모름'); }
+    if (!items) splitMiss([me, ai], 'orders_unified', '지시', '지시는');
     else for (const o of items) {
-      const it = { t: String(o.title || '(제목 없음 · ' + String(o.source || '원장') + ')'), url: '', at: o.updated || o.at || '', m: '지시 ' + (o.issue ? '#' + o.issue + ' · ' : '') + (o.at ? fmtT(o.at) : '') };
+      const it = { t: String(o.title || '(제목 없음 · ' + String(o.source || '원장') + ')'), url: '', at: o.updated || o.at || '', m: '지시 ' + (o.issue ? '#' + o.issue + ' · ' : '') + (o.at ? splitT(o.at) : '시각 모름') };
       const idleH = (Date.now() - Date.parse(o.updated || o.at || '')) / 3600e3;  // 접수·처리 중인데 48시간 넘게 기록이 없으면 '처리 중'으로 단정하지 않음
       if (['RECEIVED', 'QUEUED', 'RUNNING'].includes(o.state) && !(idleH <= 48)) { splitAdd(ai, '지시 진행 기록 없음', { ...it, m: it.m + ' · ' + (isFinite(idleH) ? Math.round(idleH / 24) + '일째 기록 없음' : '시각 모름'), c: 'UNKNOWN', ko: '진행 기록 없음' }); continue; }
       if (o.state === 'AWAITING_APPROVAL') splitAdd(me, '지시 승인 필요', { ...it, c: 'APPROVAL_REQUIRED', ko: '지시 승인 필요' });
@@ -2545,10 +2550,11 @@ const ceoSplitModel = () => {
       if (b && !/^(없음|—|-|none)$/i.test(b)) splitAdd(stuck, '보고 막힘', { t: b, url: '', at: p.at_kst || '', m: String(p.name) + ' 한 줄 보고' + (p.at_kst ? ' · ' + p.at_kst : ''), c: 'HOLD', ko: '보고 막힘' });
     }
     if (none) stuck.gaps.push('한 줄 보고 없음·오래됨 ' + none + '곳 — 막힘 여부 모름');
-  } else stuck.gaps.push('한 줄 보고 자료 없음 — 모름');
+  } else splitMiss([stuck], 'project_status', '한 줄 보고', '보고 막힘은');
   // 실행 신호등 '막힘' = 무료 한도로 시작 못 함 (코드 오류 아님)
   const runs = dget('runs');
-  if (runs) for (const r of runs) if (r.state === '막힘' && repoOk(r.repo)) splitAdd(stuck, '⚪ Actions 막힘', { t: String(r.repo) + ' — ' + String(r.note || ''), url: '', at: '', m: '실행 신호등' + (r.last_kst ? ' · ' + r.last_kst : ''), c: 'HOLD', ko: '⚪ Actions 막힘' });
+  if (!runs) splitMiss([stuck], 'runs', '실행 신호등', 'Actions 막힘은');
+  else for (const r of runs) if (r.state === '막힘' && repoOk(r.repo)) splitAdd(stuck, '⚪ Actions 막힘', { t: String(r.repo) + ' — ' + String(r.note || ''), url: '', at: '', m: '실행 신호등' + (r.last_kst ? ' · ' + r.last_kst : ''), c: 'HOLD', ko: '⚪ Actions 막힘' });
   // 자료에 없는 것: 지금 도는 Actions·Claude 작업 목록, 분류 꼬리표 없는 '내가 할 일'
   ai.gaps.push('지금 도는 Actions·Claude 작업 목록은 자료에 없음 — 모름');
   const td = dget('todos');
@@ -2569,9 +2575,8 @@ hq('ceoSplit', (el) => {
     box.append(ch);
     const chips = Object.entries(c.chips);
     if (chips.length) { const cp = mk('div', 'chips'); for (const [k, x] of chips) cp.append(mk('span', null, k + ' ' + x)); box.append(cp); }
-    if (c.unknown) box.append(st7c('UNKNOWN', '모름'));
-    else if (!n) box.append(mk('p', 'hq-empty', c.key === 'me' ? '지금 대표가 결정할 것 없음 (읽은 자료 기준)' : c.key === 'ai' ? '처리 중으로 잡힌 것 없음 (읽은 자료 기준)' : '막힌 것 없음 (읽은 자료 기준)'));
-    else {
+    if (c.unknown) box.append(st7c('UNKNOWN', '모름'));  // 수는 모름이어도 읽은 자료에서 잡힌 항목은 아래에 그대로 보임
+    if (!n) { if (!c.unknown) box.append(mk('p', 'hq-empty', c.key === 'me' ? '지금 대표가 결정할 것 없음 (읽은 자료 기준)' : c.key === 'ai' ? '처리 중으로 잡힌 것 없음 (읽은 자료 기준)' : '막힌 것 없음 (읽은 자료 기준)')); } else {
       const ul = mk('ul');
       for (const it of c.items.slice(0, SPLIT_SHOW)) {
         const li = mk('li'), top = mk('div', 't');
