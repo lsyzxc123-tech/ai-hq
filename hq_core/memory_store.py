@@ -5,6 +5,9 @@ claim review is a line signed by that person's own key (hq_core/signed_log.py): 
 the lesson is added as is built here from the signed id (an HQ human), never taken from the caller. Corrections are new
 lines (supersedes/retracts) — nothing is rewritten.
 
+An approval is carried by the same signature: a lesson naming `approved_by` is accepted only when that person is the signer
+(and the lesson store then requires them to be an HQ approver). Someone else cannot name an approver on their own line.
+
 Evidence is checked against the real records when a line is written. When the file is opened again the same lines are
 replayed WITHOUT that check (the records may have been dropped since; the signed line already says what was verified then).
 Keeping lessons that were refused out of the file is automatic: a refused entry (secret, instruction, bad evidence) is
@@ -59,6 +62,11 @@ class MemoryStore(SignedLog):
         who = entry.get("author" if entry["op"] == "add" else "reviewer")
         if not isinstance(who, str) or not who:
             raise ValueError("entry has no signer")
+        if entry["op"] == "add":
+            lesson = entry.get("lesson")
+            by = lesson.get("approved_by") if isinstance(lesson, dict) else None
+            if by is not None and by != who:      # the approval is part of the signed line: only the approver can sign it in
+                raise ValueError("approved_by must be the signer: an approval nobody signed is not an approval")
         return who
 
     def _signer_of(self, entry):

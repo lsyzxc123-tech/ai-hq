@@ -60,6 +60,15 @@ class Store(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.put(s, add(lesson("l2", claim="다른 교훈 입니다 둘")), "n1")        # nonce 재사용
 
+    def test_approval_rides_on_the_approvers_own_signature(self):
+        s = MemoryStore(self.path, INSTANCE, {"owner": KEY, "second": KEY2, "low": b"l" * 32}, ["owner", "second"],
+                                     lambda r: r in self.good)
+        ext = lesson("l9", claim="외부 보고서에서 가져온 교훈 입니다", source="report", approved_by="second")
+        with self.assertRaises(ValueError):
+            self.put(s, add(ext, author="low"), "n1", b"l" * 32)               # 승인자 이름만 적고 본인 서명으로 저장 시도
+        self.assertEqual(s.n, 0)
+        self.assertEqual(self.put(s, add(ext, author="second"), "n2", KEY2), "stored")   # 승인자가 직접 서명
+
     def test_non_hq_or_unknown_signer_cannot_write(self):
         s = self.open()
         with self.assertRaises(PermissionError):
