@@ -146,6 +146,20 @@ class Judge(unittest.TestCase):
         self.assertTrue(s["cooldown"])
         self.assertEqual((s["due"], s["exhausted"]), ([], []))
 
+    def test_paths_for_due_and_memo_lists_them(self):
+        self.b.add("2026-12-16-claude-a-review-request.md", req("T-A"), 90)
+        s = self.b.scan()
+        self.assertEqual(s["paths"], {"T-A": "reports/2026-12-16-claude-a-review-request.md"})
+        t = gw.memo_text(["T-A"], NOW, s["paths"])
+        self.assertIn("- T-A: reports/2026-12-16-claude-a-review-request.md", t)
+        self.assertNotIn("hq-bridge", t)
+        self.assertEqual(gw._wake_ids(t), {"T-A"})  # 경로 줄이 wake_for 를 바꾸지 않음
+
+    def test_memo_drops_unsafe_paths(self):
+        t = gw.memo_text(["T-A", "T-B"], NOW, {"T-A": "../etc/passwd", "T-B": "reports/x y.md"})
+        self.assertNotIn("읽을 요청 파일", t)
+        self.assertNotIn("passwd", t)
+
     def test_memo_id_validation(self):
         with self.assertRaises(ValueError):
             gw.memo_text([], NOW)
