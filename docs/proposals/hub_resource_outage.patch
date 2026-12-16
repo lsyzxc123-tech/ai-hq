@@ -1,0 +1,12 @@
+--- a/hq_core/connect.py	2026-12-15 13:46:41.805273671 +0000
++++ b/hq_core/connect.py
+@@ -435,7 +435,8 @@
+         # last failure. Then the attempt is the unit's (final failure) or the task's (a retry is left).
+         res_ok = last("resource=? AND unit!=? AND ok=1", res, unit)
+         exe_ok = last("worker=? AND ok=1", worker)
+-        if res_ok >= 0 and exe_ok >= 0 and res_ok >= last("resource=? AND unit!=? AND " + RES_FAIL, res, unit) \
++        # 다른 부서가 이 자원에서 (귀책과 상관없이) 실패한 뒤로 성공이 없으면 '자원이 멀쩡하다'는 증거가 아니다.
++        if res_ok >= 0 and exe_ok >= 0 and res_ok >= last("resource=? AND unit!=? AND ok=0", res, unit) \
+                 and exe_ok >= last("worker=? AND unit!=? AND " + EXE_FAIL, worker, unit):
+             return "UNIT" if state in ("failed", "blocked") else "TASK"
+         return "UNKNOWN"

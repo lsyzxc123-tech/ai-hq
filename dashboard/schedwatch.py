@@ -109,6 +109,29 @@ def _next_slot(expr, t):
     return nxt[0] if nxt else None
 
 
+def shortfall(cron, runs, now, days=7, min_ratio=0.5, min_slots=6):
+    """How much of a declared cron the runs really cover (읽기 전용 순수 함수, 아직 판정·경보에 연결 안 됨).
+    covered = 예정 회차 중 그 회차 창 [회차-EARLY_MIN, 다음 회차-EARLY_MIN)에 실행(예약 또는 깨우기)이 하나라도 있는 수.
+    한 회차에 여러 번 돌아도 한 번으로 세고(dup_slots 에 따로), 회차 수가 min_slots 미만이면 판정하지 않는다.
+    flagged = 덮은 비율이 min_ratio 미만. 업무 표(schedules.json)에 없는 예약의 선언 대비 실제 횟수 부족을 보는 용도:
+    GitHub 예약은 최선 노력이라 자주 도는 cron 일수록 밀리거나 빠진다 (예: 20분 예약이 하루 두세 번)."""
+    start = now - timedelta(days=days)
+    times = slots(cron, start, now)
+    mine = [r for r in (runs or []) if _usable(r) and _t(r["created_at"]) and start <= _t(r["created_at"]) <= now]
+    covered, dup_slots = 0, []
+    for s in times:
+        nxt = _next_slot(cron, s) or (now + timedelta(days=1))
+        lo, hi = s - timedelta(minutes=EARLY_MIN), nxt - timedelta(minutes=EARLY_MIN)
+        hit = [r for r in mine if lo <= _t(r["created_at"]) < hi]
+        if hit:
+            covered += 1
+        if len(hit) > 1:
+            dup_slots.append(s)
+    ratio = covered / len(times) if times else None
+    return {"expected": len(times), "covered": covered, "ratio": ratio, "dup_slots": dup_slots,
+            "runs": len(mine), "flagged": bool(times) and len(times) >= min_slots and ratio < min_ratio}
+
+
 def _usable(run):
     return run.get("event") in ("schedule", "workflow_dispatch") and run.get("head_branch") in (None, "main")
 
@@ -312,6 +335,22 @@ def _since(now, h=HORIZON_H + 1):
     return (now - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+COMMIT_PAGES = 10  # 100개×10쪽. 보관함은 bridge claim·seen 줄로 하루 100커밋을 넘김 (12-16 실측: 31시간 158개)
+
+
+def _commits(gh, repo, since):
+    """since 이후 커밋 전부(쪽 넘김). 못 읽거나 상한까지 꽉 차면 None (일부만 보고 '미실행' 오탐하지 않게, fail closed)."""
+    out = []
+    for page in range(1, COMMIT_PAGES + 1):
+        c = gh(f"repos/{OWNER}/{repo}/commits?per_page=100&page={page}&since={since}")
+        if not isinstance(c, list):
+            return None
+        out.extend(c)
+        if len(c) < 100:
+            return out
+    return None
+
+
 def fetch(task, now, gh=_gh):
     """→ (evaluate 인자 dict, 못 읽은 것 목록)."""
     lost, kw = [], {}
@@ -328,12 +367,12 @@ def fetch(task, now, gh=_gh):
         kw.update(runs=runs, jobs=jobs)
         out = task.get("output")
         if out:
-            c = gh(f"repos/{OWNER}/{out['repo']}/commits?per_page=100&since={_since(now)}")
+            c = _commits(gh, out["repo"], _since(now))
             if c is None:
                 lost.append(out["repo"])
             kw["out_commits"] = c
     elif task["kind"] == "commits":
-        c = gh(f"repos/{OWNER}/{task['repo']}/commits?per_page=100&since={_since(now)}")
+        c = _commits(gh, task["repo"], _since(now))
         if c is None:
             return None, [task["repo"]]
         kw["commits"] = c

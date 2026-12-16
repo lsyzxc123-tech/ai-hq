@@ -1,0 +1,11 @@
+[
+ {"name": "earnings 보고서 시트 -> 증권사 어댑터",
+  "producer": {"repo": "earnings-ai-engine", "file": "earnings_ai.py", "must_contain": ["전체 성적표"]},
+  "consumer": {"repo": "ai-securities-engine", "file": "scripts/adapters.py", "must_contain": ["전체 성적표"]}},
+ {"name": "earnings 보고서 시트 -> 증권사 대시보드",
+  "producer": {"repo": "earnings-ai-engine", "file": "earnings_ai.py", "must_contain": ["전체 성적표"]},
+  "consumer": {"repo": "ai-securities-engine", "file": "scripts/dashboard.py", "must_contain": ["전체 성적표"]}},
+ {"name": "비용 칸(cost_usd) 생산·소비",
+  "producer": {"repo": "earnings-ai-engine", "file": "earnings_ai.py", "must_contain": ["cost_usd"]},
+  "consumer": {"repo": "ai-securities-engine", "file": "scripts/autoloop/cost.py", "must_contain": ["cost_usd"]}}
+]

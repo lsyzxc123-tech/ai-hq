@@ -67,6 +67,10 @@ RESULT_SCOPE = {
     "suite": ("suite", "protect"),
     "precall": ("precall", "protect"),
     "leak": ("scanned", "findings", "protect"),
+    "sidefx": ("sidefx", "glue_in_operation", "protect"),
+    "anchor": ("anchor", "hub_restore_detect", "protect"),
+    "migrate": ("migrate", "disk_alarm", "protect"),
+    "single": ("single", "glue_in_operation", "protect"),
 }
 
 

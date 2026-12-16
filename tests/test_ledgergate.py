@@ -43,6 +43,26 @@ class LedgerGate(unittest.TestCase):
         finally:
             expiry.read_decisions = orig
 
+    def test_malformed_repo_or_number_blocks_with_reason_even_if_ledger_has_line(self):
+        rows = [self.line()]
+        for repo, num in (("../x", "228"), ("ai hq", "228"), ("", "228"), ("ai-hq", "22x"), ("ai-hq", ""), ("ai-hq", "-1")):
+            ok, msg = expiry.ledger_gate(repo, num, self.H, "A", rows)
+            self.assertFalse(ok, (repo, num))
+            self.assertEqual(msg, "막음: 저장소·PR 번호 형식 오류")      # 이유 문장도 고정(다른 막음 사유와 구분)
+
+    def test_short_or_missing_head_blocks_with_reason(self):
+        for head in (None, "", "54b3617", "g" * 40):
+            ok, msg = expiry.ledger_gate("ai-hq", "228", head, "A", [self.line()])
+            self.assertFalse(ok, head); self.assertEqual(msg, "막음: 머지할 head SHA(40자리)가 없음")
+
+    def test_messages_name_pr_and_seven_char_head(self):
+        ok, msg = self.gate([self.line()])
+        self.assertTrue(ok); self.assertIn("ai-hq#228 · 54b3617 승인 줄 있음", msg); self.assertIn("D-1", msg)
+        ok, msg = self.gate([], head="1234567" + "0" * 33)
+        self.assertFalse(ok); self.assertIn("ai-hq#228 · head 1234567 승인 줄 없음", msg); self.assertNotIn("12345670", msg)
+        ok, msg = self.gate([], grade="Z")
+        self.assertFalse(ok); self.assertIn("등급 Z 을 모름", msg)
+
     def test_bc_pass_unknown_grade_blocks(self):
         self.assertTrue(self.gate([], grade="B")[0])
         self.assertTrue(self.gate([], grade="c")[0])
