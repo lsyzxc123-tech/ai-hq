@@ -67,6 +67,8 @@ def copy_tracked(root, work):
 # 하나뿐이므로 1(시험 실패)과 2(수집 오류: 변이가 대상 모듈 임포트를 깨뜨림)는 변이 탓이다. 3 실행기 내부 오류, 4 사용법 오류,
 # 5 수집 0건, 음수(신호)와 그 밖의 값은 시험이 무엇을 잡았다는 증거가 아니므로 runner_error 로 따로 세고 점수에서 뺀다.
 KILL_CODES = (1, 2)
+# 종료 코드 2 는 수집 오류 문구가 출력에 있을 때만 킬로 센다. 문구 없는 2(실행기 중단·사용자 중단 등)는 runner_error.
+COLLECT_MARK = re.compile(r'(error during collection|ERROR collecting|Interrupted: \d+ errors? during collection)')
 
 class IsolationFailed(Exception):
     pass
@@ -77,6 +79,7 @@ def run_tests(work, tests, timeout):
     argv, token = jail.pytest_argv(tests)
     rc, out = jail.run(work, argv, timeout, require=token)
     if rc == 'jail_fail': raise IsolationFailed(str(out))      # 격리 오류는 시험 결과가 아니다: 점수에 섞지 않고 전체를 중단
+    if rc == 2 and not COLLECT_MARK.search(str(out)): rc = 'runner_error'   # 수집 오류 문구 없는 2 는 변이를 잡은 증거가 아니다
     return rc, time.time() - t0
 
 def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):

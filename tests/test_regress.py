@@ -207,6 +207,16 @@ class Mutation(unittest.TestCase):
         for code in (0, 3, 4, 5, -9, 'timeout'):
             self.assertNotIn(code, mutate.KILL_CODES)
 
+    def test_exit2_without_collection_marker_is_runner_error(self):
+        """문구 없는 종료 코드 2 는 킬이 아니다. 수집 오류 문구가 있을 때만 킬."""
+        real = jail.run
+        try:
+            jail.run = lambda work, argv, timeout, require=None: (2, 'KeyboardInterrupt\n')
+            self.assertEqual(mutate.run_tests('.', ['t.py'], 5)[0], 'runner_error')
+            jail.run = lambda work, argv, timeout, require=None: (2, 'ERROR collecting tests/t.py\n')
+            self.assertEqual(mutate.run_tests('.', ['t.py'], 5)[0], 2)
+        finally: jail.run = real
+
     def test_mid_run_isolation_failure_discards_partial_scores(self):
         d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True)
         real = jail.run; calls = {'n': 0}
