@@ -136,6 +136,17 @@ class Harden(unittest.TestCase):
         self.assertEqual(self.put(self.open(), 2), "stored")
         self.assertEqual(r.repair_incomplete_tail(), 0)           # 할 일 없음
 
+    def test_a_whole_last_line_missing_only_its_newline_is_kept(self):
+        s = self.open()
+        self.put(s, 1)
+        self.put(s, 2)
+        self.path.write_bytes(self.path.read_bytes()[:-1])        # 마지막 줄의 줄바꿈만 없음
+        with self.assertRaises(ValueError):
+            self.open()
+        self.assertEqual(s.repair_incomplete_tail(), 1)
+        self.assertEqual(len(self.open().state), 2)               # 항목을 버리지 않음
+        self.assertFalse(Path(str(self.path) + ".torn").exists())
+
     def test_repair_refuses_when_the_complete_lines_are_damaged(self):
         s = self.open()
         self.put(s, 1)
@@ -179,10 +190,15 @@ class Harden(unittest.TestCase):
         for bad in ({1: "x"}, {"v": {1, 2}}, {"v": b"x"}, {"v": (1, object())}):
             with self.assertRaises(ValueError):
                 s.add(bad)
+        with self.assertRaises(ValueError):
+            s.add({"v": float("nan")})
+        s.add({"k": (1, 2)})
+        self.assertEqual(s.add({"k": [1, 2]}), "duplicate")       # 튜플은 저장 때 리스트가 되므로 같은 항목
+        self.assertEqual(len(self.open().state), 1)               # 다시 열어도 열림
         e = {"v": [1, 2]}
         s.add(e)
         e["v"].append(3)                                          # 저장 뒤 호출자가 바꿔도
-        self.assertEqual(s.state[0], {"v": [1, 2]})               # 메모리 상태는 그대로
+        self.assertEqual(s.state[1], {"v": [1, 2]})               # 메모리 상태는 그대로
         self.assertEqual(self.open().state, s.state)
 
 
