@@ -41,9 +41,10 @@ def _script(root, work, argv):
     lines.append('exec chroot "$R" ' + ' '.join(shlex.quote(a) for a in inner))
     return '\n'.join(lines)
 
-def run(work, argv, timeout):
+def run(work, argv, timeout, require=None):
     """work(시험용 복사본 폴더)를 /w 로 보이게 하고 argv(파이썬 인자)를 격리 안에서 실행. (종료코드|'timeout'|'jail_fail', 출력) 반환.
-    파이썬 코드는 /w 를 현재 폴더로 시작해야 하므로 호출자가 -c 로 chdir 한다."""
+    파이썬 코드는 /w 를 현재 폴더로 시작해야 하므로 호출자가 -c 로 chdir 한다.
+    require: 실행기가 초기화를 마쳤다는 일회용 표식. 출력에 없으면 실행기·pytest 초기화 실패이므로 jail_fail (시험 결과가 아님)."""
     tmp = tempfile.mkdtemp(prefix='jail_')
     root = os.path.join(tmp, 'root'); os.makedirs(root)
     try:
@@ -54,10 +55,16 @@ def run(work, argv, timeout):
         except subprocess.TimeoutExpired:
             try: os.killpg(p.pid, signal.SIGKILL)
             except Exception: pass
-            p.communicate(); return 'timeout', ''
+            out, err = p.communicate()
+            if require is not None and require not in (out or '') + (err or ''):
+                return 'jail_fail', 'runner init timeout'          # 초기화 도중 멈춘 것은 시험이 아니라 실행기 문제
+            return 'timeout', ''
         if READY not in err or RO_MARK in err:       # 격리 설정이 끝나지 않았다 = 시험은 시작되지 않았다
             return 'jail_fail', err.strip()[-200:] or f'rc={p.returncode}'
-        return p.returncode, out + err.replace(READY + '\n', '')
+        err = err.replace(READY + '\n', '')
+        if require is not None and require not in out + err:    # 표식 이후라도 실행기 시작·pytest 초기화가 실패하면 시험 결과로 세지 않는다
+            return 'jail_fail', ('runner init failed: ' + (out + err).strip()[-200:])
+        return p.returncode, out + err
     except Exception as e:
         return 'jail_fail', type(e).__name__
     finally:
@@ -92,5 +99,11 @@ def available(refresh=False):
     return _OK
 
 def pytest_argv(tests):
-    return ['-c', 'import os, sys\nos.chdir("/w")\nimport pytest\nsys.exit(pytest.main(%r))' % (
-        ['-x', '-q', '-p', 'no:cacheprovider', '--no-header', *tests],)]
+    """(파이썬 인자, 일회용 표식). 표식은 pytest 세션이 실제로 시작됐을 때(pytest_sessionstart)만 stderr 에 찍힌다.
+    이 표식이 없으면 chroot·파이썬 실행·pytest 임포트·설정 중 하나가 실패한 것이다."""
+    import secrets
+    token = 'RUNNER_INIT_' + secrets.token_hex(8)
+    code = ('import os, sys\nos.chdir("/w")\nimport pytest\n'
+            'class _Probe:\n    def pytest_sessionstart(self, session):\n        sys.stderr.write(%r + "\\n"); sys.stderr.flush()\n'
+            'sys.exit(pytest.main(%r, plugins=[_Probe()]))' % (token, ['-x', '-q', '-p', 'no:cacheprovider', '--no-header', *tests]))
+    return ['-c', code], token

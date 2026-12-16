@@ -146,12 +146,37 @@ class Mutation(unittest.TestCase):
         self.assertEqual(r['status'], 'ISOLATION_FAILED')
         self.assertNotIn('killed', r); self.assertNotIn('score', r)
 
+    def test_runner_init_failure_after_ready_is_not_a_kill(self):
+        """준비 표식 뒤에 실행기(pytest) 초기화가 실패해도 시험 결과로 세지 않는다."""
+        work = tempfile.mkdtemp()
+        argv, token = jail.pytest_argv(['no_such_test.py'])
+        self.assertNotEqual(jail.run(work, argv, 30, require=token)[0], 'jail_fail')   # 정상 초기화(시험 파일 없음은 시험 쪽 결과)
+        bad = ['-c', 'import os\nos.chdir("/w")\nimport pytest_does_not_exist']
+        self.assertEqual(jail.run(work, bad, 30, require='X' + token)[0], 'jail_fail')   # 임포트 실패 = 표식 없음
+        self.assertEqual(jail.run(work, ['-c', 'import sys\nsys.exit(3)'], 30, require=token)[0], 'jail_fail')
+        hang = ['-c', 'import time\ntime.sleep(30)']
+        self.assertEqual(jail.run(work, hang, 2, require=token)[0], 'jail_fail')          # 초기화 전 멈춤은 timeout 이 아니다
+
+    def test_mutation_phase_runner_failure_yields_no_score(self):
+        """기준선은 정상, 변이 단계에서 실행기 시작이 실패(표식 없음)해도 killed 로 집계하지 않고 점수 없이 중단."""
+        d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True)
+        real = jail.pytest_argv; calls = {'n': 0}
+        def flaky(tests):
+            calls['n'] += 1
+            if calls['n'] >= 3:
+                return ['-c', 'import os\nos.chdir("/w")\nraise SystemExit(1)'], 'RUNNER_INIT_never_printed'
+            return real(tests)
+        jail.pytest_argv = flaky
+        try: r = mutate.run(d, 'lib.py', max_mutants=10)
+        finally: jail.pytest_argv = real
+        self.assertEqual(r['status'], 'ISOLATION_FAILED'); self.assertNotIn('score', r); self.assertNotIn('killed', r)
+
     def test_mid_run_isolation_failure_discards_partial_scores(self):
         d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True)
         real = jail.run; calls = {'n': 0}
-        def flaky(work, argv, timeout):
+        def flaky(work, argv, timeout, require=None):
             calls['n'] += 1
-            return ('jail_fail', 'inject') if calls['n'] >= 4 else real(work, argv, timeout)
+            return ('jail_fail', 'inject') if calls['n'] >= 4 else real(work, argv, timeout, require)
         jail.run = flaky
         try: r = mutate.run(d, 'lib.py', max_mutants=10)
         finally: jail.run = real

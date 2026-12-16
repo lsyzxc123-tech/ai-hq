@@ -69,7 +69,8 @@ class IsolationFailed(Exception):
 def run_tests(work, tests, timeout):
     """시험은 항상 jail(파일·네트워크 격리) 안에서만 돈다. 격리가 안 되면 run() 이 시작 전에 멈춘다."""
     t0 = time.time()
-    rc, out = jail.run(work, jail.pytest_argv(tests), timeout)
+    argv, token = jail.pytest_argv(tests)
+    rc, out = jail.run(work, argv, timeout, require=token)
     if rc == 'jail_fail': raise IsolationFailed(str(out))      # 격리 오류는 시험 결과가 아니다: 점수에 섞지 않고 전체를 중단
     return rc, time.time() - t0
 
