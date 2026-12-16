@@ -74,7 +74,9 @@ def request(root, repo, pr, head, now=None, log=print):
 
 
 def _try_claim(root, key, runner, now):
-    """claims/<key>.lock 을 O_EXCL 로 만든다. 이미 있으면 임대가 안 끝났을 땐 실패, 끝났으면 rename 으로 인수(1명만 성공)."""
+    """claims/<key>.lock 을 O_EXCL 로 만든다. 이미 있으면 임대가 안 끝났을 땐 실패, 끝났으면 rename 으로 인수.
+    한계(독립 검토 12-17): 만료 인수에는 확인-실행 틈이 있어 둘 다 성공할 수 있고, dispatch 가 LEASE_SEC 를 넘기면
+    중복 dispatch 가 난다. 실제 연결 전에 세대 번호(fencing, cutover_rehearsal 방식)로 바꿔야 한다. 합성 시제품 전용."""
     lock = root / "claims" / f"{key}.lock"
     for _ in range(2):
         try:
