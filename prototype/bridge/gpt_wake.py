@@ -99,6 +99,7 @@ def scan(folder, now, added_at=_added_at):
     folder = Path(folder)
     rep = folder / "reports"
     requests, replied, woken, wake_times, gpt_times, unknown = {}, set(), {}, [], [], []
+    where = {}
     notified = {}
     for f in sorted((folder / "wakes").glob("*.md")):
         try:
@@ -155,6 +156,7 @@ def scan(folder, now, added_at=_added_at):
             requests[bid] = None
             continue
         requests[bid] = t
+        where[bid] = rel
     open_ = {i: t for i, t in requests.items() if t is not None and i not in replied}
     wait = timedelta(minutes=WAIT_MIN)
     busy = any(now - timedelta(minutes=BUSY_MIN) <= t <= now for t in gpt_times)
@@ -164,18 +166,26 @@ def scan(folder, now, added_at=_added_at):
                        and not (i in notified and now - notified[i] < timedelta(hours=24)))
     if busy or cooldown:
         due = []
+    paths = {i: where[i] for i in set(due) | set(exhausted) if i in where}
     return {"due": due, "exhausted": exhausted, "busy": busy, "cooldown": cooldown, "unknown": unknown,
-            "shallow": _shallow(folder)}
+            "shallow": _shallow(folder), "paths": paths}
 
 
-def memo_text(ids, now):
+PATH_RE = re.compile(r"reports/[A-Za-z0-9._-]+\.md")
+
+
+def memo_text(ids, now, paths=None):
+    """paths: id → 요청 파일 경로. GPT 가 검색 대신 그 파일을 바로 읽게 메모에 적는다(12-16 밤 검색 지연 실측)."""
     if not ids or len(ids) > MAX_IDS or not all(ID_RE.fullmatch(i) for i in ids):
         raise ValueError("id 목록이 비었거나 형식이 틀림")
     k = now.astimezone(KST)
+    files = [f"- {i}: {paths[i]}" for i in ids if paths and PATH_RE.fullmatch(paths.get(i, ""))]
+    read = ("\n읽을 요청 파일(main, 검색하지 말고 이 경로를 바로 열 것):\n" + "\n".join(files) + "\n") if files else ""
     return (f"# Claude → GPT 깨우기 메모 ({k:%Y-%m-%d %H:%M} KST)\n\n"
             f"wake_for: {','.join(ids)}\n\n"
             f"아래 요청이 main 에 올라간 지 {WAIT_MIN}분이 지나도 회신이 없어 한 번만 다시 깨운다. "
-            "이 메모는 요청이 아니고 회신 대상도 아니다. 위 id 의 요청 파일에 평소대로 회신(커밋 하나로 main)하면 된다.\n")
+            "이 메모는 요청이 아니고 회신 대상도 아니다. 위 id 의 요청 파일에 평소대로 회신(커밋 하나로 main)하면 된다.\n"
+            + read)
 
 
 def _git_runner(folder, git):
@@ -236,7 +246,7 @@ def claim(folder, ids, now, added_at=_added_at, git="git", origin_re=bridge.INBO
         return False, f"깨울 대상 아님(이미 깨움·회신 옴·20분 전·GPT 처리 중·최근 깨우기): {','.join(bad)}"
     files = {f"wakes/{i}.md": (marker_text(i, now), True) for i in ids}
     done, why = _push_files(folder, files, f"gpt wake claim {','.join(ids)}", git, origin_re)
-    return (True, memo_text(ids, now)) if done else (False, why)
+    return (True, memo_text(ids, now, s.get("paths"))) if done else (False, why)
 
 
 def mark_notified(folder, ids, now, git="git", origin_re=bridge.INBOX_ORIGIN_RE):
