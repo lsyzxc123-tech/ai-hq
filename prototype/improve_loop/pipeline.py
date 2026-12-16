@@ -20,10 +20,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import isolate  # noqa: E402
 import loop  # noqa: E402
 
 HQ = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(HQ / "tools" / "regress"))
+import jail  # noqa: E402  (#365 tools/regress/jail.py — 시험 실행 격리를 새로 만들지 않고 그대로 재사용)
 FINAL = "AWAITING_APPROVAL"
 
 
@@ -38,7 +39,7 @@ class Ports:
     source: str = "mock"
 
 
-SAFE_PATH = "/usr/local/bin:/usr/bin:/bin"
+SAFE_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"      # sbin: jail.py 가 chroot 를 PATH 에서 찾음
 
 
 def clean_env(home):
@@ -76,18 +77,12 @@ def real_ports(p318, p322, sibling_root):
     sys.path.insert(0, str(Path(p322) / "tools" / "regress"))
     mat = _load(Path(p318) / "dashboard" / "maturity.py", "maturity_pinned")
     imp, risk, done = (_load(Path(p322) / "tools" / "regress" / f"{n}.py", f"regress_{n}") for n in ("impact", "risk", "donecheck"))
-    tool = str(Path(p322).resolve() / "tools" / "regress")
+    mut = _load(Path(p322) / "tools" / "regress" / "mutate.py", "regress_mutate")
 
     def isolated_mutate(r, src, n):
-        """결함 삽입은 후보 시험을 실제로 실행하므로 파일·네트워크 경계 안에서만 돌린다 (도구 폴더는 읽기 전용으로만 보임)."""
-        if not isolate.available():
-            return {"status": "ISOLATION_UNAVAILABLE", "score": None}
-        p = isolate.run(r, ["python3", "-I", "/regress/regress.py", "mutate", "/work", src, str(n)], ro_binds={"/regress": tool}, timeout=300)
-        try:
-            out = json.loads(p.stdout)
-        except ValueError:
-            return {"status": "TOOL_ERROR", "score": None, "why": p.stderr[-120:]}
-        return out
+        """결함 삽입 = #365 mutate.run. 후보 시험은 그 안에서 jail(파일·네트워크 격리) 로만 돈다. 격리가 안 되면 점수 없음."""
+        out = mut.run(r, src, n)
+        return out if out.get("status") == "OK" else {**out, "score": None}
     return Ports(
         maturity=lambda root: mat.evaluate(root=root or sibling_root, churn_on=False),
         claim=mat.claim_check, impact=lambda r, ch: imp.impact(r, ch),
@@ -194,11 +189,20 @@ def sandbox(base, tag):
     return r
 
 
+def iso_available():
+    return jail.available()[0]
+
+
+_UT = ('import os, sys, unittest\nos.chdir("/w"); sys.path.insert(0, "/w")\n'
+       'r = unittest.main(module=None, argv=["x", "discover", "-s", "tests", "-p", "test_*.py"], exit=False)\n'
+       'sys.exit(0 if r.result.wasSuccessful() else 1)')
+
+
 def run_tests(r):
-    """후보 시험 실행은 격리 안에서만 (네트워크 없음·호스트 파일 안 보임). 격리가 없으면 호출 전에 이미 중단됨."""
-    p = isolate.run(r, ["python3", "-I", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"], timeout=120)
-    last = [l for l in p.stderr.splitlines() if l.startswith("Ran ")]
-    return p.returncode == 0, (last[0] if last else p.stderr[-120:])
+    """후보 시험 실행은 jail 안에서만 (네트워크 없음·호스트 파일 안 보임). 격리가 없으면 호출 전에 이미 중단됨."""
+    rc, out = jail.run(str(r), ["-c", _UT], 120)
+    last = [l for l in str(out).splitlines() if l.startswith("Ran ")]
+    return rc == 0, (last[0] if last else str(out)[-120:])
 
 
 def head_of(r):
@@ -245,7 +249,7 @@ def _process(cand, base_repo, ports, reviewer, ledger, inbox, tried=None, claim=
         return stop("REJECTED", "격리 평가 효과 부족", f"효과 {mean:.3f} 하한 {low:.3f}")
     assert loop.sha(prereg) == rec["prereg_sha"]
     # 샌드박스 구현 (운영 저장소는 건드리지 않음). 경계를 못 만들면 아무것도 실행하지 않는다.
-    if not isolate.available():
+    if not iso_available():
         return stop("HOLD_NO_ISOLATION", "격리 실행 불가(Linux 사용자 네임스페이스 필요) — 후보 시험을 실행하지 않음", "격리 가능한 환경에서 다시")
     try:
         r = sandbox(base_repo, cand["id"])
