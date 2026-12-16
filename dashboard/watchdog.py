@@ -5,9 +5,12 @@ alerts.py 는 자료에서 문제를 찾지만, 자료가 없거나 오래되면
 핵심 자료 파일이 없거나 못 읽음. alerts.py 는 A2 기준선 고정 파일이라 고치지 않고 따로 둔다.
 실제 예약 연결·채팅 전달 확인은 관문 G-P8-ALERT (실제 수준).
 
-실행: python dashboard/watchdog.py [--now-kst "YYYY-MM-DD HH:MM"]  → 경고 줄만 출력 (없으면 출력 없음)
+실행: python dashboard/watchdog.py [--now-kst "YYYY-MM-DD HH:MM"] [--disk 경로]… [--min-free-mb N] [--db 큐DB경로]…
+  → 경고 줄만 출력 (없으면 출력 없음). --disk·--db 는 지정한 것만 본다 (예약·알림에 연결하는 것은 별도 승인)
 """
 import json
+import shutil
+import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -53,12 +56,57 @@ def check(data_dir=DATA, now=None, max_age_h=MAX_AGE_H):
     return out
 
 
+MIN_FREE_MB = 1024     # tools/c2_host.py DEFAULTS min_free_mb 와 같은 값 (C2 사전 점검이 쓰는 여유 기준)
+
+
+def disk_alerts(paths, min_free_mb=MIN_FREE_MB):
+    """[(key, 줄)] — 여유 공간이 기준 밑이거나 경로를 못 읽으면 경고 (G-P2-MIGRATE 디스크 경보). 못 읽는 것도 경고: 모르면 정상이 아니다."""
+    out = []
+    for path in paths:
+        key = f"watch:disk:{Path(path).name or path}"
+        try:
+            free = shutil.disk_usage(path).free // 2 ** 20
+        except (OSError, ValueError):
+            out.append((key, f"🚨 디스크 여유를 못 읽음: {Path(path).name or path} — 경고가 안 와도 정상이라는 뜻이 아님"))
+            continue
+        if free < min_free_mb:
+            out.append((key, f"🚨 디스크 여유 {free}MB < 기준 {min_free_mb}MB: {Path(path).name or path} — 큐·원장 쓰기가 막힐 수 있음"))
+    return out
+
+
+def db_alerts(paths):
+    """[(key, 줄)] — 큐 DB 무결성 점검(quick_check, 읽기 전용 열기). 없음·못 열음·이상이면 경고."""
+    out = []
+    for path in paths:
+        name = Path(path).name
+        key = f"watch:db:{name}"
+        if not Path(path).is_file():
+            out.append((key, f"🚨 큐 DB 없음: {name}"))
+            continue
+        try:
+            db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+            try:
+                got = db.execute("PRAGMA quick_check").fetchone()[0]
+            finally:
+                db.close()
+        except sqlite3.Error:
+            out.append((key, f"🚨 큐 DB 를 못 읽음: {name}"))
+            continue
+        if got != "ok":
+            out.append((key, f"🚨 큐 DB 무결성 이상: {name}"))
+    return out
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     now = None
     if "--now-kst" in argv:
         now = datetime.strptime(argv[argv.index("--now-kst") + 1], "%Y-%m-%d %H:%M").replace(tzinfo=KST)
-    for _, line in check(now=now):
+    def values(flag):
+        return [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == flag]
+    floor = int(values("--min-free-mb")[0]) if values("--min-free-mb") else MIN_FREE_MB
+    found = check(now=now) + disk_alerts(values("--disk"), floor) + db_alerts(values("--db"))
+    for _, line in found:
         print(line)
     return 0
 
