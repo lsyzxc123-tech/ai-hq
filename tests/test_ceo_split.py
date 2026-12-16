@@ -184,6 +184,16 @@ class Browser(unittest.TestCase):
         self.assertNotIn("NaN", me["text"] + ai["text"] + stuck["text"])
         self.assertIn("합성 지시 처리 중", ai["text"])  # 나머지는 정상
 
+    def test_partial_repo_failure_is_unknown_not_zero(self):
+        # 일부 저장소 PR 조회 실패(complete=false) → 그 저장소의 대표 결정을 모르므로 세 칸 수 모두 '모름' (0 으로 새지 않게)
+        aq = {**AQ, "rows": [], "open_prs": 0, "complete": False, "failed": ["x-a"]}
+        ou = {**OU, "items": []}
+        ps = [{"unit": "a", "name": "합성 부서 A", "state": "정상", "blocked": "없음", "at_kst": "2026-12-16 09:00"}]
+        me, ai, stuck, meta = self.run_site(aq, ou, extra={"project_status": ps, "runs": []})
+        self.assertEqual(meta["errs"], [])
+        self.assertEqual([me["n"], ai["n"], stuck["n"]], ["모름", "모름", "모름"])
+        self.assertIn("일부 저장소 PR 조회 실패(x-a)", me["text"])
+
     def test_true_zero_is_zero(self):
         # 자료를 다 읽었고 해당이 없을 때만 0
         aq = {**AQ, "rows": [], "open_prs": 0}

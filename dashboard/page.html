@@ -2522,7 +2522,8 @@ const ceoSplitModel = () => {
       else if (r.wait === 'prior') splitAdd(stuck, '🔵 선행·동결', { ...it, c: 'HOLD', ko: '🔵 선행·동결' });
       else if (r.wait === 'external') splitAdd(stuck, '⚪ 외부·권한', { ...it, c: r.group === 'failed' ? 'UNKNOWN' : 'HOLD', ko: r.group === 'failed' ? '⚪ 조회 실패' : '⚪ 외부·권한' });
     }
-    if (!v.complete) stuck.gaps.push('일부 저장소 PR 조회 실패(' + (v.failed || []).join(', ') + ') — 그 저장소는 모름');
+    // 일부 저장소 조회 실패면 그 저장소의 대표 결정·처리 중·막힘 PR 을 모르므로 세 칸 모두 수는 '모름' (0 으로 새지 않게)
+    if (!v.complete) for (const c of [me, ai, stuck]) { c.unknown = true; c.gaps.push('일부 저장소 PR 조회 실패(' + (v.failed || []).join(', ') + ') — 그 저장소는 모름'); }
   }
   // 지시: 원장 상태로 나눈다 (부서 필터를 고르면 지시는 부서를 몰라 뺀다)
   const ou = dget('orders_unified'), items = ou && ou[0] && Array.isArray(ou[0].items) ? ou[0].items : null;
