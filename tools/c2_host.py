@@ -63,6 +63,8 @@ SCOPE = {   # result kind -> checks it must contain, all PASS (dashboard/gates.p
     "anchor": ("anchor", "hub_restore_detect", "protect"),
     "migrate": ("migrate", "disk_alarm", "protect"),
     "single": ("single", "glue_in_operation", "protect"),
+    "sign": ("sign", "store_host_probe", "store_in_operation", "protect"),
+    "store": ("store", "store_host_probe", "store_in_operation", "protect"),
 }
 
 
@@ -660,7 +662,12 @@ def _unittest(kind, args, data, protect, commit, expect, cfg, run, extra=None):
         if ok and extra is not None and "skipped=" in tail[-1]:
             ok = False         # C3 entry kinds: a skipped control test did not run on this host → not a PASS
         out = [_check(kind, ok, (ran + " · 종료 코드 %d" % rc).strip(" ·"))]     # 0 tests run is not a PASS
-        return out + (extra(d, cfg) if extra else [])
+        if extra:
+            try:
+                out += extra(d, cfg)
+            except Exception as error:      # a measurement that crashes is a FAIL (the protect re-check and the result file still happen)
+                out.append(_check(kind + "_extra", False, "측정 중 예외: %s" % type(error).__name__))
+        return out
     return _guarded(kind, data, protect, commit, expect, cfg, body)
 
 
@@ -722,8 +729,8 @@ def _hub_detects_restore(d, cfg):
         blocked = halted == "restore" and (w2 is None and r.claim(w) is None)
     finally:
         r.close()
-    return [_check("hub_restore_detect", True if blocked else (False if halted is None else None),
-                   "복원본이 스스로 정지(restore)하고 새 작업을 받지 않음" if blocked else
+    return [_check("hub_restore_detect", True if blocked else False,
+                   "합성 큐 실측: 기준점을 준 복원본이 스스로 정지(restore)하고 새 작업을 받지 않음 — 운영 큐 기준점 미적용(adopt_anchor 별도 승인)" if blocked else
                    ("복원본이 멈추지 않음 — 기준점이 못 알아챔" if halted is None else "정지 사유가 restore 가 아님: %s" % halted))]
 
 
@@ -739,6 +746,144 @@ def _disk_alarm(d, cfg):
     return [_check("disk_alarm", None if ok else False,
                    "경보 함수(watchdog.disk_alerts) 확인: 울림 %s·평상시 조용 %s·못 읽으면 경고 %s — 예약·알림 연결은 없음" %
                    ("예" if fires else "아니오", "예" if quiet else "아니오", "예" if unreadable else "아니오"))]
+
+
+SIGN_TESTS = ["tests.test_finance_store", "tests.test_signed_log_harden"]
+STORE_TESTS = ["tests.test_memory_store", "tests.test_signed_log_harden"]
+
+
+def _signed_log_probe(d, cfg):
+    """G-P6-SIGN / G-P7-STORE: what the control tests cannot show is that THIS host's file system keeps the promises of the
+    signed append-only log (append, fsync, truncate, lock). Measured on a throw-away log in the data directory with random
+    keys: a cut tail, a rewritten line, a forged line without the chain key, a replayed nonce and a torn last line must each
+    be found, and a failed write must leave the file as it was. Any promise not kept = FAIL."""
+    import threading
+    from hq_core.policy import canonical, sign
+    from hq_core.signed_log import GENESIS, SignedLog, _digest
+
+    class Probe(SignedLog):
+        op = event = "probe_entry"
+
+        def _fresh(self, replay):
+            return []
+
+        def _replay(self, target, entry):
+            if entry in target:
+                return "duplicate"
+            target.append(entry)
+            return "stored"
+
+        def _signer_of(self, entry):
+            return entry.get("by")
+
+    (d / MARKER).write_text(TOOL, encoding="utf-8")
+    work = d / "signed-probe"
+    work.mkdir(exist_ok=True)
+    path, key, chain = work / "probe.jsonl", os.urandom(32), os.urandom(32)
+
+    def open_(**kw):
+        return Probe(path, "c2-probe", {"a": key}, chain_key=chain, **kw)
+
+    def put(s, n, signed=True):
+        e = {"v": n, "by": "a"} if signed else {"v": n}
+        return s.add(e, nonce="n%d" % n, sig=sign(key, "probe_entry", e, "n%d" % n, "c2-probe")) if signed else s.add(e)
+
+    def refused(fn, *errors):
+        try:
+            fn()
+        except errors:
+            return True
+        except Exception:
+            return False
+        return False
+
+    got = {}
+    try:
+        s = open_(expected_head=(0, GENESIS))
+        put(s, 1), put(s, 2, signed=False), put(s, 3)
+        head = (s.n, s.head)
+        good = path.read_bytes()
+        got["reopen"] = len(open_(expected_head=head).state) == 3
+        got["replay"] = refused(lambda: put(s, 3), PermissionError)
+        lines = good.split(b"\n")
+        path.write_bytes(b"\n".join(lines[:2]) + b"\n")                            # cut the last line
+        got["tail_cut"] = refused(lambda: open_(expected_head=head), ValueError)
+        row = json.loads(lines[1])
+        row["entry"] = {"v": 99}
+        row["hash"] = _digest(row)                                               # re-hashed but no chain key
+        path.write_bytes(lines[0] + b"\n" + canonical(row).encode() + b"\n")
+        got["rewrite"] = refused(lambda: open_(), PermissionError)
+        forged = {"seq": 4, "prev": head[1], "entry": {"v": 7}, "nonce": None, "sig": None}
+        forged["hash"] = _digest(forged)
+        path.write_bytes(good + canonical(forged).encode() + b"\n")
+        got["forged"] = refused(lambda: open_(), PermissionError)
+        path.write_bytes(good)
+        s2 = open_(expected_head=head)
+        path.write_bytes(good + b'{"seq":4,"prev":"ab')                          # torn last line
+        got["torn_open"] = refused(lambda: open_(), ValueError)
+        got["torn_repair"] = s2.repair_incomplete_tail() > 0 and path.read_bytes() == good
+        import unittest.mock as mock
+        real = os.write
+
+        def half(fd, data):
+            real(fd, bytes(data[:len(data) // 2]))
+            raise OSError("disk full")
+        s2 = open_(expected_head=head)
+        with mock.patch("hq_core.signed_log.os.write", half):
+            got["write_failed"] = refused(lambda: put(s2, 4), OSError)
+        got["write_clean"] = path.read_bytes() == good
+        # the same promises without the chain key: a re-hashed rewrite is found only by the head kept elsewhere, a second
+        # line reusing a nonce and a wrong signature only by the checks of each line
+        p2 = work / "plain.jsonl"
+
+        def plain(**kw):
+            return Probe(p2, "c2-probe", {"a": key}, **kw)
+        q = plain()
+        put(q, 1), put(q, 2), put(q, 3, signed=False)
+        base = p2.read_bytes()
+        phead = (q.n, q.head)
+        rows = [json.loads(x) for x in base.split(b"\n") if x]
+        last = dict(rows[-1])
+        last["entry"] = {"v": 98}                                  # the last line has no signer: only the kept head can tell
+        last["hash"] = _digest(last)
+        p2.write_bytes(b"\n".join([canonical(rows[0]).encode(), canonical(rows[1]).encode(), canonical(last).encode()]) + b"\n")
+        got["head_kept_elsewhere"] = refused(lambda: plain(expected_head=phead), ValueError)
+        e3 = {"v": 4, "by": "a"}
+        dup = {"seq": 4, "prev": rows[-1]["hash"], "entry": e3, "nonce": "n1", "sig": sign(key, "probe_entry", e3, "n1", "c2-probe")}
+        dup["hash"] = _digest(dup)
+        p2.write_bytes(base + canonical(dup).encode() + b"\n")
+        got["nonce_twice"] = refused(lambda: plain(), ValueError)
+        bad = dict(rows[1])
+        bad["sig"] = "0" * 64
+        bad["hash"] = _digest(bad)
+        p2.write_bytes(canonical(rows[0]).encode() + b"\n" + canonical(bad).encode() + b"\n")
+        got["wrong_signature"] = refused(lambda: plain(), PermissionError)
+        done = []
+        a, b = open_(expected_head=head), open_(expected_head=head)
+        with a._lock():
+            t = threading.Thread(target=lambda: done.append(put(b, 5)))
+            t.start()
+            t.join(0.3)
+            got["lock_waits"] = not done
+        t.join(10)
+        got["lock_then_writes"] = done == ["stored"]
+    except Exception as error:
+        return [_check("store_host_probe", False, "실측 중 예외: %s" % type(error).__name__),
+                _check("store_in_operation", None, "운영 장부·교훈 저장이 이 방식인지 확인 없음 — 운영 연결(승인 뒤) 전엔 NOT_RUN")]
+    bad = [k for k, v in got.items() if v is not True]
+    return [_check("store_host_probe", not bad, "이 호스트에서 서명 사슬 약속 %d개 모두 지켜짐(변조·잘림·위조·재생·찢긴 줄·쓰기 실패·잠금)" % len(got)
+                   if not bad else "지켜지지 않음: " + ",".join(bad)),
+            _check("store_in_operation", None, "운영 장부·교훈 저장이 이 방식인지 확인 없음(합성 측정만) — 운영 연결(승인 뒤) 전엔 NOT_RUN")]
+
+
+def sign(data, protect, commit, expect, cfg=None, run=None):
+    """Ledger corrections and manual lines: signed, in the audit chain, stored append-only — on this host."""
+    return _unittest("sign", SIGN_TESTS, data, protect, commit, expect, cfg, run, extra=_signed_log_probe)
+
+
+def store(data, protect, commit, expect, cfg=None, run=None):
+    """Lesson store: add / review lines signed by their own signer, append-only — on this host."""
+    return _unittest("store", STORE_TESTS, data, protect, commit, expect, cfg, run, extra=_signed_log_probe)
 
 
 def sidefx(data, protect, commit, expect, cfg=None, run=None):
@@ -855,7 +1000,7 @@ def main(argv=None):
     p.add_argument("--commit", required=True)
     p.add_argument("--expect", required=True)
     p.add_argument("--out", required=True)
-    extra = {"drill": [], "suite": [], "restore": [], "precall": [], "sidefx": [], "anchor": [], "migrate": [], "single": [],
+    extra = {"drill": [], "suite": [], "restore": [], "precall": [], "sidefx": [], "anchor": [], "migrate": [], "single": [], "sign": [], "store": [],
              "keys": [("--approval-key", {}), ("--control-db", {})], "soak": [("--minutes", {"type": int})],
              "reboot": [("--previous", {})], "leak": [("--scan", {"action": "append"})]}
     for name, more in extra.items():
@@ -881,9 +1026,9 @@ def main(argv=None):
     if a.cmd == "preflight":
         return _write(preflight(a.data, a.protect, a.commit, a.expect), a.out, a.protect)
     common = (a.data, a.protect, a.commit, a.expect) if a.cmd != "record" else ()
-    if a.cmd in ("drill", "suite", "restore", "precall", "sidefx", "anchor", "migrate", "single"):
+    if a.cmd in ("drill", "suite", "restore", "precall", "sidefx", "anchor", "migrate", "single", "sign", "store"):
         return _write({"drill": drill, "suite": suite, "restore": restore, "precall": precall, "sidefx": sidefx,
-                       "anchor": anchor, "migrate": migrate, "single": single}[a.cmd](*common),
+                       "anchor": anchor, "migrate": migrate, "single": single, "sign": sign, "store": store}[a.cmd](*common),
                       a.out, a.protect)
     if a.cmd == "keys":
         return _write(keys(*common, a.approval_key, a.control_db), a.out, a.protect)

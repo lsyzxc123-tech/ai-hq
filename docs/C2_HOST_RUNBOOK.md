@@ -11,7 +11,7 @@
 | 진입 전 | C1 완료 · 이 절차서(`plan`) · 진입 관문 합성 PASS · **호스트 승인**(사용자, cmsg 기록, 승인 `env` = 등록된 그 호스트 환경 이름) | 합성 + 승인 |
 | 최초 실행 전 | 그 호스트에서 **정적 점검만**: `preflight`(G-C2-ISOLATION·G-P8-INTEGRITY) · `keys`(G-P2-KEYS) 실제 PASS | 실제 |
 | C2 종료 전 | 실행 점검: `drill`+`restore`(G-1B-RESTORE) · `soak`+`reboot`(G-HOST) · `precall`(G-P3-PRECALL) · `leak`(G-P8-LEAK) · `suite`(G-C2-SUITE) 실제 PASS | 실제 |
-| C3 진입 전 | `sidefx`(G-1B-SIDEFX) · `anchor`(G-P2-RESTORE) · `migrate`(G-P2-MIGRATE) · `single`(G-P4-SINGLE) 실제 PASS. 점검 종류는 있으나 **혼자서는 PASS 못 하는 것이 있다**(아래 표의 NOT_RUN 칸 — 운영 코드가 먼저). G-P6-SIGN·G-P7-STORE·G-P8-ALERT 는 점검 종류 없음(아래) | 실제 |
+| C3 진입 전 | `sidefx`(G-1B-SIDEFX) · `anchor`(G-P2-RESTORE) · `migrate`(G-P2-MIGRATE) · `single`(G-P4-SINGLE) · `sign`(G-P6-SIGN) · `store`(G-P7-STORE) 실제 PASS. 점검 종류는 있으나 **혼자서는 PASS 못 하는 것이 있다**(아래 표의 NOT_RUN 칸 — 운영 코드가 먼저). G-P8-ALERT 는 점검 종류 없음(아래) | 실제 |
 
 - 최초 실행 전 관문은 **작업을 돌리지 않는 점검**(preflight·keys)만 요구 → drill·suite 같은 실행 점검이 자기 자신을 막는 순환이 없다 (시험 tests/test_hq_c2_trust.py).
 - **증거는 환경을 섞지 않는다**: 단계 승인의 `env` 한 곳에서 나온 실제 PASS 만 그 단계에 센다. 관문 하나도 검사 항목·종류를 한 환경이 모두 채워야 한다 (PC 결과 + OCI 결과를 합쳐 PASS 불가). 기능 활성화는 관문들의 실제 증거 환경이 같아야 한다.
@@ -65,6 +65,8 @@ python tools/c2_host.py sidefx    --data DATA/10 $C --out ~/c2/sidefx.json
 python tools/c2_host.py anchor    --data DATA/11 $C --out ~/c2/anchor.json
 python tools/c2_host.py migrate   --data DATA/12 $C --out ~/c2/migrate.json
 python tools/c2_host.py single    --data DATA/13 $C --out ~/c2/single.json
+python tools/c2_host.py sign      --data DATA/14 $C --out ~/c2/sign.json
+python tools/c2_host.py store     --data DATA/15 $C --out ~/c2/store.json
 ```
 
 | 종류 | 확인하는 것 (모두 PASS 여야 그 종류 PASS) | 관문 |
@@ -87,8 +89,10 @@ python tools/c2_host.py single    --data DATA/13 $C --out ~/c2/single.json
 | anchor | 원장 기준점(끝 줄 잘림·고쳐 쓰기·옛 백업·기준점 되돌림·재생성 차단), 복원 표시·복원 줄 | `hub_restore_detect` — 정지 안 한 운영 큐의 복원본이 스스로 멈추는지(실측). DB 밖 기준점(`Queue(anchor=…)`, 기준점 파일·복원본·정지 사유 `restore`·새 작업 거부)으로 실측 → 통과하면 PASS. 운영 큐에 기준점을 쓰는 것은 별도 승인(`adopt_anchor` 절차) | G-P2-RESTORE |
 | migrate | 마이그레이션 원자성·실패 뒤 재열기, 백업→복원 왕복·손상·잘림·바꿔치기 거부, 원장 디스크 가득(쓰기 실패)·손상 큐 fail-closed | `disk_alarm` — 경보 함수(`dashboard/watchdog.py disk_alerts`)가 기준 위·아래·못 읽음에서 맞게 울리는지 실측. 예약·알림에 연결하는 것은 별도 승인 → **NOT_RUN** | G-P2-MIGRATE |
 | single | 진입점 전부 분류(우회 경로 없음), 동시 claim 배타, claim 순서 | `glue_in_operation` (위와 같음; 추가 갭: 경계 훅은 프로세스 메모리라 같은 DB 를 연 다른 Hub 프로세스는 접착을 안 거치고 claim 가능 — 부모 Queue 는 정책 강제 뒤 차단됨 → 호스트 권한 분리나 DB 안 허가 표로 닫는 것은 C4 설계 결정) → **NOT_RUN** | G-P4-SINGLE |
+| sign | 장부 정정·수기 줄 서명·덧붙이기 전용 저장(`finance_store`)과 서명 사슬 보강(`signed_log` 사슬 키·strict·부분 쓰기·잠금) 시험 | `store_host_probe` — 이 호스트의 파일 시스템에서 변조·잘림·위조·재생·찢긴 줄·쓰기 실패·잠금을 실제로 잡는지 임시 로그로 실측(실패하면 FAIL). `store_in_operation` — 운영 장부가 이 방식으로 저장되는지: 연결 없음 → **NOT_RUN** | G-P6-SIGN |
+| store | 교훈 추가·평가 줄 서명·덧붙이기 전용 저장(`memory_store`)과 같은 서명 사슬 시험 | 위와 같음 → **NOT_RUN**(운영 교훈 저장 연결 전) | G-P7-STORE |
 
-- **점검 종류를 붙이지 않은 C3 진입 관문 3개**: G-P6-SIGN(장부 정정·수기 승인 서명·덧붙이기 전용 저장)·G-P7-STORE(교훈 저장소 영속화)는 **점검 종류가 아직 없다**(저장·서명 코드 `hq_core/finance_store.py`·`memory_store.py` 는 합성으로 생겼으나(#374·#375) 이 도구의 점검으로는 아직 안 붙임 — 이전엔 코드 자체가 없었음, 메모리 안 합성, `tests/test_hq_memory_records_synth.py` expectedFailure 6건). 종류를 붙일 때는 서명 변조·잘림·재생을 호스트에서 실제로 막는지까지 점검해야 하며, 시험만 다시 돌리는 점검은 기준 완화라 붙이지 않는다. G-P8-ALERT 는 '실제 전달 확인'이 외부 연결이 필요한데 C2 는 외부 연결 차단 → C3 설계에서 전달 경로와 함께. 세 관문은 구현이 먼저다.
+- **G-P8-ALERT 는 점검 종류가 없다**: '실제 전달 확인'에 외부 연결이 필요한데 C2 는 외부 연결 차단 → C3 설계에서 전달 경로와 함께 (Micro 감시, C2 뒤). G-P6-SIGN·G-P7-STORE 는 위 표의 sign·store 로 붙였다.
 
 - `--out` 은 저장소·보호 경로·자료 폴더 밖의 새 파일. 관리자·root 계정이면 FAIL.
 - preflight 외 종류는 파일을 믿지 않고 시작 직전에 그 폴더로 사전 점검을 다시 돌려 PASS 일 때만 실행하고, 끝나면 보호 경로가 그대로인지 다시 본다. 시험 임시 폴더(TMPDIR·TEMP·TMP)는 전용 폴더 안.

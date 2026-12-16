@@ -865,6 +865,12 @@
    "evidence": [],
    "required_for": [
     "C3.entry/real"
+   ],
+   "accepts": {
+    "sign": []
+   },
+   "require": [
+    "sign"
    ]
   },
   {
@@ -941,6 +947,14 @@
    "required_for": [
     "C3.entry/real",
     "LESSON/real"
+   ],
+   "accepts": {
+    "store": [
+     "V8"
+    ]
+   },
+   "require": [
+    "store"
    ]
   },
   {
