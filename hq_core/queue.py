@@ -504,8 +504,8 @@ class Queue:
         g = self.db.execute("SELECT * FROM clock_guard WHERE id=1").fetchone()
         halted, stable, ref_offset, ref_mono = g["halted"], g["stable_since"], g["ref_offset"], g["ref_mono"]
         anomaly = None
-        if self.anchor is not None and halted is None:
-            anomaly = self._anchor_anomaly()
+        if self.anchor is not None and halted not in ("restore", "anchor lost"):
+            anomaly = self._anchor_anomaly()      # also while halted for another reason: a copy taken during a halt is still a restore
         if anomaly is None and g["wall_ms"] is not None:
             if g["boot"] is not None and g["boot"] != boot:
                 anomaly = "restart"  # includes a boot id that can no longer be read
@@ -520,7 +520,7 @@ class Queue:
         if g["wall_ms"] is None or anomaly or (halted is None and mono - ref_mono >= CLOCK_REF_WINDOW_MS):
             ref_offset, ref_mono = wall - mono, mono  # drift is measured again from this point
         if anomaly:
-            if halted is None:
+            if halted is None or anomaly in ("restore", "anchor lost"):
                 halted = anomaly
                 self._clock_log(wall, "halt", anomaly)
             stable = None

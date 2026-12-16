@@ -140,5 +140,35 @@ class RestoreDetect(unittest.TestCase):
             Queue(self.qdir, clock=lambda: 1, anchor=self.anchor)
 
 
+    def test_copy_taken_while_halted_is_still_detected_and_never_lowers_the_anchor(self):
+        q = self.open()
+        w = self.work(q, 2)
+        self.c.wall += 3_600_000                                                  # 시계 점프 → 다른 사유로 정지
+        q.clock_status()
+        self.assertEqual(q.clock_status()["halted"], "clock jump")
+        snap = self.snapshot(q)                                                   # 정지 중에 뜬 복사본
+        for _ in range(int(CLOCK_STABLE_MS * 4 / 500)):
+            q.clock_status()
+            if q.resume_clock("approved-1"):
+                break
+            self.c.tick(500)
+        self.assertIsNone(q.clock_status()["halted"])
+        self.work(q, 3, w)                                                        # 재개 뒤 일이 더 쌓임 → 기준점이 올라감
+        high = self._pos(q)
+        self.restore(q, snap)
+        r = self.open()
+        self.assertEqual(r.clock_status()["halted"], "restore")                   # 사유가 restore 로 덮임
+        self.assertEqual(r._anchor_read(), high)                                  # 기준점은 그대로
+        for _ in range(int(CLOCK_STABLE_MS * 4 / 500)):
+            r.clock_status()
+            if r.resume_clock("approved-3"):
+                break
+            self.c.tick(500)
+        self.assertIsNone(r.clock_status()["halted"])
+
+    def _pos(self, q):
+        return q._anchor_read()
+
+
 if __name__ == "__main__":
     unittest.main()
