@@ -313,7 +313,15 @@ class Hub(Router):
         a = self.db.execute("SELECT unit FROM authorizations WHERE job=?", (job,)).fetchone()
         return a["unit"] if a else None
 
+    # G8 at the execution boundary (hq_core/glue.py installs it): a callable (job, worker) -> None | reason. When set,
+    # a runner that did not come through the glue cannot take work: the job stays queued, nothing changes.
+    boundary = None
+
     def _authorize_claim(self, row, worker, now):
+        if self.boundary is not None:
+            why = self.boundary(row["id"], worker)
+            if why:
+                return "boundary: " + why
         unit = self._job_unit(row["id"])
         if unit is not None and not self._killed():
             why = self._unit_closed(unit)
