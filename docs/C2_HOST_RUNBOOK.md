@@ -83,12 +83,12 @@ python tools/c2_host.py single    --data DATA/13 $C --out ~/c2/single.json
 
 | 종류 | 호스트에서 돌리는 통제 시험 | 시험으로 못 보이는 사실 (현재 결과) | 관문 |
 |---|---|---|---|
-| sidefx | V5 긴급 중단·복구·정산(실행 중이던 작업 재실행 안 함·비용 모름 동결·사람 정산), 멱등키 충돌 거부, 서버 중단 중 작업 재실행 안 함 | `glue_in_operation` — 한 작업 종류=한 실행기·결과 확인 뒤 완료(OPS_GLUE G6~G8)를 운영 접착 함수가 하는지. 접착 함수는 시험 안 코드뿐 → **NOT_RUN** | G-1B-SIDEFX |
-| anchor | 원장 기준점(끝 줄 잘림·고쳐 쓰기·옛 백업·기준점 되돌림·재생성 차단), 복원 표시·복원 줄 | `hub_restore_detect` — 정지 안 한 운영 큐의 복원본이 스스로 멈추는지(실측). 지금은 안 멈춤 → **NOT_RUN** (hq_core 에 DB 밖 기준점이 생기면 PASS) | G-P2-RESTORE |
-| migrate | 마이그레이션 원자성·실패 뒤 재열기, 백업→복원 왕복·손상·잘림·바꿔치기 거부, 원장 디스크 가득(쓰기 실패)·손상 큐 fail-closed | `disk_alarm` — 여유 기준 계산만 확인(항상 참이라 증거 아님). 감시·알림에 연결된 디스크 경보는 없음 → **NOT_RUN** | G-P2-MIGRATE |
+| sidefx | V5 긴급 중단·복구·정산(실행 중이던 작업 재실행 안 함·비용 모름 동결·사람 정산), 멱등키 충돌 거부, 서버 중단 중 작업 재실행 안 함 | `glue_in_operation` — 한 작업 종류=한 실행기·결과 확인 뒤 완료(OPS_GLUE G6~G8)를 운영 접착 함수가 하는지. 접착 함수(`hq_core/glue.py`)와 그 시험(`test_hq_glue_ops`)은 이 종류가 돌리지만, 운영 실행기가 그것을 거친다는 확인은 없음 → **NOT_RUN** | G-1B-SIDEFX |
+| anchor | 원장 기준점(끝 줄 잘림·고쳐 쓰기·옛 백업·기준점 되돌림·재생성 차단), 복원 표시·복원 줄 | `hub_restore_detect` — 정지 안 한 운영 큐의 복원본이 스스로 멈추는지(실측). DB 밖 기준점(`Queue(anchor=…)`, 기준점 파일·복원본·정지 사유 `restore`·새 작업 거부)으로 실측 → 통과하면 PASS. 운영 큐에 기준점을 쓰는 것은 별도 승인(`adopt_anchor` 절차) | G-P2-RESTORE |
+| migrate | 마이그레이션 원자성·실패 뒤 재열기, 백업→복원 왕복·손상·잘림·바꿔치기 거부, 원장 디스크 가득(쓰기 실패)·손상 큐 fail-closed | `disk_alarm` — 경보 함수(`dashboard/watchdog.py disk_alerts`)가 기준 위·아래·못 읽음에서 맞게 울리는지 실측. 예약·알림에 연결하는 것은 별도 승인 → **NOT_RUN** | G-P2-MIGRATE |
 | single | 진입점 전부 분류(우회 경로 없음), 동시 claim 배타, claim 순서 | `glue_in_operation` (위와 같음) → **NOT_RUN** | G-P4-SINGLE |
 
-- **점검 종류를 붙이지 않은 C3 진입 관문 3개**: G-P6-SIGN(장부 정정·수기 승인 서명·덧붙이기 전용 저장)·G-P7-STORE(교훈 저장소 영속화)는 **저장·서명 코드 자체가 없다**(지금은 메모리 안 합성, `tests/test_hq_memory_records_synth.py` expectedFailure 6건). 시험을 호스트에서 다시 돌리는 점검을 붙이면 없는 기능을 PASS 로 만드는 기준 완화라 붙이지 않는다. G-P8-ALERT 는 '실제 전달 확인'이 외부 연결이 필요한데 C2 는 외부 연결 차단 → C3 설계에서 전달 경로와 함께. 세 관문은 구현이 먼저다.
+- **점검 종류를 붙이지 않은 C3 진입 관문 3개**: G-P6-SIGN(장부 정정·수기 승인 서명·덧붙이기 전용 저장)·G-P7-STORE(교훈 저장소 영속화)는 **점검 종류가 아직 없다**(저장·서명 코드 `hq_core/finance_store.py`·`memory_store.py` 는 합성으로 생겼으나(#374·#375) 이 도구의 점검으로는 아직 안 붙임 — 이전엔 코드 자체가 없었음, 메모리 안 합성, `tests/test_hq_memory_records_synth.py` expectedFailure 6건). 종류를 붙일 때는 서명 변조·잘림·재생을 호스트에서 실제로 막는지까지 점검해야 하며, 시험만 다시 돌리는 점검은 기준 완화라 붙이지 않는다. G-P8-ALERT 는 '실제 전달 확인'이 외부 연결이 필요한데 C2 는 외부 연결 차단 → C3 설계에서 전달 경로와 함께. 세 관문은 구현이 먼저다.
 
 - `--out` 은 저장소·보호 경로·자료 폴더 밖의 새 파일. 관리자·root 계정이면 FAIL.
 - preflight 외 종류는 파일을 믿지 않고 시작 직전에 그 폴더로 사전 점검을 다시 돌려 PASS 일 때만 실행하고, 끝나면 보호 경로가 그대로인지 다시 본다. 시험 임시 폴더(TMPDIR·TEMP·TMP)는 전용 폴더 안.

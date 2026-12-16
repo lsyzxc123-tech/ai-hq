@@ -74,8 +74,8 @@ class C3Kinds(Kinds):
         res = self.go("anchor", run=ran("anchor"))
         self.scope_ok(res)
         detect = self.check(res, "hub_restore_detect")
-        self.assertEqual(res["result"], "PASS" if detect == "PASS" else "NOT_RUN")   # 지금은 자체 감지 없음 → NOT_RUN
-        self.assertNotEqual(detect, "FAIL")
+        self.assertEqual(detect, "PASS")          # 실제 기준점(hq_core.queue anchor)으로 복원본이 스스로 정지 (#370)
+        self.assertEqual(res["result"], "PASS")
 
     def test_migrate_cannot_pass_while_the_alarm_is_not_wired(self):
         ok = self.go("migrate", run=ran("migrate"))

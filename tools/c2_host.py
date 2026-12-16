@@ -328,10 +328,10 @@ class RealClock:
         time.sleep(ms / 1000)
 
 
-def _queue(path, clk):
+def _queue(path, clk, anchor=None):
     from hq_core.queue import Queue
     Path(path).mkdir(exist_ok=True)
-    return Queue(path, clock=clk.now, monotonic=clk.mono, boot=clk.boot)
+    return Queue(path, clock=clk.now, monotonic=clk.mono, boot=clk.boot, anchor=anchor)
 
 
 def _boot_hash(clk):
@@ -667,7 +667,8 @@ def _unittest(kind, args, data, protect, commit, expect, cfg, run, extra=None):
 # ---- C3 entry kinds (dashboard/gates.py RESULT_SCOPE has the same names). Same pattern as `precall`: the control
 # tests of the gate, run on this host; plus a check for what a test cannot show. Not-yet-provable = NOT_RUN. ----
 SIDEFX_TESTS = ["tests.test_hq_phase8.V5EmergencyStop", "tests.test_hq_router.VerifierRound2.test_unsigned_submit_refused_and_conflict_audited",
-                "tests.test_dr_integration.DrEngine.test_server_stop_mid_job_is_not_rerun_and_unit_frozen_until_signed_reconcile"]
+                "tests.test_dr_integration.DrEngine.test_server_stop_mid_job_is_not_rerun_and_unit_frozen_until_signed_reconcile",
+                "tests.test_hq_glue_ops"]
 ANCHOR_TESTS = ["tests.test_ledger_faults.Anchor", "tests.test_ledger_faults.DisasterRestore", "tests.test_ledger_faults.TailDamage",
                 "tests.test_dr_recovery.LedgerRecovery"]
 MIGRATE_TESTS = ["tests.test_hq_tasks.TaskManagement.test_migration_atomicity",
@@ -675,55 +676,67 @@ MIGRATE_TESTS = ["tests.test_hq_tasks.TaskManagement.test_migration_atomicity",
                  "tests.test_ledger_faults.DiskFull",
                  "tests.test_dr_integration.DrEngine.test_corrupted_queue_file_fails_closed"]
 SINGLE_TESTS = ["tests.test_hq_phase8.V1ExecutionPaths", "tests.test_hq_workers.WorkerTests.test_concurrent_capacity_drain_and_session_identity",
-                "tests.test_hq_claim_order"]
+                "tests.test_hq_claim_order", "tests.test_hq_glue_ops"]
 
 
 def _glue_check(d, cfg):
-    """G-P4-SINGLE / G-1B-SIDEFX are finished only by the operating glue (docs/OPS_GLUE_DESIGN.md G6~G8: one runner per
-    task kind enforced where the runner takes work, effect only after the idempotency key and a confirmed result).
-    The glue exists only as test code (tests/test_hq_glue.py) — re-running that on a host proves nothing about operation.
-    This stays NOT_RUN until a real check for the operating glue is added here (a reviewed change of this tool)."""
-    return [_check("glue_in_operation", None, "운영 접착 함수(G6~G8) 없음 — 시험 안 코드뿐. 운영 코드가 생기고 이 도구에 그 점검이 "
-                   "붙기 전엔 NOT_RUN (docs/OPS_GLUE_DESIGN.md S1, G-A4 승인 뒤)")]
+    """G-P4-SINGLE / G-1B-SIDEFX are finished by the operating glue (docs/OPS_GLUE_DESIGN.md G6~G8). The glue now exists as
+    hq_core/glue.py and its control tests (tests/test_hq_glue_ops.py) run in this kind — but nothing operating calls it yet:
+    an operating runner going through it, on this host, is an operation fact no test shows. Stays NOT_RUN until then."""
+    return [_check("glue_in_operation", None, "접착 함수(hq_core/glue.py)와 시험은 통과 대상이나 운영 실행기가 그것을 거쳐 일한다는 "
+                   "확인은 없음 — 운영 연결(승인 뒤) 전엔 NOT_RUN")]
 
 
 def _hub_detects_restore(d, cfg):
-    """G-P2-RESTORE needs a restored copy of a LIVE queue to stop by itself (anchor outside the DB). Measured, not
-    assumed: PASS the day hq_core does it, NOT_RUN until then (the `restore` kind records the same as self_detected)."""
+    """G-P2-RESTORE: a restored OLD copy of a live queue must stop by itself. Measured with the real anchor
+    (a file outside the queue directory): snapshot, more work, put the snapshot back, reopen → halted 'restore' and no claim."""
     clk = (cfg or {}).get("clock") or RealClock()
     (d / MARKER).write_text(TOOL, encoding="utf-8")
-    q = _queue(d / "anchor-live", clk)
+    anchor = d / "anchor-outside" / "anchor.json"
+    anchor.parent.mkdir(exist_ok=True)
+    live = d / "anchor-live"
+    q = _queue(live, clk, anchor)
     try:
         w = q.register("c2-anchor", capacity=2)
         q.submit("a-0", {"value": 0})
-        q.claim(w)
         dst = sqlite3.connect(str(d / "anchor-snap.sqlite3"))
         try:
             q.db.backup(dst)
         finally:
             dst.close()
+        q.submit("a-1", {"value": 1})                       # work after the copy: what a restore would lose
+        q.claim(w)
     finally:
         q.close()
-    (d / "anchor-restored").mkdir()
-    shutil.copyfile(d / "anchor-snap.sqlite3", d / "anchor-restored" / "synthetic-queue.sqlite3")
-    r = _queue(d / "anchor-restored", clk)
+    from hq_core.queue import _queue_path
+    path = _queue_path(live)
+    for suffix in ("", "-wal", "-shm"):
+        Path(str(path) + suffix).unlink(missing_ok=True)
+    shutil.copyfile(d / "anchor-snap.sqlite3", path)
+    r = _queue(live, clk, anchor)
     try:
-        halted = r.clock_status()["halted"] is not None
+        halted = r.clock_status()["halted"]
+        w2 = r.register("c2-anchor-2", capacity=1) if halted is None else None
+        blocked = halted == "restore" and (w2 is None and r.claim(w) is None)
     finally:
         r.close()
-    return [_check("hub_restore_detect", True if halted else None,
-                   "복원본이 스스로 정지함" if halted else "복원본이 스스로 멈추지 않음 — DB 밖 기준점 없음 (운영자 정지에만 의존)")]
+    return [_check("hub_restore_detect", True if blocked else (False if halted is None else None),
+                   "복원본이 스스로 정지(restore)하고 새 작업을 받지 않음" if blocked else
+                   ("복원본이 멈추지 않음 — 기준점이 못 알아챔" if halted is None else "정지 사유가 restore 가 아님: %s" % halted))]
 
 
 def _disk_alarm(d, cfg):
+    from dashboard import watchdog
     free_mb = shutil.disk_usage(d).free // 2 ** 20
-    fires = _disk_check(d, free_mb + 1024)["result"] == "FAIL"        # a floor above the free space must alarm
-    quiet = _disk_check(d, 1)["result"] == "PASS"                      # and a floor below it must not
-    # Only the floor arithmetic is shown here (always true on a sane host). That the alarm reaches the watch/notice
-    # path is an operation fact nothing measures yet → NOT_RUN; a broken floor is FAIL.
-    return [_check("disk_alarm", None if fires and quiet else False,
-                   "여유 기준 계산만 확인(경보 %s·평상시 조용 %s) — 감시·알림에 연결된 경보는 없음" %
-                   ("울림" if fires else "안 울림", "예" if quiet else "아니오"))]
+    fires = bool(watchdog.disk_alerts([d], free_mb + 1024))            # a floor above the free space must alarm
+    quiet = not watchdog.disk_alerts([d], 1)                           # and a floor below it must not
+    unreadable = bool(watchdog.disk_alerts([d / "no-such-dir"], 1))    # not knowing is not 'fine'
+    # The alarm function (dashboard/watchdog.py) is real and measured here. That it is scheduled and reaches the notice
+    # path is an operation fact (separate approval) → NOT_RUN; a broken alarm is FAIL.
+    ok = fires and quiet and unreadable
+    return [_check("disk_alarm", None if ok else False,
+                   "경보 함수(watchdog.disk_alerts) 확인: 울림 %s·평상시 조용 %s·못 읽으면 경고 %s — 예약·알림 연결은 없음" %
+                   ("예" if fires else "아니오", "예" if quiet else "아니오", "예" if unreadable else "아니오"))]
 
 
 def sidefx(data, protect, commit, expect, cfg=None, run=None):
