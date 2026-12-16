@@ -129,6 +129,8 @@ class Glue:
         except BaseException as error:                                           # G7: the effect may have happened
             self.hub.act(c, "block")                                             # blocked: never retried by itself
             run.status, run.why = "UNKNOWN_OUTCOME", type(error).__name__        # ledger stays RUNNING
+            if not isinstance(error, Exception):                                 # KeyboardInterrupt / SystemExit: record, then let it end the process
+                raise
             return run
         self.hub.act(c, "complete", result, cost=cost, calls=calls)
         run.status = "EXECUTED"
@@ -147,6 +149,9 @@ class Glue:
 
     def finish(self, run, expect_result, report):
         """Write COMPLETED and call report() only if every check passed; otherwise leave the attempt open."""
+        if run.status != "EXECUTED":                                             # once: a second call must not report again or overwrite
+            run.why = "finish needs an EXECUTED run, not %s" % run.status
+            return run
         bad = [k for k, v in self.checks(run, expect_result).items() if not v]
         if bad:
             run.status, run.why = "UNVERIFIED", ", ".join(bad)

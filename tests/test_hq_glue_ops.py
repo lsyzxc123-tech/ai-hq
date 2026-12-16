@@ -87,6 +87,26 @@ class Ops(e2e.E2E):
         self.go(run, work=crash)
         self.assertEqual((run.status, self.attempts(run), self.hub_state(run)), ("UNKNOWN_OUTCOME", ["RUNNING"], "blocked"))
 
+    def test_finish_runs_once_and_only_for_an_executed_run(self):
+        run, _ = self.approved()
+        self.go(run)
+        reported = []
+        self.glue.finish(run, 2, reported.append)
+        self.glue.finish(run, 2, reported.append)                         # 두 번째 호출: 보고도 상태 덮어쓰기도 없음
+        self.assertEqual((run.status, len(reported)), ("REPORTED", 1))
+        other, _ = self.approved(MSG_B)
+        self.assertEqual(other.status, "APPROVED")
+        self.glue.finish(other, 2, reported.append)                       # 실행 안 된 run
+        self.assertEqual((other.status, len(reported)), ("APPROVED", 1))
+
+    def test_interrupt_is_recorded_unknown_then_propagates(self):
+        run, _ = self.approved()
+        def stop(c):
+            raise KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            self.go(run, work=stop)
+        self.assertEqual((run.status, self.attempts(run), self.hub_state(run)), ("UNKNOWN_OUTCOME", ["RUNNING"], "blocked"))
+
     def test_certain_non_execution_closes_the_attempt(self):
         run, _ = self.approved()
         def never(c):
