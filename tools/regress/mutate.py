@@ -63,6 +63,11 @@ def copy_tracked(root, work):
         shutil.copy2(src, dst)
     return n_skip
 
+# pytest 종료 코드 중 '변이를 시험이 잡았다'로 세는 것. 기준선(같은 시험 파일, 원본)은 0 으로 통과했고 바뀐 것은 대상 파일
+# 하나뿐이므로 1(시험 실패)과 2(수집 오류: 변이가 대상 모듈 임포트를 깨뜨림)는 변이 탓이다. 3 실행기 내부 오류, 4 사용법 오류,
+# 5 수집 0건, 음수(신호)와 그 밖의 값은 시험이 무엇을 잡았다는 증거가 아니므로 runner_error 로 따로 세고 점수에서 뺀다.
+KILL_CODES = (1, 2)
+
 class IsolationFailed(Exception):
     pass
 
@@ -107,7 +112,7 @@ def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):
         tree = ast.parse(orig)
         ss = sites(tree)
         random.Random(seed).shuffle(ss)
-        res = {'killed': 0, 'survived': 0, 'timeout': 0, 'skipped': 0, 'survivors': []}
+        res = {'killed': 0, 'survived': 0, 'timeout': 0, 'skipped': 0, 'runner_error': 0, 'survivors': []}
         tmo = max(10, min(timeout, int(secs * 4) + 5))
         for kind, i in ss[:max_mutants]:
             try: src = ast.unparse(apply(tree, kind, i))
@@ -119,9 +124,14 @@ def run(root, target, max_mutants=20, seed=1, timeout=60, tests=None, c=None):
             if rc == 'timeout': res['timeout'] += 1       # 무한 루프 = 잡힌 것으로 보지만 따로 센다
             elif rc == 0:
                 res['survived'] += 1; res['survivors'].append(f'{kind}@L{getattr(node, "lineno", "?")}')
-            else: res['killed'] += 1
+            elif rc in KILL_CODES: res['killed'] += 1
+            else: res['runner_error'] += 1               # 실행기 내부 오류·사용법 오류·수집 0건·신호 종료: 점수에서 뺀다
         with open(path, 'w', encoding='utf-8') as fh: fh.write(orig)
         tot = res['killed'] + res['survived']
+        tried = res['killed'] + res['survived'] + res['timeout'] + res['runner_error']
+        if res['runner_error'] and res['runner_error'] * 2 >= tried:
+            # 변이 회차 절반 이상이 실행기 오류면 시험이 변이를 잡은 건지 실행기가 망가진 건지 가를 수 없다: 점수 없음
+            return {'target': target, 'status': 'RUNNER_UNSTABLE', 'runner_error': res['runner_error'], 'tried': tried}
         res.update(target=target, status='OK', isolation='chroot+mount ns+net ns (jail.available() 확인)', tests=tests, baseline_failed=env_fail, sites=len(ss), tried=min(len(ss), max_mutants),
                    score=(res['killed'] / tot) if tot else None)
         return res

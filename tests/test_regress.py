@@ -171,6 +171,42 @@ class Mutation(unittest.TestCase):
         finally: jail.pytest_argv = real
         self.assertEqual(r['status'], 'ISOLATION_FAILED'); self.assertNotIn('score', r); self.assertNotIn('killed', r)
 
+    def test_runner_error_or_no_tests_after_good_baseline_is_not_a_kill(self):
+        """기준선 통과 뒤 변이 회차에서 pytest 내부 오류(3)·사용법 오류(4)·수집 0건(5)·신호 종료가 나도 killed 가 늘지 않는다."""
+        for code in (3, 4, 5, -9):
+            with self.subTest(code=code):
+                d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True)
+                real = mutate.run_tests; calls = {'n': 0}
+                def fake(work, tests, timeout):
+                    calls['n'] += 1
+                    return real(work, tests, timeout) if calls['n'] == 1 else (code, 0.0)   # 1회차 = 기준선(진짜 실행)
+                mutate.run_tests = fake
+                try: r = mutate.run(d, 'lib.py', max_mutants=6)
+                finally: mutate.run_tests = real
+                self.assertEqual(r['status'], 'RUNNER_UNSTABLE', r)
+                self.assertNotIn('killed', r); self.assertNotIn('score', r)
+
+    def test_some_runner_errors_are_excluded_from_score(self):
+        d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True)
+        real = mutate.run_tests; calls = {'n': 0}
+        def fake(work, tests, timeout):
+            calls['n'] += 1
+            if calls['n'] == 1: return real(work, tests, timeout)
+            return (5, 0.0) if calls['n'] == 2 else (1, 0.0)          # 변이 1회차만 수집 0건, 나머지는 시험 실패
+        mutate.run_tests = fake
+        try: r = mutate.run(d, 'lib.py', max_mutants=6)
+        finally: mutate.run_tests = real
+        self.assertEqual(r['status'], 'OK', r)
+        self.assertEqual(r['runner_error'], 1)
+        self.assertEqual(r['killed'] + r['survived'], r['tried'] - r['skipped'] - 1 - r['timeout'])
+        self.assertEqual(r['score'], 1.0)
+
+    def test_collection_error_from_mutant_counts_as_kill(self):
+        """명시 기준: 변이가 대상 모듈 임포트를 깨뜨려 생긴 수집 오류(pytest 2)는 시험이 잡은 것으로 센다."""
+        self.assertIn(2, mutate.KILL_CODES); self.assertIn(1, mutate.KILL_CODES)
+        for code in (0, 3, 4, 5, -9, 'timeout'):
+            self.assertNotIn(code, mutate.KILL_CODES)
+
     def test_mid_run_isolation_failure_discards_partial_scores(self):
         d = mk({'lib.py': LIB, 'tests/test_lib.py': STRONG}, git=True)
         real = jail.run; calls = {'n': 0}
