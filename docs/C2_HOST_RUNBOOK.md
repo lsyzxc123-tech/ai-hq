@@ -11,7 +11,7 @@
 | 진입 전 | C1 완료 · 이 절차서(`plan`) · 진입 관문 합성 PASS · **호스트 승인**(사용자, cmsg 기록, 승인 `env` = 등록된 그 호스트 환경 이름) | 합성 + 승인 |
 | 최초 실행 전 | 그 호스트에서 **정적 점검만**: `preflight`(G-C2-ISOLATION·G-P8-INTEGRITY) · `keys`(G-P2-KEYS) 실제 PASS | 실제 |
 | C2 종료 전 | 실행 점검: `drill`+`restore`(G-1B-RESTORE) · `soak`+`reboot`(G-HOST) · `precall`(G-P3-PRECALL) · `leak`(G-P8-LEAK) · `suite`(G-C2-SUITE) 실제 PASS | 실제 |
-| C3 진입 전 | G-P2-RESTORE(외부 단조 기준점)·G-P2-MIGRATE·G-P4-SINGLE — 실제 검증 도구 아직 없음, C3 전 개발 | 실제 |
+| C3 진입 전 | `sidefx`(G-1B-SIDEFX) · `anchor`(G-P2-RESTORE) · `migrate`(G-P2-MIGRATE) · `single`(G-P4-SINGLE) 실제 PASS. 점검 종류는 있으나 **혼자서는 PASS 못 하는 것이 있다**(아래 표의 NOT_RUN 칸 — 운영 코드가 먼저). G-P6-SIGN·G-P7-STORE·G-P8-ALERT 는 점검 종류 없음(아래) | 실제 |
 
 - 최초 실행 전 관문은 **작업을 돌리지 않는 점검**(preflight·keys)만 요구 → drill·suite 같은 실행 점검이 자기 자신을 막는 순환이 없다 (시험 tests/test_hq_c2_trust.py).
 - **증거는 환경을 섞지 않는다**: 단계 승인의 `env` 한 곳에서 나온 실제 PASS 만 그 단계에 센다. 관문 하나도 검사 항목·종류를 한 환경이 모두 채워야 한다 (PC 결과 + OCI 결과를 합쳐 PASS 불가). 기능 활성화는 관문들의 실제 증거 환경이 같아야 한다.
@@ -60,6 +60,11 @@ python tools/c2_host.py reboot    --data DATA/6 $C --previous ~/c2/soak.json --o
 python tools/c2_host.py precall   --data DATA/7 $C --out ~/c2/precall.json
 python tools/c2_host.py suite     --data DATA/8 $C --out ~/c2/suite.json
 python tools/c2_host.py leak      --data DATA/9 $C --scan 저장소 --scan 로그폴더 --scan 백업폴더 --out ~/c2/leak.json
+#   ── C3 진입 종류 (C3 승인 뒤. 종류마다 새 빈 폴더) ──
+python tools/c2_host.py sidefx    --data DATA/10 $C --out ~/c2/sidefx.json
+python tools/c2_host.py anchor    --data DATA/11 $C --out ~/c2/anchor.json
+python tools/c2_host.py migrate   --data DATA/12 $C --out ~/c2/migrate.json
+python tools/c2_host.py single    --data DATA/13 $C --out ~/c2/single.json
 ```
 
 | 종류 | 확인하는 것 (모두 PASS 여야 그 종류 PASS) | 관문 |
@@ -73,6 +78,17 @@ python tools/c2_host.py leak      --data DATA/9 $C --scan 저장소 --scan 로�
 | precall | 호출 직전 통제 시험만(승인 자원·비용 한도·민감도 하한·재시도 상한, 모의 실행기·실제 모델 호출 없음), 0개 실행은 FAIL. 실제 모델 켜기 전 통제는 G-P3-PRECALL-LIVE(REAL 활성화 전) 별도 | G-P3-PRECALL |
 | suite | 같은 커밋 전체 합성 시험 (출력은 폴더 `suite.log` 에만), 0개 실행은 FAIL | G-C2-SUITE |
 | leak | `--scan` 경로마다(저장소·로그·백업 각각) 파일이 1개 이상이어야 하고, 자격 증명 모양 문자열 — 경로별 파일 수·발견 수만 기록, 찾은 글자는 남기지 않음. 압축 백업은 풀어서 지정 | G-P8-LEAK |
+
+**C3 진입 종류** — 관문의 통제 시험을 호스트에서 돌리고(precall 방식, 0개 실행·**건너뜀(skip)이 하나라도 있으면 FAIL**: 이 호스트에서 안 돈 시험은 증거 아님. `migrate` 의 백업 복원 시험은 호스트에 git·age 가 있어야 돌아감 — 없으면 FAIL 이니 먼저 설치 확인), 시험으로는 못 보이는 운영 사실 1개를 따로 본다. 그 사실을 아직 못 보이면 **NOT_RUN** 이라 종류가 혼자 PASS 하지 못한다(관문 기준을 낮추지 않음, 도구 지문이 묶여 있어 점검을 붙이려면 이 도구를 검토받아 고쳐야 함).
+
+| 종류 | 호스트에서 돌리는 통제 시험 | 시험으로 못 보이는 사실 (현재 결과) | 관문 |
+|---|---|---|---|
+| sidefx | V5 긴급 중단·복구·정산(실행 중이던 작업 재실행 안 함·비용 모름 동결·사람 정산), 멱등키 충돌 거부, 서버 중단 중 작업 재실행 안 함 | `glue_in_operation` — 한 작업 종류=한 실행기·결과 확인 뒤 완료(OPS_GLUE G6~G8)를 운영 접착 함수가 하는지. 접착 함수는 시험 안 코드뿐 → **NOT_RUN** | G-1B-SIDEFX |
+| anchor | 원장 기준점(끝 줄 잘림·고쳐 쓰기·옛 백업·기준점 되돌림·재생성 차단), 복원 표시·복원 줄 | `hub_restore_detect` — 정지 안 한 운영 큐의 복원본이 스스로 멈추는지(실측). 지금은 안 멈춤 → **NOT_RUN** (hq_core 에 DB 밖 기준점이 생기면 PASS) | G-P2-RESTORE |
+| migrate | 마이그레이션 원자성·실패 뒤 재열기, 백업→복원 왕복·손상·잘림·바꿔치기 거부, 원장 디스크 가득(쓰기 실패)·손상 큐 fail-closed | `disk_alarm` — 여유 기준 계산만 확인(항상 참이라 증거 아님). 감시·알림에 연결된 디스크 경보는 없음 → **NOT_RUN** | G-P2-MIGRATE |
+| single | 진입점 전부 분류(우회 경로 없음), 동시 claim 배타, claim 순서 | `glue_in_operation` (위와 같음) → **NOT_RUN** | G-P4-SINGLE |
+
+- **점검 종류를 붙이지 않은 C3 진입 관문 3개**: G-P6-SIGN(장부 정정·수기 승인 서명·덧붙이기 전용 저장)·G-P7-STORE(교훈 저장소 영속화)는 **저장·서명 코드 자체가 없다**(지금은 메모리 안 합성, `tests/test_hq_memory_records_synth.py` expectedFailure 6건). 시험을 호스트에서 다시 돌리는 점검을 붙이면 없는 기능을 PASS 로 만드는 기준 완화라 붙이지 않는다. G-P8-ALERT 는 '실제 전달 확인'이 외부 연결이 필요한데 C2 는 외부 연결 차단 → C3 설계에서 전달 경로와 함께. 세 관문은 구현이 먼저다.
 
 - `--out` 은 저장소·보호 경로·자료 폴더 밖의 새 파일. 관리자·root 계정이면 FAIL.
 - preflight 외 종류는 파일을 믿지 않고 시작 직전에 그 폴더로 사전 점검을 다시 돌려 PASS 일 때만 실행하고, 끝나면 보호 경로가 그대로인지 다시 본다. 시험 임시 폴더(TMPDIR·TEMP·TMP)는 전용 폴더 안.

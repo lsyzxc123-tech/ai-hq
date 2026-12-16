@@ -84,10 +84,6 @@ class SignedLog:
                 raise ValueError("store: shorter than the head kept elsewhere (%d < %d) — tail cut" % (self.n, n))
             if n and json.loads(lines[n - 1])["hash"] != head:
                 raise ValueError("store: line %d differs from the head kept elsewhere — rewritten" % n)
-        self._loaded()
-
-    def _loaded(self):
-        """Hook: the file has been replayed completely."""
 
     def _take_nonce(self, nonce):
         if nonce is not None:

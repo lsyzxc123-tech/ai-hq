@@ -415,6 +415,14 @@
    ],
    "required_for": [
     "C3.entry/real"
+   ],
+   "accepts": {
+    "sidefx": [
+     "V5"
+    ]
+   },
+   "require": [
+    "sidefx"
    ]
   },
   {
@@ -561,6 +569,14 @@
    "evidence": [],
    "required_for": [
     "C3.entry/real"
+   ],
+   "accepts": {
+    "anchor": [
+     "V5"
+    ]
+   },
+   "require": [
+    "anchor"
    ]
   },
   {
@@ -590,6 +606,12 @@
    "required_for": [
     "C2.entry/synthetic",
     "C3.entry/real"
+   ],
+   "accepts": {
+    "migrate": []
+   },
+   "require": [
+    "migrate"
    ]
   },
   {
@@ -721,6 +743,14 @@
    ],
    "required_for": [
     "C3.entry/real"
+   ],
+   "accepts": {
+    "single": [
+     "V1"
+    ]
+   },
+   "require": [
+    "single"
    ]
   },
   {
