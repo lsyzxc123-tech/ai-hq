@@ -77,13 +77,19 @@ class C3Kinds(Kinds):
         self.assertEqual(res["result"], "PASS" if detect == "PASS" else "NOT_RUN")   # 지금은 자체 감지 없음 → NOT_RUN
         self.assertNotEqual(detect, "FAIL")
 
-    def test_migrate_with_disk_alarm_passes_and_failures_never_do(self):
+    def test_migrate_cannot_pass_while_the_alarm_is_not_wired(self):
         ok = self.go("migrate", run=ran("migrate"))
-        self.assertEqual((ok["result"], self.check(ok, "disk_alarm")), ("PASS", "PASS"), ok["checks"])
+        self.assertEqual((self.check(ok, "migrate"), self.check(ok, "disk_alarm"), ok["result"]), ("PASS", "NOT_RUN", "NOT_RUN"))
         self.scope_ok(ok)
         for name, kw in (("f1", dict(run=ran("migrate", last="FAILED (failures=1)", rc=1))),
                          ("f0", dict(run=ran("migrate", n=0, last="NO TESTS RAN")))):
             self.assertEqual(self.go("migrate", self.fresh(name), **kw)["result"], "FAIL", name)
+
+    def test_skipped_control_tests_are_not_a_pass(self):
+        for kind in KINDS:
+            res = self.go(kind, self.fresh("s" + kind), run=ran(kind, last="OK (skipped=1)"))
+            self.assertEqual(self.check(res, kind), "FAIL", kind)
+            self.assertEqual(res["result"], "FAIL", kind)
 
     def test_record_binds_each_kind_to_its_own_gate_only(self):
         inbox = Path(self.tmp.name) / "ai-hq-inbox"

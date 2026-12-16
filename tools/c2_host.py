@@ -657,6 +657,8 @@ def _unittest(kind, args, data, protect, commit, expect, cfg, run, extra=None):
         ran = next((t for t in tail if t.startswith("Ran ")), "")
         m = re.match(r"Ran (\d+) test", ran)
         ok = rc == 0 and m is not None and int(m.group(1)) > 0 and bool(tail) and tail[-1].startswith("OK")
+        if ok and extra is not None and "skipped=" in tail[-1]:
+            ok = False         # C3 entry kinds: a skipped control test did not run on this host → not a PASS
         out = [_check(kind, ok, (ran + " · 종료 코드 %d" % rc).strip(" ·"))]     # 0 tests run is not a PASS
         return out + (extra(d, cfg) if extra else [])
     return _guarded(kind, data, protect, commit, expect, cfg, body)
@@ -670,7 +672,7 @@ ANCHOR_TESTS = ["tests.test_ledger_faults.Anchor", "tests.test_ledger_faults.Dis
                 "tests.test_dr_recovery.LedgerRecovery"]
 MIGRATE_TESTS = ["tests.test_hq_tasks.TaskManagement.test_migration_atomicity",
                  "tests.test_hq_workers.WorkerTests.test_v2_migration_failure_reopen", "tests.test_dr_recovery.BackupRestoreTool",
-                 "tests.test_dr_integration.DrEngine.test_disk_full_rejects_new_work_loudly_and_recovers_when_space_returns",
+                 "tests.test_ledger_faults.DiskFull",
                  "tests.test_dr_integration.DrEngine.test_corrupted_queue_file_fails_closed"]
 SINGLE_TESTS = ["tests.test_hq_phase8.V1ExecutionPaths", "tests.test_hq_workers.WorkerTests.test_concurrent_capacity_drain_and_session_identity",
                 "tests.test_hq_claim_order"]
@@ -717,7 +719,11 @@ def _disk_alarm(d, cfg):
     free_mb = shutil.disk_usage(d).free // 2 ** 20
     fires = _disk_check(d, free_mb + 1024)["result"] == "FAIL"        # a floor above the free space must alarm
     quiet = _disk_check(d, 1)["result"] == "PASS"                      # and a floor below it must not
-    return [_check("disk_alarm", fires and quiet, "경보 %s · 평상시 조용 %s" % ("울림" if fires else "안 울림", "예" if quiet else "아니오"))]
+    # Only the floor arithmetic is shown here (always true on a sane host). That the alarm reaches the watch/notice
+    # path is an operation fact nothing measures yet → NOT_RUN; a broken floor is FAIL.
+    return [_check("disk_alarm", None if fires and quiet else False,
+                   "여유 기준 계산만 확인(경보 %s·평상시 조용 %s) — 감시·알림에 연결된 경보는 없음" %
+                   ("울림" if fires else "안 울림", "예" if quiet else "아니오"))]
 
 
 def sidefx(data, protect, commit, expect, cfg=None, run=None):
