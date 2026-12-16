@@ -64,3 +64,8 @@ G8-a 접착 함수를 안 거친 실행기 직접 집기 → 실행 경계에서
 
 ## 7. 다음 제안 (1개)
 S0 독립 검토 뒤 S1 PR 초안만 준비해 G-A4 승인과 함께 한 카드로 올린다.
+
+## 2-4. G8 실행 경계의 범위와 남은 갭 (12-16 구현 `hq_core/glue.py` 뒤 검토)
+- **막히는 것**: 접착 함수를 안 거친 같은 프로세스의 Hub claim(`Hub.boundary` 훅), 같은 DB 를 부모 `Queue` 로 연 claim(정책 강제 뒤에는 `uncontrolled` 로 집기 자체가 안 됨 — 시험 `test_plain_queue_on_the_same_db_cannot_claim_once_policy_is_enforced`).
+- **안 막히는 것(갭)**: 경계 훅이 프로세스 메모리라 **같은 DB 를 연 다른 Hub 프로세스**는 접착을 거치지 않고 claim 할 수 있다(알려진 갭 시험 `test_known_gap_a_second_hub_process_is_not_bounded_by_the_glue`, expectedFailure 로 고정). 닫는 길 둘: ① **호스트 권한 분리** — 워커 계정이 큐 DB 에 쓰기 못 하고 접착 프로세스만 씀(C2 keys 의 `control_db_readonly` 와 같은 방향) ② **DB 안 허가 표** — claim 이 DB 의 허가 행(접착이 쓴 jobs 한 건씩)을 `Queue.claim` 안에서 확인. ②는 큐 스키마 변경(새 user_version·마이그레이션 시험·백업)이라 큐 핵심 변경 → **C4 설계 결정**, 별도 설계·독립 검토·승인 뒤.
+- 그때까지 `c2_host single`·`sidefx` 의 `glue_in_operation` 은 NOT_RUN (사유에 이 갭을 적어 둠).
