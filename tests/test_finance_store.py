@@ -100,7 +100,7 @@ class Store(unittest.TestCase):
         s = self.open()
         s.add(entry("e1"))
         before = self.path.read_bytes()
-        with mock.patch("hq_core.finance_store.os.write", side_effect=OSError("disk full")):
+        with mock.patch("hq_core.signed_log.os.write", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 s.add(entry("e2"))
         self.assertEqual((self.path.read_bytes(), s.n, list(s.ledger.entries)), (before, 1, ["e1"]))
