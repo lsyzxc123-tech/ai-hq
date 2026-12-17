@@ -3,6 +3,7 @@
 Claude·ChatGPT(Codex)·이후 승인된 AI가 **지금 상태에서 바로 이어받기** 위한 한 장. 단계별 상세는 `docs/PHASE_*_HANDOFF.md`, 규칙 입구는 [AGENTS.md](../AGENTS.md).
 이 문서의 SHA·PR 상태는 적은 시각 기준이다. 이어받는 AI는 먼저 `git log origin/main -1` 과 열린 PR 목록으로 다시 확인한다.
 
+- ⚠️ **낡음 주의 (12-18 점검)**: 아래 상태표는 12-07 기준이다. 그 뒤 머지된 것(예: 1B 통합 #99 는 12-06 머지됨)이 반영되지 않았다. 지금 상태는 [roadmap.md](../roadmap.md) AI 본사 칸과 [ARCHITECTURE.md](ARCHITECTURE.md) 를 먼저 본다.
 - 마지막 갱신: 2026-12-07 02:30 KST (Claude). 기준 main: 이 문서를 넣은 PR 의 머지 커밋 (`git log origin/main -1`).
 - **담당 (12-06 22:33 KST 사용자 지시)**: 개발·기술 운영은 Claude 로 일원화. Codex 담당 #93 을 Claude 가 인수. ChatGPT 는 자문·설계 검토·보고서 분석만. 다른 AI 신규 개발 참여는 별도 지시 전까지 중단.
 
