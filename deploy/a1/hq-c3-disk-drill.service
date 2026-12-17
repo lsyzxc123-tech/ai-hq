@@ -1,0 +1,19 @@
+# C3 진입 관문 G-P2-MIGRATE 경보 훈련: 기준을 일부러 높여 경보가 한 번 울리고 기록되는지 본다 (docs/C3_ENTRY_RUNBOOK.md).
+# 예약에 걸지 않는다. 설치 뒤 한 번만 수동 실행(systemctl start). 네트워크 없음.
+[Unit]
+Description=HQ C3 disk floor alarm drill (forced floor, run once)
+
+[Service]
+Type=oneshot
+User=hq-c3
+Group=hq-c3
+ExecStart=/usr/bin/python3 -I /opt/hq/ai-hq/dashboard/watchdog.py --no-data --disk /var/lib/hq-c3 --min-free-mb 99999999
+StandardOutput=append:/var/lib/hq-c3/alerts/disk.log
+StandardError=journal
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/hq-c3/alerts
+TimeoutStartSec=120

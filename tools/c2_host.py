@@ -641,6 +641,7 @@ def leak(data, protect, commit, expect, scan, cfg=None):
 
 
 def _unittest(kind, args, data, protect, commit, expect, cfg, run, extra=None):
+    cfg = dict(cfg or {}, commit=commit)          # a facts file (--facts) is judged against this commit only
     def body(d):
         log = d / (kind + ".log")
         cmd = [sys.executable, "-m", "unittest", *(args or ["discover", "-s", "tests"])]
@@ -686,10 +687,24 @@ SINGLE_TESTS = ["tests.test_hq_phase8.V1ExecutionPaths", "tests.test_hq_workers.
                 "tests.test_hq_claim_order", "tests.test_hq_glue_ops"]
 
 
+def _fact(name, cfg):
+    """With --facts (tools/c3_facts.py collect, made by the service account): that fact judged by the fixed criteria of
+    tools/c3_facts.py against this commit and boot. Without it: None (the fact stays NOT_RUN)."""
+    path = (cfg or {}).get("facts")
+    if not path:
+        return None
+    sys.path.insert(0, str(ROOT / "tools"))
+    import c3_facts
+    return c3_facts.evaluate(path, (cfg or {}).get("commit"))[name]
+
+
 def _glue_check(d, cfg):
     """G-P4-SINGLE / G-1B-SIDEFX are finished by the operating glue (docs/OPS_GLUE_DESIGN.md G6~G8). The glue now exists as
     hq_core/glue.py and its control tests (tests/test_hq_glue_ops.py) run in this kind — but nothing operating calls it yet:
     an operating runner going through it, on this host, is an operation fact no test shows. Stays NOT_RUN until then."""
+    fact = _fact("glue_in_operation", cfg)
+    if fact is not None:
+        return [_check("glue_in_operation", fact[0], "운영 사실: " + fact[1])]
     return [_check("glue_in_operation", None, "접착 함수(hq_core/glue.py)와 시험은 통과 대상이나 운영 실행기가 그것을 거쳐 일한다는 "
                    "확인은 없음 — 운영 연결(승인 뒤) 전엔 NOT_RUN. 알려진 갭: 경계 훅(Hub.boundary)은 프로세스 메모리라 같은 DB 를 연 "
                    "다른 Hub 프로세스는 접착을 안 거치고 claim 가능(부모 Queue 는 정책 강제 뒤 이미 차단) — 호스트 권한 분리(C2 keys)나 "
@@ -743,6 +758,9 @@ def _disk_alarm(d, cfg):
     # The alarm function (dashboard/watchdog.py) is real and measured here. That it is scheduled and reaches the notice
     # path is an operation fact (separate approval) → NOT_RUN; a broken alarm is FAIL.
     ok = fires and quiet and unreadable
+    fact = _fact("disk_alarm", cfg) if ok else None
+    if fact is not None:
+        return [_check("disk_alarm", fact[0], "경보 함수 정상 · 운영 사실: " + fact[1])]
     return [_check("disk_alarm", None if ok else False,
                    "경보 함수(watchdog.disk_alerts) 확인: 울림 %s·평상시 조용 %s·못 읽으면 경고 %s — 예약·알림 연결은 없음" %
                    ("예" if fires else "아니오", "예" if quiet else "아니오", "예" if unreadable else "아니오"))]
@@ -871,9 +889,11 @@ def _signed_log_probe(d, cfg):
         return [_check("store_host_probe", False, "실측 중 예외: %s" % type(error).__name__),
                 _check("store_in_operation", None, "운영 장부·교훈 저장이 이 방식인지 확인 없음 — 운영 연결(승인 뒤) 전엔 NOT_RUN")]
     bad = [k for k, v in got.items() if v is not True]
+    fact = _fact("store_in_operation", cfg)
     return [_check("store_host_probe", not bad, "이 호스트에서 서명 사슬 약속 %d개 모두 지켜짐(변조·잘림·위조·재생·찢긴 줄·쓰기 실패·잠금)" % len(got)
                    if not bad else "지켜지지 않음: " + ",".join(bad)),
-            _check("store_in_operation", None, "운영 장부·교훈 저장이 이 방식인지 확인 없음(합성 측정만) — 운영 연결(승인 뒤) 전엔 NOT_RUN")]
+            _check("store_in_operation", None, "운영 장부·교훈 저장이 이 방식인지 확인 없음(합성 측정만) — 운영 연결(승인 뒤) 전엔 NOT_RUN")
+            if fact is None else _check("store_in_operation", fact[0], "운영 사실: " + fact[1])]
 
 
 def sign(data, protect, commit, expect, cfg=None, run=None):
@@ -1000,7 +1020,9 @@ def main(argv=None):
     p.add_argument("--commit", required=True)
     p.add_argument("--expect", required=True)
     p.add_argument("--out", required=True)
-    extra = {"drill": [], "suite": [], "restore": [], "precall": [], "sidefx": [], "anchor": [], "migrate": [], "single": [], "sign": [], "store": [],
+    fopt = [("--facts", {"required": False, "default": None})]      # tools/c3_facts.py collect output (optional)
+    extra = {"drill": [], "suite": [], "restore": [], "precall": [], "sidefx": fopt, "anchor": [], "migrate": fopt, "single": fopt,
+             "sign": fopt, "store": fopt,
              "keys": [("--approval-key", {}), ("--control-db", {})], "soak": [("--minutes", {"type": int})],
              "reboot": [("--previous", {})], "leak": [("--scan", {"action": "append"})]}
     for name, more in extra.items():
@@ -1011,7 +1033,7 @@ def main(argv=None):
         d.add_argument("--expect", required=True)
         d.add_argument("--out", required=True)
         for flag, kw in more:
-            d.add_argument(flag, required=True, **kw)
+            d.add_argument(flag, **dict({"required": True}, **kw))
     r = sub.add_parser("record")
     r.add_argument("--result", required=True)
     r.add_argument("--env-name", required=True)
@@ -1026,10 +1048,13 @@ def main(argv=None):
     if a.cmd == "preflight":
         return _write(preflight(a.data, a.protect, a.commit, a.expect), a.out, a.protect)
     common = (a.data, a.protect, a.commit, a.expect) if a.cmd != "record" else ()
-    if a.cmd in ("drill", "suite", "restore", "precall", "sidefx", "anchor", "migrate", "single", "sign", "store"):
-        return _write({"drill": drill, "suite": suite, "restore": restore, "precall": precall, "sidefx": sidefx,
-                       "anchor": anchor, "migrate": migrate, "single": single, "sign": sign, "store": store}[a.cmd](*common),
-                      a.out, a.protect)
+    if a.cmd in ("sidefx", "migrate", "single", "sign", "store"):
+        cfg = {"facts": str(Path(a.facts).resolve())} if a.facts else None
+        return _write({"sidefx": sidefx, "migrate": migrate, "single": single, "sign": sign, "store": store}[a.cmd](
+            *common, cfg=cfg), a.out, a.protect)
+    if a.cmd in ("drill", "suite", "restore", "precall", "anchor"):
+        return _write({"drill": drill, "suite": suite, "restore": restore, "precall": precall,
+                       "anchor": anchor}[a.cmd](*common), a.out, a.protect)
     if a.cmd == "keys":
         return _write(keys(*common, a.approval_key, a.control_db), a.out, a.protect)
     if a.cmd == "soak":
