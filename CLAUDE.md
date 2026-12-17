@@ -33,5 +33,12 @@
 | [`docs/HQ_DEVELOPMENT_ROADMAP.md`](docs/HQ_DEVELOPMENT_ROADMAP.md) | 공동 개발 단계·완료 기준·저장소 기준 인계 절차 |
 | `roadmap.md` | 전체 개발 로드맵 (단계별 완료·진행 중·남은 작업, 일정, 지표 — 세세하게). 작업이 진행되거나 끝날 때마다 갱신 — `rules/report.md` |
 | `templates/project-CLAUDE.md` | 새 프로젝트용 CLAUDE.md 뼈대 |
-| `tests/` | 명부 시험 (`python -m unittest discover -s tests`) |
+| `tests/` | 전체 시험 (명부·대시보드·엔진 시제품, `python -m unittest discover -s tests`) |
 | `dashboard/` | 본사 대시보드 (자료 스크립트·화면 원본, 갱신법은 `dashboard/README.md`). 하루 2번 자동 갱신·경고 `dashboard/자동갱신.md`, 프로젝트 한 줄 보고 수집 `dashboard/status.py` |
+| `AGENTS.md` | 모든 AI 공통 입구 (문서 역할표·인수인계 규격). Claude 입구는 이 파일 |
+| `hq_core/` | 중앙 실행 엔진 (큐·정책·서명 승인·라우터·연결, 합성 PASS·운영 연결 전). 설명 `docs/ARCHITECTURE.md` |
+| `hq_cost/` · `hq_dispatch/` · `hq_flow/` · `hq_resource/` · `hq_twin/` · `hq_unify/` · `hq_unit/` | 격리 시제품 묶음 (비용 게이트·배정·흐름·자원·디지털 트윈·통합 장부·부서 어댑터). 운영 워크플로에서 부르지 않음 — 시험으로만 검증, 연결은 각 설계 문서의 승인 뒤 |
+| `prototype/` | 격리 시제품 (화면·감시·리허설, 합성 시험만) |
+| `tools/` | 운영 도구 (`c2_host.py`·`c3_facts.py` 는 A1 점검, `regress/`·`devmap/`·`dr/`·`approve.py`·`router_sim.py` 는 수동·시험용) |
+| `edge/hq-order/` | 사이트 지시 접수 Worker (보관함 이슈로 기록) |
+| `deploy/a1/` | A1 서버 systemd 유닛 (디스크 감시) |
