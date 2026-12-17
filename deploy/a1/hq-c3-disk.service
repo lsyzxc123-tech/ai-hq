@@ -1,0 +1,19 @@
+# C3 진입 관문 G-P2-MIGRATE 디스크 경보 (docs/C3_ENTRY_RUNBOOK.md). 설치는 승인된 세션에서만, 이 파일과 똑같이.
+# 경보 줄은 alerts/disk.log 에 덧붙인다(채팅 전달은 G-P8-ALERT, 따로). 네트워크 없음.
+[Unit]
+Description=HQ C3 disk floor alarm (read only)
+
+[Service]
+Type=oneshot
+User=hq-c3
+Group=hq-c3
+ExecStart=/usr/bin/python3 -I /opt/hq/ai-hq/dashboard/watchdog.py --no-data --disk /var/lib/hq-c3 --min-free-mb 1024
+StandardOutput=append:/var/lib/hq-c3/alerts/disk.log
+StandardError=journal
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/hq-c3/alerts
+TimeoutStartSec=120
