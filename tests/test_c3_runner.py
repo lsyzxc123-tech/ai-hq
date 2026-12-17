@@ -31,6 +31,7 @@ TODAY = datetime.datetime.now(datetime.timezone.utc).date()
 
 
 @unittest.skipIf(Ed25519PrivateKey is None, "cryptography 없음")
+@unittest.skipIf(os.name != "posix", "A1(리눅스) 전용 실행기: 파일 주인·권한·계정 확인이 POSIX 전제")
 class Base(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
