@@ -13,7 +13,10 @@
 실행:
   python dashboard/brief.py            # 브리핑 JSON 을 화면에만 (파일 안 씀)
   python dashboard/brief.py write      # 보관함 brief.json 에 씀 (--out 으로 다른 곳)
-  python dashboard/brief.py --no-net   # 예약 감시·Actions 사용량 실시간 측정(GitHub 읽기)을 건너뜀 → 예약 칸은 '미검증', 사용량은 스냅샷 파일
+  python dashboard/brief.py --no-net   # 예약 감시·산출물 정지 감시·Actions 사용량 실시간 측정(GitHub 읽기)을 건너뜀 → 예약·산출물 칸은 '미검증'/UNKNOWN, 사용량은 스냅샷 파일
+
+산출물 정지 칸(panels.stall, 12-17): output_watch.py 의 R1(산출물 나이)·R2(같은 작업 연속 HOLD/FAIL) 판정을 사업별 한 줄로
+(사업·마지막 산출물 시각·기대·판정 정상/정지 의심/의도된 정지/모름). 화면 표시 전용 — 채팅 경보 연결은 A2 판정(12-21) 뒤 별도 승인.
 """
 import argparse
 import json
@@ -279,6 +282,71 @@ def ledger_items(it, st, rows, now):
         it.add("recommendation", "ledger", "결과를 사람이 확인한 뒤 기록 (자동 해제 없음)", basis=[a])
 
 
+def default_stall(now, unit_status):
+    import output_watch
+    return output_watch.run_all(now, unit_status)
+
+
+def read_stall(now, runner, unit_status):
+    """runner(now, unit_status) → 사업별 판정 줄. None 이면 건너뜀, 예외면 못 읽음."""
+    if runner is None:
+        return {"name": "output_watch", "status": "skipped", "asof": None}, None
+    try:
+        rows = runner(now, unit_status)
+        if not isinstance(rows, list):
+            raise TypeError("rows")
+    except Exception as e:  # noqa: BLE001
+        return {"name": "output_watch", "status": "unreadable", "asof": None, "error": type(e).__name__}, None
+    return {"name": "output_watch", "status": "ok", "asof": _iso(now)}, rows
+
+
+def _kst(t):
+    return t.astimezone(KST).strftime("%m-%d %H:%M KST") if isinstance(t, datetime) else "모름"
+
+
+def _stall_ev(r):
+    return [f"output_watch#{r.get('task')}"]
+
+
+def stall_items(it, st, rows, units_ok):
+    ev = ["output_watch"]
+    if st["status"] != "ok":
+        why = {"skipped": "건너뜀", "unreadable": "못 읽음"}.get(st["status"], st["status"])
+        it.add("unverified", "stall", f"산출물 정지 감시 결과 없음({why}) — 사업 산출물이 나오는지 모름", ev)
+        return
+    if not units_ok:
+        it.add("unverified", "stall", "조직 명부를 못 읽어 명부 status 로 정한 '의도된 정지'를 반영 못 함", ev + ["registry/units.yaml"])
+    ids = []
+    for r in rows:
+        if r.get("verdict") == "stall":
+            ids.append(it.add("fact", "stall", f"산출물 정지 의심: {r.get('name')} · 마지막 산출물 {_kst(r.get('last_output'))} · " + "; ".join(r.get("notes") or []), _stall_ev(r)))
+        elif r.get("verdict") == "unknown":
+            it.add("unverified", "stall", f"산출물 모름: {r.get('name')} — " + "; ".join(r.get("notes") or ["자료 없음"]), _stall_ev(r))
+    n = {v: sum(1 for r in rows if r.get("verdict") == v) for v in ("ok", "stall", "paused", "unknown")}
+    it.add("fact", "stall", f"산출물 정지 감시 {len(rows)}곳: 정상 {n['ok']} · 정지 의심 {n['stall']} · 의도된 정지 {n['paused']} · 모름 {n['unknown']}", ev)
+    if ids:
+        it.add("recommendation", "stall", f"산출물 정지 의심 {len(ids)}곳: 실행은 성공해도 산출이 없을 수 있음 — 원인을 보고 조치는 사람이 결정 (채팅 경보는 12-21 뒤)", basis=ids)
+
+
+def panel_stall(st, rows, now):
+    """산출물 정지 칸: 사업마다 한 줄 (사업·마지막 산출물 시각·기대·판정). 못 읽은 사업은 '모름' 줄로 남기고 unknown 에도 적는다."""
+    if st["status"] != "ok" or rows is None:
+        why = {"skipped": "산출물 정지 감시를 건너뜀(--no-net 또는 연결 안 함)", "unreadable": "산출물 정지 감시가 실패함"}.get(st["status"], st["status"])
+        return _unknown(["output_watch"], why, ["사업별 산출물 정지 여부"])
+    out, unk = [], []
+    order = {"stall": 0, "unknown": 1, "ok": 2, "paused": 3}
+    for r in sorted([r for r in rows if isinstance(r, dict)], key=lambda r: order.get(r.get("verdict"), 9)):
+        last = r.get("last_output")
+        notes = "; ".join(r.get("notes") or [])
+        out.append({"kind": "business", "task": r.get("task"), "name": _s(r.get("name")), "verdict": r.get("verdict"), "label": _s(r.get("label")),
+                    "last_output": _iso(last) if isinstance(last, datetime) else None, "expected": _s(r.get("expected")), "note": notes,
+                    "text": f"{_s(r.get('name'))} · 마지막 산출물 {'해당 없음' if r.get('verdict') == 'paused' and last is None else _kst(last)} · 기대: {_s(r.get('expected'))} · {_s(r.get('label'))}" + (f" ({notes})" if notes else ""),
+                    "evidence": _stall_ev(r)})
+        if r.get("verdict") == "unknown":
+            unk.append(f"{_s(r.get('name'))}: {notes or '자료 없음'}")
+    return _panel(out, ["output_watch", "schedules.json#output_watch"], st["asof"], unk + ["내용이 빈 산출물(파일은 생겼는데 칸이 빔)은 이 칸이 못 봄 — 커밋 시각만 봄"], limit=len(out) or 1)
+
+
 def watch_items(it, st, found, lost):
     ev = ["schedwatch"]
     if st["status"] != "ok":
@@ -393,7 +461,7 @@ def _guard(it, area, name, fn, *args):
 
 
 # --- 칸(panels): 결정·프로젝트·완료·비용·위험. 항목 목록(items)과 달리 화면 칸 하나에 쓰는 구조 자료 ---
-PANELS = ("decisions", "projects", "done", "cost", "risk", "units", "now", "orders", "progress", "blocked", "next", "verify", "freshness", "metrics")
+PANELS = ("decisions", "projects", "done", "cost", "risk", "units", "now", "orders", "progress", "blocked", "next", "verify", "freshness", "metrics", "stall")
 PANEL_ROWS = 5
 RISK_GRADES = ("상", "중", "하")
 RISK_STATES = ("PROTECTED", "NOT_VERIFIED", "PARTIAL", "UNPROTECTED", "NOT_APPLICABLE")
@@ -918,8 +986,9 @@ def os_ok(ords):
 
 
 def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=None, table_path=None, usage_path=None, det_hash=default_det_hash,
-          stages_path=None, risk_path=None, orders_path=None, units_path=None, roadmap_path=None, schedules_path=None, usage_runner=None):
-    """브리핑 dict. 모든 입력은 읽기만. watch_runner=None 이면 예약 감시를 건너뜀.
+          stages_path=None, risk_path=None, orders_path=None, units_path=None, roadmap_path=None, schedules_path=None, usage_runner=None,
+          stall_runner=None):
+    """브리핑 dict. 모든 입력은 읽기만. watch_runner=None 이면 예약 감시를 건너뜀. stall_runner=None 이면 산출물 정지 감시를 건너뜀(칸 UNKNOWN).
     usage_runner(now) 가 있으면 Actions 사용량을 실시간으로 재고(읽기만), 없거나 실패하면 스냅샷 파일을 쓴다."""
     import orders
     now = now or _now()
@@ -954,6 +1023,16 @@ def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=No
     inputs.append(us_)
     rms, rm = read_roadmap(roadmap_path or HQ / "roadmap.md", now)
     inputs.append(rms)
+    ustat = None  # 명부 status (의도된 정지 판정용). 못 읽으면 None → 그렇게 적는다
+    if us_["status"] == "ok" and reg:
+        try:
+            import registry
+            ustat = {u["id"]: u.get("status") for u in registry.units(reg) if isinstance(u, dict) and u.get("id")}
+        except Exception:  # noqa: BLE001
+            ustat = None
+    sts, srows = read_stall(now, stall_runner, ustat or {})
+    inputs.append(sts)
+    _guard(it, "stall", "산출물 정지 감시", stall_items, it, sts, srows or [], ustat is not None)
     ss, sch = read_json("schedules", schedules_path or HERE / "schedules.json", now)
     inputs.append(ss)
     panels = {}
@@ -961,7 +1040,7 @@ def build(now=None, ledger_path=None, watch_runner=default_watch, freeze_path=No
                            ("done", panel_done, (st, rows or [], now)), ("cost", panel_cost, (cs, cu, now)), ("risk", panel_risk, (rs, rc, now)),
                            ("units", panel_units, (us_, reg)), ("now", panel_now, (os_, ords, st, rows, now)), ("orders", panel_orders, (os_, ords, now)),
                            ("progress", panel_progress, (us_, reg, rms, rm, now, roadmap_path or HQ / "roadmap.md")), ("blocked", panel_blocked, (st, rows, now, os_, ords, gs, stg)),
-                           ("next", panel_next, (ss, sch, ts, tb, now)), ("verify", panel_verify, (gs, stg)),
+                           ("next", panel_next, (ss, sch, ts, tb, now)), ("verify", panel_verify, (gs, stg)), ("stall", panel_stall, (sts, srows, now)),
                            ("freshness", panel_freshness, (now, inputs, safe_fresh(now, st, rows, ords, cs, cu, rms, rs, gs, stg, ts, tb, roadmap_path or HQ / "roadmap.md")))):
         try:
             panels[name] = fn(*args)
@@ -1083,7 +1162,8 @@ def main(argv=None):
     ap.add_argument("--out")
     a = ap.parse_args(argv)
     import orders
-    b = build(watch_runner=None if a.no_net else default_watch, usage_runner=None if a.no_net else default_usage)
+    b = build(watch_runner=None if a.no_net else default_watch, usage_runner=None if a.no_net else default_usage,
+              stall_runner=None if a.no_net else default_stall)
     if a.cmd == "write":
         try:
             p = write(b, a.out or (orders.INBOX / "brief.json"))
