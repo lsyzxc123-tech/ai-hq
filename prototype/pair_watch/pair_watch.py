@@ -29,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 
 OWNER = "lsyzxc123-tech"
 REPO = "ai-hq-inbox"
+BRANCH = "heartbeat"   # 박동 전용 브랜치. main 커밋 수·bridge 100개 한도에 영향 없음
 DEFAULT_FILES = {"A1": "status/a1_watch.json", "Micro": "status/micro_watch.json"}
 
 
@@ -71,7 +72,7 @@ def last_commit_time(gh, path, tries=3, sleep=time.sleep):
     for i in range(tries):
         if i:
             sleep(2 ** (i - 1))
-        st, v = gh(f"repos/{OWNER}/{REPO}/commits?per_page=1&path={path}")
+        st, v = gh(f"repos/{OWNER}/{REPO}/commits?sha={BRANCH}&per_page=1&path={path}")
         if st == "ok":
             if isinstance(v, list) and not v:
                 return "absent", None          # 경로는 있는데 커밋이 없음 = 파일 없음

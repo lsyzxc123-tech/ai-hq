@@ -6,8 +6,8 @@
 
 ## 1. 구조
 ```
-A1 tick(15분) ──박동 push──▶ 보관함 status/a1_watch.json ─┐
-Micro deadman(30분) ─박동 push─▶ 보관함 status/micro_watch.json ─┤ (읽기만)
+A1 tick(15분) ──박동 push──▶ 보관함 heartbeat 브랜치 status/a1_watch.json ─┐
+Micro deadman(30분) ─박동 push─▶ 보관함 heartbeat 브랜치 status/micro_watch.json ─┤ (읽기만)
                                                          ▼
           GitHub 공개 Actions hq-watcher.yml (이미 있음, HQ_INBOX_TOKEN 읽기)
             └ pair_watch.py: 두 파일의 '마지막 커밋 시각'만 읽음 → 종료 코드 → GitHub 실패 알림
@@ -57,5 +57,6 @@ Micro deadman(30분) ─박동 push─▶ 보관함 status/micro_watch.json ─�
 - 올리는 내용 = `at`·`status`·`tick` 만(단계 출력·경보 줄·경로·호스트 제외). `at` 이 매번 달라 커밋이 항상 생김.
 - 간격 30분 이상 또는 상태 변경 시 즉시. 같은 회차 재실행 건너뜀. sha 충돌은 1번만 재시도. 실패는 예외 없이 결과로만, 실패를 성공으로 기록하지 않아 다음 회차에 다시 시도. 로컬 박동이 없으면(디스크 꽉 참) 올리지 않아 밖에서 '낡음'으로 보임.
 - 정합 모의(48시간, 시드 30개): push 실패율 30%에서 오탐 0, 50%에서 1건, 70%에서 16건 → 감시 기준 90분은 **연속 3회 push 실패까지 견딤**. 실제 동시 중단은 감지(중단 전 오탐 0). 실패율 지표 자체는 실측 전 모름(UNKNOWN).
-- 권고: push 간격은 30분 이하 고정(60분이면 2회 실패에 오탐). 박동 push 하루 커밋 수 = 파일 2개 × 48 = 최대 96(설계 12-11 의 '하루 30' 추정보다 많음) → 보관함 `reports_seen` 류와 합쳐 bridge 커밋 100개 한도 영향을 S3 승인 때 확인(미측정).
+- 권고: push 간격은 30분 이하 고정(60분이면 2회 실패에 오탐).
+- **커밋 수 문제와 해결(조정 12-17)**: 박동 2파일×30분 = 하루 최대 96커밋. 이를 보관함 main 에 쌓으면 bridge 가 읽는 커밋 100개 한도(schedwatch COMMIT_PAGES)·기록 오염 위험 → **전용 `heartbeat` 브랜치에만 쓰고**(push 코드가 main·master 는 거부, 시험 고정), 감시는 `commits?sha=heartbeat` 로 읽음. main 커밋 수 영향 0. 브랜치 이력은 자라므로 필요 시 주기적 정리(강제 갱신 = 별도 승인)는 S3 때 정함. 커밋 없는 방식(예: 이슈 댓글 수정)은 새 쓰기 권한이 필요해 채택 안 함. 전용 브랜치 생성·권한은 S3 승인 항목.
 - 남은 것(NOT_RUN): 실제 Contents API 어댑터, 토큰 권한(보관함 contents 쓰기 세분화), A1 tick.py 연결 — 전부 S3 승인 뒤.

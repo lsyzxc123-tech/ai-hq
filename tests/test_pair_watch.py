@@ -25,6 +25,8 @@ def fake(ages, now, errors=0):
             return "error", None
         for p, a in ages.items():
             if p in path:
+                if "sha=heartbeat" not in path:
+                    return "error", None
                 if a is None:
                     return "absent", None
                 if a == "err":

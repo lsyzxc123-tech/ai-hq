@@ -22,12 +22,15 @@ class Repo:
 
     def __init__(self):
         self.commits, self.sha, self.fail, self.conflicts, self.stale_sha_reads = [], "s0", False, 0, 0
+        self.branches = set()
         self.now = T0
 
-    def get_sha(self, path):
+    def get_sha(self, path, branch):
+        self.branches.add(branch)
         return "error" if self.fail == "get" else self.sha
 
-    def put(self, path, text, sha):
+    def put(self, path, text, sha, branch):
+        self.branches.add(branch)
         if self.fail == "put":
             return "error"
         if self.conflicts:
@@ -68,6 +71,12 @@ class Push(unittest.TestCase):
         t2 = T0 + timedelta(minutes=30)
         self.assertEqual(self.go(hb(t2, tick=3), last, t2)[0], "PUSHED")
         self.assertEqual(len(self.r.commits), n + 2)
+
+    def test_writes_only_to_heartbeat_branch(self):
+        self.go(hb(T0), None, T0)
+        self.assertEqual(self.r.branches, {"heartbeat"})
+        res, _ = hp.push(hb(T0), None, self.r.put, self.r.get_sha, "status/a1_watch.json", T0, branch="main")
+        self.assertEqual(res, "FAIL")               # main 으로 설정이 잘못돼도 쓰지 않음
 
     def test_same_tick_not_repushed(self):
         _, last = self.go(hb(T0), None, T0)
@@ -119,6 +128,8 @@ class CadenceVsWatcher(unittest.TestCase):
             # 6시간마다 외부 감시 회차 (위상 어긋남)
             if step % 12 == 7:
                 def gh(path, t=t):
+                    if "sha=heartbeat" not in path:
+                        return "error", None            # 감시가 main 을 읽으면 시험이 깨짐
                     for k, v in repos.items():
                         if k in path:
                             past = [c for c in v if c <= t]
