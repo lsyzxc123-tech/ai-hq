@@ -5,7 +5,8 @@ alerts.py 는 자료에서 문제를 찾지만, 자료가 없거나 오래되면
 핵심 자료 파일이 없거나 못 읽음. alerts.py 는 A2 기준선 고정 파일이라 고치지 않고 따로 둔다.
 실제 예약 연결·채팅 전달 확인은 관문 G-P8-ALERT (실제 수준).
 
-실행: python dashboard/watchdog.py [--now-kst "YYYY-MM-DD HH:MM"] [--disk 경로]… [--min-free-mb N] [--db 큐DB경로]…
+실행: python dashboard/watchdog.py [--now-kst "YYYY-MM-DD HH:MM"] [--no-data] [--disk 경로]… [--min-free-mb N] [--db 큐DB경로]…
+  --no-data = 대시보드 자료(built.json) 점검을 빼고 디스크·DB 만 본다 (A1 경보 예약 deploy/a1/hq-c3-disk.*)
   → 경고 줄만 출력 (없으면 출력 없음). --disk·--db 는 지정한 것만 본다 (예약·알림에 연결하는 것은 별도 승인)
 """
 import json
@@ -105,7 +106,7 @@ def main(argv=None):
     def values(flag):
         return [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == flag]
     floor = int(values("--min-free-mb")[0]) if values("--min-free-mb") else MIN_FREE_MB
-    found = check(now=now) + disk_alerts(values("--disk"), floor) + db_alerts(values("--db"))
+    found = ([] if "--no-data" in argv else check(now=now)) + disk_alerts(values("--disk"), floor) + db_alerts(values("--db"))
     for _, line in found:
         print(line)
     return 0

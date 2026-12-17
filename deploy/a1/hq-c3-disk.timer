@@ -1,0 +1,11 @@
+# C3 진입 관문 G-P2-MIGRATE 디스크 경보 예약: 1시간마다 (docs/C3_ENTRY_RUNBOOK.md). 판정은 마지막 발화 2시간 안.
+[Unit]
+Description=HQ C3 disk floor alarm schedule
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=hq-c3-disk.service
+
+[Install]
+WantedBy=timers.target
