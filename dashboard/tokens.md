@@ -19,15 +19,15 @@
 | HQ_DASHBOARD_TOKEN | HQ_DASHBOARD_TOKEN | AI 본사 | ai-hq-dashboard 에 사이트 올리기 | 2027-02-27 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | HQ_DECISION_TOKEN | HQ_DECISION_TOKEN | AI 본사 | 사이트 승인·보류 버튼 | 2027-02-27 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | HQ_INBOX_TOKEN | HQ_INBOX_TOKEN | AI 본사 | 사이트 지시 칸 — ai-hq-inbox 읽고 쓰기 | 2027-03-16 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| cron-dispatch | cron-dispatch | AI 본사 | 외부 예약 서비스(이름 UNKNOWN)가 PTA 파이프라인·증권사 엔진 4개 워크플로를 정시에 실행 — Metadata 읽기·Actions 읽기/쓰기 (실제 보관 위치는 외부 서비스, ai-hq Secrets 아님. 12-10 사용자 확인: 생성 12-03·마지막 사용일 UNKNOWN) | 2027-03-03 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| STATE_REPO_TOKEN | ais-engine-state | AI 증권사 | ai-securities-engine 이 ai-securities(비공개)를 읽고 씀 | 2027-03-02 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| DASHBOARD_TOKEN | ais-engine-dashboard | AI 증권사 | ai-securities-engine 이 증권사 사이트(ai-securities-dashboard)를 올림 | 2027-01-01 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| STATE_READ_TOKEN | ais-engine-read | AI 증권사 | 엔진 PR 시험이 ai-securities(비공개)를 읽기만 함 — Contents 읽기 전용 | 2027-02-13 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| CORE_PR_TOKEN | CORE_PR_TOKEN | AI 증권사 | ai-securities-engine 이 ai-securities PR 을 읽고 시험 결과(커밋 상태)만 씀 — PR 읽기·커밋 상태 쓰기만 | 2027-02-13 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| DEPT_READ_TOKEN | ais-engine-usage-read | AI 증권사 | 사용 시간 감시가 earnings-ai·chart-ai·swing-lab·momentum-bot 의 Actions 기록을 읽기만 함 — Actions 읽기 전용 | 2027-03-04 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| CORE_REPO_TOKEN (chart-ai-engine) | chart-ai-core | 차트 분석 | chart-ai-engine 이 chart-ai(비공개)를 읽고 씀 | 2027-03-02 | chart-ai-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| CORE_REPO_TOKEN (earnings-ai-engine) | earnings-ai-core | 실적 발표 | earnings-ai-engine 이 earnings-ai(비공개)를 읽고 씀 | 2027-03-02 | earnings-ai-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| CORE_REPO_TOKEN (swing-lab-engine) | swing-lab-core | 규칙 스크리너 | swing-lab-engine 이 swing-lab(비공개)를 읽고 씀 | 2027-03-02 | swing-lab-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| OPS_TOKEN | pta-pipeline-ops | Price Tag Atlas (유튜브) | price-tag-atlas-pipeline 이 price-tag-atlas(비공개)를 읽고 씀 | 2027-03-02 | price-tag-atlas-pipeline Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| cron-dispatch | cron-dispatch | AI 본사 | 외부 예약 서비스(이름 UNKNOWN)가 PTA 파이프라인·증권사 엔진 4개 워크플로를 정시에 실행 — Metadata 읽기·Actions 읽기/쓰기 (실제 보관 위치는 외부 서비스, ai-hq Secrets 아님. 12-10 사용자 확인: 생성 12-03·마지막 사용일 UNKNOWN) | 2027-03-16 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| STATE_REPO_TOKEN | ais-engine-state | AI 증권사 | ai-securities-engine 이 ai-securities(비공개)를 읽고 씀 | 2027-03-16 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| DASHBOARD_TOKEN | ais-engine-dashboard | AI 증권사 | ai-securities-engine 이 증권사 사이트(ai-securities-dashboard)를 올림 | 2027-03-16 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| STATE_READ_TOKEN | ais-engine-read | AI 증권사 | 엔진 PR 시험이 ai-securities(비공개)를 읽기만 함 — Contents 읽기 전용 | 2027-03-16 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| CORE_PR_TOKEN | CORE_PR_TOKEN | AI 증권사 | ai-securities-engine 이 ai-securities PR 을 읽고 시험 결과(커밋 상태)만 씀 — PR 읽기·커밋 상태 쓰기만 | 2027-03-16 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| DEPT_READ_TOKEN | dept-read | AI 증권사 | 사용 시간 감시가 earnings-ai·chart-ai·swing-lab·momentum-bot 의 Actions 기록을 읽기만 함 — Actions 읽기 전용 | 2027-03-04 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| CORE_REPO_TOKEN (chart-ai-engine) | chart-ai-core | 차트 분석 | chart-ai-engine 이 chart-ai(비공개)를 읽고 씀 | 2027-03-16 | chart-ai-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| CORE_REPO_TOKEN (earnings-ai-engine) | earnings-ai-core | 실적 발표 | earnings-ai-engine 이 earnings-ai(비공개)를 읽고 씀 | 2027-03-16 | earnings-ai-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| CORE_REPO_TOKEN (swing-lab-engine) | swing-lab-core | 규칙 스크리너 | swing-lab-engine 이 swing-lab(비공개)를 읽고 씀 | 2027-03-16 | swing-lab-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| OPS_TOKEN | pta-pipeline-ops | Price Tag Atlas (유튜브) | price-tag-atlas-pipeline 이 price-tag-atlas(비공개)를 읽고 씀 | 2027-03-16 | price-tag-atlas-pipeline Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 <!-- 명부 표 끝 -->
 - 2026-12-07 00:13 KST: 사용자가 `ai-securities-dashboard-trigger` 토큰 삭제. ai-securities 시크릿 화면 캡처에 `DASHBOARD_TRIGGER_TOKEN` 없음 확인 (`DASHBOARD_TOKEN` 은 남음, 사용 중). A2 끝. 엔진 저장소 시크릿은 따로 안 봤지만 토큰 자체가 지워져 남아도 무효.
