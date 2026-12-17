@@ -31,9 +31,16 @@
 | 진입 | 환경 지문 등록(`environments`) | ❌ 비어 있음 | **재부팅 뒤** 지문을 떠야 함(커널이 지문에 들어감) | 🔵 |
 | 선행 | 커널 재부팅(1013→1020 설치됨, 재부팅 필요 표시) | ✅ 완료 12-17 19:38 KST (BOOTPRE PASS → U3, 커널 1020 기동·reboot-required 없음·15분 가동·22번 닫힘 확인, 호스트 키 지문 불변) | 표시가 남아 있으면 S2 결과는 `REHEARSAL`(C2 증거 아님). 종료 관문 G-HOST 에도 재부팅이 들어 있어 피할 수 없음 | 🔴 |
 | 최초 실행 | S2: c2test 계정·나가는 연결 차단·preflight → G-C2-ISOLATION·G-P8-INTEGRITY | 🟡 v7, 합성 58 PASS | GPT 6회차(F0 21:30 묶음) → 대표 S2 실행 승인(서명 기록) | 🟠→🔴 |
-| 최초 실행 | keys: 승인 키·제어 DB 를 다른 계정 소유로 → G-P2-KEYS | ❌ 실행 묶음 없음 | S2 묶음은 fingerprint·preflight 만 함. 키 소유 계정·제어 DB 준비 단계 필요 | 🔵 |
+| 최초 실행 | keys: 승인 키·제어 DB 를 다른 계정 소유로 → G-P2-KEYS | 🟡 S3 묶음 v2(`a1_c2_s3.sh`, 합성 PASS, 서버 NOT_RUN) · S3REPIN 으로 코드 고정 커밋 재고정 | GPT S3 2회차 → 대표 승인 | 🟠→🔴 |
 | 최초 실행 | 결과 서명(대표 PC `approve.py attest` → 보관함 `approvals/signed.jsonl`) | ❌ 장부 없음 | 서명 키 등록은 끝(12-16, 지문 7f63f7036e612efc) | ⚪ |
 | 종료 | drill·restore(G-1B-RESTORE) · soak 60분+reboot(G-HOST) · precall(G-P3-PRECALL) · suite(G-C2-SUITE) · leak(G-P8-LEAK) | 🟡 도구 있음(`tools/c2_host.py`) | 최초 실행 뒤. 서버 실행 = 세션 승인 | 🔴(그때) |
+
+### 코드 고정과 머지 보류 (12-17 결정, 코디네이터 채택)
+- 실제 증거의 recheck 경로 = `hq_core/*.py`·`tools/c2_host.py` (`c2_host record`). 증거 기록 뒤 이 경로가 바뀌면 그 증거는 RECHECK → C2 재실행(대표 PC 세션+서버 실행)이 필요.
+- 고정 커밋: S3REPIN 의 `APPROVED_SHA` = 930bcf9 (런타임 지문 a2e1d805…). C3 진입 묶음(`a1_c3_entry.sh`)도 같은 커밋으로 통일.
+- 야간 후보 중 겹치는 것: 06 `queue_restore_hold`(hq_core/queue.py, 복원 뒤 재개 때 끝난 일 재실행 = 결함 N1 수정) · 07 `router_gaps`(hq_core/router.py·router_lab.py). 나머지(02 gpt_wake·03·04·#333·#344·#354·#326)는 안 겹침 → 보류 안 함.
+- 순서: 06·07 GPT 판정이 S3 GPT 2회차 발송 전에 나오면 → 대표 승인(S) 뒤 머지 → 상수를 그 커밋으로 **한 번만** 올려 발송(추가 검토 0). 안 나오면 930bcf9 유지, 06·07 은 C2 증거 뒤(C2 재실행 비용 감수).
+- **보류 규칙**: 고정 시점부터 C3 진입 증거 기록까지 `hq_core/*.py`·`tools/c2_host.py` 변경 머지 보류. 예외 = 보안 수정(그때 상수 올리고 재승인).
 
 ### C3 제한적 시범 운영 (한 부서·낮은 한도)
 
