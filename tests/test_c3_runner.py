@@ -1,0 +1,419 @@
+"""C3-0 그림자 실행기 tools/c3_runner.py 합성 시험 (Claude, 2026-12-17). 서버·운영 연결·네트워크 없음.
+
+대표 결정 4개(그림자 전용 제한 승인 · 대표 PC 개인 키 · 큐 자체 점검+증권사 합성 리플레이 · hq-c3-run 전용 계정)가
+코드에서 지켜지는지와, 실행기가 남긴 파일을 tools/c3_facts.py 의 고정 기준(R5·S2~S4)이 그대로 받는지 본다.
+시험용 승인 키는 여기서 새로 만든다(대표 키 아님). PASS 는 운영 PASS 가 아니다."""
+import base64
+import datetime
+import hashlib
+import json
+import os
+import shutil
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import c3_facts as F  # noqa: E402
+import c3_runner as R  # noqa: E402
+
+try:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+except ImportError:                       # pragma: no cover
+    Ed25519PrivateKey = None
+
+TODAY = datetime.datetime.now(datetime.timezone.utc).date()
+
+
+@unittest.skipIf(Ed25519PrivateKey is None, "cryptography 없음")
+@unittest.skipIf(os.name != "posix", "A1(리눅스) 전용 실행기: 파일 주인·권한·계정 확인이 POSIX 전제")
+class Base(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.tmp = Path(t.name)
+        self.root = self.tmp / "root"
+        self.key = Ed25519PrivateKey.generate()
+        raw = self.key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        self.pub = self.tmp / "approver.pub"
+        self.pub.write_text("%s\nref cmsg_C3RUNNERTEST0001\n" % base64.b64encode(raw).decode(), encoding="ascii")
+        policy = json.loads(R.POLICY.read_text(encoding="utf-8"))
+        policy["approver_fp"] = hashlib.sha256(raw).hexdigest()[:16]
+        self.policy = policy
+        self.write_policy()
+        for d in (F.QUEUE_DIR, F.BASE + "/ledger", F.BASE + "/stores", F.HEADS, "etc/hq-c3", "etc/hq-c3-run"):
+            (self.root / d).mkdir(parents=True, exist_ok=True)
+        R.keygen(self.root / F.KEYS)
+        (self.root / F.OWNERS).write_text(json.dumps({k: "a1" for k in policy["kinds"]}), encoding="utf-8")
+        os.chmod(self.root / F.OWNERS, 0o644)
+        self.approve()
+        self.runners = []
+
+    def tearDown(self):
+        for r in self.runners:
+            r.close()
+
+    def write_policy(self, **over):
+        self.policy.update(over)
+        self.policy_path = self.tmp / "c3_shadow.json"
+        self.policy_path.write_text(json.dumps(self.policy, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        self.version = R.policy_version(self.policy_path)
+
+    def line(self, seq=1, what=R.WHAT, scope=None, version=None, at=None, until=None, ref="cmsg_C3RUNNERAPPROVE01"):
+        from gates import approval_message
+        at = at or TODAY.isoformat()
+        until = until or (TODAY + datetime.timedelta(days=30)).isoformat()
+        scope, version = scope or self.policy["scope"], version or self.version
+        sig = self.key.sign(approval_message(seq, what, at, ref, scope, version, until))
+        return json.dumps({"v": 2, "seq": seq, "what": what, "scope": scope, "version": version, "until": until,
+                           "at": at, "ref": ref, "sig": base64.b64encode(sig).decode()}, sort_keys=True)
+
+    def approve(self, text=None):
+        (self.root / F.APPROVAL).write_text((text if text is not None else self.line()) + "\n", encoding="utf-8")
+
+    def runner(self, today=None):
+        r = R.ShadowRunner(self.root, key_owner_uid=os.getuid(), policy_path=self.policy_path, key_path=self.pub,
+                           today=today, out=lambda *_: None)
+        self.runners.append(r)
+        return r
+
+    def started(self):
+        r = self.runner()
+        r.open()
+        return r
+
+
+class Signature(Base):
+    def test_pure_python_verify_agrees_with_cryptography(self):
+        raw = self.key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        msg = b"hq shadow approval"
+        sig = self.key.sign(msg)
+        self.assertTrue(R.ed25519_ok(raw, msg, sig))
+        self.assertFalse(R.ed25519_ok(raw, msg + b"!", sig))
+        self.assertFalse(R.ed25519_ok(raw, msg, sig[:63] + bytes([sig[63] ^ 1])))
+        self.assertFalse(R.ed25519_ok(raw, msg, b"\0" * 64))
+        with mock.patch.dict(sys.modules, {"cryptography.exceptions": None}):      # A1 에 패키지가 없을 때의 길
+            self.assertTrue(R._sig_ok(raw, msg, sig))
+            self.assertFalse(R._sig_ok(raw, msg + b"!", sig))
+
+    def test_the_signed_shadow_approval_passes(self):
+        aid, until = R.check_approval(self.line(), self.policy, self.version, TODAY.isoformat(), self.pub)
+        self.assertTrue(aid.startswith("1:"))
+        self.assertEqual(until, (TODAY + datetime.timedelta(days=30)).isoformat())
+
+    def test_anything_else_is_refused(self):
+        other = Ed25519PrivateKey.generate()
+        good = json.loads(self.line())
+        forged = dict(good, sig=base64.b64encode(other.sign(b"x")).decode())
+        cases = {
+            "다른 대상": self.line(what="C3"),
+            "다른 환경": self.line(scope="other-env"),
+            "다른 정책 지문": self.line(version="0" * 16),
+            "만료": self.line(at=(TODAY - datetime.timedelta(days=40)).isoformat(),
+                            until=(TODAY - datetime.timedelta(days=1)).isoformat()),
+            "아직 시작 전": self.line(at=(TODAY + datetime.timedelta(days=1)).isoformat(),
+                                until=(TODAY + datetime.timedelta(days=5)).isoformat()),
+            "90일 초과": self.line(until=(TODAY + datetime.timedelta(days=91)).isoformat()),
+            "서명 바꿔치기": json.dumps(forged),
+            "내용 바꿔치기": json.dumps(dict(good, until=(TODAY + datetime.timedelta(days=60)).isoformat())),
+            "두 줄": self.line() + "\n" + self.line(seq=2),
+            "빈 파일": "",
+            "JSON 아님": "{",
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(R.Halt):
+                    R.check_approval(text, self.policy, self.version, TODAY.isoformat(), self.pub)
+
+    def test_the_key_must_be_the_one_the_policy_names(self):
+        p = dict(self.policy, approver_fp="0" * 16)
+        with self.assertRaisesRegex(R.Halt, "지문"):
+            R.check_approval(self.line(), p, self.version, TODAY.isoformat(), self.pub)
+
+    def test_changing_the_policy_needs_a_new_signature(self):
+        old = self.version
+        self.write_policy(max_jobs=self.policy["max_jobs"] + 1)
+        self.assertNotEqual(old, self.version)
+        with self.assertRaises(R.Halt):
+            self.runner()                                           # 승인 줄은 옛 지문
+
+    def test_approve_tool_prints_the_same_version(self):
+        import approve
+        self.assertEqual(approve.version_of(R.WHAT), R.policy_version())
+
+    def test_the_real_policy_is_cost_zero_and_bound_to_the_registered_key(self):
+        p = R.load_policy()
+        self.assertEqual((p["cost_usd"], p["paid_models"], p["network"], p["external_effects"]), (0, False, "none", "none"))
+        self.assertEqual(sorted(p["kinds"]), ["queue_selfcheck", "replay_synthetic"])
+        import gates
+        self.assertEqual(p["approver_fp"], gates.approver_fingerprint()[0])
+
+
+class HostFiles(Base):
+    def test_keys_file_is_made_once_and_never_printed(self):
+        k = self.root / F.KEYS
+        self.assertEqual(stat.S_IMODE(os.lstat(k).st_mode) & 0o037, 0)          # 그룹 읽기까지만
+        with self.assertRaises(FileExistsError):
+            R.keygen(k)                                             # 덮어쓰지 않음
+        out = []
+        with mock.patch("builtins.print", lambda *a, **_: out.append(" ".join(map(str, a)))):
+            R.main(["keygen", "--out", str(self.tmp / "k2.json")])
+        secret = json.loads((self.tmp / "k2.json").read_text())
+        self.assertFalse(any(v in " ".join(out) for v in secret.values()))
+
+    def test_keys_the_runner_could_change_are_refused(self):
+        k = self.root / F.KEYS
+        for mode in (0o666, 0o660, 0o644):
+            with self.subTest(oct(mode)):
+                os.chmod(k, mode)
+                with self.assertRaises(R.Halt):
+                    R.load_keys(k, os.getuid())
+        os.chmod(k, 0o640)
+        with self.assertRaises(R.Halt):
+            R.load_keys(k, os.getuid() + 1)                         # root 가 아닌 주인
+        link = self.tmp / "link.json"
+        try:
+            link.symlink_to(k)
+        except OSError:
+            self.skipTest("링크를 못 만듦")
+        with self.assertRaises(R.Halt):
+            R.load_keys(link, os.getuid())
+
+    def test_owners_table_must_match_the_policy(self):
+        p = self.root / F.OWNERS
+        for body in ({"queue_selfcheck": "a1"}, {"queue_selfcheck": "a1", "replay_synthetic": "pc"},
+                     {"queue_selfcheck": "a1", "replay_synthetic": "a1", "publish": "a1"}):
+            with self.subTest(body):
+                p.write_text(json.dumps(body))
+                with self.assertRaises(R.Halt):
+                    R.load_owners(p, self.policy)
+        p.write_text(json.dumps({k: "a1" for k in self.policy["kinds"]}))
+        os.chmod(p, 0o664)
+        with self.assertRaises(R.Halt):
+            R.load_owners(p, self.policy)
+
+    def test_no_approval_file_no_runner(self):
+        (self.root / F.APPROVAL).unlink()
+        with self.assertRaisesRegex(R.Halt, "승인 파일 없음"):
+            self.runner()
+        with mock.patch("sys.stderr"):
+            self.assertEqual(R.main(["check", "--root", str(self.root)]), R.HALT)
+
+
+class Runs(Base):
+    def test_three_jobs_leave_exactly_what_the_fixed_criteria_ask(self):
+        r = self.started()
+        runs = [r.tick() for _ in range(3)]
+        self.assertEqual([x.status for x in runs], ["REPORTED"] * 3)
+        self.assertEqual([x.kind for x in runs], ["queue_selfcheck", "replay_synthetic", "queue_selfcheck"])
+        t = F._trace(self.root)
+        self.assertEqual((t["error"], t["claims"], t["violations"], t["ledger_ok"]), (None, 3, [], True))
+        for name in F.STORES:
+            s = F._store(self.root, name)
+            self.assertEqual((s["error"], s["lines"], s["chain_ok"], s["mac_all"], s["sig_ok"], s["head_match"]),
+                             (None, 3, True, True, True, True), name)
+        rows = R.ledger.read(self.root / F.LEDGER)
+        claims = [x for x in rows if x.get("state") == "RUNNING"]
+        self.assertTrue(all(x["basis"] == "shadow" and x["shadow_approval"] == r.approval_id and x["cost_usd"] == 0
+                            for x in claims))
+        self.assertEqual([x["state"] for x in rows], ["RUNNING", "COMPLETED"] * 3)
+        lessons = [json.loads(x)["entry"]["lesson"] for x in (self.root / F.BASE / "stores" / "memory.jsonl").read_text().splitlines()]
+        self.assertTrue(all(x["approved_by"] is None for x in lessons))     # 그림자 교훈은 사람 승인을 주장하지 않음
+        spent = r.hub.db.execute("SELECT coalesce(sum(actual),0), count(*) FROM reservations").fetchone()
+        self.assertEqual(tuple(spent), (0, 3))
+
+    def test_restart_reopens_the_same_files_and_keeps_counting(self):
+        r = self.started()
+        r.tick()
+        r.close()
+        self.runners.remove(r)
+        r2 = self.started()
+        self.assertEqual(r2.tick().task, "c3s-r-2")
+        self.assertEqual(F._trace(self.root)["claims"], 2)
+
+    def test_approval_limit_is_enforced_by_the_ledger(self):
+        self.write_policy(max_jobs=2)
+        self.approve()
+        r = self.started()
+        r.tick(), r.tick()
+        with self.assertRaisesRegex(R.Halt, "소진"):
+            r.tick()
+        self.assertEqual(F._trace(self.root)["claims"], 2)            # 큐는 세 번째를 집지 않음
+
+    def test_expired_approval_stops_the_runner(self):
+        r = self.started()
+        r.tick()
+        r.today = lambda: (TODAY + datetime.timedelta(days=31)).isoformat()
+        with self.assertRaisesRegex(R.Halt, "만료"):
+            r.tick()
+
+    def test_unknown_outcome_blocks_every_later_claim_even_after_restart(self):
+        r = self.started()
+        r.tick()                                                       # 1번 = 자체 점검(정상)
+        with mock.patch.object(R, "replay", side_effect=[123, RuntimeError("crash mid run")]):   # 기대값 계산 뒤 실행 중 죽음
+            with self.assertRaisesRegex(R.Halt, "UNKNOWN_OUTCOME"):
+                r.tick()
+        with self.assertRaisesRegex(R.Halt, "끝나지 않은 시도"):
+            r.tick()
+        r.close()
+        self.runners.remove(r)
+        r2 = self.started()
+        with self.assertRaisesRegex(R.Halt, "끝나지 않은 시도"):
+            r2.tick()
+        t = F._trace(self.root)
+        self.assertEqual((t["claims"], t["violations"]), (2, []))
+
+    def test_cost_above_zero_is_refused_by_the_ledger_and_the_hub(self):
+        r = self.started()
+        led = R.ShadowLedger(r.approval_id, r.until, r.policy)
+        ok, why = led.claim("c3s-q-99", "c3shadow#99", "a" * 40, "c3s-q-99-a1", 0.01, path=self.root / F.LEDGER)
+        self.assertEqual((ok, "비용 0" in why), (False, True))
+        ok, why = led.claim("c3s-x-99", "c3shadow#99", "a" * 40, "c3s-x-99-a1", 0, path=self.root / F.LEDGER)
+        self.assertEqual((ok, "종류" in why), (False, True))
+        grant = r.hub.db.execute("SELECT max_cost FROM grants").fetchall()
+        self.assertEqual([g[0] for g in grant], [0])
+
+    def test_a_cut_store_tail_halts_at_open(self):
+        r = self.started()
+        r.tick(), r.tick()
+        r.close()
+        self.runners.remove(r)
+        p = self.root / F.BASE / "stores" / "memory.jsonl"
+        lines = p.read_text().splitlines(keepends=True)
+        p.write_text("".join(lines[:-1]))
+        with self.assertRaisesRegex(R.Halt, "서명 저장"):
+            self.started()
+
+    def test_a_broken_ledger_chain_halts(self):
+        r = self.started()
+        r.tick()
+        p = self.root / F.LEDGER
+        p.write_text(p.read_text().replace("RUNNING", "COMPLETED", 1))
+        with self.assertRaises(R.Halt):
+            r.tick()
+
+    def test_a_job_not_through_the_glue_is_not_taken(self):
+        """G8: 실행기 밖에서 같은 Hub 객체로 바로 claim 해도 경계가 막는다(접착 함수를 거친 claim 만)."""
+        r = self.started()
+        from hq_core.policy import sign
+        from hq_core.router import Router
+        task = {"kind": R.TASK_KIND, "difficulty": 1, "risk": 1, "quality": 1, "sensitivity": 0}
+        args = Router.route_args("c3s-q-50", {"value": 50}, "c3shadow", "shadow", task, 0, False)
+        n = R._nonce()
+        r.hub.request_model("c3s-q-50", {"value": 50}, requester=R.REQ_ID, unit="c3shadow", action="shadow", task=task,
+                            max_cost=0, nonce=n, signature=sign(r.keys[R.REQ_ID], "route", args, n, r.hub.instance),
+                            allow_paid=False)
+        self.assertIsNone(r.hub.claim(r.worker))
+
+    def test_reboot_halts_and_only_a_person_lifts_restart(self):
+        r = self.started()
+        r.tick()
+        r.close()
+        self.runners.remove(r)
+        with mock.patch.object(R.ShadowRunner, "boot", staticmethod(lambda: "other-boot")):
+            with self.assertRaisesRegex(R.Halt, "restart"):
+                self.started()                                         # 재부팅 뒤 스스로 시작하지 않음
+            r2 = self.runner()
+            with self.assertRaisesRegex(R.Halt, "restart"):
+                r2.resume_restart("restore")                           # 확인 문구가 다르면 안 풂
+            r2.close()
+            r3 = self.runner()
+            with mock.patch("hq_core.queue.CLOCK_STABLE_MS", 0):
+                self.assertTrue(r3.resume_restart("restart"))
+            r3.close()
+            r4 = self.started()
+            self.assertEqual(r4.tick().status, "REPORTED")
+        self.assertEqual(F._trace(self.root)["violations"], [])
+
+    def test_serve_loop_runs_until_stopped(self):
+        r = self.started()
+        calls = iter([False, False, True, True])
+        R._serve(r, 0, lambda: next(calls))
+        self.assertEqual(r.jobs_done(), 2)
+
+    def test_reformatting_the_same_approval_does_not_reset_its_count(self):
+        self.write_policy(max_jobs=1)
+        self.approve()
+        r = self.started()
+        r.tick()
+        aid = r.approval_id
+        x = json.loads((self.root / F.APPROVAL).read_text())
+        self.approve(json.dumps(x, separators=(",", ": "), sort_keys=False))       # 같은 서명, 다른 글자 모양
+        r.close()
+        self.runners.remove(r)
+        r2 = self.started()
+        self.assertEqual(r2.approval_id, aid)
+        with self.assertRaisesRegex(R.Halt, "소진"):
+            r2.tick()
+
+    def test_refusals_happen_before_a_hub_job_is_made(self):
+        self.write_policy(max_jobs=1)
+        self.approve()
+        r = self.started()
+        r.tick()
+        for _ in range(3):
+            with self.assertRaises(R.Halt):
+                r.tick()
+        self.assertEqual(r.jobs_done(), 1)                              # 고아 작업 없음
+
+    def test_head_behind_the_store_halts_at_open(self):
+        r = self.started()
+        r.tick()
+        real = R.ShadowRunner._write_head
+
+        def crash_on_memory(self_, name, store):
+            if name == "memory":
+                raise OSError("crash")
+            return real(self_, name, store)
+        with mock.patch.object(R.ShadowRunner, "_write_head", crash_on_memory):
+            with self.assertRaises(OSError):
+                r.tick()                                                # 장부 머리는 씀, 교훈 머리 쓰기 전에 죽음
+        r.close()
+        self.runners.remove(r)
+        with self.assertRaisesRegex(R.Halt, "머리 기록이 저장 끝과 다름"):
+            self.started()
+
+    def test_wrong_account_is_refused(self):
+        with mock.patch.object(R.os, "geteuid", lambda: os.getuid() + 1):
+            with self.assertRaisesRegex(R.Halt, "hq-c3-run"):
+                self.runner()
+        with mock.patch.object(R.os, "getegid", lambda: os.getgid() + 1):
+            with self.assertRaisesRegex(R.Halt, "키 파일"):
+                self.runner()
+
+    def test_a_person_settles_an_unknown_attempt_then_work_goes_on(self):
+        r = self.started()
+        with mock.patch.object(R, "selfcheck_crash", True, create=True), \
+                mock.patch.object(R.ShadowRunner, "selfcheck", side_effect=RuntimeError("crash")):
+            with self.assertRaisesRegex(R.Halt, "UNKNOWN_OUTCOME"):
+                r.tick()
+        att = [x for x in R.ledger.read(self.root / F.LEDGER) if x["state"] == "RUNNING"][0]["attempt"]
+        with self.assertRaises(R.Halt):
+            r.settle("c3s-q-9-a1", "없는 시도")
+        self.assertEqual(r.settle(att, "로그 확인, 외부 효과 없음"), "c3s-q-1")
+        self.assertEqual(r.tick().status, "REPORTED")
+        self.assertEqual(F._trace(self.root)["violations"], [])
+
+    def test_replay_is_deterministic_and_fixed(self):
+        self.assertEqual(R.replay(1, 250), R.replay(1, 250))
+        self.assertEqual([R.replay(s, 250) for s in (1, 2, 3)], GOLDEN)
+        self.assertNotEqual(R.replay(1, 250), R.replay(1, 249))
+
+
+GOLDEN = [955062, 8473, 999943]  # 처음 고정한 값 — replay() 를 바꾸면 일부러 같이 바꿔야 함
+
+
+class Isolation(unittest.TestCase):
+    def test_runner_imports_no_network_or_process_tools(self):
+        src = (ROOT / "tools" / "c3_runner.py").read_text(encoding="utf-8")
+        for bad in ("import socket", "import urllib", "import http", "import subprocess", "import requests", "os.system"):
+            self.assertNotIn(bad, src)
+
+
+if __name__ == "__main__":
+    unittest.main()

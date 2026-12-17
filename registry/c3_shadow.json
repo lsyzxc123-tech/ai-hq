@@ -1,0 +1,18 @@
+{
+  "contract": "hq.c3.shadow.v1",
+  "what": "SHADOW-C3-0",
+  "note": "C3-0 그림자 실행기 전용 제한 승인의 대상. 이 파일의 지문(16자리)이 서명 승인 줄의 version 이 된다. 한 글자라도 바뀌면 새 서명 승인 필요.",
+  "approver_fp": "7f63f7036e612efc",
+  "scope": "c2-oci-osaka",
+  "executor": "a1",
+  "unit": "c3shadow",
+  "action": "shadow",
+  "kinds": ["queue_selfcheck", "replay_synthetic"],
+  "cost_usd": 0,
+  "paid_models": false,
+  "network": "none",
+  "external_effects": "none",
+  "interval_s": 900,
+  "max_jobs": 9000,
+  "replay_days": 250
+}

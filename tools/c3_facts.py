@@ -11,8 +11,9 @@ tools/c2_host.py 의 C3 진입 종류(sidefx·single·migrate·sign·store)는 �
   glue_in_operation (G-1B-SIDEFX·G-P4-SINGLE)
     R1 실행기 유닛 파일 = 이 커밋의 deploy/a1/hq-c3-runner.service, systemd 가 그 파일을 그대로 씀(덮어쓰기 drop-in 없음)
        (템플릿이 없으면 NOT_RUN)
-    R2 유닛이 돌고 있음(active/running, MainPID>0)
-    R3 큐 폴더·원장 파일 주인 = 서비스 계정, 그룹·기타 권한 없음(다른 프로세스가 같은 DB 를 못 엶 = G8 갭을 호스트에서 닫음)
+    R2 유닛이 돌고 있음(active/running, MainPID>0, User = 실행기 전용 계정 hq-c3-run)
+    R3 큐 폴더·원장 파일 주인 = hq-c3-run, 그룹·기타 권한 없음(다른 계정 프로세스가 같은 DB 를 못 엶 = G8 갭을 호스트에서 닫음.
+       경보 유닛은 hq-c3 로 따로 돈다 — 대표 결정 4, 12-17)
     R4 주인 표(/etc/hq-c3/owners.json): root 소유·그룹/기타 쓰기 없음, 작업 종류마다 실행기 하나, 전부 'a1'
     R5 큐의 모든 claim(events.state='running')마다 같은 지문(authorizations.digest 앞 40자)의 원장 RUNNING 줄이 하나씩
        (n번째 claim ↔ n번째 줄, 재시도도 자기 줄) claim 시각 이전에 있음(G1·G2) · 위반 0 · claim 3회 이상 · 원장 사슬 정상
@@ -50,18 +51,21 @@ sys.path.insert(0, str(ROOT))
 
 TOOL = "c3_facts"
 VERSION = 1
-SERVICE_USER = "hq-c3"
+SERVICE_USER = "hq-c3-run"   # 실행기·수집 계정 (대표 결정 4, 12-17). 경보 유닛은 따로 hq-c3
 EXECUTOR = "a1"
 UNITS_DIR = "etc/systemd/system"
 RUNNER = "hq-c3-runner.service"
 DISK = ("hq-c3-disk.service", "hq-c3-disk.timer", "hq-c3-disk-drill.service")
 BASE = "var/lib/hq-c3"
 QUEUE_DIR = BASE + "/queue"
-LEDGER = BASE + "/ledger.jsonl"
+QUEUE_FILE = "synthetic-queue.sqlite3"   # hq_core/queue.py 가 쓰는 파일 이름
+LEDGER = BASE + "/ledger/ledger.jsonl"   # 잠금·임시 파일이 같은 폴더에 생기므로 실행기 전용 폴더 안
 SPOOL = BASE + "/alerts/disk.log"
 STORES = ("finance", "memory")
 HEADS = "var/lib/hq-c3-heads"
 OWNERS = "etc/hq-c3/owners.json"
+APPROVAL = "etc/hq-c3/shadow-approval.json"   # 그림자 제한 승인 한 줄 (tools/c3_runner.py 가 검증, 여기선 안 읽음)
+KEYS = "etc/hq-c3-run/keys.json"              # 서버 안 키 (여기선 절대 안 읽음)
 MIN_CLAIMS = 3
 MAX_AGE_S = 3600          # 사실 파일은 1시간 안에 만든 것만
 TIMER_MAX_AGE_S = 7200    # 예약 주기 1시간의 2배
@@ -173,7 +177,7 @@ def _trace(root):
     from dashboard import ledger
     out = {"claims": 0, "violations": [], "ledger_ok": False, "error": None}
     qdir = root / QUEUE_DIR
-    qfile = qdir / "queue.sqlite3"
+    qfile = qdir / QUEUE_FILE
     lpath = root / LEDGER
     try:
         if qfile.is_symlink() or lpath.is_symlink():

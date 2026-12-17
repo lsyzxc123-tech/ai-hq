@@ -77,8 +77,15 @@ def sign(private, seq, what, at, ref, scope, version, until):
                        "at": at, "ref": ref, "sig": base64.b64encode(sig).decode()}, ensure_ascii=False, sort_keys=True)
 
 
+SHADOW_WHAT = "SHADOW-C3-0"
+SHADOW_POLICY = Path(__file__).resolve().parents[1] / "registry" / "c3_shadow.json"
+
+
 def version_of(what, d=None):
-    """Current version (definition digest) of a cutover step or gate in registry/stages.json."""
+    """Current version (definition digest) of a cutover step or gate in registry/stages.json — or, for the C3-0 shadow
+    runner's limited approval (SHADOW-C3-0), the digest of registry/c3_shadow.json (tools/c3_runner.py policy_version)."""
+    if what == SHADOW_WHAT:
+        return hashlib.sha256(SHADOW_POLICY.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
     d = gates.load() if d is None else d
     for item in d["cutover"]:
         if item["id"] == what:

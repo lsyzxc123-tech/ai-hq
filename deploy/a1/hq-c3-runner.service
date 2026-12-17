@@ -1,0 +1,35 @@
+# C3-0 그림자 실행기 (docs/C3_ENTRY_RUNBOOK.md 5절, tools/c3_runner.py). 설치는 서명 승인된 세션에서만, 이 파일과 똑같이.
+# 합성 작업만(큐 자체 점검·증권사 합성 리플레이), 비용 0, 네트워크 없음. 전용 계정 hq-c3-run(경보 계정 hq-c3 와 분리).
+# 막히면 종료 코드 3 → 다시 띄우지 않음(사람이 확인). 그 밖의 비정상 종료만 1분 뒤 다시.
+[Unit]
+Description=HQ C3-0 shadow runner (synthetic work only, no network)
+After=local-fs.target
+StartLimitIntervalSec=3600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=hq-c3-run
+Group=hq-c3-run
+ExecStart=/usr/bin/python3 -I /opt/hq/ai-hq/tools/c3_runner.py run
+Restart=on-failure
+RestartSec=60
+RestartPreventExitStatus=3
+UMask=0077
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/lib/hq-c3/queue /var/lib/hq-c3/ledger /var/lib/hq-c3/stores /var/lib/hq-c3-heads
+MemoryMax=512M
+TasksMax=64
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target
