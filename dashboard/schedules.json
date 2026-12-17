@@ -20,5 +20,18 @@
    "cron": "37 12 * * 1-5", "on_time_min": 30, "deadline_min": 120, "output": {"repo": "earnings-ai", "within_min": 15}},
   {"id": "securities-score", "name": "증권사 일일 업무", "kind": "runs", "repo": "ai-securities-engine", "workflow": "score.yml",
    "cron": "47 23 * * 1-5", "on_time_min": 30, "deadline_min": 120}
- ]
+ ],
+ "output_watch": {
+  "about": "산출물 정지 감시(output_watch.py) 표. 브리핑 '산출물 정지' 칸 표시 전용 — 채팅 경보는 A2 판정(12-21) 뒤 별도 승인. path = 산출물로 치는 경로(커밋 API path= 로 거름, 디렉터리 단위. 파일명·열 이름·수치는 적지 않는다: 공개 저장소). ref = 그 저장소 가지. path_contains = 그 경로 커밋 중 파일 이름에 이 글자가 든 것만 산출로 침(커밋별 파일 목록을 연다). calendar = us_trading(미국 거래일, 휴장일 규칙 계산)·weekday·daily. slot_utc = 그 달력 날짜 D 의 기대 회차 시각(UTC, 엔진 cron 과 같게: tests/test_output_watch.py 가 대조). grace_h = 회차 뒤 이만큼 지나야 빈 회차로 셈. early_h = 회차 이만큼 전 산출물도 그 회차 것(일찍 깨운 실행). miss_k = 빈 회차가 이 수 이상이면 정지 의심. unit = 명부 id (status paused·quarantined·retired 면 의도된 정지). expect none = 기대 산출물 없음(의도된 정지로 표시). r2.schedwatch = 같은 작업 연속 HOLD/FAIL(R2) 을 볼 예약 감시 업무 id. pauses = 기간 정지 [{id, tasks, since, until(KST 날짜, 그날까지), why}] — until 이 지나면 다시 본다.",
+  "tasks": [
+   {"id": "securities-ledger", "name": "증권사 일일 장부", "unit": "securities", "repo": "ai-securities", "ref": "main", "path": "ledger", "calendar": "us_trading", "slot_utc": "23:47", "grace_h": 6, "early_h": 12, "miss_k": 2, "r2": {"schedwatch": "securities-score"}},
+   {"id": "earnings-report", "name": "실적 일일 보고", "unit": "securities.earnings", "repo": "earnings-ai", "ref": "main", "path": "reports", "calendar": "us_trading", "slot_utc": "12:37", "grace_h": 6, "early_h": 12, "miss_k": 2, "r2": {"schedwatch": "earnings-daily"}},
+   {"id": "swing-screener", "name": "스윙 스크리너 결과", "unit": "securities.swing", "repo": "swing-lab", "ref": "main", "path": "results/screener", "calendar": "us_trading", "slot_utc": "22:37", "grace_h": 6, "early_h": 12, "miss_k": 2, "r2": {"schedwatch": "swing-screener"}},
+   {"id": "chart-daily", "name": "차트 일일 판정", "unit": "securities.chart", "repo": "chart-ai", "ref": "main", "path": "results", "calendar": "us_trading", "slot_utc": "22:07", "grace_h": 6, "early_h": 12, "miss_k": 2, "r2": {"schedwatch": "chart-daily"}},
+   {"id": "pta-package", "name": "PTA 영상 포장", "unit": "pta", "repo": "price-tag-atlas", "ref": "pta-state", "path": "data/runs", "path_contains": "/package/", "calendar": "daily", "slot_utc": "21:17", "grace_h": 6, "early_h": 12, "miss_k": 2},
+   {"id": "momentum", "name": "모멘텀 봇", "unit": "momentum", "repo": "momentum-bot", "expect": "none", "why_none": "v2 문서 단계 — 기대 산출물 없음"},
+   {"id": "venture", "name": "AI 신사업개발본부", "unit": "venture", "repo": "ai-venture-studio", "expect": "none", "why_none": "산출물이 서버에만 있음(GitHub 커밋 없음) — 관측 불가"}
+  ],
+  "pauses": []
+ }
 }
