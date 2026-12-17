@@ -243,7 +243,7 @@ units:
     aliases: [bid-brief]
     role: 나라장터 공고를 참가자격으로 걸러 아침 메일로 보내는 서비스 (지금은 베타 신청 페이지)
     capabilities: [베타 신청 페이지]
-    status: archived  # 종료: 2026-12-08 사용자가 저장소 bid-brief 를 삭제 (12-06 목록에서 사라진 것 확인). 이력 보존용으로 남김 — 지우지 않음. 되살리면 active + read 줄 지우기
+    status: archived  # 종료(대표 확정 12-17 19:56 KST 명부 종료·보관 표시): 2026-12-08 사용자가 저장소 bid-brief 를 삭제 (12-06 목록에서 사라진 것 확인). 이력 보존용으로 남김 — 지우지 않음. 되살리면 active + read 줄 지우기
     claude_project: bidbrief-main
     owner: lsyzxc123-tech
     policies: [bid-brief/CLAUDE.md]
