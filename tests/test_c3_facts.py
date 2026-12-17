@@ -26,7 +26,7 @@ from hq_core.signed_log import GENESIS, _digest  # noqa: E402
 
 SHA = "a" * 40
 UID = 4242
-RUNNER_TEXT = b"[Service]\nUser=hq-c3\nExecStart=/usr/bin/true\n"
+RUNNER_TEXT = b"[Service]\nUser=hq-c3-run\nExecStart=/usr/bin/true\n"
 
 
 def store_rows(n, mac=True, sig=True, nonce=True, approver=False):
@@ -55,7 +55,7 @@ class Base(unittest.TestCase):
         units.mkdir(parents=True)
         for p in self.tpl.iterdir():
             shutil.copyfile(p, units / p.name)
-        self.show = {F.RUNNER: {"ActiveState": "active", "SubState": "running", "MainPID": "321", "User": "hq-c3",
+        self.show = {F.RUNNER: {"ActiveState": "active", "SubState": "running", "MainPID": "321", "User": "hq-c3-run",
                                 "UnitFileState": "enabled"},
                      "hq-c3-disk.timer": {"ActiveState": "active", "UnitFileState": "enabled"},
                      "hq-c3-disk.service": {"Result": "success", "ExecMainStatus": "0", "UnitFileState": "static"},
@@ -73,6 +73,7 @@ class Base(unittest.TestCase):
             (self.root / F.BASE / "stores" / (name + ".jsonl")).write_text("".join(canonical(r) + "\n" for r in rows))
             (self.root / F.HEADS / (name + ".head")).write_text(json.dumps([2, last]))
         (self.root / F.QUEUE_DIR).mkdir(parents=True)
+        (self.root / F.LEDGER).parent.mkdir(parents=True)
         (self.root / F.LEDGER).write_text("")
         self.facts_owner = (UID, 0o644)
         self.ownership = {}          # path suffix -> (uid, mode) the fake lstat reports
@@ -129,11 +130,12 @@ class GlueTrace(ops.Ops):
     def place(self, root):
         qdir = root / F.QUEUE_DIR
         qdir.mkdir(parents=True)
-        dst = sqlite3.connect(str(qdir / "queue.sqlite3"))
+        dst = sqlite3.connect(str(qdir / F.QUEUE_FILE))
         try:
             self.q.db.backup(dst)
         finally:
             dst.close()
+        (root / F.LEDGER).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(self.path, root / F.LEDGER)
 
     def test_claims_through_the_glue_have_the_ledger_line_first(self):
@@ -149,7 +151,7 @@ class GlueTrace(ops.Ops):
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
             self.place(root)
-            db = sqlite3.connect(str(root / F.QUEUE_DIR / "queue.sqlite3"))
+            db = sqlite3.connect(str(root / F.QUEUE_DIR / F.QUEUE_FILE))
             job = db.execute("SELECT job FROM events WHERE state='running' LIMIT 1").fetchone()[0]
             db.execute("UPDATE authorizations SET digest=? WHERE job=?", ("f" * 64, job))   # claimed, no ledger line for it
             db.commit()
@@ -163,7 +165,7 @@ class GlueTrace(ops.Ops):
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
             self.place(root)
-            db = sqlite3.connect(str(root / F.QUEUE_DIR / "queue.sqlite3"))
+            db = sqlite3.connect(str(root / F.QUEUE_DIR / F.QUEUE_FILE))
             db.execute("UPDATE events SET at=0 WHERE state='running'")                      # claims long before the ledger
             db.commit()
             db.close()
@@ -176,7 +178,7 @@ class GlueTrace(ops.Ops):
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
             self.place(root)
-            db = sqlite3.connect(str(root / F.QUEUE_DIR / "queue.sqlite3"))
+            db = sqlite3.connect(str(root / F.QUEUE_DIR / F.QUEUE_FILE))
             job, at, gen = db.execute("SELECT job, at, generation FROM events WHERE state='running' LIMIT 1").fetchone()
             db.execute("INSERT INTO events(job,previous,state,generation,at,reason) VALUES(?,?,?,?,?,?)",
                        (job, "retry_wait", "running", gen + 1, at + 1000, "retry"))
@@ -227,11 +229,22 @@ class Judge(Base):
         got = self.judge()
         self.assertEqual((got["glue_in_operation"], got["store_in_operation"], got["disk_alarm"]), (None, None, True))
 
-    def test_the_real_repo_has_no_runner_template_yet(self):
-        """기준 고정: 실행기 템플릿은 C3-0 그림자 실행기 작업이 추가한다. 그 전엔 접착·저장 사실이 PASS 될 수 없다."""
-        self.assertFalse((ROOT / "deploy" / "a1" / F.RUNNER).exists())
+    def test_the_real_repo_runner_template_is_the_shadow_runner(self):
+        """C3-0 그림자 실행기 템플릿(12-17 대표 결정 4): 전용 계정 hq-c3-run 으로 tools/c3_runner.py run, 네트워크 없음,
+        막힘(종료 코드 3)은 다시 띄우지 않음, 쓰기 경로는 실행기 폴더만."""
+        text = (ROOT / "deploy" / "a1" / F.RUNNER).read_text(encoding="utf-8")
+        for line in ("User=%s" % F.SERVICE_USER, "Group=%s" % F.SERVICE_USER, "PrivateNetwork=yes",
+                     "RestrictAddressFamilies=AF_UNIX", "RestartPreventExitStatus=3", "NoNewPrivileges=yes",
+                     "ProtectSystem=strict", "UMask=0077",
+                     "ExecStart=/usr/bin/python3 -I /opt/hq/ai-hq/tools/c3_runner.py run",
+                     "ReadWritePaths=/var/lib/hq-c3/queue /var/lib/hq-c3/ledger /var/lib/hq-c3/stores /var/lib/hq-c3-heads"):
+            self.assertIn("\n" + line + "\n", text, line)
+        self.assertNotIn("/var/lib/hq-c3/alerts", text)                       # 경보 기록은 경보 계정 몫
         for name in F.DISK:
             self.assertTrue((ROOT / "deploy" / "a1" / name).is_file(), name)
+            if name.endswith(".service"):
+                self.assertIn("\nUser=hq-c3\n", (ROOT / "deploy" / "a1" / name).read_text(encoding="utf-8"))
+        self.assertEqual(F.LEDGER.rsplit("/", 1)[0] + "/", F.BASE + "/ledger/")
 
     def test_runner_facts(self):
         cases = {

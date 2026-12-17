@@ -1,0 +1,681 @@
+"""C3-0 그림자 실행기 (Claude, 2026-12-17). A1 에서 hq-c3-run 계정으로 도는 실행기 — 합성 작업만, 외부 효과·네트워크·비용 0.
+
+C3 진입 관문 4개(G-1B-SIDEFX·G-P4-SINGLE·G-P6-SIGN·G-P7-STORE)가 요구하는 '운영 사실'(운영 실행기가 접착 함수 G1~G8 을
+거쳐 일하고, 장부·교훈을 서명 사슬 저장으로 남김)을 실제 호스트에서 만들기 위한 실행기다. 판정은 tools/c3_facts.py 가
+결과를 보기 전에 고정한 기준(R1~R5·S1~S4)으로 한다. 이 파일은 그 기준을 바꾸지 않는다.
+
+대표 결정 4개(2026-12-17)를 이렇게 반영했다 (docs/C3_ENTRY_RUNBOOK.md 5절):
+  1 원장 claim 승인 근거 = 그림자 작업 전용 제한 승인. 대표 PC 에서 tools/approve.py sign 으로 서명한 한 줄
+    (what=SHADOW-C3-0, scope=환경 이름, version=registry/c3_shadow.json 지문, until ≤ 90일)을 서버가 공개 키로 검증한다.
+    그 승인은 정책 파일이 적은 작업 종류·횟수·비용 0 안에서만 claim 을 허락한다(ShadowLedger). 업무마다 채팅 승인을
+    요구하는 운영 원장 규칙(dashboard/ledger.py _check_core)은 바꾸지 않았다 — 그림자 원장은 다른 파일이다.
+  2 서명 키 = 대표 PC 에만. 서버에는 공개 키(registry/approver.pub)만 있다. 서명 검증은 cryptography 가 없으면
+    표준 라이브러리 RFC 8032 검증으로 한다(A1 에 패키지를 더 깔지 않음).
+  3 그림자 작업 = 큐 자체 점검(queue_selfcheck) + 증권사 합성 리플레이(replay_synthetic). 둘 다 결정적·입력 고정·
+    외부 호출 없음. Hub 경로는 결정적 자원 하나(비용 0)·유료 모델 금지(allow_paid=False)·부서 권한 상한 0.
+  4 실행기 계정 = hq-c3-run 전용(경보 계정 hq-c3 와 분리). 큐·원장·저장·머리 기록은 이 계정만 연다(0700/0600).
+
+한계(정직하게): Hub 안 서명(HMAC: 주인·요청자·실행자)과 교훈 저장 서명 키는 서버가 만들고 서버에만 둔다(keygen). 그래서
+그 서명은 '이 호스트의 실행기가 썼다'까지만 증명하고 사람의 뜻은 증명하지 않는다 — 사람의 뜻은 위 1의 Ed25519 승인 한 줄이다.
+그림자 교훈은 approved_by 를 절대 달지 않는다. 운영(C4)에서 사람 서명 정정·교훈을 서버 밖 키로 받으려면 SignedLog 에
+공개 키 서명 검증을 더하는 별도 설계가 필요하다.
+
+명령:
+  keygen --out PATH        서버 안 키 파일(0640, O_EXCL) 생성 — root 가 E4 에서 한 번. 키 값은 화면에 안 나옴
+  version                  정책 파일 지문(서명할 version)
+  check  [--root /]        승인 줄·정책·키·주인 표 점검만 (아무것도 안 씀) → 0 정상 / 3 막힘
+  run    [--root /]        서비스 본체: interval_s 마다 작업 1개. 막히면 이유를 찍고 종료 코드 3(systemd 가 다시 안 띄움)
+  once   [--root /]        작업 1개만(점검용)
+  resume-clock --confirm restart [--root /]
+                           재부팅 뒤 큐가 스스로 멈춘 것(restart)만 사람이 확인하고 푼다. 복원 의심(restore·anchor lost)·
+                           시계 이상은 이 명령으로 못 풂. 실행 중이던 시도는 큐에서 blocked, 원장에선 열린 채 → 새 claim 없음(G7)
+  settle --attempt ID --reason 글 [--root /]
+                           결과를 모르는 시도(G7)를 사람이 확인한 뒤 원장에 FAILED 로 닫는다(다시 돌리지 않음, 큐 작업은 blocked 그대로).
+                           모두 hq-c3-run 으로: sudo -u hq-c3-run python3 -I /opt/hq/ai-hq/tools/c3_runner.py <명령>
+"""
+import argparse
+import base64
+import datetime
+import hashlib
+import json
+import os
+import signal
+import sqlite3
+import stat
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "dashboard"))
+sys.path.insert(0, str(ROOT / "tools"))
+
+import c3_facts  # noqa: E402  (경로 상수의 단일 원본)
+import gates  # noqa: E402
+import ledger  # noqa: E402
+
+POLICY = ROOT / "registry" / "c3_shadow.json"
+WHAT = "SHADOW-C3-0"
+OWNER_ID, REQ_ID, EXEC_ID, STORE_ID = "c3-owner", "c3-req", "c3-exec", "c3-store"
+KEY_NAMES = (OWNER_ID, REQ_ID, EXEC_ID, STORE_ID, "chain")
+SHORT = {"queue_selfcheck": "q", "replay_synthetic": "r"}
+TASK_KIND = "shadow_check"
+RESOURCE = "local"
+HALT = 3
+DAY_MS = 86_400_000
+
+
+class Halt(Exception):
+    """A reason the runner must stop and wait for a person (exit code 3, systemd does not restart it)."""
+
+
+# ---------------- policy and the signed approval ----------------
+def policy_version(path=POLICY):
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
+
+
+def load_policy(path=POLICY):
+    p = json.loads(Path(path).read_text(encoding="utf-8"))
+    ok = isinstance(p, dict) and p.get("contract") == "hq.c3.shadow.v1" and p.get("what") == WHAT \
+        and p.get("cost_usd") == 0 and p.get("paid_models") is False and p.get("network") == "none" \
+        and p.get("external_effects") == "none" and isinstance(p.get("kinds"), list) and p["kinds"] \
+        and set(p["kinds"]) <= set(SHORT) and len(set(p["kinds"])) == len(p["kinds"]) \
+        and type(p.get("interval_s")) is int and p["interval_s"] >= 60 \
+        and type(p.get("max_jobs")) is int and 1 <= p["max_jobs"] <= 100_000 \
+        and type(p.get("replay_days")) is int and 1 <= p["replay_days"] <= 5_000 \
+        and isinstance(p.get("approver_fp"), str) and isinstance(p.get("scope"), str) and gates.ENV_NAME.fullmatch(p["scope"]) \
+        and p.get("executor") == c3_facts.EXECUTOR and isinstance(p.get("unit"), str) and isinstance(p.get("action"), str)
+    if not ok:
+        raise Halt("그림자 정책 파일 형식이 다름(비용 0·유료 모델 금지·네트워크 없음·작업 종류 고정이어야 함)")
+    return p
+
+
+_P = 2 ** 255 - 19
+_D = -121665 * pow(121666, -1, _P) % _P
+_Q = 2 ** 252 + 27742317777372353535851937790883648493
+_SM1 = pow(2, (_P - 1) // 4, _P)
+
+
+def _add(a, b):
+    p = _P
+    A = (a[1] - a[0]) * (b[1] - b[0]) % p
+    B = (a[1] + a[0]) * (b[1] + b[0]) % p
+    C = 2 * a[3] * b[3] * _D % p
+    D = 2 * a[2] * b[2] % p
+    E, F, G, H = B - A, D - C, D + C, B + A
+    return E * F % p, G * H % p, F * G % p, E * H % p
+
+
+def _mul(s, pt):
+    q = (0, 1, 1, 0)
+    while s > 0:
+        if s & 1:
+            q = _add(q, pt)
+        pt = _add(pt, pt)
+        s >>= 1
+    return q
+
+
+def _rx(y, sign):
+    if y >= _P:
+        return None
+    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P) % _P
+    if x2 == 0:
+        return None if sign else 0
+    x = pow(x2, (_P + 3) // 8, _P)
+    if (x * x - x2) % _P:
+        x = x * _SM1 % _P
+    if (x * x - x2) % _P:
+        return None
+    return _P - x if (x & 1) != sign else x
+
+
+def _dec(b):
+    y = int.from_bytes(b, "little")
+    sg = y >> 255
+    y &= (1 << 255) - 1
+    x = _rx(y, sg)
+    return None if x is None else (x, y, 1, x * y % _P)
+
+
+_GY = 4 * pow(5, _P - 2, _P) % _P
+_GX = _rx(_GY, 0)
+_G = (_GX, _GY, 1, _GX * _GY % _P)
+
+
+def ed25519_ok(pub, msg, sig):
+    """RFC 8032 Ed25519 verification, standard library only (the S2/S3 scripts use the same code)."""
+    if len(pub) != 32 or len(sig) != 64:
+        return False
+    a, r = _dec(pub), _dec(sig[:32])
+    s = int.from_bytes(sig[32:], "little")
+    if a is None or r is None or s >= _Q:
+        return False
+    h = int.from_bytes(hashlib.sha512(sig[:32] + pub + msg).digest(), "little") % _Q
+    left, right = _mul(s, _G), _add(r, _mul(h, a))
+    return (left[0] * right[2] - right[0] * left[2]) % _P == 0 and (left[1] * right[2] - right[1] * left[2]) % _P == 0
+
+
+def _sig_ok(pub, msg, sig):
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError:
+        return ed25519_ok(pub, msg, sig)
+    try:
+        Ed25519PublicKey.from_public_bytes(pub).verify(sig, msg)
+        return True
+    except (InvalidSignature, ValueError):
+        return False
+
+
+def check_approval(text, policy, version, today, key_path=None):
+    """(approval id, until) for the one signed line that approves exactly this policy version for this environment
+    today; raises Halt otherwise. The key must be the one the policy names (fingerprint), and the line must verify."""
+    try:
+        raw, _ = gates.approver_key(key_path)
+    except (OSError, ValueError) as error:
+        raise Halt("승인자 공개 키를 못 읽음: %s" % type(error).__name__)
+    if hashlib.sha256(raw).hexdigest()[:16] != policy["approver_fp"]:
+        raise Halt("승인자 공개 키 지문이 정책 파일과 다름")
+    lines = [x for x in (text or "").splitlines() if x.strip()]
+    if len(lines) != 1:
+        raise Halt("그림자 승인 줄이 정확히 하나가 아님(%d줄)" % len(lines))
+    try:
+        x = json.loads(lines[0])
+    except (ValueError, RecursionError):
+        raise Halt("그림자 승인 줄이 JSON 이 아님")
+    s = lambda k: isinstance(x.get(k), str)   # noqa: E731
+    if not isinstance(x, dict) or x.get("v") != 2 or type(x.get("seq")) is not int or x["seq"] < 1 \
+            or not (s("at") and gates.DATE.fullmatch(x["at"])) or not (s("until") and gates.DATE.fullmatch(x["until"])) \
+            or not (s("ref") and gates.CMSG.fullmatch(x["ref"])) or not s("sig") or not s("what") or not s("scope") \
+            or not s("version"):
+        raise Halt("그림자 승인 줄 형식 오류")
+    if x["what"] != WHAT or x["scope"] != policy["scope"] or x["version"] != version:
+        raise Halt("승인 대상이 다름(what·환경·정책 지문 중 하나)")
+    try:
+        at, until = datetime.date.fromisoformat(x["at"]), datetime.date.fromisoformat(x["until"])
+        sig = base64.b64decode(x["sig"], validate=True)
+    except ValueError:
+        raise Halt("그림자 승인 줄 날짜·서명 형식 오류")
+    if not at <= until <= at + datetime.timedelta(days=gates.MAX_DAYS):
+        raise Halt("승인 기간이 0~90일이 아님")
+    msg = gates.approval_message(x["seq"], x["what"], x["at"], x["ref"], x["scope"], x["version"], x["until"])
+    if not _sig_ok(raw, msg, sig):
+        raise Halt("그림자 승인 서명이 맞지 않음")
+    if not x["at"] <= today <= x["until"]:
+        raise Halt("그림자 승인 기간 밖(%s~%s, 오늘 %s)" % (x["at"], x["until"], today))
+    # id from the signed bytes, not the line text: re-spacing or re-encoding the same approval cannot reset its count
+    return "%d:%s" % (x["seq"], hashlib.sha256(msg).hexdigest()[:16]), x["until"]
+
+
+# ---------------- server-side keys (never leave the host) ----------------
+def keygen(out):
+    body = json.dumps({k: os.urandom(32).hex() for k in KEY_NAMES}, sort_keys=True)
+    fd = os.open(str(out), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+    with os.fdopen(fd, "w", encoding="ascii") as fh:
+        fh.write(body + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def load_keys(path, owner_uid=0):
+    """Keys the runner reads but cannot change: a plain file owned by root (owner_uid), group = the runner's own group
+    (so no other account, e.g. the alarm account, can read them), no group write, nothing for others."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        raise Halt("키 파일 없음")
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != owner_uid or st.st_gid != os.getegid() or st.st_mode & 0o027:
+        raise Halt("키 파일 주인·그룹·권한이 다름(root:hq-c3-run·0640 이하여야 함)")
+    try:
+        d = json.loads(Path(path).read_text(encoding="ascii"))
+        keys = {k: bytes.fromhex(d[k]) for k in KEY_NAMES}
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Halt("키 파일 형식 오류")
+    if set(d) != set(KEY_NAMES) or any(len(v) != 32 for v in keys.values()):
+        raise Halt("키 파일 형식 오류")
+    return keys
+
+
+def load_owners(path, policy, owner_uid=0):
+    """The kinds this host may run: owners.json names exactly the policy kinds and every one is this executor."""
+    try:
+        st = os.lstat(path)
+        o = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise Halt("주인 표 없음·형식 오류")
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != owner_uid or st.st_mode & 0o022:
+        raise Halt("주인 표가 root 소유가 아니거나 남이 고칠 수 있음")
+    if not isinstance(o, dict) or set(o) != set(policy["kinds"]) or any(v != policy["executor"] for v in o.values()):
+        raise Halt("주인 표가 정책의 작업 종류·실행기와 다름")
+    return o
+
+
+# ---------------- the shadow ledger (claim basis = the signed approval) ----------------
+class ShadowLedger:
+    """The ledger interface hq_core/glue.py needs, on the shadow ledger file. Same row format and chain as
+    dashboard/ledger.py (attempt rows, `finish`, `verify`), but a claim is allowed by the one signed shadow approval
+    within the policy limits instead of a per-task chat approval row. One attempt open at a time; an attempt that never
+    ended (unknown outcome, G7) blocks every new claim until a person settles it."""
+    LedgerError = ledger.LedgerError
+    read = staticmethod(ledger.read)
+    verify = staticmethod(ledger.verify)
+    finish = staticmethod(ledger.finish)
+
+    def __init__(self, approval_id, until, policy):
+        self.approval_id, self.until, self.policy = approval_id, until, policy
+
+    def used(self, rows):
+        return sum(1 for r in rows if r.get("kind") == "실행" and r.get("state") == "RUNNING"
+                   and r.get("shadow_approval") == self.approval_id)
+
+    @staticmethod
+    def open_attempts(rows):
+        ended = {(r.get("task"), r.get("attempt")) for r in rows if r.get("kind") == "실행"
+                 and r.get("state") in ("COMPLETED", "FAILED")}
+        return [r for r in rows if r.get("kind") == "실행" and r.get("state") == "RUNNING"
+                and (r.get("task"), r.get("attempt")) not in ended]
+
+    def precheck(self, rows, today):
+        """The refusals that do not depend on the job, checked before a Hub job is even requested (no orphan jobs)."""
+        if today > self.until:
+            return "그림자 승인 만료(%s)" % self.until
+        if self.open_attempts(rows):
+            return "끝나지 않은 시도가 있음 — 사람이 확인할 때까지 새 claim 없음"
+        if self.used(rows) >= self.policy["max_jobs"]:
+            return "그림자 승인 횟수 소진"
+        return None
+
+    def claim(self, task, target, sha, attempt, cost, path):
+        return self.claim_at(task, target, sha, attempt, cost, datetime.datetime.now(datetime.timezone.utc), path=path)
+
+    def claim_at(self, task, target, sha, attempt, cost, now, path):
+        res = {}
+        try:
+            entry = ledger.attempt_entry(task, attempt, "RUNNING", target, sha, at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        except ledger.LedgerError as error:
+            return False, "%s — 막음" % error
+
+        def refuse(why):
+            res["r"] = (False, why)
+            raise ledger.LedgerError(why)
+
+        def guard(rows):
+            kind = next((k for k, v in SHORT.items() if task.startswith("c3s-%s-" % v)), None)
+            if now.date().isoformat() > self.until:
+                refuse("그림자 승인 만료")
+            if cost != 0:
+                refuse("그림자 작업은 비용 0 만")
+            if kind not in self.policy["kinds"]:
+                refuse("정책에 없는 작업 종류")
+            if self.open_attempts(rows):
+                refuse("끝나지 않은 시도가 있음 — 사람이 확인할 때까지 새 claim 없음")
+            if self.used(rows) >= self.policy["max_jobs"]:
+                refuse("그림자 승인 횟수 소진")
+            if any(r.get("kind") == "실행" and r.get("task") == task and (r.get("attempt") == attempt or
+                                                                         r.get("state") == "COMPLETED") for r in rows):
+                refuse("같은 업무·시도가 이미 있음")
+            entry.update({"via": "claim", "basis": "shadow", "shadow_approval": self.approval_id, "cost_usd": 0.0})
+            res["r"] = (True, "")
+        try:
+            added = ledger._append(Path(path), [entry], guard=guard)
+        except ledger.LedgerError as error:
+            return False, res.get("r", (False, str(error)))[1]
+        except OSError as error:
+            return False, "기록 실패 (%s) — 막음" % type(error).__name__
+        if added != 1:
+            return False, "RUNNING 줄을 새로 쓰지 못함 — 막음"
+        return res["r"]
+
+
+# ---------------- the two shadow job kinds (deterministic, no effects) ----------------
+def replay(seed, days):
+    """증권사 합성 리플레이: 합성 가격(선형 합동 난수 — 실제 시세·종목 아님)을 하루씩 재생하며 가상 장부(현금·보유)를 갱신하고
+    마지막 평가액(센트)을 0~999999 로 접어 돌려준다. 규칙은 장난감(내리면 1주 사고 오르면 1주 팖)이라 실제 전략·수치가 아니다.
+    같은 seed·days 는 언제나 같은 값 → G5 가 결과를 대조할 수 있다."""
+    x = (seed % 2 ** 31) or 1
+    price = prev = 10_000
+    cash, shares = 1_000_000, 0
+    for _ in range(days):
+        x = (1103515245 * x + 12345) % 2 ** 31
+        price = max(100, price + (x >> 8) % 201 - 100)
+        if price < prev and cash >= price:
+            cash, shares = cash - price, shares + 1
+        elif price > prev and shares:
+            cash, shares = cash + price, shares - 1
+        prev = price
+    return (cash + shares * price) % 1_000_000
+
+
+class Paths:
+    def __init__(self, root="/"):
+        r = Path(root)
+        self.queue = r / c3_facts.QUEUE_DIR
+        self.ledger = r / c3_facts.LEDGER
+        self.stores = {n: r / c3_facts.BASE / "stores" / (n + ".jsonl") for n in c3_facts.STORES}
+        self.heads = r / c3_facts.HEADS
+        self.anchor = r / c3_facts.HEADS / "queue.anchor"
+        self.owners = r / c3_facts.OWNERS
+        self.approval = r / c3_facts.APPROVAL
+        self.keys = r / c3_facts.KEYS
+
+
+def _nonce():
+    return "n" + os.urandom(12).hex()
+
+
+class ShadowRunner:
+    def __init__(self, root="/", key_owner_uid=0, today=None, policy_path=POLICY, key_path=None, out=print):
+        self.p, self.out = Paths(root), out
+        self.today = today or (lambda: datetime.datetime.now(datetime.timezone.utc).date().isoformat())
+        self.policy = load_policy(policy_path)
+        self.version = policy_version(policy_path)
+        try:
+            text = self.p.approval.read_text(encoding="utf-8")
+        except OSError:
+            raise Halt("그림자 승인 파일 없음")
+        self.approval_id, self.until = check_approval(text, self.policy, self.version, self.today(), key_path)
+        self.keys = load_keys(self.p.keys, key_owner_uid)
+        load_owners(self.p.owners, self.policy, key_owner_uid)
+        try:
+            mine = os.lstat(self.p.queue).st_uid == os.geteuid()
+        except OSError:
+            mine = False
+        if not mine:      # run as root (or anyone else) the files would change owner and fail R3 — use sudo -u hq-c3-run
+            raise Halt("실행 계정이 큐 폴더 주인이 아님 — sudo -u hq-c3-run 으로")
+        self.hub = self.glue = self.worker = self.fin = self.mem = None
+
+    boot = None          # tests only: the Hub's boot-id source (None = the real one)
+
+    def _open_hub(self):
+        from hq_core.connect import Hub
+        hub_keys = {k: self.keys[k] for k in (OWNER_ID, REQ_ID, EXEC_ID)}
+        self.hub = Hub(self.p.queue, keys=hub_keys, owner=OWNER_ID, anchor=self.p.anchor, boot=self.boot)
+        return self.hub
+
+    def settle(self, attempt, reason):
+        """A person checked an attempt whose outcome was unknown: close it FAILED in the shadow ledger (never re-run)."""
+        if not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 100:
+            raise Halt("확인 내용(reason)을 3~100자로")
+        rows = ledger.read(self.p.ledger) if self.p.ledger.exists() else []
+        mine = [r for r in ShadowLedger.open_attempts(rows) if r.get("attempt") == attempt]
+        if len(mine) != 1:
+            raise Halt("열린 시도 %s 없음" % attempt)
+        r = mine[0]
+        unit, _, num = r["target"].partition("#")
+        hub = self.hub or self._open_hub()
+        try:
+            job = int(num)
+            st = hub.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()
+            if unit != self.policy["unit"] or st is None or st[0] not in ("blocked", "failed"):
+                raise Halt("시도 %s 의 작업이 멈춘 상태가 아님(서비스를 먼저 멈춤)" % attempt)
+            # The Hub froze the unit on the unknown cost; a shadow job runs only on the cost-0 deterministic resource, so
+            # the confirmed cost is 0 (signed reconcile, audited). Reconcile first, then close the ledger: a failure in
+            # between leaves the attempt open and settle can simply be run again. The job stays blocked: never re-run.
+            for (gen,) in hub.db.execute("SELECT generation FROM reservations WHERE job=? AND state='unknown'", (job,)).fetchall():
+                n, args = _nonce(), {"job": job, "generation": gen, "actual": 0}
+                hub.admin(OWNER_ID, "reconcile", args, n, self._sig(OWNER_ID, "reconcile", args, n))
+            ledger.finish(r["task"], attempt, "FAILED", r["target"], r["sha"], "사람 확인: " + reason.strip(), path=self.p.ledger)
+        except (ValueError, PermissionError, sqlite3.Error, ledger.LedgerError, OSError) as error:
+            raise Halt("닫기 실패: %s" % error)
+        return r["task"]
+
+    def resume_restart(self, confirm, wait_s=15):
+        """A person, after a reboot they know about: lift only the 'restart' halt, signed with the host owner key."""
+        from hq_core.queue import CLOCK_STABLE_MS
+        hub = self._open_hub()
+        st = hub.clock_status()
+        if st["halted"] != "restart" or confirm != "restart":
+            raise Halt("재부팅 정지(restart)만 이 명령으로 풂 — 지금 상태: %s" % st["halted"])
+        deadline = time.monotonic() + wait_s
+        while (st["stable_ms"] or 0) < CLOCK_STABLE_MS and time.monotonic() < deadline:
+            time.sleep(1)
+            st = hub.clock_status()
+        n, args = _nonce(), {"request": "c3-resume-" + os.urandom(6).hex()}
+        if not hub.admin(OWNER_ID, "resume_clock", args, n, self._sig(OWNER_ID, "resume_clock", args, n)):
+            raise Halt("재개 안 됨(시계가 아직 안정되지 않음) — 잠시 뒤 다시")
+        return True
+
+    # ---- open everything; first start sets up the control plane once ----
+    def open(self):
+        from hq_core.glue import Glue, RunnerTable
+        self._open_hub()
+        halted = self.hub.clock_status()["halted"]
+        if halted is not None:
+            raise Halt("큐가 스스로 멈춘 상태: %s" % halted)
+        if not self.hub.db.execute("SELECT count(*) FROM principals").fetchone()[0]:
+            self._setup()
+        if not self.hub.verify_audit():
+            raise Halt("큐 감사 사슬 이상")
+        ok, _, _, bad = ledger.verify(self.p.ledger) if self.p.ledger.exists() else (True, 0, None, 0)
+        if not ok:
+            raise Halt("그림자 원장 사슬이 %d번째 줄에서 깨짐" % bad)
+        n = _nonce()
+        args = {"label": "c3-run", "capacity": 1}
+        self.worker = self.hub.register_worker(EXEC_ID, "c3-run", 1, n, self._sig(EXEC_ID, "worker", args, n))
+        table = RunnerTable()
+        for kind in self.policy["kinds"]:
+            table.register(kind, self.policy["executor"])
+        self.glue = Glue(self.hub, ShadowLedger(self.approval_id, self.until, self.policy), self.p.ledger, table,
+                         now=lambda: datetime.datetime.now(datetime.timezone.utc))
+        self.fin, self.mem = self._stores()
+        for name, st in (("finance", self.fin), ("memory", self.mem)):
+            if self._head(name) != (st.n, st.head):   # a crash between a store line and its head: a person looks first
+                raise Halt("%s 머리 기록이 저장 끝과 다름(쓰기 도중 멈춤 의심) — 사람이 확인" % name)
+
+    def _sig(self, who, op, args, nonce):
+        from hq_core.policy import sign
+        return sign(self.keys[who], op, args, nonce, self.hub.instance)
+
+    def _admin(self, op, **args):
+        n = _nonce()
+        return self.hub.admin(OWNER_ID, op, args, n, self._sig(OWNER_ID, op, args, n))
+
+    def _setup(self):
+        from hq_core.connect import links_digest, plan_links
+        pol = self.policy
+        self.hub.bootstrap(OWNER_ID, "hq")
+        self._admin("principal", id=REQ_ID, kind="ai", unit=pol["unit"])
+        self._admin("principal", id=EXEC_ID, kind="service", unit="hq")
+        self._admin("grant", principal=REQ_ID, unit=pol["unit"], action=pol["action"], max_cost=0)   # 비용 상한 0
+        self._admin("policy", approval_actions=[], auto_limit=0)
+        self._admin("task_kind", kind=TASK_KIND, capabilities=["arith"], deterministic_ok=True, base_calls=1)
+        self._admin("resource", id=RESOURCE, kind="deterministic", provider="local", model=RESOURCE, capabilities=["arith"],
+                    quality=5, max_risk=1, data_max=0, cost_per_call=0, window_ms=60_000, calls_per_window=100,
+                    needs_approval=False, approved=True)
+        self._admin("bind", principal=EXEC_ID, resource=RESOURCE, bound=True)
+        self._admin("data_floor", unit=pol["unit"], action=pol["action"], sensitivity=0, risk=1)
+        self._admin("link_plan", plan=plan_links([{"id": pol["unit"], "status": "active"}], self.hub.links()),
+                    registry_version="c3-0:" + self.version, base=links_digest(self.hub.links()))
+
+    # ---- signed stores with heads kept outside the store folder ----
+    def _head(self, name):
+        p = self.p.heads / (name + ".head")
+        store = self.p.stores[name]
+        if not p.exists():
+            if store.exists() and store.stat().st_size:
+                raise Halt("%s 저장은 있는데 머리 기록이 없음" % name)
+            return 0, ledger.GENESIS
+        try:
+            n, h = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            raise Halt("%s 머리 기록 형식 오류" % name)
+        return n, h
+
+    def _write_head(self, name, store):
+        p = self.p.heads / (name + ".head")
+        tmp = p.with_name("." + p.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps([store.n, store.head]))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, p)
+
+    def _evidence(self, ref):
+        try:
+            _, job, gen = ref.split(":")
+            row = self.hub.db.execute("SELECT state FROM jobs WHERE id=?", (int(job),)).fetchone()
+            r = self.hub.db.execute("SELECT state FROM reservations WHERE job=? AND generation=?", (int(job), int(gen))).fetchone()
+        except (ValueError, sqlite3.Error):
+            return False
+        return bool(row and row[0] == "succeeded" and r and r[0] == "settled")
+
+    def _stores(self):
+        from hq_core.finance_store import SignedStore
+        from hq_core.memory_store import MemoryStore
+        chain = self.keys["chain"]
+        try:
+            fin = SignedStore(self.p.stores["finance"], self.hub.instance, {STORE_ID: self.keys[STORE_ID]}, approvers=(),
+                              expected_head=self._head("finance"), chain_key=chain, strict=True)
+            mem = MemoryStore(self.p.stores["memory"], self.hub.instance, {STORE_ID: self.keys[STORE_ID]}, approvers=(),
+                              verify=self._evidence, expected_head=self._head("memory"), chain_key=chain, strict=True)
+        except (ValueError, PermissionError) as error:
+            raise Halt("서명 저장을 열 수 없음(변조·잘림 의심): %s" % error)
+        return fin, mem
+
+    # ---- one job ----
+    def selfcheck(self):
+        """1 = the queue audit chain, SQLite integrity, the shadow ledger chain, the restore anchor and both store heads
+        are all as they should be; 0 otherwise (then G5 refuses success and the runner halts)."""
+        ok = self.hub.verify_audit() and self.hub.db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        ok = ok and ledger.verify(self.p.ledger)[0] and self.hub.clock_status()["halted"] is None
+        ok = ok and all(self._head(n) == (s.n, s.head) for n, s in (("finance", self.fin), ("memory", self.mem)))
+        return 1 if ok else 0
+
+    def jobs_done(self):
+        return self.hub.db.execute("SELECT count(*) FROM jobs").fetchone()[0]
+
+    def tick(self):
+        from hq_core.glue import Run
+        from hq_core.router import Router
+        pol = self.policy
+        why = self.glue.ledger.precheck(ledger.read(self.p.ledger) if self.p.ledger.exists() else [], self.today())
+        if why:
+            raise Halt(why)
+        self.hub.heartbeat(self.worker)
+        n = self.jobs_done() + 1
+        kind = pol["kinds"][(n - 1) % len(pol["kinds"])]
+        key, seed = "c3s-%s-%d" % (SHORT[kind], n), n % 1_000_000
+        expect = 1 if kind == "queue_selfcheck" else replay(seed, pol["replay_days"])   # fixed before the run (G5)
+        task = {"kind": TASK_KIND, "difficulty": 1, "risk": 1, "quality": 1, "sensitivity": 0}
+        payload = {"value": seed}
+        args = Router.route_args(key, payload, pol["unit"], pol["action"], task, 0, False)
+        nn = _nonce()
+        job, state = self.hub.request_model(key, payload, requester=REQ_ID, unit=pol["unit"], action=pol["action"],
+                                            task=task, max_cost=0, nonce=nn, signature=self._sig(REQ_ID, "route", args, nn),
+                                            allow_paid=False)
+        if state != "authorized":
+            raise Halt("그림자 작업이 자동 허가되지 않음(%s)" % state)
+        digest = self.glue.full_digest(job)
+        run = Run(key, job, "%s#%d" % (pol["unit"], job), digest[:40], digest, 0, kind=kind)
+
+        def work(c):
+            out = self.selfcheck() if kind == "queue_selfcheck" else replay(c[3], pol["replay_days"])
+            return out, 0, 1
+
+        self.glue.execute(run, pol["executor"], self.worker, work)
+        if run.status != "EXECUTED":
+            raise Halt("작업 %s 가 실행되지 않음: %s %s" % (key, run.status, run.why))
+        self.glue.finish(run, expect, self._report)
+        if run.status != "REPORTED":
+            raise Halt("작업 %s 검증 실패: %s %s" % (key, run.status, run.why))
+        self.out("C3-0 %s %s 완료 (승인 %s)" % (key, kind, self.approval_id))
+        return run
+
+    def _report(self, run):
+        """After G5: the Hub settlement goes to the finance store (unsigned, MAC) and one lesson to the lesson store
+        (signed by the host's store key, never approved_by). Heads are written after each line."""
+        from hq_core.finance import CONTRACT as FIN
+        from hq_core.memory import CONTRACT as LESSON
+        job, gen = run.claim[0], run.claim[2]
+        s = self.hub.db.execute("SELECT actual,state FROM reservations WHERE job=? AND generation=?", (job, gen)).fetchone()
+        now = int(time.time() * 1000)
+        e = {"contract": FIN, "entry_id": "c3s-fin-%d-%d" % (job, gen), "unit": self.policy["unit"], "at": now,
+             "category": "model_api", "amount": s["actual"], "source": "hub_settlement", "ref": "job:%d:%d" % (job, gen),
+             "corrects": None, "approved_by": None, "note": "C3-0 그림자(합성)"}
+        if self.fin.add(e) != "stored":
+            raise Halt("장부 저장 거부")
+        self._write_head("finance", self.fin)
+        lesson = {"contract": LESSON, "lesson_id": "c3s-%d" % job, "unit": self.policy["unit"], "scope": "unit", "at": now,
+                  "claim": "그림자 작업 %s 의 결과가 미리 계산한 값과 같았다(합성, 외부 효과 없음)" % run.kind,
+                  "evidence": ["job:%d:%d" % (job, gen)], "source": "verified_test", "expires_at": now + 30 * DAY_MS,
+                  "supersedes": None, "retracts": None, "approved_by": None}
+        entry = {"op": "add", "author": STORE_ID, "lesson": lesson}
+        n = _nonce()
+        from hq_core.policy import sign
+        if self.mem.add(entry, nonce=n, sig=sign(self.keys[STORE_ID], self.mem.op, entry, n, self.hub.instance)) != "stored":
+            raise Halt("교훈 저장 거부")
+        self._write_head("memory", self.mem)
+
+    def close(self):
+        if self.hub is not None:
+            self.hub.close()
+
+
+def _serve(runner, interval, stop):
+    runner.tick()
+    while not stop():
+        end = time.monotonic() + interval
+        while time.monotonic() < end and not stop():
+            time.sleep(min(30, max(0.0, end - time.monotonic())))
+            if not stop():
+                runner.hub.heartbeat(runner.worker)
+        if not stop():
+            runner.tick()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="c3_runner")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    k = sub.add_parser("keygen")
+    k.add_argument("--out", required=True)
+    sub.add_parser("version")
+    for name in ("check", "run", "once", "resume-clock", "settle"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--root", default="/")
+        if name == "resume-clock":
+            sp.add_argument("--confirm", required=True, help="restart (재부팅 정지만)")
+        if name == "settle":
+            sp.add_argument("--attempt", required=True)
+            sp.add_argument("--reason", required=True)
+    a = ap.parse_args(argv)
+    if a.cmd == "keygen":
+        keygen(a.out)
+        print("키 파일 만듦(값은 표시 안 함): %s" % a.out)
+        return 0
+    if a.cmd == "version":
+        print(policy_version())
+        return 0
+    stop = []
+    signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
+    runner = None
+    try:
+        runner = ShadowRunner(a.root)
+        if a.cmd == "check":
+            print("점검 정상: 승인 %s(~%s) · 정책 %s" % (runner.approval_id, runner.until, runner.version))
+            return 0
+        if a.cmd == "settle":
+            print("닫음(FAILED, 다시 안 돌림): %s" % runner.settle(a.attempt, a.reason))
+            return 0
+        if a.cmd == "resume-clock":
+            runner.resume_restart(a.confirm)
+            print("재부팅 정지 풂 — 이제 systemctl start hq-c3-runner")
+            return 0
+        runner.open()
+        if a.cmd == "once":
+            runner.tick()
+        else:
+            _serve(runner, runner.policy["interval_s"], lambda: bool(stop))
+        return 0
+    except Halt as why:
+        print("C3-0 멈춤: %s" % why, file=sys.stderr)
+        return HALT
+    finally:
+        if runner is not None:
+            runner.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
