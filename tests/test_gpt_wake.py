@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -279,6 +280,186 @@ class RealGit(unittest.TestCase):
             subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{src.as_posix()}", str(sh)], check=True,
                            capture_output=True)
             self.assertIsNone(gw._added_at(sh, "reports/old.md"))  # 경계 커밋 = 진짜 추가 시각 모름
+
+
+class Regress1218(unittest.TestCase):
+    """야간 1218-02 격리 시험에서 찾은 결함 재발 방지: 영구 cooldown·이름 오분류·push 응답 유실·실패 뒤 찌꺼기·중복 id·옛 메모 알림."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.r = Path(self.td.name)
+        self.bare = self.r / "inbox.git"
+        G(self.r, "init", "-q", "--bare", "-b", "main", str(self.bare))
+        self.seed = self.r / "seed"
+        G(self.r, "clone", "-q", str(self.bare), str(self.seed))
+        G(self.seed, "checkout", "-q", "-b", "main")
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def commit(self, files, when):
+        for rel, text in files.items():
+            p = self.seed / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8", newline="\n")
+        G(self.seed, "add", ".")
+        G(self.seed, "commit", "-q", "-m", "c", date=when.isoformat())
+        G(self.seed, "push", "-q", "origin", "main")
+
+    def clone(self, name, *extra):
+        c = self.r / name
+        G(self.r, "clone", "-q", *extra, "-b", "main", f"file://{self.bare.as_posix()}", str(c))
+        for k, v in (("user.name", "t"), ("user.email", "t@example.invalid"), ("core.autocrlf", "false")):
+            G(c, "config", k, v)
+        return c
+
+    def test_shallow_boundary_memo_not_permanent_cooldown(self):
+        self.commit({"reports/2026-12-13-claude-gpt-wake-1000.md": gw.memo_text(["T-OLD"], NOW)}, NOW - timedelta(days=3))
+        self.commit({"reports/2026-12-14-claude-x.md": "x\n"}, NOW - timedelta(days=2))
+        self.commit({"reports/2026-12-16-claude-b-review-request.md": req("T-B")}, NOW - timedelta(minutes=25))
+        since = (NOW - timedelta(days=2, hours=12)).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+        s = gw.scan(self.clone("sh", f"--shallow-since={since}"), NOW)
+        self.assertTrue(s["shallow"])
+        self.assertEqual((s["cooldown"], s["due"]), (False, ["T-B"]))
+
+    def test_broken_marker_uses_git_time_not_forever_now(self):
+        self.commit({"wakes/T-OLD.md": "wake_for: T-OLD\n"}, NOW - timedelta(days=1))
+        self.commit({"reports/2026-12-16-claude-b-review-request.md": req("T-B")}, NOW - timedelta(minutes=25))
+        s = gw.scan(self.clone("a"), NOW)
+        self.assertEqual((s["cooldown"], s["due"]), (False, ["T-B"]))
+
+    def test_push_response_lost_counts_as_claimed(self):
+        self.commit({"reports/2026-12-16-claude-a-review-request.md": req("T-A")}, NOW - timedelta(minutes=25))
+        a = self.clone("a")
+        real = gw.subprocess.run
+
+        def lossy(cmd, *k, **kw):
+            r = real(cmd, *k, **kw)
+            return subprocess.CompletedProcess(cmd, 1, "", "응답 유실(모의)") if "push" in cmd else r
+        with mock.patch.object(gw.subprocess, "run", lossy):
+            ok, out = gw.claim(a, ["T-A"], NOW, origin_re=None)
+        self.assertTrue(ok, out)
+        self.assertIn("wake_for: T-A", out)
+
+    def test_commit_failure_leaves_clean_tree(self):
+        self.commit({"reports/2026-12-16-claude-a-review-request.md": req("T-A")}, NOW - timedelta(minutes=25))
+        a = self.clone("a")
+        real = gw.subprocess.run
+
+        def addfail(cmd, *k, **kw):
+            return subprocess.CompletedProcess(cmd, 1, "", "모의 실패") if "add" in cmd else real(cmd, *k, **kw)
+        with mock.patch.object(gw.subprocess, "run", addfail):
+            self.assertFalse(gw.claim(a, ["T-A"], NOW, origin_re=None)[0])
+        self.assertEqual(G(a, "status", "--porcelain").stdout, "")
+        self.assertTrue(gw.claim(a, ["T-A"], NOW, origin_re=None)[0])
+
+    def _lossy_after(self, then):
+        real = gw.subprocess.run
+
+        def f(cmd, *k, **kw):
+            r = real(cmd, *k, **kw)
+            if "push" in cmd and r.returncode == 0:
+                then()
+                return subprocess.CompletedProcess(cmd, 1, "", "응답 유실(모의)")
+            return r
+        return f
+
+    def test_push_lost_then_remote_advanced_still_claimed(self):
+        self.commit({"reports/2026-12-16-claude-a-review-request.md": req("T-A")}, NOW - timedelta(minutes=25))
+        a = self.clone("a")
+
+        def other():  # 내 push 성공 직후 다른 정상 커밋이 main 에 들어옴
+            G(self.seed, "pull", "-q", "--no-rebase", "origin", "main")
+            self.commit({"reports/2026-12-16-claude-other.md": "o\n"}, NOW)
+        with mock.patch.object(gw.subprocess, "run", self._lossy_after(other)):
+            ok, out = gw.claim(a, ["T-A"], NOW, origin_re=None)
+        self.assertTrue(ok, out)
+        self.assertIn("wake_for: T-A", out)
+
+    def test_push_lost_then_marker_replaced_not_claimed(self):
+        self.commit({"reports/2026-12-16-claude-a-review-request.md": req("T-A")}, NOW - timedelta(minutes=25))
+        a = self.clone("a")
+
+        def other():  # 뒤 커밋이 표식을 바꿈 → 내 선점으로 인정하면 안 됨
+            G(self.seed, "pull", "-q", "--no-rebase", "origin", "main")
+            self.commit({"wakes/T-A.md": gw.marker_text("T-A", NOW, nonce="other")}, NOW)
+        with mock.patch.object(gw.subprocess, "run", self._lossy_after(other)):
+            ok, out = gw.claim(a, ["T-A"], NOW, origin_re=None)
+        self.assertFalse(ok, out)
+        self.assertEqual(G(a, "status", "--porcelain").stdout, "")
+
+    def test_second_path_exists_writes_nothing(self):
+        self.commit({"reports/2026-12-16-claude-a-review-request.md": req("T-A")}, NOW - timedelta(minutes=25))
+        a = self.clone("a")
+        (a / "wakes").mkdir()
+        (a / "wakes" / "T-B.md").write_text("x", encoding="utf-8")
+        files = {"wakes/T-A.md": ("a\n", True), "wakes/T-B.md": ("b\n", True)}
+        ok, why = gw._push_files(a, files, "m", "git", None)
+        self.assertFalse(ok)
+        self.assertFalse((a / "wakes" / "T-A.md").exists())
+
+    def test_write_error_midway_cleans_up(self):
+        self.commit({"reports/2026-12-16-claude-a-review-request.md": req("T-A")}, NOW - timedelta(minutes=25))
+        a = self.clone("a")
+        real = Path.write_text
+        calls = []
+
+        def boom(self_, *k, **kw):
+            calls.append(self_)
+            if len(calls) == 2:
+                raise OSError("모의 쓰기 실패")
+            return real(self_, *k, **kw)
+        files = {"wakes/T-A.md": ("a\n", True), "wakes/T-B.md": ("b\n", True)}
+        with mock.patch.object(Path, "write_text", boom), self.assertRaises(OSError):
+            gw._push_files(a, files, "m", "git", None)
+        self.assertEqual(G(a, "status", "--porcelain", "--untracked-files=all").stdout, "")
+        self.assertFalse((a / "wakes").exists())
+
+    def test_mkdir_error_cleans_up(self):
+        self.commit({"reports/2026-12-16-claude-a-review-request.md": req("T-A")}, NOW - timedelta(minutes=25))
+        a = self.clone("a")
+        with mock.patch.object(Path, "mkdir", side_effect=OSError("모의 폴더 실패")), self.assertRaises(OSError):
+            gw._push_files(a, {"wakes/T-A.md": ("a\n", True)}, "m", "git", None)
+        self.assertEqual(G(a, "status", "--porcelain", "--untracked-files=all").stdout, "")
+        self.assertTrue(gw.claim(a, ["T-A"], NOW, origin_re=None)[0])
+
+    def test_legacy_memo_only_id_notified_recordable(self):
+        self.commit({"reports/2026-12-16-claude-a-review-request.md": req("T-A")}, NOW - timedelta(minutes=90))
+        self.commit({"reports/2026-12-16-claude-gpt-wake-0230.md": gw.memo_text(["T-A"], NOW)}, NOW - timedelta(minutes=30))
+        a = self.clone("a")
+        self.assertEqual(gw.scan(a, NOW)["exhausted"], ["T-A"])
+        self.assertTrue(gw.mark_notified(a, ["T-A"], NOW, origin_re=None)[0])
+        s = gw.scan(a, NOW)
+        self.assertEqual((s["exhausted"], s["cooldown"]), ([], False))  # 새 표식은 메모 시각으로 → 새 cooldown 없음
+
+
+class Regress1218Pure(unittest.TestCase):
+    def setUp(self):
+        self.b = Box()
+
+    def tearDown(self):
+        self.b.td.cleanup()
+
+    def test_claude_name_with_gpt_is_request_not_gpt_activity(self):
+        self.b.add("2026-12-17-claude-gpt-bundle-a1.md", req("T-A"), 25)
+        self.b.add("2026-12-17-claude-gpt-note.md", "메모\n", 1)
+        s = self.b.scan()
+        self.assertEqual((s["due"], s["busy"]), (["T-A"], False))
+
+    def test_duplicate_id_conflict_and_precheck(self):
+        self.b.add("2026-12-16-claude-a-review-request.md", req("T-A"), 90)
+        self.b.add("2026-12-16-claude-a2-review-request.md", req("T-A"), 80)
+        self.assertEqual(self.b.scan()["conflict"], ["T-A"])
+        root = self.b.root
+        self.assertFalse(gw.precheck(root, "reports/2026-12-16-claude-a3-review-request.md", req("T-A"))[0])  # 같은 id
+        self.assertFalse(gw.precheck(root, "reports/2026-12-16-claude-a-review-request.md", req("T-Z"))[0])  # 경로 덮어쓰기
+        self.assertFalse(gw.precheck(root, "reports/2026-12-16-gpt-x.md", req("T-Y"))[0])  # Claude 이름 아님
+        self.assertFalse(gw.precheck(root, "reports/2026-12-16-claude-y.md", "블록 없음")[0])
+        self.assertTrue(gw.precheck(root, "reports/2026-12-16-claude-c-review-request.md", req("T-C"))[0])
+
+    def test_marker_has_unique_claim_nonce(self):
+        self.assertNotEqual(gw.marker_text("T-A", NOW), gw.marker_text("T-A", NOW))
+        self.assertEqual(gw._marker(gw.marker_text("T-A", NOW))[:2], ({"T-A"}, NOW))
 
 
 if __name__ == "__main__":
