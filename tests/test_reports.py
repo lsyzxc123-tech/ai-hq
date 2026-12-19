@@ -58,6 +58,15 @@ class Reports(unittest.TestCase):
         self.assertTrue(t["ai-hq"])          # 공개 → 보고서를 두면 안 되는 곳으로 따로 알림
         self.assertFalse(t["ai-securities"])  # 비공개 부서 저장소는 읽음
 
+    def test_private_read_false_repos_not_targets(self):
+        reg = registry.load()
+        t = dict(reports.targets(reg))
+        self.assertNotIn("digital-living-notes", t)  # 비공개 + read:false → 못 읽음 경보 대상 아님
+        self.assertIn("ai-hq-dashboard", t)          # 공개 + read:false 는 공개 점검 때문에 계속 봄
+        for r in registry.repos(reg):
+            if r["status"] in registry.LIVE and r["visibility"] == "private" and not r["read"] and r["name"] != "ai-hq-inbox":
+                self.assertNotIn(r["name"], t)
+
     def test_inbox_in_registry_private_and_unread_by_public_loop(self):
         r = {x["name"]: x for x in registry.repos(registry.load())}
         self.assertEqual(r["ai-hq-inbox"]["visibility"], "private")
