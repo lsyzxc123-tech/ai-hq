@@ -620,7 +620,7 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
   <div class='hq-core' aria-hidden='true'><i></i><i></i><b></b></div>
   <h1 class='hq-title' id='title'>CHEONCHUK</h1>
   <a class='hq-ext' href='https://lsyzxc123-tech.github.io/ai-securities-dashboard/' target='_blank' rel='noopener noreferrer'>증권사 대시보드 ↗</a>
-  <p class='hq-small' id='built'><span data-draw='builtAt' data-source='built' data-field='built_kst' data-row='0'>—</span> KST 자료 기준 · 지시 진행은 실시간</p>
+  <p class='hq-small' id='built'><span data-draw='builtAt' data-source='built' data-field='built_kst' data-row='0'>—</span> KST 자료 기준</p>
 </header>
 <div class='hq-toast' id='hqToast' role='status' aria-live='polite'></div>
 <div class='hq-ptr' id='hqPtr' aria-hidden='true'></div>
@@ -639,17 +639,10 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 <section class='hq-card'><div class='hq-h'><h2>서버·예약</h2><p class='hq-small'>돌아가는지 한눈에</p></div><div class='ds-srv' data-draw='servers' data-source='alerts runs built'></div></section>
 <section class='hq-card'><div class='hq-h'><h2>비서</h2><p class='hq-small'>한 줄로 지시하기</p></div><form class='ds-quick' id='quickAsk'><input id='quickText' maxlength='2000' placeholder='비서에게 한 줄로 말하기' aria-label='비서에게 한 줄로 말하기'><button class='hq-btn' type='submit'>입력 화면으로</button></form></section>
 </div>
-<details class='hq-fold ds-detail'><summary>더 보기: 개발 단계 · 자율 운영 · 부서 표 · 지시 · 오래된 승인</summary>
+<details class='hq-fold ds-detail'><summary>더 보기: 부서 표</summary>
 <div class='ds-grid'>
-<section class='hq-card'><div class='hq-h'><h2>개발 단계</h2><p class='hq-small'>AI Enterprise OS · 칸 = 완료 항목 비율</p></div><div data-draw='phases' data-source='stages gates cutover built'></div></section>
-<section class='hq-card'><div class='hq-h'><h2>자율 운영</h2><p class='hq-small'>단계별 상태와 실제 결과</p></div><div data-draw='autonomy' data-source='stages gates built'></div></section>
 <section class='hq-card ds-span2'><div class='hq-h'><h2>부서 상태</h2><p class='hq-small'>줄을 누르면 그 부서만 봄 · 부서는 명부에서</p></div><div data-draw='matrix' data-source='units runs repos project_status roadmap_projects costs prs built cost_unknown'></div></section>
-<section class='hq-card'><div class='hq-h'><h2>비서</h2><p class='hq-small'>최근 지시</p></div><div class='ds-chat' data-draw='chatEntry' data-source='orders built'></div></section>
 </div>
-<section class='hq-card'>
-  <div class='hq-h'><h2>가장 오래 기다린 승인</h2><p class='hq-small'>색 = 기다린 날수</p></div>
-  <div class='hq-scroll'><table class='stack prt'><thead><tr><th>PR</th><th>부서</th><th>대기</th><th>결정</th></tr></thead><tbody data-draw='prTop' data-source='prs units'></tbody></table></div>
-</section>
 </details>
 <details class='hq-fold ds-detail'><summary>세부: 저장소별 실행 · 프로젝트 보고 · 최근 활동</summary>
 <div class='hq-folds'>
@@ -671,9 +664,8 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 
 <section class='hq-view' data-view='orders'>
 <section class='hq-card' id='orders'>
-  <div class='hq-h'><h2>본사에 지시</h2><p class='hq-small'>hq 에서 보내면 바로 Claude 가 처리(보통 1~2분, 답은 아래 카드에) · 안 되면 하루 3번(09:13·15:13·21:13 KST) 회차가 처리</p></div>
+  <div class='hq-h'><h2>본사에 지시</h2><p class='hq-small'>hq 에서 보내면 보통 몇 분 안에 Claude 가 처리하고 답은 아래 카드에 · 승인·확정은 채팅 결정 카드에서</p></div>
   <form class='hq-ask' id='ask'>
-    <div class='hq-pills hq-tpl' role='group' aria-label='자주 쓰는 지시' data-draw='tplBtns' data-source='templates'></div>
     <textarea id='askText' maxlength='2000' placeholder='예: 차트 AI 이번 주 성적 정리해줘' aria-label='지시 내용'></textarea>
     <div class='row'><p class='hq-small' id='askMsg'>돈 쓰는 일·실전 매매·삭제·공개 전환·비밀값은 바로 하지 않고 승인 요청으로 돌립니다.</p><button class='hq-btn' type='submit' id='askBtn'>보내기</button></div>
   </form>
@@ -702,17 +694,13 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
   <div class='hq-bulk' data-draw='bulkBar' data-source='prs decisions'></div>
   <div class='hq-scroll'><table class='stack prt'><thead><tr><th>PR</th><th>부서</th><th>대기</th><th>결정</th></tr></thead><tbody data-draw='prWait' data-source='prs units'></tbody></table></div>
 </section>
-<section class='hq-card' id='reqcards'>
-  <div class='hq-h'><h2>내가 보낸 결정 요청</h2><p class='hq-small'>이 브라우저에서 보낸 요청 카드 (72시간 뒤 사라짐) · 효력 없음 — 확정은 채팅 결정 카드</p></div>
-  <ul class='hq-tl' data-draw='reqCards' data-source='prs'></ul>
-</section>
 <section class='hq-card' id='decisionLog'>
   <div class='hq-h'><h2>결정 기록 (결정 장부)</h2><p class='hq-small'>보관함 결정 장부에서 읽은 읽기 전용 기록 · 기록일 뿐 승인·실행의 근거가 아님</p></div>
   <p class='hq-small' data-draw='decisionLogNote' data-source='decision_log'>—</p>
   <ul class='hq-olist' data-draw='decisionLog' data-source='decision_log'></ul>
 </section>
 <section class='hq-card' id='todos'>
-    <div class='hq-h'><h2>내가 할 일</h2><p class='hq-small'>승인·보류를 누르면 Claude 가 다음 회차(09:13·15:13·21:13 KST)에 처리합니다</p></div>
+    <div class='hq-h'><h2>내가 할 일</h2><p class='hq-small'>승인·보류 표시는 참고용 — 확정은 채팅 결정 카드</p></div>
     <p class='hq-small' id='unsaved' hidden>저장되지 않았습니다. 다시 눌러 주세요.</p>
     <div class='hq-todo' data-draw='todo' data-source='todos'></div>
   </section>
@@ -819,13 +807,6 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 </section>
 
 <section class='hq-view' data-view='cost'>
-<section class='hq-card'><div class='hq-h'><h2>AI 사용량</h2><p class='hq-small'>수동 입력 · 확인 2026-12-15 20:39 KST · 자동으로 못 읽는 값</p></div><div class='hq-aiq'><div class='q' data-reset='2026-12-15T23:20:00+09:00'><div class='r'><b>Claude Max · 현재 세션</b><span>12%</span></div><div class='b'><span style='width:12%'></span></div><div class='r'><em>오후 11:20 초기화</em></div></div><div class='q' data-reset='2026-12-20T21:00:00+09:00'><div class='r'><b>Claude Max · 이번 주</b><span>20%</span></div><div class='b'><span style='width:20%'></span></div><div class='r'><em>일요일 오후 9:00 초기화 · Claude Code 20%</em></div></div><div class='q' data-reset='2026-12-20T21:00:00+09:00'><div class='r'><b>Fable · 주간</b><span>Fable 한도의 3%</span></div><div class='b'><span style='width:3%'></span></div><div class='r'><em>주간 한도의 최대 50%</em></div></div><div class='q'><div class='r'><b>사용 크레딧</b><span>US$0 · 꺼짐</span></div><div class='b unk'></div><div class='r'><em>추가 비용 $0 통제 확인: 크레딧 사용 꺼짐</em></div></div><div class='q'><div class='r'><b>ChatGPT Plus</b><span>UNKNOWN</span></div><div class='b unk'></div><div class='r'><em>아직 확인 안 함</em></div></div></div></section>
-<script>
-/* AI 사용량 수동 값: 초기화 시각이 지나면 흐리게 + '재확인 필요' (값은 안 바꾸고 알림도 만들지 않음) */
-(() => { const now = Date.now(); document.querySelectorAll('.hq-aiq .q[data-reset]').forEach((q) => {
-  if (now > Date.parse(q.dataset.reset)) { q.classList.add('old'); const e = q.querySelector('.r:last-child em'); if (e) e.textContent = '초기화됨 · 재확인 필요 (마지막 값 ' + e.textContent + ')'; }
-}); })();
-</script>
 <div class='hq-main even'>
   <section class='hq-card' id='costs'>
     <div class='hq-h'><h2>이번 달 AI 비용</h2><p class='hq-small'>세로선 = 월 한도 (한도 없으면 $5)</p></div>
