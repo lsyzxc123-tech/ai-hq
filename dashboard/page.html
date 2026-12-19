@@ -606,6 +606,10 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 .ar-gov{border:1px solid var(--ds-warn);border-radius:12px;padding:8px 12px;font-size:12px;color:var(--ds-fg-2)}
 .ar-note{margin:0;text-align:center}
 .ar-prin{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:6px}.ar-prin>b{grid-column:1/-1}.ar-p{border-left:2px solid var(--ds-accent);padding:2px 10px;display:grid;gap:2px}
+/* 12-18 야간 점검 04: 폰 가로 넘침·터치 대상 (성적표 '빈 곳' 알약이 한 줄로 안 접혀 화면이 470px 로 넓어지고 아래 탭이 밀림) */
+.hq-olist .hq-pill,.hq-limits .hq-pill{white-space:normal;text-align:left;max-width:100%;min-width:0;height:auto;padding-block:6px;overflow-wrap:anywhere}
+.hq .sc th,.hq .sc td{min-width:0;overflow-wrap:anywhere}
+@media (pointer:coarse){.ds-more{min-height:44px;min-width:44px;padding-inline:6px}.hq-fn{min-height:44px}.hq summary{min-height:44px}#approvalQueue .hq-olist .top a{display:inline-flex;align-items:center;min-height:44px}}
 </style>
 
 <div class='hq'>
@@ -1972,7 +1976,8 @@ hq('runLamps', (el) => {
     const li = mk('li'); const dot = mk('span', 'hq-dot ' + st7Dot('lamp', r.state)); dot.title = String(r.state);
     const u = unitOfRepo(r.repo), main = mk('div');
     const ago = r.hours_ago == null ? '' : r.hours_ago < 1 ? '방금' : r.hours_ago < 48 ? Math.round(r.hours_ago) + '시간 전' : Math.round(r.hours_ago / 24) + '일 전';
-    main.append(mk('b', null, String(r.repo) + (u ? ' · ' + u.name : '')), mk('div', 'hq-small', String(r.note) + (r.last_kst ? ' · 마지막 실행 ' + r.last_kst + ' (' + ago + ')' : '')));
+    const stale = r.state === '초록' && r.hours_ago != null && r.hours_ago > 240 ? ' · ⚠ 10일 넘게 실행 없음 — 정상 판정이 아니라 오래된 기록 (Actions 를 꺼 둔 저장소일 수 있음)' : '';
+    main.append(mk('b', null, String(r.repo) + (u ? ' · ' + u.name : '')), mk('div', 'hq-small', String(r.note) + (r.last_kst ? ' · 마지막 실행 ' + r.last_kst + ' (' + ago + ')' : '') + stale));
     li.append(dot, main, st7('lamp', String(r.state), null, true));
     return li;
   }));
@@ -2044,7 +2049,7 @@ hq('orderUnified', (el) => {
   const v = uniView();
   if (!v) return el.replaceChildren(mk('li', 'hq-empty', '자료 미수집'));
   if (!v.items.length) return el.replaceChildren(mk('li', 'hq-empty', '진행 중이거나 최근에 끝난 지시가 없습니다.'));
-  const FLAG = { drift: '원장과 큐 상태가 다름', no_ledger: '원장 기록 없음', issue_mismatch: '이슈 번호 불일치', ledger_unverified: '원장 미검증' };
+  const FLAG = { drift: '원장과 큐 상태가 다름', no_ledger: '원장 기록 없음', issue_mismatch: '이슈 번호 불일치', ledger_unverified: '원장 미검증', dup_suspect: '같은 글 지시 중복 의심' };
   el.replaceChildren(...v.items.slice(0, 30).map((i) => {
     const li = mk('li'), top = mk('div', 'top');
     top.append(mk('b', null, String(i.status || i.state || '')), mk('span', 'hq-small', fmtT(i.at) + ' 접수' + (i.updated && i.updated !== i.at ? ' · ' + fmtT(i.updated) + ' 갱신' : '') + ' · ' + String(i.source || '')));
@@ -2422,6 +2427,16 @@ const prov = (src, kind, ids) => {
   return f;
 };
 const goBtn = (label, view) => { const b = mk('button', 'ds-more', label + ' →'); b.type = 'button'; b.onclick = () => { setView(view); window.scrollTo(0, 0); }; return b; };
+// 전체 로드맵 KPI 보조 문구: 큰 숫자 = 프로젝트 진행률 평균. 항목 전체 비율이 다르면 같이 적어 두 숫자가 엇갈려 보이지 않게 (12-18 야간 04)
+const rmSub = () => { const rows = dget('roadmap'); if (!rows || !rows.length) return '프로젝트 평균 (작업량 아님)';
+  const d = rows.reduce((s, r) => s + (Number(r.done) || 0), 0), t = rows.reduce((s, r) => s + (Number(r.total) || 0), 0);
+  return t ? '프로젝트 평균 · 항목 전체 ' + Math.round(100 * d / t) + '% (' + d + '/' + t + ', 작업량 아님)' : '프로젝트 평균 (작업량 아님)'; };
+// 경보 '승인 N일째 대기 — #번호' 는 build.py(A2 고정)가 제목 글자로 판정. 승인 목록(공통 모델)이 그 PR 을 대표 대기가 아닌 종류로 나누면 그 사실을 같은 줄에 적는다
+const AQ_NOT_CEO = { gpt: '🟠 GPT 검토', prior: '🔵 선행·초안', auto: '🟣 자동 실행', external: '⚪ 외부·권한', none: '대기 없음' };
+const alertAqNote = (a) => { const m = /승인 \d+일째 대기.*#(\d+)/.exec(String(a.text)); if (!m) return '';
+  const v = aqView(); if (!v || !v.rows) return '';
+  const r = v.rows.find((x) => String(x.repo) === String(a.repo) && Number(x.number) === Number(m[1]));
+  return r && AQ_NOT_CEO[r.wait] ? ' (승인 목록 분류: ' + AQ_NOT_CEO[r.wait] + ' — 대표 결정 대기 아님)' : ''; };
 const unknownCost = () => { const c = dget('costs'); if (!c) return null; const m = c.reduce((a, r) => (r.month > a ? r.month : a), ''); return c.filter((r) => r.month === m).reduce((s, r) => s + (Number(r.unknown_records) || 0), 0); };
 
 // ---- 문제 목록 (운영 상태 띠와 긴급 카드가 같이 씀) ----
@@ -2429,7 +2444,7 @@ const issues = () => {
   const out = [];  // {lv:'bad'|'warn', text, meta, view}
   const al = dget('alerts');
   const alertRepos = new Set();
-  if (al) for (const a of al) { alertRepos.add(String(a.repo)); out.push({ lv: /빨강|유출|만료|실패/.test(a.text) ? 'bad' : 'warn', text: String(a.repo) + ' — ' + String(a.text).split(' — ').slice(0, 2).join(' — '), meta: String(a.kind || '경보'), view: 'summary' }); }
+  if (al) for (const a of al) { alertRepos.add(String(a.repo)); out.push({ lv: /빨강|유출|만료|실패/.test(a.text) ? 'bad' : 'warn', text: String(a.repo) + ' — ' + String(a.text).split(' — ').slice(0, 2).join(' — ') + alertAqNote(a), meta: String(a.kind || '경보'), view: 'summary' }); }
   const runs = dget('runs');
   if (runs) for (const r of runs) if ((r.state === '빨강' || r.state === '노랑') && !alertRepos.has(String(r.repo))) out.push({ lv: r.state === '빨강' ? 'bad' : 'warn', text: String(r.repo) + ' — ' + String(r.note), meta: '실행 신호등', view: 'summary' });
   const lk = dget('leaks'), l0 = lk && lk[0];
@@ -2472,7 +2487,7 @@ hq('dsKpis', (el) => {
     kpi('승인 대기 PR', wait ? [String(wait.length), '개'] : ['모름'], wait == null ? 'na' : wait.length ? 'warn' : '', wait == null ? 'PR 자료 없음' : stuck ? '4일 넘음 ' + stuck + '개' : '4일 넘은 것 없음', 'approve'),
     kpi('오늘 할 일 (너)', todo == null ? ['모름'] : [String(todo), '개'], todo == null ? 'na' : todo ? 'warn' : '', '날짜 지났거나 "지금"', 'approve'),
     kpi((month ? Number(String(month).slice(5)) + '월 ' : '') + 'AI 비용', tot == null ? ['모름'] : [usd(tot), cu.any ? '+ 모름' : ''], tot == null ? 'na' : cu.any ? 'warn' : '', (() => { const lim = unitsData().reduce((a, u) => a + (u.parent === 'hq' && u.monthly_limit > 0 ? Number(u.monthly_limit) : 0), 0); return (lim ? '부서 한도 합 ' + usd(lim) + ' · ' : '') + (cu.any ? '미확인: ' + cu.text : '기록된 것만'); })(), 'cost'),
-    kpi('전체 로드맵', rm == null ? ['모름'] : [rm + '%'], rm == null ? 'na' : '', '완료 항목 비율 (작업량 아님)', 'road'));
+    kpi('전체 로드맵', rm == null ? ['모름'] : [rm + '%'], rm == null ? 'na' : '', rmSub(), 'road'));
 });
 
 hq('urgent', (el) => {
