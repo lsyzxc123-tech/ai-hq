@@ -20,6 +20,11 @@ Claude → GPT 요청(보관함 reports/*-claude-*.md, hq-bridge from claude·to
   python prototype/bridge/gpt_wake.py due <보관함 폴더>              # JSON: due·exhausted·busy·cooldown·shallow (쓰기 없음)
   python prototype/bridge/gpt_wake.py claim <보관함 폴더> <id>...     # 표식 push 선점 → 성공하면 PR 용 메모 글 출력 (전용 깨끗한 복제본·main)
   python prototype/bridge/gpt_wake.py notified <보관함 폴더> <id>...  # exhausted 를 대표에게 알린 뒤 표식에 시각 기록(push)
+  python prototype/bridge/gpt_wake.py precheck <보관함 폴더> reports/<이름>.md <로컬 파일>  # 요청 머지 전: 새 경로·새 id 인지 (쓰기 없음)
+
+12-18 보완(야간 격리 시험): 얕은 복제 경계 밖 메모·at 깨진 표식이 cooldown 을 영구히 켜지 않게 git 시각 상한 사용,
+파일 분류는 이름 앞 YYYY-MM-DD-gpt-/claude- 로, 표식에 claim nonce, push 응답 유실이면 원격 확인, 실패 뒤 새 파일 정리,
+같은 id 여러 요청은 conflict 로 드러냄, 옛 메모로만 깨운 id 도 notified 기록.
 """
 import argparse
 import json
@@ -39,10 +44,13 @@ MAX_IDS = 20        # 메모 하나에 넣을 id 상한
 KST = timezone(timedelta(hours=9))
 WAKE_GLOB = "*-claude-gpt-wake-*.md"
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,120}$")
+GPT_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-gpt-")        # 이름 안 아무 데나 '-gpt-' 가 아니라 날짜 바로 뒤
+CLAUDE_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-claude-")
 
 
-def _added_at(folder, rel, git="git"):
-    """main 에 처음 추가된 커밋 시각(UTC). 못 읽거나, 얕은 복제의 경계 커밋(진짜 추가 시각을 모름)이면 None."""
+def _added_at(folder, rel, git="git", upper=False):
+    """main 에 처음 추가된 커밋 시각(UTC). 못 읽거나, 얕은 복제의 경계 커밋(진짜 추가 시각을 모름)이면 None.
+    upper=True 면 경계 커밋이어도 그 시각을 돌려준다 = 실제 추가 시각의 상한(그보다 늦게 추가됐을 수 없음). cooldown 판단용."""
     try:
         p = subprocess.run([git, "-C", str(folder), "log", "--diff-filter=A", "--format=%H %cI", "--", rel],
                            capture_output=True, text=True, timeout=30)
@@ -60,7 +68,7 @@ def _added_at(folder, rel, git="git"):
         sp = sp if sp.is_absolute() else Path(folder) / sp
         if sp.exists():
             shallow = set(sp.read_text().split())
-    if sha in shallow:
+    if sha in shallow and not upper:
         return None
     t = bridge._time(at)
     return t.astimezone(timezone.utc) if t else None
@@ -82,8 +90,10 @@ def _marker(text):
     return ids, t, [x for x in notes if x]
 
 
-def marker_text(bid, now):
-    return f"# GPT 깨우기 표식 (지우지 않음)\n\nwake_for: {bid}\nat: {now.astimezone(timezone.utc).isoformat()}\n"
+def marker_text(bid, now, nonce=None):
+    import uuid
+    return (f"# GPT 깨우기 표식 (지우지 않음)\n\nwake_for: {bid}\nat: {now.astimezone(timezone.utc).isoformat()}\n"
+            f"claim: {nonce or uuid.uuid4().hex}\n")
 
 
 def _shallow(folder, git="git"):
@@ -94,9 +104,17 @@ def _shallow(folder, git="git"):
     return p.stdout.strip() == "true" if p.returncode == 0 else None
 
 
-def scan(folder, now, added_at=_added_at):
-    """→ dict(due, exhausted, busy, cooldown, unknown). 판정만, 쓰기 없음."""
+def _upper_default(folder, rel):
+    return _added_at(folder, rel, upper=True)
+
+
+def scan(folder, now, added_at=_added_at, upper_at=None):
+    """→ dict(due, exhausted, busy, cooldown, unknown, conflict, woken_at). 판정만, 쓰기 없음.
+    upper_at(folder, rel) = 추가 시각 상한(얕은 복제 경계 허용). 깨우기 기록(표식·메모)의 시각을 모를 때 cooldown 용으로만 쓴다.
+    그것도 모르면 지금(가장 보수적) — 단 그 기록 하나가 모든 깨우기를 영구히 막지 않게 상한을 먼저 본다."""
     folder = Path(folder)
+    if upper_at is None:
+        upper_at = _upper_default if added_at is _added_at else added_at
     rep = folder / "reports"
     requests, replied, woken, wake_times, gpt_times, unknown = {}, set(), {}, [], [], []
     where = {}
@@ -106,8 +124,9 @@ def scan(folder, now, added_at=_added_at):
             ids, t, notes = _marker(f.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             continue
-        if t is None or t > now:
-            t = now  # 시각을 모르거나 미래면 방금 깨운 것으로 본다 (더 깨우지 않는 쪽)
+        if t is None or t > now:  # at 이 깨졌거나 미래 → 표식 파일이 main 에 들어온 git 시각(상한), 그것도 모르면 지금
+            g = upper_at(folder, f"wakes/{f.name}")
+            t = g if g is not None and g <= now else now
         wake_times.append(t)
         for i in ids:
             woken[i] = min(woken.get(i, t), t)
@@ -122,21 +141,22 @@ def scan(folder, now, added_at=_added_at):
         if f.match(WAKE_GLOB):
             t = added_at(folder, rel)
             ids = _wake_ids(text)
-            if t is None:
-                t = now  # 시각을 모르면 방금 깨운 것으로 본다 (더 깨우지 않는 쪽)
+            if t is None:  # 얕은 복제 경계 밖 메모 = 경계 커밋 시각보다 앞 → 상한으로. 모르면 지금(더 깨우지 않는 쪽)
+                g = upper_at(folder, rel)
+                t = g if g is not None and g <= now else now
             wake_times.append(t)
             for i in ids:
                 woken[i] = min(woken.get(i, t), t)
             continue
         m = bridge.parse(text)
-        if "-gpt-" in f.name:
+        if GPT_NAME.match(f.name):
             if m and m.get("from") == "gpt" and m.get("reply_to"):
                 replied.add(m["reply_to"])
             t = added_at(folder, rel)
             if t is not None:
                 gpt_times.append(t)
             continue
-        if "-claude-" not in f.name or not m:
+        if not CLAUDE_NAME.match(f.name) or not m:
             continue
         if m.get("from") != "claude" or m.get("to") != "gpt" or m.get("kind") not in ("task", "review"):
             continue
@@ -167,8 +187,10 @@ def scan(folder, now, added_at=_added_at):
     if busy or cooldown:
         due = []
     paths = {i: where[i] for i in set(due) | set(exhausted) if i in where}
+    conflict = sorted(i for i, t in requests.items() if t is None)  # 같은 id 여러 요청 = 깨우지도 알리지도 않음 → 드러내기
     return {"due": due, "exhausted": exhausted, "busy": busy, "cooldown": cooldown, "unknown": unknown,
-            "shallow": _shallow(folder), "paths": paths}
+            "shallow": _shallow(folder), "paths": paths, "conflict": conflict,
+            "woken_at": {i: woken[i].isoformat() for i in exhausted}}
 
 
 PATH_RE = re.compile(r"reports/[A-Za-z0-9._-]+\.md")
@@ -197,6 +219,25 @@ def _git_runner(folder, git):
     return run
 
 
+def _landed(run, ok, mine, files, git, folder):
+    """push 응답만 사라진 경우: 원격 main 이 내 커밋이거나 그 후손이고, 원격 최신 tree 의 각 파일이 내가 쓴 글(nonce 포함)과 같을 때만 성공."""
+    if run("fetch", "-q", "origin", "main").returncode != 0:
+        return False
+    head = ok("rev-parse", "FETCH_HEAD")
+    if not head:
+        return False
+    if head != mine and run("merge-base", "--is-ancestor", mine, head).returncode != 0:
+        return False
+    for rel, (text, _new_only) in files.items():
+        try:  # 바이트로 비교(한글 표식이 로캘 디코딩에 흔들리지 않게)
+            r = subprocess.run([git, "-C", str(folder), "show", f"{head}:{rel}"], capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if r.returncode != 0 or r.stdout != text.encode("utf-8"):
+            return False
+    return True
+
+
 def _push_files(folder, files, msg, git="git", origin_re=bridge.INBOX_ORIGIN_RE):
     """files = {상대경로: (글, 새 파일만 허용?)}. 전용 깨끗한 복제본·main·최신 원격 위에서만 커밋 → non-force push.
     거절·실패면 로컬 커밋을 되돌리고 (False, 사유). 다른 세션이 먼저 같은 표식을 올렸으면 여기서 막힌다."""
@@ -218,21 +259,50 @@ def _push_files(folder, files, msg, git="git", origin_re=bridge.INBOX_ORIGIN_RE)
         return False, "HEAD 모름"
     if run("fetch", "-q", "origin", "main").returncode or ok("rev-parse", "FETCH_HEAD") != base:
         return False, bridge.RACE_FETCH
+    created, made_dirs = [], []
+
+    def undo():  # 로컬 커밋 되돌리기 + 이번에 새로 만든 파일·폴더 삭제(추적 안 된 채 남으면 다음 회차가 '깨끗하지 않음'으로 영구 거부)
+        run("reset", "-q", "--hard", base)
+        for c in created:
+            try:
+                c.unlink()
+            except OSError:
+                pass
+        for d in reversed(made_dirs):
+            try:
+                d.rmdir()
+            except OSError:
+                pass
+    # 쓰기 전에 모든 대상 경로·new_only 조건을 먼저 확인 (중간에 멈춰 앞 파일만 남는 일 없게)
     for rel, (text, new_only) in files.items():
         p = folder / rel
         if new_only and p.exists():
             return False, f"이미 있음(다른 세션이 먼저 깨움): {rel}"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8", newline="\n")
-    names = sorted(files)
-    if run("add", "--", *names).returncode or sorted(run("diff", "--cached", "--name-only").stdout.split()) != names \
-            or run("commit", "-q", "-m", msg).returncode:
-        run("reset", "-q", "--hard", base)
-        return False, "커밋 실패·바뀐 파일이 예상과 다름"
-    p = run("push", "-q", "--porcelain", "origin", "HEAD:main")
-    if p.returncode != 0 or "[up to date]" in p.stdout:
-        run("reset", "-q", "--hard", base)
-        return False, bridge.RACE_PUSH
+    try:
+        for rel, (text, new_only) in files.items():
+            p = folder / rel
+            for d in reversed(p.parents):
+                if d != folder and folder in d.parents and not d.exists():
+                    d.mkdir()
+                    made_dirs.append(d)
+            if not p.exists():
+                created.append(p)
+            p.write_text(text, encoding="utf-8", newline="\n")
+        names = sorted(files)
+        if run("add", "--", *names).returncode or sorted(run("diff", "--cached", "--name-only").stdout.split()) != names \
+                or run("commit", "-q", "-m", msg).returncode:
+            undo()
+            return False, "커밋 실패·바뀐 파일이 예상과 다름"
+        mine = ok("rev-parse", "HEAD")
+        p = run("push", "-q", "--porcelain", "origin", "HEAD:main")
+        if p.returncode != 0 and mine and _landed(run, ok, mine, files, git, folder):
+            return True, "push 응답은 실패였으나 원격 main 에 내 커밋(nonce 포함 표식 그대로) — 선점 성공"
+        if p.returncode != 0 or "[up to date]" in p.stdout:
+            undo()
+            return False, bridge.RACE_PUSH
+    except BaseException:
+        undo()
+        raise
     return True, "push 성공"
 
 
@@ -251,23 +321,61 @@ def claim(folder, ids, now, added_at=_added_at, git="git", origin_re=bridge.INBO
 
 def mark_notified(folder, ids, now, git="git", origin_re=bridge.INBOX_ORIGIN_RE):
     files = {}
+    woken_at = None
     for i in ids:
         p = Path(folder) / "wakes" / f"{i}.md"
+        if ID_RE.fullmatch(i) and not p.exists():  # 옛 방식 메모로만 깨운 id: 표식이 없어 기록 못 하면 회차마다 같은 알림
+            woken_at = woken_at if woken_at is not None else scan(folder, now).get("woken_at", {})
+            t = bridge._time(woken_at.get(i, ""))
+            if t is None:
+                return False, f"표식 없음·exhausted 아님: {i}"
+            files[f"wakes/{i}.md"] = (marker_text(i, t) + f"notified: {now.astimezone(timezone.utc).isoformat()}\n", True)
+            continue
         if not ID_RE.fullmatch(i) or not p.exists():
             return False, f"표식 없음: {i}"
         files[f"wakes/{i}.md"] = (p.read_text(encoding="utf-8") + f"notified: {now.astimezone(timezone.utc).isoformat()}\n", False)
     return _push_files(folder, files, f"gpt wake notified {','.join(ids)}", git, origin_re)
 
 
+def precheck(folder, rel, text):
+    """요청을 main 에 올리기 전 검사 (쓰기 없음): Claude 이름 규칙·새 경로·main 에 없는 id. → (ok, 사유).
+    같은 id 두 파일이면 깨우기가 그 id 를 영영 건너뛰고(conflict), 기존 경로를 덮으면 앞 요청이 조용히 사라진다."""
+    name = rel[len("reports/"):] if rel.startswith("reports/") else ""
+    if not name or "/" in name or not CLAUDE_NAME.match(name) or not PATH_RE.fullmatch(rel):
+        return False, f"경로가 reports/YYYY-MM-DD-claude-*.md 가 아님: {rel}"
+    if (Path(folder) / rel).exists():
+        return False, f"이미 main 에 있는 경로(덮어쓰면 앞 요청 유실): {rel}"
+    m = bridge.parse(text)
+    bid = (m or {}).get("id", "")
+    if not ID_RE.fullmatch(bid):
+        return False, "hq-bridge id 없음·형식 틀림"
+    for f in sorted((Path(folder) / "reports").glob("*.md")):
+        try:
+            o = bridge.parse(f.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        if o and o.get("id") == bid:
+            return False, f"같은 id 가 이미 있음: {bid} (reports/{f.name}) — 새 id 로"
+    return True, "새 경로·새 id"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("due").add_argument("folder")
+    pc = sub.add_parser("precheck")
+    pc.add_argument("folder")
+    pc.add_argument("path")
+    pc.add_argument("file")
     for name in ("claim", "notified"):
         m = sub.add_parser(name)
         m.add_argument("folder")
         m.add_argument("ids", nargs="+")
     a = ap.parse_args(argv)
+    if a.cmd == "precheck":  # 시각 필요 없음
+        done, why = precheck(a.folder, a.path, Path(a.file).read_text(encoding="utf-8"))
+        print(("통과: " if done else "거부: ") + why, file=sys.stdout if done else sys.stderr)
+        return 0 if done else 2
     now = bridge.trusted_now()
     if now is None:
         print("보류: GitHub 서버 시각을 못 읽었거나 내 시계와 10초 넘게 다름 — 깨우지 않음", file=sys.stderr)
