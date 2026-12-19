@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PATH = ROOT / "registry" / "freezes.json"
 KEYS = {"id", "name", "scope", "since", "until", "release_condition",
         "source_repo", "source_path", "verified_by", "note"}
-OPTIONAL = {"prs"}  # 선택 칸: 동결 대상 PR 을 구조화해 적음 ["저장소#번호", …]. 승인 대기 화면이 읽음
+OPTIONAL = {"prs", "files"}  # 선택 칸: prs = 동결 대상 PR ["저장소#번호", …](승인 대기 화면이 읽음), files = 건드리면 PR 시험이 막는 파일 패턴(tools/freeze_guard.py)
 PR_REF = re.compile(r"^[\w.-]+#\d{1,5}$")
 ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -55,6 +55,11 @@ def check(tbl, root=ROOT, siblings=None):
             continue
         if "prs" in it and not (isinstance(it["prs"], list) and all(isinstance(x, str) and PR_REF.match(x) for x in it["prs"])):
             err.append(f"{i}: prs 는 '저장소#번호' 문자열 목록")
+            continue
+        if "files" in it and not (isinstance(it["files"], list) and it["files"] and all(
+                isinstance(x, str) and x.strip() and not x.startswith("/") and ".." not in x.split("/") and "\\" not in x
+                for x in it["files"])):
+            err.append(f"{i}: files 는 저장소 안 상대 경로·패턴 문자열의 비어 있지 않은 목록")
             continue
         if not ID.match(i) or i in seen:
             err.append(f"{i}: id 형식 또는 중복")

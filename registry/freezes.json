@@ -17,6 +17,7 @@
   },
   {
    "id": "a2-baseline",
+   "files": ["dashboard/discover.py", "dashboard/alerts.py", "dashboard/build.py", "dashboard/runs.py", "dashboard/usage.py", "dashboard/expiry.py", "dashboard/status.py", "dashboard/scorecard.py", "dashboard/registry.py", "hq_core/agenda.py"],
    "name": "A2 그림자 기준선 고정 파일",
    "scope": "discover.DET_FILES 와 그림자 예약 내용·횟수. A2 관련 PR 금지, 해시가 달라지면 PR 시험 실패",
    "since": "2026-12-09",
@@ -26,6 +27,19 @@
    "source_path": "registry/a2_freeze.json",
    "verified_by": "checked",
    "note": "until 은 판정 가능 최소일이라 판정이 늦으면 늘려야 함"
+  },
+  {
+   "id": "a1-c2-evidence-hold",
+   "files": ["hq_core/*.py", "tools/c2_host.py"],
+   "name": "A1 C2 증거 머지 보류",
+   "scope": "A1 서버에 고정한 코드(hq_core/*.py·tools/c2_host.py) 변경 머지. 바꾸면 S3·C3 승인 묶음의 고정 해시가 달라져 서버 증거가 무효(RECHECK)가 됨",
+   "since": "2026-12-17",
+   "until": null,
+   "release_condition": "C3 진입 증거가 뜬 뒤, 또는 묶음 고정을 다시 하기로 대표가 정할 때. 풀려면 이 항목의 files 를 지우는 PR 을 먼저 따로 머지 (그 PR 은 고정 파일을 건드리지 않아야 함)",
+   "source_repo": "ai-hq",
+   "source_path": "roadmap.md",
+   "verified_by": "checked",
+   "note": "PR 시험이 기준 가지(main) 쪽 이 표로 판정하므로 한 PR 안에서 같이 풀 수 없음. 06 r3·07 라우터 패치는 이 보류가 풀린 뒤 한 커밋으로 머지"
   },
   {
    "id": "securities-review-freeze",

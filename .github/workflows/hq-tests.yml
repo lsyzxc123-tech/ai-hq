@@ -24,9 +24,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 }   # 동결 검사가 기준 가지와 비교(git diff base...HEAD)
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with: { python-version: "3.12" }
+      - name: 동결 파일 변경 차단 (PR 만)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python tools/freeze_guard.py "origin/$BASE_REF"
       - name: 전체 시험 + 합성 데모
         run: |
           pip install -q pyyaml==6.0.2 cryptography==43.0.3

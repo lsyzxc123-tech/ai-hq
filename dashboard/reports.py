@@ -43,7 +43,8 @@ def targets(reg=None):
     reg = reg or registry.load()
     out = [(INBOX_REPO, False)]
     for r in registry.repos(reg):
-        if r["name"] != INBOX_REPO and r["status"] in registry.LIVE:
+        # 비공개인데 read: false = 본사가 읽지 않기로 한 저장소(명부). 읽기 권한이 없는 곳을 매번 '못 읽음' 으로 세어 사전 점검이 전체 확인으로 번지는 것을 막는다. 공개 저장소는 토큰 없이 읽히므로 계속 본다(공개 점검)
+        if r["name"] != INBOX_REPO and r["status"] in registry.LIVE and (r["read"] or r["visibility"] == "public"):
             out.append((r["name"], r["visibility"] == "public"))
     return out
 
