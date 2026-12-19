@@ -262,8 +262,8 @@ class Flow:
             self.evidence[job] = out
             if out["status"] == "ok":
                 q.act(claim, "complete", 1, cost=route["estimate"], calls=route["calls"])
-            else:
-                q.act(claim, "retry", cost=0, calls=route["calls"])
+            else:  # 부서가 '거절'(동결·금지·승인 없음 등)로 답하면 다시 해도 같은 답 → 재시도 없이 실패 (retry False)
+                q.act(claim, "retry" if out.get("retry", True) else "fail", cost=0, calls=route["calls"])
             self.tick()
             steps += 1
         return steps
@@ -312,6 +312,8 @@ class Flow:
                 rs = self.q.db.execute("SELECT state FROM jobs WHERE id=?", (rj,)).fetchone()[0]
                 if rs != "succeeded":
                     return "REVIEW_FAILED", self.evidence.get(rj, {}).get("summary", "검토 " + rs)
+            if not ev.get("evidence"):  # 성공이라 했지만 산출물 근거 0 → 완료로 넘기지 않음 (검증 실패)
+                return "REVIEW_FAILED", "산출물(근거) 없음 — 성공 보고만 있고 evidence 0"
             return "DONE", ev.get("summary", "")
         if js == "failed":
             return "FAILED", ev.get("summary", "실패")
@@ -343,7 +345,8 @@ class Flow:
             st, why = self._final_state(r)
             res = self.q.explain(r["job"])["resource"] if r["job"] else None
             row = {"task": tid, "unit": r["unit"], "subject": r["subject"], "grade": r["grade"], "job": r["job"],
-                   "review_job": r["review_job"], "resource": res, "state": st, "reason": why}
+                   "review_job": r["review_job"], "resource": res, "state": st, "reason": why,
+                   "evidence": list(self.evidence.get(r["job"], {}).get("evidence") or []) if r["job"] else []}
             if self.shadow_fn is not None and r["job"]:
                 row["shadow"] = self.shadow_fn(self.q, self.q.explain(r["job"])["task"], self.clock["wall"], res)
             rows.append(row)

@@ -123,8 +123,21 @@ def in_window(silence_min, stale_min, spacing_min, repeat_min):
     return over >= 0 and (over % repeat_min) < window
 
 
+def missed_since(now, prev_run, silence_min, threshold_min, repeat_min):
+    """바로 앞 회차(prev_run)가 이번 주기의 '경보 낼 때'(침묵이 threshold 를 넘은 시점 + repeat 배수)보다 앞이면 True.
+    = 앞 회차는 이번 주기 경보를 낼 수 없었다 → 이번 회차가 낸다. GitHub 예약이 회차를 건너뛰어도(12-15 실측 15%만 정시)
+    창 밖 회차가 계속 QUIET 로 묻히지 않게 한다. prev_run 은 GitHub 실행 기록(상태 파일 아님)에서 온다."""
+    if prev_run is None:
+        return False
+    over = silence_min - threshold_min
+    if over < 0:
+        return False
+    due = now - timedelta(minutes=over % repeat_min)
+    return prev_run < due
+
+
 def run(gh, now, files=None, stale_min=90, one_stale_min=360, spacing_min=360, repeat_min=1440, cooldown=True,
-        require_armed=False, sleep=time.sleep):
+        require_armed=False, sleep=time.sleep, prev_run=None):
     files = files or DEFAULT_FILES
     if not repo_readable(gh, sleep=sleep):
         return "UNKNOWN", 2, {"보관함": ("BAD", None)}, None
@@ -137,7 +150,9 @@ def run(gh, now, files=None, stale_min=90, one_stale_min=360, spacing_min=360, r
     verdict, silence = judge(sides, stale_min, one_stale_min)
     code = {"NOT_ARMED": 0, "OK": 0, "UNKNOWN": 2}.get(verdict)
     if code is None:
-        loud = (not cooldown) or in_window(silence, stale_min if verdict == "ALERT_BOTH" else one_stale_min, spacing_min, repeat_min)
+        threshold = stale_min if verdict == "ALERT_BOTH" else one_stale_min
+        loud = ((not cooldown) or in_window(silence, threshold, spacing_min, repeat_min)
+                or missed_since(now, prev_run, silence, threshold, repeat_min))
         code = 1 if loud else 0
         if not loud:
             verdict += "_QUIET"
@@ -162,6 +177,7 @@ def main(argv=None):
     ap.add_argument("--repeat-min", type=int, default=1440)
     ap.add_argument("--no-cooldown", action="store_true")
     ap.add_argument("--now")
+    ap.add_argument("--prev-run", help="이 감시 워크플로의 바로 앞 실행 시각(ISO, GitHub 실행 기록). 주면 회차 누락에도 주기마다 한 번은 경보")
     a = ap.parse_args(argv)
     if min(a.stale_min, a.one_stale_min, a.spacing_min, a.repeat_min) <= 0 or a.one_stale_min < a.stale_min:
         print("인자 이상: 모두 양수, one-stale-min >= stale-min")
@@ -169,7 +185,8 @@ def main(argv=None):
     now = parse_t(a.now) if a.now else datetime.now(timezone.utc)
     v, code, sides, silence = run(gh_api, now, stale_min=a.stale_min, one_stale_min=a.one_stale_min,
                                   spacing_min=a.spacing_min, repeat_min=a.repeat_min, cooldown=not a.no_cooldown,
-                                  require_armed=a.require_armed)
+                                  require_armed=a.require_armed,
+                                  prev_run=parse_t(a.prev_run) if a.prev_run else None)
     print(message(v, sides, silence))
     return code
 

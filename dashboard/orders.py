@@ -311,6 +311,79 @@ def open_issue_orders(issues, owner=OWNER):
     return sum(1 for it in issues if is_owner_order(it, owner) and it.get("state") == "open")
 
 
+# 흐름 보고(flow/v1, hq_flow.pipeline.Flow.report) → 지시 상태. 순수 매핑 + set_state 한 줄. 승인·실행 권한을 만들지 않는다.
+# 우선순위: 거절 > 실패·막힘·보류 > 승인 대기 > 전부 완료. 진행 중(엔진 상태 대문자 그 밖)이면 None (지시는 처리 중 그대로).
+FLOW_FAIL = ("FAILED", "REVIEW_FAILED", "BLOCKED", "NOT_SUBMITTED", "CANCELLED", "HOLD_UNCERTAIN", "HOLD_BUDGET", "HOLD_DEPENDENCY")
+FLOW_KNOWN = ("DONE", "APPROVAL_REQUIRED", "REJECTED") + FLOW_FAIL
+
+
+def flow_outcome(report):
+    """→ (상태, 답, 추천, 변화) 또는 None(아직 진행 중). 모양이 틀리면 OrderError (모르는 값은 완료로 치지 않음)."""
+    if not isinstance(report, dict) or report.get("schema") != "flow/v1" or not isinstance(report.get("tasks"), list):
+        raise OrderError("흐름 보고 모양이 아님 (flow/v1)")
+    rows = [t for t in report["tasks"] if isinstance(t, dict) and isinstance(t.get("state"), str)]
+    if len(rows) != len(report["tasks"]):
+        raise OrderError("흐름 보고 업무 줄 모양이 틀림")
+    if not rows:
+        return "막힘", "분해 결과 업무가 0건", "지시를 목표·항목 모양으로 다시 보내기", "없음"
+    if any(t["state"] not in FLOW_KNOWN for t in rows):
+        return None
+    n = len(rows)
+    by = {}
+    for t in rows:
+        by.setdefault(t["state"], []).append(t)
+    done = len(by.get("DONE", []))
+    part = f" (일부 성공 {done}/{n})" if 0 < done < n else ""
+    first = lambda states: next((t for s in states for t in by.get(s, [])), None)  # noqa: E731
+    t = first(("REJECTED",))
+    if t:
+        return "막힘", f"승인 거절로 멈춤: {t['task']}{part}"[:240], "거절 사유 확인 뒤 범위를 줄여 다시 지시", f"완료 업무 {done}/{n}"
+    t = first(FLOW_FAIL)
+    if t:
+        why = " ".join(str(t.get("reason") or t["state"]).split())[:120]
+        wait = len(by.get("APPROVAL_REQUIRED", []))
+        return ("막힘", f"{t['state']} {t['task']}: {why}{part}"[:240],
+                "실패 업무만 고쳐 다시 지시" + (f" · 승인 대기 {wait}건은 결정 카드" if wait else ""), f"완료 업무 {done}/{n}")
+    if by.get("APPROVAL_REQUIRED"):
+        ids = ", ".join(t["task"] for t in by["APPROVAL_REQUIRED"])
+        return "승인 필요", f"승인 필요 업무: {ids}{part}"[:240], "채팅 결정 카드에서 승인 또는 거절", f"완료 업무 {done}/{n}"
+    return "완료", f"업무 {n}건 모두 완료", "다음 지시 대기", f"완료 업무 {n}/{n}"
+
+
+def apply_flow_report(oid, report, path=PATH):
+    """흐름 보고를 그 지시에 반영. 보고의 order_id 가 이 지시가 아니면 거부(다른 지시 결과로 완료 방지).
+    → 반영한 상태 또는 None(진행 중이라 그대로)."""
+    if not isinstance(report, dict) or report.get("order_id") != oid:
+        raise OrderError("흐름 보고의 order_id 가 이 지시와 다름")
+    out = flow_outcome(report)
+    if out is None:
+        return None
+    status, reply, rec, change = out
+    set_state(oid, status, format_answer(reply, rec, change), path=path, source="flow")
+    return status
+
+
+def reply_gaps(all_issues, comments_by_issue=None, path=PATH, owner=OWNER):
+    """끝난 도메인 지시 중 회신이 안 가는 것 → [{id, issue, why}] (issue_replies 가 조용히 건너뛰는 경우를 드러냄, 쓰기 없음).
+    why: 'issue_mismatch'(지시 줄 issue 칸 ≠ id 끝 번호) · 'issue_closed'(이슈가 닫혔는데 이 지시의 회신 댓글이 없음).
+    닫힌 이슈는 comments_by_issue[번호] 가 있을 때만 판정한다 (댓글을 못 읽었으면 모름 → 목록에 넣지 않음)."""
+    comments_by_issue = comments_by_issue or {}
+    by_num = {it.get("number"): it for it in all_issues if isinstance(it, dict)}
+    out = []
+    for o in current(path):
+        if o["status"] in OPEN or not isinstance(o.get("issue"), int):
+            continue
+        it = by_num.get(o["issue"])
+        if it is None or not is_owner_order(it, owner):
+            continue
+        if issue_order_id(it) != o["id"]:
+            out.append({"id": o["id"], "issue": o["issue"], "why": "issue_mismatch"})
+        elif it.get("state") != "open" and o["status"] != "취소" and o["issue"] in comments_by_issue \
+                and not already_replied(comments_by_issue[o["issue"]], o["id"], owner):
+            out.append({"id": o["id"], "issue": o["issue"], "why": "issue_closed"})
+    return out
+
+
 STALE_MIN = 30   # 처리 중이 이만큼 넘으면 죽은 회차로 본다
 MAX_REAP = 2     # 되돌리는 건 두 번까지, 그 뒤에도 멈추면 막힘
 

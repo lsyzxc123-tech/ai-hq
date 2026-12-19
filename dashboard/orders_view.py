@@ -83,6 +83,11 @@ def build(order_rows, ledger_rows):
         if r.get("kind") in CHAT_KINDS:  # 채팅 지시의 승인·실행 줄도 같은 ref 로 이어져야 끝난 지시가 '접수'에 멈춰 보이지 않음
             chat_ref.setdefault(r["ref"], []).append(r)
     items = []
+    same = {}  # 같은 글(공백 무시)로 들어온 지시 id 들 — 막지 않고 '중복 의심' 표시만 (다른 이슈로 같은 지시를 두 번 낸 경우)
+    for o in order_rows:
+        key = " ".join(str(o.get("text") or "").split())
+        if key:
+            same.setdefault(key, []).append(o["id"])
     for o in order_rows:
         oid = o["id"]
         tl = sorted(by_ref.get(oid, []), key=lambda r: (r.get("at", ""), RANK.get(r.get("state"), 9), r.get("seq", 0)))
@@ -97,6 +102,8 @@ def build(order_rows, ledger_rows):
             flags.append("no_ledger")
         if n_issue is not None and isinstance(o.get("issue"), int) and o["issue"] != n_issue:
             flags.append("issue_mismatch")
+        if len(same.get(" ".join(str(o.get("text") or "").split()), [])) > 1:
+            flags.append("dup_suspect")
         title = " ".join(str(o.get("text") or "").split())[:TITLE_MAX]
         items.append({"id": oid, "issue": o.get("issue", n_issue), "title": title, "status": o["status"], "state": want,
                       "at": o.get("at", ""), "updated": o.get("updated", ""), "source": o.get("source", ""),
