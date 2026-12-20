@@ -643,6 +643,10 @@ class Gate:
             raise CostBlocked("no approval id: every paid call needs a granted, unexpired approval (silence is not approval)")
         if est > MAX_CALL_MICRO:
             raise CostBlocked("estimate above the per-call limit; a human decision is needed")
+        # Orphans are swept in their OWN committed transaction first: a refusal below (Busy, cap, freeze) rolls this
+        # reservation's transaction back, and with it a sweep done inside it. The orphan then stayed RESERVED for ever,
+        # never showed as PENDING or stale, and `reconcile` (PENDING only) could not settle it.
+        self.sweep()
         with self._tx() as t:
             self._check_clock(t.now)
             self._sweep(t.now)
@@ -844,6 +848,7 @@ class Gate:
         actual = to_micro(actual_usd, name="actual", allow_zero=True)
         with self._tx() as t:
             self._signed("reconcile", (call_id, actual), signature)
+            self._sweep(t.now)          # a reservation whose lease ran out is PENDING for the human who settles it (no separate step)
             r = self.db.execute("SELECT project, est_micro FROM calls WHERE call_id=? AND state='PENDING'", (call_id,)).fetchone()
             if r is None:
                 raise CostBlocked("no PENDING call with this id")
