@@ -37,7 +37,7 @@ ENTRY = {
     "refused": {"submit", "issue_approval", "resume", "cancel", "request_cancel", "add_dependency", "resume_clock",
                 "register", "adopt_anchor"},
     "executor": {"claim", "act", "heartbeat", "drain", "recover", "run_synthetic", "purge_workers"},  # 등록된 실행기·임대만
-    "safe": {"kill", "halt_clock", "close"},  # 멈추는 방향만
+    "safe": {"kill", "halt_clock", "mark_restore", "close"},  # 멈추는 방향만 (mark_restore: 정지+재개 때 대기 일 보류)
     "read": {"budget", "blame_summary", "circuit_alerts", "clock_status", "explain", "links", "reports", "select", "verify_audit",
              "worker_status", "retention_report", "evaluate", "request_args", "route_args", "transaction"},
 }

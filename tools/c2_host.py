@@ -51,7 +51,8 @@ SCOPE = {   # result kind -> checks it must contain, all PASS (dashboard/gates.p
     "preflight": PREFLIGHT_CHECKS,
     "keys": ("key_unreadable", "key_owner", "control_db_readonly", "signing_env_absent"),
     "drill": ("stop", "jobs", "halt", "snapshot", "claims_halted", "protect"),
-    "restore": ("restored_integrity", "restored_halted", "resumed", "running_not_rerun", "approval_revoked", "protect"),
+    "restore": ("restored_integrity", "restored_halted", "resumed", "running_not_rerun", "pending_held", "approval_revoked",
+                "protect"),
     "soak": ("duration", "jobs", "crash_recovered", "memory", "protect"),
     "reboot": ("previous_soak", "boot_changed", "restart_halted", "protect"),
     "suite": ("suite", "protect"),
@@ -466,7 +467,9 @@ def restore(data, protect, commit, expect, cfg=None):
         try:
             okay = r.db.execute("PRAGMA integrity_check").fetchone()[0]
             self_detected = r.clock_status()["halted"] is not None          # informational until G-P2-RESTORE
-            r.halt_clock("c2-restored")                                      # runbook: halt before any worker
+            # runbook: declare the restore before any worker. mark_restore (not halt_clock): the copy may already be halted
+            # (restart), and only a recorded restore makes the approved resume hold the waiting jobs (06, GPT r2 조건)
+            r.mark_restore("c2-restored")
             out = [_check("restored_integrity", okay == "ok", "무결성 " + okay),
                    _check("restored_halted", r.claim(w) is None and r.clock_status()["halted"] is not None,
                           "복원 뒤 운영자 정지가 유지됨 (새 작업 안 받음, 자체 감지 %s)" % ("됨" if self_detected else "안 됨"))]
@@ -480,6 +483,10 @@ def restore(data, protect, commit, expect, cfg=None):
             out.append(_check("resumed", resumed, "안정 뒤 승인된 재개"))
             st = r.db.execute("SELECT state FROM jobs WHERE id=?", (running[0],)).fetchone()[0]
             out.append(_check("running_not_rerun", st == "blocked", "스냅샷 때 실행 중이던 작업 → %s" % st))
+            waiting = r.db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','retry_wait')").fetchone()[0]
+            held_n = r.db.execute("SELECT count(*) FROM jobs WHERE request_key IN ('r-2','r-3') AND state='blocked'").fetchone()[0]
+            out.append(_check("pending_held", resumed and waiting == 0 and held_n == 2,
+                              "복원 뒤 대기 작업 %d건 보류(자동 실행 0, 남은 대기 %d)" % (held_n, waiting)))
             out.append(_check("approval_revoked", not r.resume("c2-appr", held[0], held[2]),
                               "복원 전 승인 재사용 거부"))
         finally:

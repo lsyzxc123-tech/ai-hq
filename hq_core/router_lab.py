@@ -27,7 +27,7 @@ COST_TOLERANCE = 0.10                         # among available picks within thi
 
 
 Res = namedtuple("Res", "id kind caps quality max_risk data_max cost_per_call latency_ms calls_per_window window_ms "
-                 "approved needs_approval model effort", defaults=(1000, 10**6, 3_600_000, True, False, "", ""))
+                 "approved needs_approval model effort provider", defaults=(1000, 10**6, 3_600_000, True, False, "", "", ""))
 # kind: deterministic | subscription | api; quality 1..5; max_risk 1..3; data_max 0..2; cost in micro-USD
 
 
@@ -71,6 +71,8 @@ def why_not(res, tk, task, calls):
     """Same eligibility as Router._fits plus paid filter; None = may take the task."""
     if not res.approved:
         return "not approved"
+    if res.kind == "api" and res.cost_per_call == 0:
+        return "cost unverified"
     if not tk.caps <= res.caps:
         return "missing capability"
     if res.quality < task["quality"]:
@@ -126,8 +128,10 @@ def baseline_rank(book, resources, tks, task, now, allow_paid):
     return [r for _, r in out], calls
 
 
-def lab_rank(book, resources, tks, task, now, allow_paid, exclude=frozenset(), calls=None):
-    """Ordered plan: [(resource, info)], best first, then the fallback chain. Empty list = nothing eligible."""
+def lab_rank(book, resources, tks, task, now, allow_paid, exclude=frozenset(), calls=None, independent_of=frozenset()):
+    """Ordered plan: [(resource, info)], best first, then the fallback chain. Empty list = nothing eligible.
+    independent_of: providers that may not take this task (an independent review never goes back to the
+    implementer's provider). Unlike `exclude` this never falls back: no independent resource = empty list."""
     tk = tks[task["kind"]]
     calls = tk.base_calls * task["difficulty"] if calls is None else calls   # explicit calls: caller knows the real size
     el = [r for r in resources if why_not(r, tk, task, calls) is None and (allow_paid or r.cost_per_call == 0)]
@@ -135,6 +139,8 @@ def lab_rank(book, resources, tks, task, now, allow_paid, exclude=frozenset(), c
         el = [r for r in el if r.kind == "deterministic"]
     # escalation: a resource that already failed THIS task is not asked again while another eligible one remains
     el = [r for r in el if r.id not in exclude] or el
+    if independent_of:
+        el = [r for r in el if r.provider and r.provider not in independent_of]   # unknown provider = not independent
     exp = book.explored.get(task["kind"], [0, 0])
 
     band = band_of(task)

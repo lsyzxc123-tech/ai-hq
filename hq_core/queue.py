@@ -582,7 +582,9 @@ class Queue:
 
     def halt_clock(self, reason):
         """Operator halt, e.g. after restoring the DB from a backup or a VM snapshot: these roll the
-        state back without any clock evidence, so the operator must halt before workers start."""
+        state back without any clock evidence, so the operator must halt before workers start.
+        For a restore use mark_restore instead: it records the cause even when the queue is already halted,
+        and only a recorded restore makes the next resume hold waiting work."""
         identifier(reason)
         with self.transaction():
             now = self._now()
@@ -593,6 +595,30 @@ class Queue:
                 self._clock_log(now, "halt", "manual:" + reason)
                 return True
             return False
+
+    def mark_restore(self, reason):
+        """Record that this DB was restored from an older copy (backup, VM snapshot, copy to a new host).
+
+        Call it after the copy is in place and before any worker starts. Unlike halt_clock it also works when
+        the queue is already halted (a copy moved to a new host is first seen as 'restart'), so the restore
+        cause is never lost to an earlier halt. The mark stays until the next approved resume, which then
+        holds every waiting job (see resume_clock): nothing in the copy tells a job that never ran from one
+        that finished after the copy was taken.
+        """
+        identifier(reason)
+        with self.transaction():
+            now = self._now()
+            if not self.guard:
+                raise ValueError("clock guard disabled")
+            self.db.execute("UPDATE clock_guard SET halted='manual:restore',stable_since=NULL WHERE id=1 AND halted IS NULL")
+            self._clock_log(now, "restore", reason)
+            return True
+
+    def _restore_since_resume(self):
+        """True when a restore was seen (anchor) or declared (mark_restore) since the last approved resume."""
+        last = self.db.execute("SELECT coalesce(max(id),0) FROM clock_log WHERE kind='resume'").fetchone()[0]
+        return self.db.execute("""SELECT 1 FROM clock_log WHERE id>? AND (kind='restore'
+            OR (kind='halt' AND detail IN ('restore','anchor lost'))) LIMIT 1""", (last,)).fetchone() is not None
 
     def resume_clock(self, request):
         """Approved resume after a clock anomaly. Returns False unless halted and stable long enough.
@@ -620,6 +646,15 @@ class Queue:
         for row in rows:
             self._release(row, "cancelled" if self._cancel_requested(row["id"]) else "blocked", now,
                           "clock reconcile")
+        pending = []
+        if self._restore_since_resume():
+            # An older copy forgets work that finished after it was taken: its request keys and results went back
+            # with it, so a job that already ran (and had its external effect) is 'queued' again. Nothing in the
+            # copy tells those apart, so after a restore no waiting job runs by itself: each needs the usual
+            # versioned approval once a human has checked the outside record (ledger, target system).
+            pending = self.db.execute("SELECT * FROM jobs WHERE state IN ('queued','retry_wait') ORDER BY id").fetchall()
+            for row in pending:
+                self._release(row, "blocked", now, "restore reconcile")
         revoked = self.db.execute("UPDATE approvals SET consumed=2 WHERE consumed=0").rowcount
         now = g["wall_ms"]
         self.db.execute("UPDATE clock_floor SET last_ms=?", (now,))
@@ -629,7 +664,7 @@ class Queue:
         self.db.execute("""UPDATE clock_guard SET halted=NULL,stable_since=NULL,
             ref_offset=wall_ms-mono_ms,ref_mono=mono_ms WHERE id=1""")
         self._clock_log(now, "resume", json.dumps({"request": request, "was": g["halted"], "reconciled": len(rows),
-                                                   "revoked": revoked}, separators=(",", ":")))
+                                                   "held": len(pending), "revoked": revoked}, separators=(",", ":")))
         if self.anchor is not None:      # the only way the anchor moves back: an approved resume of a halted queue
             self._anchor_write(self._anchor_position())
         return True

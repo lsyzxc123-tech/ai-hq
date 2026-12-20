@@ -206,6 +206,8 @@ class Router(Controller):
             return "unknown task kind"
         if not res["approved"]:
             return "not approved"
+        if res["kind"] == "api" and res["cost_per_call"] == 0:
+            return "cost unverified"  # a metered row with no price is never 'free' (BLOCKED_COST_UNVERIFIED)
         if not set(json.loads(kind["capabilities"])) <= set(json.loads(res["capabilities"])):
             return "missing capability"
         if res["quality"] < task["quality"]:
