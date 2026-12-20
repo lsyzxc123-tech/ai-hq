@@ -32,8 +32,11 @@ class Real(unittest.TestCase):
     def test_real_table_has_a1_and_a2_guard(self):
         items = {i["id"]: i for i in freezes.load()["items"]}
         self.assertEqual(items["a2-baseline"]["files"], list(discover.DET_FILES))  # 표와 감지 코드 목록이 어긋나면 안 됨
-        self.assertIn("hq_core/*.py", items["a1-c2-evidence-hold"]["files"])
-        self.assertIn("tools/c2_host.py", items["a1-c2-evidence-hold"]["files"])
+        # 12-20 대표 승인: 합본(queue·router·router_lab·c2_host)만 일시 해제, 나머지 hq_core 는 계속 차단
+        hold = items["a1-c2-evidence-hold"]["files"]
+        self.assertIn("hq_core/integrity.py", hold)
+        for f in ("hq_core/queue.py", "hq_core/router.py", "hq_core/router_lab.py", "tools/c2_host.py"):
+            self.assertNotIn(f, hold)
 
     def test_real_table_valid(self):
         self.assertEqual(freezes.check(freezes.load())[0], [])
