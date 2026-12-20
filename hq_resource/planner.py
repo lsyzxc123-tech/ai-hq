@@ -35,6 +35,8 @@ def _fits(res, t):
     """router._fits 와 같은 순서·같은 이유 문구."""
     if not res["approved"]:
         return "not approved"
+    if res["kind"] == "api" and res["cost_per_call"] == 0:
+        return "cost unverified"
     if not set(t["caps"]) <= set(res["caps"]):
         return "missing capability"
     if res["quality"] < t["quality"]:
