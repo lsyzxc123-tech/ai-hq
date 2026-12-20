@@ -337,7 +337,7 @@ def mark_notified(folder, ids, now, git="git", origin_re=bridge.INBOX_ORIGIN_RE)
     return _push_files(folder, files, f"gpt wake notified {','.join(ids)}", git, origin_re)
 
 
-def precheck(folder, rel, text):
+def precheck(folder, rel, text, now=None):
     """요청을 main 에 올리기 전 검사 (쓰기 없음): Claude 이름 규칙·새 경로·main 에 없는 id. → (ok, 사유).
     같은 id 두 파일이면 깨우기가 그 id 를 영영 건너뛰고(conflict), 기존 경로를 덮으면 앞 요청이 조용히 사라진다."""
     name = rel[len("reports/"):] if rel.startswith("reports/") else ""
@@ -349,6 +349,13 @@ def precheck(folder, rel, text):
     bid = (m or {}).get("id", "")
     if not ID_RE.fullmatch(bid):
         return False, "hq-bridge id 없음·형식 틀림"
+    if m.get("from") == "claude" and m.get("to") == "gpt" and m.get("kind") in ("task", "review"):
+        # expires 가 없거나 못 읽으면 scan() 이 그 요청을 unknown 으로 빼서 자동 깨우기·미회신 알림이 영영 안 온다(조용한 유실).
+        exp = bridge._time(m.get("expires", ""))
+        if exp is None:
+            return False, "expires 없음·형식 틀림(시간대 필수) — 없으면 자동 깨우기·미회신 알림 대상에서 빠짐"
+        if exp <= (now or datetime.now(timezone.utc)) + timedelta(minutes=2 * WAIT_MIN):
+            return False, "expires 가 이미 지났거나 너무 가까움 — 깨우기(20분)+알림(20분) 전에 만료됨"
     for f in sorted((Path(folder) / "reports").glob("*.md")):
         try:
             o = bridge.parse(f.read_text(encoding="utf-8"))
