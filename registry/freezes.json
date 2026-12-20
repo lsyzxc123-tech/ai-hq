@@ -30,7 +30,6 @@
   },
   {
    "id": "a1-c2-evidence-hold",
-   "files": ["hq_core/*.py", "tools/c2_host.py"],
    "name": "A1 C2 증거 머지 보류",
    "scope": "A1 서버에 고정한 코드(hq_core/*.py·tools/c2_host.py) 변경 머지. 바꾸면 S3·C3 승인 묶음의 고정 해시가 달라져 서버 증거가 무효(RECHECK)가 됨",
    "since": "2026-12-17",
@@ -39,7 +38,7 @@
    "source_repo": "ai-hq",
    "source_path": "roadmap.md",
    "verified_by": "checked",
-   "note": "PR 시험이 기준 가지(main) 쪽 이 표로 판정하므로 한 PR 안에서 같이 풀 수 없음. 06 r3·07 라우터 패치는 이 보류가 풀린 뒤 한 커밋으로 머지"
+   "note": "대표 12-20 결정 카드(머지 후 S3)로 06 r3+07 합본 한 커밋 머지 승인 → PR 차단(files) 해제. 합본 머지 뒤 S3·C3 고정 해시 재고정과 GPT S3 3회차 검토. 합본 밖 hq_core·c2_host 변경은 계속 보류"
   },
   {
    "id": "securities-review-freeze",
