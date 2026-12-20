@@ -455,7 +455,22 @@ class Regress1218Pure(unittest.TestCase):
         self.assertFalse(gw.precheck(root, "reports/2026-12-16-claude-a-review-request.md", req("T-Z"))[0])  # 경로 덮어쓰기
         self.assertFalse(gw.precheck(root, "reports/2026-12-16-gpt-x.md", req("T-Y"))[0])  # Claude 이름 아님
         self.assertFalse(gw.precheck(root, "reports/2026-12-16-claude-y.md", "블록 없음")[0])
-        self.assertTrue(gw.precheck(root, "reports/2026-12-16-claude-c-review-request.md", req("T-C"))[0])
+        self.assertTrue(gw.precheck(root, "reports/2026-12-16-claude-c-review-request.md", req("T-C"), now=NOW)[0])
+
+    def test_precheck_needs_expires_or_request_falls_out_of_wake(self):
+        """expires 없는 요청은 scan 이 unknown 으로 빼서 깨우기·미회신 알림이 안 온다 → 올리기 전에 막는다."""
+        no_exp = req("T-N").replace("expires: 2026-12-17T21:00+09:00\n", "")
+        self.b.add("2026-12-16-claude-n-review-request.md", no_exp, 300)
+        s = self.b.scan()
+        self.assertEqual((s["due"], s["exhausted"]), ([], []))  # 5시간 지나도 그물 밖(지금 동작 기록)
+        self.assertIn("reports/2026-12-16-claude-n-review-request.md", s["unknown"])
+        root = self.b.root
+        ok, why = gw.precheck(root, "reports/2026-12-16-claude-n2-review-request.md", no_exp.replace("T-N", "T-N2"), now=NOW)
+        self.assertFalse(ok)
+        self.assertIn("expires", why)
+        self.assertFalse(gw.precheck(root, "reports/2026-12-16-claude-n3.md", req("T-N3", expires="없음"), now=NOW)[0])
+        self.assertFalse(gw.precheck(root, "reports/2026-12-16-claude-n4.md", req("T-N4", expires="2026-12-16T12:30+09:00"), now=NOW)[0])  # 30분 뒤 만료
+        self.assertTrue(gw.precheck(root, "reports/2026-12-16-claude-n5.md", req("T-N5"), now=NOW)[0])
 
     def test_marker_has_unique_claim_nonce(self):
         self.assertNotEqual(gw.marker_text("T-A", NOW), gw.marker_text("T-A", NOW))
