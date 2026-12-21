@@ -610,6 +610,11 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 .hq-olist .hq-pill,.hq-limits .hq-pill{white-space:normal;text-align:left;max-width:100%;min-width:0;height:auto;padding-block:6px;overflow-wrap:anywhere}
 .hq .sc th,.hq .sc td{min-width:0;overflow-wrap:anywhere}
 @media (pointer:coarse){.ds-more{min-height:44px;min-width:44px;padding-inline:6px}.hq-fn{min-height:44px}.hq summary{min-height:44px}#approvalQueue .hq-olist .top a{display:inline-flex;align-items:center;min-height:44px}}
+/* 12-21 야간 점검 09 (실자료 기기 4종 자동 점검): 밝은 상태색 위 흰 글자 명암비 1.9~3.2 → 어두운 글자, 목록 제목 링크 터치 영역 17~42px → 44px */
+.hq-st.cur .dot,.hq-here,.hq-tbadge{color:var(--color-bg)}
+.hq-tbadge{white-space:nowrap}  /* 승인 대기 두 자리(13 등)가 '1' 위·'3' 아래로 접혀 아이콘을 가리던 것 */
+@media not (pointer:coarse){.ds-more{min-height:24px}#approvalQueue .hq-olist .top a{display:inline-flex;align-items:center;min-height:24px}}  /* 마우스 화면도 WCAG 2.5.8 최소 24px (터치 화면은 위 44px 규칙) */
+@media (pointer:coarse){.hq-tl li>a,.hq-lamps li b>a,.hq-day li>div>a:first-child,.hq-prs li>div>div>a:first-child,table.stack td>a:first-child{display:inline-flex;align-items:center;min-height:44px;min-width:44px}}
 </style>
 
 <div class='hq'>
@@ -1008,7 +1013,7 @@ dash.calc('over_count', {
   inputs: ['cost_by_project'], fn: (rows) => (rows || []).filter((r) => r.cost_usd > r.limit_usd).length,
 });
 dash.calc('pr_open', { title: '열린 PR 수', inputs: ['prs'], fn: (prs) => prs.length });
-dash.calc('pr_waiting', { title: '승인 대기 PR 수', description: '제목에 「승인」이 있는 열린 PR',
+dash.calc('pr_waiting', { title: '승인 대기 PR 수', description: '대표가 볼 PR: 공통 승인 모델의 대표 결정 + 분류 안 됨 (모델이 없을 때만 제목에 「승인」이 있는 열린 PR)',
   inputs: ['prs'], fn: (prs) => prs.filter((p) => p.waiting_approval === true).length });
 dash.calc('unlisted_count', { title: '명단 밖 저장소 수', description: 'projects.md 에 저장소가 적혀 있지 않은 것',
   inputs: ['repos'], fn: (repos) => repos.filter((r) => r.in_list === false).length });
@@ -2579,7 +2584,8 @@ hq('ceoSplit', (el) => {
         const li = mk('li'), top = mk('div', 't');
         top.append(st7c(it.c, it.ko), document.createTextNode(' '));
         if (String(it.url).startsWith('https://')) { const a = mk('a', null, it.t); a.href = it.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; top.append(a); } else top.append(mk('span', null, it.t));
-        li.append(top, mk('div', 'm', it.m)); ul.append(li);
+        const mm = mk('div', 'm', it.m); top.title = String(it.t); mm.title = String(it.m);  // 폰에서 말줄임(…)된 글 전체를 길게 눌러 볼 수 있게 (12-21 점검 09)
+        li.append(top, mm); ul.append(li);
       }
       box.append(ul);
       if (n > SPLIT_SHOW) box.append(goBtn('외 ' + (n - SPLIT_SHOW) + '건 승인 목록에서', 'approve'));
