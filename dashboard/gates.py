@@ -154,7 +154,7 @@ APPROVALS = INBOX / "approvals" / "signed.jsonl"         # signed approvals, one
 
 
 ENV_NAME = re.compile(r"[a-z0-9][a-z0-9-]{1,40}")
-VERSION = re.compile(r"[0-9a-f]{16}|[0-9a-f]{40}")
+VERSION = re.compile(r"[0-9a-f]{64}|[0-9a-f]{40}|[0-9a-f]{16}")   # 정의 지문(전체 sha256), 커밋, 옛 16자 줄(새로 만들지 않음)
 MAX_DAYS = 90          # a signed approval or attestation lasts at most this long
 
 
@@ -167,7 +167,7 @@ def approval_message(seq, what, at, ref, scope, version, until):
 
 
 def definition_version(item, plan=None):
-    """16-hex digest of what is being approved: the register entry without its moving parts (evidence, status,
+    """Full sha256 (64 hex; a 16-hex cut can be collided by whoever writes both definitions) of what is being approved: the register entry without its moving parts (evidence, status,
     state, approval) plus the files it names (a step's plan, a gate's doc). Any change needs a new approval."""
     body = {k: v for k, v in item.items() if k not in ("evidence", "status", "state", "approval")}
     h = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode())
@@ -180,7 +180,7 @@ def definition_version(item, plan=None):
             h.update((ROOT / path).read_bytes().replace(b"\r\n", b"\n"))
         except OSError:
             h.update(b"missing:" + ref.encode())      # an unreadable named file still changes nothing silently
-    return h.hexdigest()[:16]
+    return h.hexdigest()
 
 
 def _today():

@@ -68,7 +68,7 @@ def sign(private, seq, what, at, ref, scope, version, until):
             or not (scope == "-" or ENV_NAME.fullmatch(scope)) or not VERSION.fullmatch(version) \
             or not DATE.fullmatch(until) or not 0 <= _days(at, until) <= gates.MAX_DAYS:
         raise SystemExit("seq 1 이상, at·until YYYY-MM-DD(until ≥ at, 최대 90일), ref cmsg_…, what, scope(환경 이름 또는 -), "
-                         "version(16 또는 40자리 지문) 필수")
+                         "version(64 또는 40자리 지문) 필수")
     if _shared_place(private):
         raise SystemExit("개인 키가 저장소·보관함 안에 있음 — 옮기고 다시")
     k = serialization.load_pem_private_key(Path(private).read_bytes(), password=None)
