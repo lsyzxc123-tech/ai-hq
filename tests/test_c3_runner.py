@@ -399,6 +399,87 @@ class Runs(Base):
         self.assertEqual(r.tick().status, "REPORTED")
         self.assertEqual(F._trace(self.root)["violations"], [])
 
+    # ---- settle 막다른 길 재발 방지 (night-1220b 03: 열린 시도의 작업이 blocked·failed 가 아닌 네 가지) ----
+    class _Killed(BaseException):
+        """kill -9 대역: tick 안의 except Exception 이 삼키지 못하고 그대로 빠져나간다."""
+
+    def _open_attempt(self, r):
+        rows = list(R.ShadowLedger.open_attempts(R.ledger.read(self.root / F.LEDGER)))
+        self.assertEqual(len(rows), 1, rows)
+        return rows[0]["attempt"]
+
+    def _job_state(self, r, attempt):
+        job = int(attempt.split("-")[2])
+        return tuple(r.hub.db.execute("SELECT state,attempt FROM jobs WHERE id=?", (job,)).fetchone())
+
+    def _settled_then_work_goes_on(self, r, attempt):
+        r.settle(attempt, "로그 확인, 외부 효과 없음")
+        self.assertEqual(r.tick().status, "REPORTED")
+        t = F._trace(self.root)
+        self.assertEqual(t["violations"], [], t)
+
+    def test_settle_closes_an_attempt_whose_runner_died_with_a_live_then_expired_lease(self):
+        r = self.started()
+        r.tick()                                                       # 1번 = 자체 점검(정상)
+        real_act = r.hub.act
+
+        def act(c, action, *a, **k):
+            if action == "complete":
+                raise self._Killed()                                   # work 를 마치고 complete 전에 죽음
+            return real_act(c, action, *a, **k)
+        r.hub.act = act
+        with self.assertRaises(self._Killed):
+            r.tick()
+        r.hub.act = real_act
+        att = self._open_attempt(r)
+        self.assertEqual(self._job_state(r, att)[0], "running")
+        with self.assertRaisesRegex(R.Halt, "임대가 아직 살아 있음"):    # 살아 있는 임대는 건드리지 않는다
+            r.settle(att, "너무 이름")
+        r.hub.db.execute("UPDATE jobs SET expires=1 WHERE state='running'")  # 30초가 지난 것과 같다
+        r.hub.db.commit()
+        self._settled_then_work_goes_on(r, att)
+
+    def test_settle_closes_an_attempt_whose_job_was_never_given_out(self):
+        r = self.started()
+        r.tick()
+        r.hub.claim = lambda *a, **k: (_ for _ in ()).throw(self._Killed())   # 원장 RUNNING 뒤, 큐가 작업을 내주기 전에 죽음
+        with self.assertRaises(self._Killed):
+            r.tick()
+        del r.hub.claim
+        att = self._open_attempt(r)
+        self.assertEqual(self._job_state(r, att), ("queued", 0))
+        self._settled_then_work_goes_on(r, att)
+
+    def test_settle_closes_an_attempt_the_hub_finished_but_the_ledger_never_ended(self):
+        r = self.started()
+        r.tick()
+        real_ledger_done = r.glue.execute
+
+        def execute(*a, **k):
+            out = real_ledger_done(*a, **k)
+            raise self._Killed()                                       # 큐는 succeeded, 원장 끝 줄 전에 죽음
+        r.glue.execute = execute
+        with self.assertRaises(self._Killed):
+            r.tick()
+        r.glue.execute = real_ledger_done
+        att = self._open_attempt(r)
+        self.assertEqual(self._job_state(r, att)[0], "succeeded")
+        self._settled_then_work_goes_on(r, att)
+
+    def test_settle_refuses_a_job_state_it_does_not_know_and_leaves_the_attempt_open(self):
+        r = self.started()
+        r.tick()
+        r.hub.claim = lambda *a, **k: (_ for _ in ()).throw(self._Killed())
+        with self.assertRaises(self._Killed):
+            r.tick()
+        del r.hub.claim
+        att = self._open_attempt(r)
+        r.hub.db.execute("UPDATE jobs SET state='retry_wait' WHERE state='queued'")
+        r.hub.db.commit()
+        with self.assertRaisesRegex(R.Halt, "닫을 수 있는 상태가 아님"):
+            r.settle(att, "알 수 없는 상태")
+        self.assertEqual(self._open_attempt(r), att)
+
     def test_replay_is_deterministic_and_fixed(self):
         self.assertEqual(R.replay(1, 250), R.replay(1, 250))
         self.assertEqual([R.replay(s, 250) for s in (1, 2, 3)], GOLDEN)
