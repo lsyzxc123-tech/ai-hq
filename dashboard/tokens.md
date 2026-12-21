@@ -20,7 +20,7 @@
 | HQ_DASHBOARD_TOKEN | HQ_DASHBOARD_TOKEN | AI 본사 | ai-hq-dashboard 에 사이트 올리기 | 2027-02-27 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | HQ_DECISION_TOKEN | HQ_DECISION_TOKEN | AI 본사 | 사이트 승인·보류 버튼 | 2027-02-27 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | HQ_INBOX_TOKEN | HQ_INBOX_TOKEN | AI 본사 | 사이트 지시 칸 — ai-hq-inbox 읽고 쓰기 | 2027-03-16 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
-| cron-dispatch | cron-dispatch | AI 본사 | 외부 예약 서비스(이름 UNKNOWN)가 PTA 파이프라인·증권사 엔진 4개 워크플로를 정시에 실행 — Metadata 읽기·Actions 읽기/쓰기 (실제 보관 위치는 외부 서비스, ai-hq Secrets 아님. 12-10 사용자 확인: 생성 12-03·마지막 사용일 UNKNOWN) | 2027-03-16 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
+| cron-dispatch | cron-dispatch | AI 본사 | 외부 예약 서비스(이름 UNKNOWN)가 PTA 파이프라인·증권사 엔진 4개 워크플로를 정시에 실행 — Metadata 읽기·Actions 읽기/쓰기 (실제 보관 위치는 외부 서비스, ai-hq Secrets 아님. 12-10 사용자 확인: 생성 12-03·마지막 사용일 UNKNOWN. 12-16 재발급(노출됐던 옛 값 폐기)·cron-job.org 15개 갱신, 이후 dispatch 정상) | 2027-03-16 | ai-hq Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | STATE_REPO_TOKEN | ais-engine-state | AI 증권사 | ai-securities-engine 이 ai-securities(비공개)를 읽고 씀 | 2027-03-16 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | DASHBOARD_TOKEN | ais-engine-dashboard | AI 증권사 | ai-securities-engine 이 증권사 사이트(ai-securities-dashboard)를 올림 | 2027-03-16 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
 | STATE_READ_TOKEN | ais-engine-read | AI 증권사 | 엔진 PR 시험이 ai-securities(비공개)를 읽기만 함 — Contents 읽기 전용 | 2027-03-16 | ai-securities-engine Settings → Secrets → Actions 에서 같은 이름으로 값 바꾸기 |
