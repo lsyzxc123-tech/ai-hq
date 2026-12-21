@@ -13,3 +13,4 @@
 | 지금 | OCI 백업·점검 1회 (Cloud Shell) | oci-auto-retry | https://github.com/lsyzxc123-tech/oci-auto-retry/blob/main/docs/확보_순서.md |
 | 지금 | 서명 키 만들기 + 저장소 변수 HQ_APPROVER_FP 등록 | ai-hq | https://github.com/lsyzxc123-tech/ai-hq/settings/variables/actions |
 | 12-19 판정 뒤 | #281 (UTC 자정 경계 kick_due, 증권사 score 누락 자동 깨우기가 처음 가능해짐) 승인 여부 — 추천: 판정 뒤. 되돌리기: PR 닫기 | ai-hq | https://github.com/lsyzxc123-tech/ai-hq/pull/281 |
+| 12-21 판정 뒤 | A2 시도 3 재시작 승인 여부 (2차 FAIL: 표본 규칙상 우선순위 적절성 PASS 불가). 초안 project-files night-1220b/01_A2_3차_사전등록_초안.md. 되돌리기: 승인 안 하면 A2 그대로 종료 | ai-hq | 보관함 reports/2026-12-21-a2-attempt2-result.md |
