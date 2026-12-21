@@ -256,7 +256,9 @@ def evaluate(task, now, runs=None, jobs=None, commits=None, out_commits=None, ho
                     continue
                 last = mine[-1]
                 at = _t(last.get("updated_at") or last["created_at"])
-                decided = min(deadline, at + timedelta(minutes=RETRY_GRACE_MIN))
+                # 기한 뒤에 끝난 실패(늦게 뜬 예약 실행이 실패)는 끝난 시각이 판정 시각이다. 기한으로 당겨 적으면 이미 지나간
+                # 회차·아침 요약 창 밖이라 실패 줄이 영영 안 나온다 (그 회차는 '미실행'·'지연'으로만 보였음, 12-20 격자 탐색).
+                decided = at if at > deadline else min(deadline, at + timedelta(minutes=RETRY_GRACE_MIN))
                 if now < decided:
                     continue  # 실패·건너뜀 직후: 재실행·다음 실행이 올 수 있어 기한(또는 30분)까지 판정 보류
                 at = decided  # 경보 창은 판정이 난 시각으로 센다: 실패 시각으로 세면 보류 중에 지나간 회차(아침 요약) 뒤 창에서 빠져 영영 안 나옴
