@@ -1159,7 +1159,7 @@ dash.draw('actions', (el) => {
   lines.push(mk('div', 'parts', tail));
   if (u.moved_public_on) lines.push(mk('div', 'parts', String(u.moved_public_on).slice(5).replace('-', '/') + ' 부터 실행은 공개 저장소(무료)에서 돎 · 그 뒤 비공개 저장소 사용 ' + n(u.used_since || 0) + '분 (0 이어야 정상)'));
   if ((u.unreadable || []).length) lines.push(mk('div', 'parts', '못 읽은 저장소(빠짐): ' + u.unreadable.join(', ')));
-  lines.push(mk('div', 'parts', '비공개 저장소만 셉니다 (공개는 무료). 실행 시간을 더한 추정값 · ' + u.measured_kst + ' KST'));
+  lines.push(mk('div', 'parts', '비공개 저장소만 셉니다 (공개는 무료). 실행 시간을 더한 추정값 [확인 필요] · ' + u.measured_kst + ' KST'));
   row.append(top, track, ...lines);
   el.replaceChildren(row);
 });
@@ -2372,7 +2372,7 @@ const builtAgeH = () => {
   return isFinite(t) ? (Date.now() - t) / 3600e3 : null;
 };
 const STALE_H = 14;  // 게시 신선도 기준 (하루 2번 게시). 개별 자료도 같은 기준으로 따로 판정
-const KINDS = { real: ['real', '실제'], syn: ['syn', '합성'], est: ['est', '추정'], miss: ['miss', '미수집'] };
+const KINDS = { real: ['real', '실제'], syn: ['syn', '합성'], est: ['est', '추정 [확인 필요]'], miss: ['miss', '미수집'] };
 const kstMs = (s) => { const m = /^(\d{4}-)?(\d\d-\d\d) (\d\d:\d\d)/.exec(String(s || '')); if (!m) return null; const y = m[1] || todayKST().slice(0, 5); const t = Date.parse(y + m[2] + 'T' + m[3] + ':00+09:00'); return isFinite(t) ? t : null; };
 // 자료별 상태: 생성 시각(자료 안의 시각 칸, 없으면 게시 시각)과 수집 상태(못 읽은 줄이 섞였는지)를 따로 본다
 const FRESH = {
