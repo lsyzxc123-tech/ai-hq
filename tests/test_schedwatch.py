@@ -318,6 +318,14 @@ class Alerts(unittest.TestCase):
             seen += sw.pick(sw.evaluate(task, now, runs=[r], jobs={}, out_commits=[]), now, summary=summary)
         self.assertTrue(any("FAILED" in f["states"] and f["slot"] == T("2026-12-08T23:47") for f in seen), seen)
 
+    def test_failure_finished_after_deadline_is_reported_with_its_own_time(self):
+        # 기한(22:07+120분=00:07) 뒤에 끝난 실패는 끝난 시각이 판정 시각이다. 기한으로 당겨 적으면 이미 지난 회차로 묻혔다.
+        r = run("2026-12-09T00:20", "failure", dur_min=10)
+        found = sw.evaluate(ENGINE, T("2026-12-09T03:00"), runs=[r], jobs={}, out_commits=[])
+        failed = [f for f in found if "FAILED" in f["states"]]
+        self.assertTrue(failed, states(found))
+        self.assertGreaterEqual(failed[0]["at"], T("2026-12-09T00:30"), failed[0])
+
     def test_heal_retry_failure_left_to_heal(self):
         r = run("2026-12-09T05:50", "failure")
         r["run_attempt"] = 1

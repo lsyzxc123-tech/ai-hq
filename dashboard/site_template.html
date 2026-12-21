@@ -30,6 +30,7 @@ body{margin:0;background:var(--color-bg);color:var(--color-fg);font:14px/1.5 var
 .bar a{color:inherit}
 .bar{position:sticky;top:0;z-index:20;margin:-16px -8px 16px;padding:10px 12px;background:rgba(5,10,20,.88);backdrop-filter:blur(8px);border-bottom:1px solid var(--color-border-line)}
 .bar button{min-height:32px;padding:0 14px;font-size:13px;background:transparent;color:var(--color-fg);border-color:var(--color-border-line)}
+@media (pointer:coarse){.bar button{min-height:44px}}  /* 12-21 점검 09: 잠그기 버튼 터치 영역 32px → 44px */
 .dash-skeleton{color:transparent;background:var(--cds-chart-grid);border-radius:6px}
 </style>
 </head>

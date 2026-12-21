@@ -382,7 +382,7 @@ def render_html(d):
     cat = d["categories"]
     parts = [f"<h1>AI 비용 통합 ({e(d['month'])})</h1>",
              f"<p>장부 합계 <b>{money(d['total_ledger_usd'])}</b> · 기준 시각(UTC) {e(d['cutoff'])} · 생성 {e(d['generated_at'])} · 비용 모름 {d['unknown_records']}건(합계 제외)</p>",
-             "<h2>한도·월말 예상</h2>" + table(["부서", "사용", "한도", "잔여", "%", "월말 예상(추정)", "한도 초과 가능"],
+             "<h2>한도·월말 예상</h2>" + table(["부서", "사용", "한도", "잔여", "%", "월말 예상 [확인 필요]", "한도 초과 가능"],
                                           [[g["name"], money(g["spent_usd"]), money(g["limit_usd"]), money(g["remaining_usd"]), g["pct_of_limit"] if g["pct_of_limit"] is not None else "모름",
                                             "모름" if g["projection"]["projected_high"] is None else f"${g['projection']['projected_low']:.0f}~${g['projection']['projected_high']:.0f}",
                                             "예" if g["projected_over_limit"] else "아니오"] for g in d["groups"]]),
