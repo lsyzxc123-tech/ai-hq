@@ -12,6 +12,7 @@
 - **브랜치 보호 (사용자 12-09 설정)**: main 필수 검사 linux·windows, 관리자 우회 허용(예약 회차 직접 커밋용). 고정 파일 변경 시험 PR #146 → 두 검사 실패·`mergeable_state=blocked` 확인 뒤 닫음.
 - **고정 파일 변경 차단**: `tests/test_a2_freeze.py` 가 `discover.DET_FILES` 해시를 `a2_freeze.json` 의 `det_hash` 와 맞춰 봄 → 고정 파일을 바꾸는 PR 은 필수 시험(linux·windows)에서 실패. 그래도 main 에 들어오면 그림자 회차가 해시를 비교해 **기록하지 않고** 종료 코드 3 + 채팅 한 줄 (기록이 섞여 시도가 망가지는 것을 막음). 되돌리면 같은 시도를 이어 감.
 - **2차 시도: FAIL (12-21 판정).** 14칸 중 12 PASS, 우선순위 적절성·중복률 NOT_RUN — 9번째마다 고정 표본 4개가 모두 새 선택 0개라 우선순위 적절성은 구조적으로 측정 불가였음. 경위 보관함 `reports/2026-12-21-a2-attempt2-result.md`. 3차 사전 등록 = [AUTONOMY_A2_ATTEMPT3](AUTONOMY_A2_ATTEMPT3.md).
+- **3차 시도 (사용자 12-21 승인): 12-22 09:13 KST 회차부터** (`attempt` 3, `attempt_start` 2026-12-22T00:00Z, 같은 `det_hash`). 판정·라벨은 [AUTONOMY_A2_ATTEMPT3](AUTONOMY_A2_ATTEMPT3.md) 대로.
 - 판정: 36회차 + 첫~마지막 간격 12일 → 2차 첫 회차 12-09 09:13 이면 이르면 **12-21 09:13 KST 회차 뒤**. 그 전에 2차 표본 회차 확인 1번.
 - **A2 동안 고정**: `discover.DET_FILES`(discover·alerts·build·runs·usage·expiry·status·scorecard·registry .py, hq_core/agenda.py). 바꾸려면 판정을 끝내거나(active=false), 사용자 재시작 승인 뒤 attempt 를 올리고 history 에 지난 시도를 남긴다.
 
