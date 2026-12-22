@@ -169,9 +169,9 @@
     "kind": "manual"
    },
    "closed": {
-    "verdict": "FAIL",
-    "at": "2026-12-22",
-    "evidence": "확인 못 함: 12-10 회차는 돌았으나(ai-securities 27ed798) 직후 건강검진 '장애'(4814a9c), 같은 날 재실행 ab2c0ac 뒤 '정상'. 항목별(시각·중복·비용·기록 정합성) 확인 기록은 못 찾음"
+    "verdict": "PASS",
+    "at": "2026-12-23",
+    "evidence": "12-22 FAIL 정정(근거를 못 찾았던 것). 보관함 risk/register.md b92aabe(12-11): chart run 48658910231 저장 chart-ai 6e5c7a7·swing run 48664207166 저장 swing-lab 3726bc0, 시각 late=false, 비용 $0.0241, watchdog SUCCESS 2건, 정합성 항목별 기록 + 63b415c(12-11 22:10 KST) 운영 중복 차단 PASS. 범위는 chart·swing 게이트 회차. 증권사 게이트 회차는 gate-run-after-freeze 가 따로 확인(12-10 건강검진 장애 4814a9c 는 별건)"
    }
   },
   {
