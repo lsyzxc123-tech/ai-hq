@@ -18,7 +18,7 @@ class Real(unittest.TestCase):
 
     def test_five_sources_present(self):
         ids = {x["id"] for x in TBL["items"]}
-        for need in ("a2-baseline", "securities-review-freeze", "numleak-pending", "r7-gate-watch", "revenue-ban"):
+        for need in ("a2-baseline", "securities-review-freeze", "r7-gate-watch", "revenue-ban"):
             self.assertIn(need, ids)
 
     def test_memory_sources_never_checked(self):
@@ -44,8 +44,21 @@ class Breaks(unittest.TestCase):
     def test_a2_date_mismatch(self):
         self.assertTrue(self.mut("a2-baseline", since="2026-12-08"))
 
-    def test_numleak_date_mismatch(self):
-        self.assertTrue(self.mut("numleak-pending", until="2026-12-20"))
+    def test_numleak_pending_requires_table_item(self):
+        # numleak-pending 항목은 12-23 종료. 대기 줄이 다시 생기면 동결표 항목도 같이 있어야 한다.
+        import tempfile, json as _j, shutil
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "dashboard").mkdir()
+            f = root / "dashboard" / "numleak_pending.json"
+            f.write_text(_j.dumps({"items": []}), encoding="utf-8")
+            self.assertEqual(freezes._check_numleak([], root), [])
+            f.write_text(_j.dumps({"items": [{"until": "2026-12-30"}]}), encoding="utf-8")
+            self.assertTrue(freezes._check_numleak([], root))
+            it = {"id": "numleak-pending", "until": "2026-12-30"}
+            self.assertEqual(freezes._check_numleak([it], root), [])
+            self.assertTrue(freezes._check_numleak([dict(it, until="2026-12-31")], root))
 
     def test_bad_date_format(self):
         self.assertTrue(self.mut("revenue-ban", until="2027/11/25"))

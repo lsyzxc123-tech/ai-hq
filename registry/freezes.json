@@ -71,18 +71,6 @@
    "note": "원본 '기간 한정 규칙' 칸. 12-09 main c8be3de 에서 읽어 대조"
   },
   {
-   "id": "numleak-pending",
-   "name": "numleak 확인된 위험 경보 쉼",
-   "scope": "공개 엔진 숫자 유출 확정 건의 경보를 날짜까지 쉼. 값 교체는 증권사 동결이 끝난 뒤",
-   "since": "2026-12-09",
-   "until": "2026-12-19",
-   "release_condition": "다음 날부터 미해결이면 경보 자동 재개. 내용이 바뀌면 즉시 경보",
-   "source_repo": "ai-hq",
-   "source_path": "dashboard/numleak_pending.json",
-   "verified_by": "checked",
-   "note": "영구 허용 아님"
-  },
-  {
    "id": "r7-gate-watch",
    "name": "엔진 게이트 변경 보류 (12-10 관측)",
    "scope": "엔진 워크플로 예약 회차 게이트 변경. 관측이 정상이어도 설계 결함은 해결 처리 안 함",
