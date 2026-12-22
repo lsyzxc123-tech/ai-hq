@@ -143,7 +143,11 @@ class FlowOnTwin(unittest.TestCase):
         self.assertIn("APPROVAL_REQUIRED", r["report"]["counts"])
         r2 = run_order("o1", ORDER_APPROVAL, FlowFaults(), approve=("g1.t2",))
         self.assertEqual(bad(r2["invariants"]), {})
-        self.assertNotIn("APPROVAL_REQUIRED", r2["report"]["counts"])
+        # 본 업무 승인은 끝남. S 업무의 독립 검토 승인이 남았으면 보고는 '검토 실패'가 아니라 그 승인 대기로 보인다(12-22 수정).
+        row = next(t for t in r2["report"]["tasks"] if t["task"] == "g1.t2")
+        self.assertNotEqual(row["state"], "REVIEW_FAILED")
+        if row["state"] == "APPROVAL_REQUIRED":
+            self.assertEqual(row["reason"], "독립 검토 사람 승인 대기")
 
     def test_network_zero_is_measured_not_assumed(self):
         """네트워크 0 은 계측: 흐름 전체를 socket 차단 아래서 돌리고 시도 횟수를 센다. 차단기가 실제로 잡는지도 같이 본다."""
