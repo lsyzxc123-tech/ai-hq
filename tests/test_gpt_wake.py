@@ -479,3 +479,42 @@ class Regress1218Pure(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExpiredUnreplied(unittest.TestCase):
+    """회신 없이 만료된 요청이 due·exhausted 어디에도 안 남아 조용히 사라지던 구멍 (12-22 야간 모의)."""
+
+    def setUp(self):
+        self.b = Box()
+        (self.b.root / "wakes").mkdir()
+
+    def tearDown(self):
+        self.b.td.cleanup()
+
+    def test_expired_without_reply_listed_once(self):
+        self.b.add("2026-12-16-claude-a-review-request.md", req("T-A", expires="2026-12-16T02:00+00:00"), 180)
+        self.b.add("2026-12-16-claude-b-review-request.md", req("T-B", expires="2026-12-16T02:00+00:00"), 180)
+        self.b.add("2026-12-16-gpt-b-review.md", reply("T-B"), 150)
+        s = self.b.scan()
+        self.assertEqual(s["expired_unreplied"], ["T-A"])           # 회신 온 T-B 는 아님
+        self.assertEqual(s["due"], [])
+        self.assertIn("T-A", s["paths"])
+        (self.b.root / "wakes" / "T-A.md").write_text(gw.marker_text("T-A", NOW) + f"notified: {NOW.isoformat()}\n",
+                                                      encoding="utf-8")
+        self.assertEqual(self.b.scan()["expired_unreplied"], [])     # 알린 뒤엔 다시 안 뜸
+
+    def test_woken_then_expired_still_reported(self):
+        self.b.add("2026-12-16-claude-a-review-request.md", req("T-A", expires="2026-12-16T02:30+00:00"), 120)
+        (self.b.root / "wakes" / "T-A.md").write_text(gw.marker_text("T-A", NOW - timedelta(minutes=90)), encoding="utf-8")
+        s = self.b.scan()
+        self.assertEqual(s["exhausted"], [])                        # 만료라 exhausted 에서 빠짐
+        self.assertEqual(s["expired_unreplied"], ["T-A"])           # 대신 여기서 알림
+
+    def test_old_expiry_not_flooded(self):
+        self.b.add("2026-12-10-claude-a-review-request.md", req("T-A", expires="2026-12-10T02:00+00:00"), 60 * 24 * 6)
+        self.assertEqual(self.b.scan()["expired_unreplied"], [])     # 72시간 넘은 옛 만료는 첫 실행에 한꺼번에 뜨지 않음
+
+    def test_reissued_id_handled_by_live_request(self):
+        self.b.add("2026-12-16-claude-a-review-request.md", req("T-A", expires="2026-12-16T02:00+00:00"), 180)
+        self.b.add("2026-12-16-claude-a2-review-request.md", req("T-A"), 30)
+        self.assertEqual(self.b.scan()["expired_unreplied"], [])
