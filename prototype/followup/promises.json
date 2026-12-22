@@ -185,7 +185,7 @@
   },
   {
    "id": "win-stress-db-lock",
-   "what": "windows 부하 시험(tests/test_hq_stress_1215 여러 프로세스 부하)의 간헐 'database is locked' 원인을 고친다. 원인 쪽 파일이 동결(hq_core)이라 동결 해제 뒤. 기한에도 동결이면 기한을 다시 잡는다",
+   "what": "windows CI 간헐 'database is locked'(실제 실패 시험은 tests/test_hq_processes 의 cold open 시험, timeout=2 — stress 시험 아님)가 시험 timeout 상향 PR(ai-hq #443) 머지 뒤 windows 칸에서 재발 0인지 확인한다. 코어 쪽 원인(hq_core 기본 timeout, 동결)은 동결 해제 뒤 별도. 기한에도 동결이면 기한을 다시 잡는다",
    "source": "ai-hq#425 첫 windows 회차 실패(재실행 1회로 통과)",
    "due": "2027-01-31",
    "probe": {
