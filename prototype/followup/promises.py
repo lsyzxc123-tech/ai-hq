@@ -5,7 +5,9 @@
 
 - 판정: PASS(근거 확인) · FAIL(근거가 반대) · WAIT(기한 전) · OVERDUE(기한 지났는데 근거 없음) · UNKNOWN(근거를 못 읽음).
   근거가 없으면 PASS 로 올리지 않는다. 조회 실패는 FAIL 이 아니라 UNKNOWN.
-- probe 종류: pr_merged(저장소·번호) · file_exists(저장소·경로) · manual(사람·AI 가 closed 칸에 근거를 적어 닫음).
+- probe 종류: pr_merged(저장소·번호) · file_exists(저장소·경로) · manual(사람·AI 가 closed 칸에 근거를 적어 닫음)
+  · manual_proof(매뉴얼 증명 칸 — manuals.py. 매뉴얼 id·params·선택 only 로 그 매뉴얼의 기계 증거 전부를 근거로 판정.
+    근거가 반대(CI 실패·결과 FAIL·지문 다름)면 기한과 상관없이 FAIL).
 - 이 장부의 어떤 칸도 승인·실행의 근거가 아니다 (effect=none). 예약·워크플로·대시보드에 연결돼 있지 않다.
 - 공개 저장소라 장부에 비공개 수치·종목·비밀값을 적지 않는다.
 
@@ -25,7 +27,7 @@ HQ = HERE.parent.parent
 LEDGER = HERE / "promises.json"
 OWNER = "lsyzxc123-tech"
 KST = timezone(timedelta(hours=9))
-KINDS = ("pr_merged", "file_exists", "manual")
+KINDS = ("pr_merged", "file_exists", "manual", "manual_proof")
 VERDICTS = ("PASS", "FAIL", "WAIT", "OVERDUE", "UNKNOWN")
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{2,40}")
 REPO_RE = re.compile(r"[\w.-]{1,60}")
@@ -78,6 +80,12 @@ def check(doc):
             path = p.get("path")
             if not isinstance(path, str) or not path or path.startswith(("/", "\\")) or ".." in Path(path).parts:
                 bad.append(f"{tag}: probe.path 는 저장소 안 상대 경로")
+        if p["kind"] == "manual_proof":
+            import manuals
+            if not isinstance(p.get("manual"), str):
+                bad.append(f"{tag}: probe.manual 없음")
+            else:
+                bad += [f"{tag}: {b}" for b in manuals.check_params(p["manual"], p.get("params"), p.get("only"))]
         c = it.get("closed")
         if c is not None:
             if not isinstance(c, dict) or c.get("verdict") not in ("PASS", "FAIL") or _date(c.get("at")) is None \
@@ -93,6 +101,8 @@ def judge(item, fact, today):
     if isinstance(c, dict) and c.get("verdict") in ("PASS", "FAIL") and str(c.get("evidence") or "").strip():
         return c["verdict"], "닫힘: " + str(c["evidence"])[:80]
     kind = (item.get("probe") or {}).get("kind")
+    if fact == "BAD":
+        return "FAIL", "근거가 반대"
     if kind != "manual" and fact is True:
         return "PASS", "근거 확인"
     if due is None:
@@ -129,8 +139,42 @@ def file_there(repo, path, root=None):
     return target.is_file()
 
 
-def probe(item, merged=gh_merged, exists=file_there):
+def gh_ci(repo, sha):
+    """커밋의 확인(check run) 전부 성공 → True · 실패가 하나라도 있음 → 'BAD' · 없거나 진행 중 → False · 조회 실패 → None."""
+    try:
+        r = subprocess.run(["gh", "api", f"repos/{OWNER}/{repo}/commits/{sha}/check-runs?per_page=100"],
+                           capture_output=True, text=True, timeout=30)
+        runs = json.loads(r.stdout)["check_runs"] if r.returncode == 0 else None
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return None
+    if not isinstance(runs, list):
+        return None
+    if any(c.get("status") == "completed" and c.get("conclusion") in ("failure", "timed_out", "cancelled", "action_required") for c in runs):
+        return "BAD"
+    if not runs or any(c.get("status") != "completed" for c in runs):
+        return False
+    return True
+
+
+def file_read(repo, path, root=None):
+    """옆 폴더 파일 내용 → bytes · False(파일 없음) · None(저장소 폴더 없음·경로 이상)."""
+    base = (Path(root) if root else HQ.parent) / repo
+    if not base.is_dir():
+        return None
+    target = (base / path).resolve()
+    try:
+        target.relative_to(base.resolve())
+    except ValueError:
+        return None
+    return target.read_bytes() if target.is_file() else False
+
+
+def probe(item, merged=gh_merged, exists=file_there, ci=gh_ci, read=file_read):
     p = item.get("probe") or {}
+    if p.get("kind") == "manual_proof":
+        import manuals
+        return manuals.proof_fact(p.get("manual"), p.get("params"), p.get("only"),
+                                  {"merged": merged, "exists": exists, "ci": ci, "read": read})
     if p.get("kind") == "pr_merged":
         return merged(p.get("repo"), p.get("number"))
     if p.get("kind") == "file_exists":
@@ -138,11 +182,11 @@ def probe(item, merged=gh_merged, exists=file_there):
     return None
 
 
-def table(doc, today, merged=gh_merged, exists=file_there):
+def table(doc, today, merged=gh_merged, exists=file_there, ci=gh_ci, read=file_read):
     """장부 전체 판정 → {'rows': [...], 'counts': {...}, 'effect': 'none'}. 닫힌 줄은 조회하지 않는다."""
     rows = []
     for it in doc.get("items", []):
-        fact = None if isinstance(it.get("closed"), dict) else probe(it, merged, exists)
+        fact = None if isinstance(it.get("closed"), dict) else probe(it, merged, exists, ci, read)
         v, why = judge(it, fact, today)
         rows.append({"id": it.get("id"), "what": it.get("what"), "due": it.get("due"), "verdict": v, "why": why,
                      "source": it.get("source", "")})

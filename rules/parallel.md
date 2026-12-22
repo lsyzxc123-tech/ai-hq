@@ -30,3 +30,40 @@
 ## 6. 효과 측정 (병렬 자체는 성공이 아니다)
 주간 완료 업무 수 · 업무당 소요시간 · 선행 대기시간 · 사용자 개입 시간 · AI·서버 자원 사용 · 병렬 작업 간 충돌 건수 · 회귀 결함 발생률 · 실제 운영 검증 완료 건수.
 기존 보고서·원장·PR 기록에서 모으고 새 수집기를 만들지 않는다. 생산성·검증 품질이 안 오르면 병렬 수를 줄인다.
+
+## 7. 증명 칸 (밤 작업 배분 — 2026-12-22)
+판정용 기록이다. 위 절차·규칙을 바꾸지 않고, 어떤 동작도 새로 켜지 않는다. 읽는 곳은 `prototype/followup/manuals.py`(형식 검사)와 약속 장부 `promises.json` 의 `manual_proof`(PASS·FAIL·WAIT·OVERDUE·UNKNOWN 판정). 증거 칸 글의 `{이름}` 자리는 장부 probe.params 로 채운다. 사람이 말로 닫는 증거는 두지 않는다.
+
+```proof
+{
+ "manual": "night-allocation",
+ "process": "## 1. 업무 명세 11칸 (개발·운영 업무마다)",
+ "tools": [
+  "tools/freeze_guard.py",
+  "prototype/followup/pr_aging.py"
+ ],
+ "proofs": [
+  {
+   "id": "spec-filed",
+   "kind": "file_exists",
+   "what": "업무 명세 11칸 보고서가 보관함 reports/ 에 있다",
+   "repo": "ai-hq-inbox",
+   "path": "reports/{spec}"
+  },
+  {
+   "id": "task-merged",
+   "kind": "pr_merged",
+   "what": "배정한 업무의 PR 이 머지됐다 (과제마다 한 줄)",
+   "repo": "{repo}",
+   "number": "{pr}"
+  },
+  {
+   "id": "ci-green",
+   "kind": "ci_green",
+   "what": "머지 커밋의 필수 확인이 전부 성공했다",
+   "repo": "{repo}",
+   "sha": "{sha}"
+  }
+ ]
+}
+```

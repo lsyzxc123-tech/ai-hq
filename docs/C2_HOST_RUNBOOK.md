@@ -122,3 +122,43 @@ hq_core 감사 서명은 대칭 키(HMAC)라 사용자 승인 증명으로 못 �
 ## 4. 하지 않는 것
 
 실데이터·실모델·유료 API·계열사 토큰·외부 알림·예약 변경·OCI 배포·권한 확대. 전부 C3 이후 각자의 승인 관문(REAL·A3·A4·LESSON·ISOLATION).
+
+## 5. 증명 칸 (S3 PC 안내 등 단계 실행 — 2026-12-22)
+판정용 기록이다. 위 절차·규칙을 바꾸지 않고, 어떤 동작도 새로 켜지 않는다. 읽는 곳은 `prototype/followup/manuals.py`(형식 검사)와 약속 장부 `promises.json` 의 `manual_proof`(PASS·FAIL·WAIT·OVERDUE·UNKNOWN 판정). 증거 칸 글의 `{이름}` 자리는 장부 probe.params 로 채운다. 사람이 말로 닫는 증거는 두지 않는다.
+서버 실행 단계 결과 파일의 `result` 가 증거다. 절차·도구는 바꾸지 않는다.
+
+```proof
+{
+ "manual": "s3-pc-guide",
+ "process": "## 2. 실행 (격리된 셸 안에서, 순서대로)",
+ "tools": [
+  "tools/c2_host.py",
+  "tools/c3_facts.py",
+  "tools/approve.py"
+ ],
+ "proofs": [
+  {
+   "id": "host-script-pin",
+   "kind": "sha_equals",
+   "what": "실행한 점검 도구 지문이 고정한 값과 같다 (다르면 근거가 반대)",
+   "repo": "ai-hq",
+   "path": "tools/c2_host.py",
+   "sha256": "{c2_sha256}"
+  },
+  {
+   "id": "step-result",
+   "kind": "result_pass",
+   "what": "단계 결과 파일(<kind>.result.json)의 result 가 PASS (FAIL 이면 근거가 반대, NOT_RUN 이면 아직)",
+   "repo": "ai-hq-inbox",
+   "path": "{result_path}"
+  },
+  {
+   "id": "pc-capture",
+   "kind": "file_exists",
+   "what": "대표 PC 화면 캡처가 보관함에 올라왔다",
+   "repo": "ai-hq-inbox",
+   "path": "{capture_path}"
+  }
+ ]
+}
+```
