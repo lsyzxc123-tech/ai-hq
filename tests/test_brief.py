@@ -775,7 +775,7 @@ class Expanded(Base):
         self.ledger(at=NOW - timedelta(hours=100))
         pn = self.build(units_path=self._yaml(UNITS), roadmap_path=self._road(), stages_path=self.w("g.json", GSTAGES), orders_path=self.orders([]))["panels"]["metrics"]
         ids = [r["id"] for r in pn["rows"]]
-        self.assertEqual(ids, ["checklist", "stage_state", "real_verified", "blocked_unverified", "waiting_user", "last_data", "workload_progress"])
+        self.assertEqual(ids, ["checklist", "stage_state", "real_verified", "blocked_unverified", "waiting_user", "last_data", "manual_proof", "workload_progress"])
         by = {r["id"]: r for r in pn["rows"]}
         self.assertEqual(by["real_verified"]["value"], [0, 3])  # 합성 PASS 는 실제 검증률에 안 들어감
         self.assertIn("합성 PASS 관문 2개", by["real_verified"]["text"])
@@ -783,6 +783,31 @@ class Expanded(Base):
         self.assertIn("완성도·작업량 아님", by["checklist"]["text"])
         self.assertIn("'없음'이라는 뜻은 아님", by["waiting_user"]["text"])  # 기록판이 낡으면 0건을 '없음'으로 읽지 않게
         self.assertTrue(all(r["evidence"] for r in pn["rows"]))
+
+    def test_metrics_manual_proof_row(self):
+        """매뉴얼 증명 칸 지표 (사용자 12-22 승인): 실제 등록부 기준 깨진 매뉴얼 0, 못 읽으면 UNKNOWN."""
+        rows = {r["id"]: r for r in self.build()["panels"]["metrics"]["rows"]}
+        r = rows["manual_proof"]
+        self.assertEqual(r["value"][0], 0)
+        self.assertGreaterEqual(r["value"][1], 5)
+        self.assertIn("증명 칸 연결", r["text"])
+        orig = brief.read_manuals
+        try:
+            brief.read_manuals = lambda *a, **k: None
+            r = next(x for x in self.build()["panels"]["metrics"]["rows"] if x["id"] == "manual_proof")
+            self.assertIsNone(r["value"])
+            self.assertIn("UNKNOWN", r["text"])
+            brief.read_manuals = lambda *a, **k: {"total": 5, "broken": ["pr-close"], "ledger_total": 3, "ledger_linked": 1}
+            r = next(x for x in self.build()["panels"]["metrics"]["rows"] if x["id"] == "manual_proof")
+            self.assertEqual(r["value"], [1, 5])
+            self.assertIn("pr-close", r["text"])
+        finally:
+            brief.read_manuals = orig
+
+    def test_read_manuals_unreadable_is_none(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(brief.read_manuals(root=d))
 
     def test_metrics_real_needs_pass_without_fail_and_readable_evidence(self):
         def gs(gates):
