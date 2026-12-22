@@ -4,6 +4,7 @@ name: 본사 PR 시험
 # hq_core(합성 실행기)는 Windows 고정 볼륨과 Linux ext4·xfs 로컬 볼륨만 허용한다 (Phase 1B-4). 두 칸 모두 전체 시험 + 합성 데모.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]   # edited = PR 기준 가지를 바꿨을 때도 다시 (동결 검사는 기준 가지 표로 판정)
   push:
     branches: [main]
   workflow_dispatch:
@@ -30,8 +31,11 @@ jobs:
       - name: 동결 파일 변경 차단 (PR 만)
         if: github.event_name == 'pull_request'
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: python tools/freeze_guard.py "origin/$BASE_REF"
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # 장치 코드도 기준 가지 것을 쓴다 (PR 이 장치를 고쳐 스스로 통과하지 못하게). 기준 가지에 아직 없으면 PR 것.
+          if git cat-file -e "$BASE_SHA:tools/freeze_guard.py"; then git show "$BASE_SHA:tools/freeze_guard.py" > "$RUNNER_TEMP/freeze_guard.py"; else cp tools/freeze_guard.py "$RUNNER_TEMP/freeze_guard.py"; fi
+          python -I "$RUNNER_TEMP/freeze_guard.py" "$BASE_SHA"
       - name: 전체 시험 + 합성 데모
         run: |
           pip install -q pyyaml==6.0.2 cryptography==43.0.3

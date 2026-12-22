@@ -246,8 +246,8 @@ class Freezes(unittest.TestCase):
             self.assertNotIn(uid, m, uid)
 
     def test_freeze_ends_on_its_date_and_not_before(self):
-        self.assertIn("securities", frozen_map(UNITS, FREEZES, date(2026, 12, 18)))
-        self.assertNotIn("securities", frozen_map(UNITS, FREEZES, date(2026, 12, 19)))
+        self.assertIn("securities", frozen_map(UNITS, FREEZES, date(2027, 1, 5)))
+        self.assertNotIn("securities", frozen_map(UNITS, FREEZES, date(2027, 1, 6)))
         self.assertNotIn("pta", frozen_map(UNITS, FREEZES, date(2026, 12, 19)))
         self.assertIn("momentum", frozen_map(UNITS, FREEZES, date(2027, 6, 1)))  # momentum-hold has no end date
 

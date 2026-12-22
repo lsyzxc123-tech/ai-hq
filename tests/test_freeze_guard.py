@@ -106,6 +106,16 @@ class GitFlow(unittest.TestCase):
         self.git("commit", "-qm", "later")
         self.assertEqual(self.run_guard()[0], 0)
 
+    def test_tag_named_like_base_is_not_used(self):
+        self.branch({"hq_core/a.py": "2\n"})
+        self.git("tag", "origin/main", "pr")
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.assertEqual(self.run_guard("origin/main")[0], 1)
+
+    def test_unicode_name_in_frozen_folder_blocked(self):
+        self.branch({"hq_core/\uc815\ucc45.py": "1\n"})
+        self.assertEqual(self.run_guard()[0], 1)
+
     def test_unknown_base_fails_closed(self):
         self.branch({"docs/x.md": "2\n"})
         self.assertEqual(self.run_guard("origin/없는가지")[0], 1)
@@ -115,6 +125,35 @@ class GitFlow(unittest.TestCase):
         self.git("commit", "-qm", "no table")
         self.branch({"hq_core/a.py": "2\n"})
         self.assertEqual(self.run_guard()[0], 0)
+
+
+class Shadows(unittest.TestCase):
+    """n2 12-20 우회 검토: 가리는 파일·이름 모양·장치 자신."""
+
+    def test_shadow_files_and_case_variants_hit(self):
+        files = ["hq_core/__pycache__/a.cpython-312.pyc", "hq_core/a.cpython-312-x86_64-linux-gnu.so", "hq_core/a.pyd",
+                 "HQ_CORE/a.py", "Tools/c2_host.py", "hq_core/\uc815\ucc45.py", 'hq_core/q"x.py', "docs/a.pyc", "lib/a.so"]
+        hit = [v[0] for v in g.violations(TBL, files)]
+        self.assertEqual(hit, files[:7])
+
+    def test_guard_files_blocked_only_together_with_frozen(self):
+        self.assertEqual(g.violations(TBL, ["tools/freeze_guard.py", ".github/workflows/hq-tests.yml", "docs/x.md"]), [])
+        hit = [v[0] for v in g.violations(TBL, ["tools/freeze_guard.py", ".github/workflows/hq-tests.yml", "hq_core/a.py"])]
+        self.assertEqual(sorted(hit), [".github/workflows/hq-tests.yml", "hq_core/a.py", "tools/freeze_guard.py"])
+
+    def test_odd_table_shapes_raise(self):
+        for bad in ([1, 2], {"items": "x"}, {"items": [1]}, {"items": [{"id": "a", "files": "hq_core/*.py"}]}):
+            with self.assertRaises(RuntimeError):
+                g.violations(bad, ["hq_core/a.py"])
+
+
+class NoCommittedBinaries(unittest.TestCase):
+    def test_no_compiled_python_in_repo(self):
+        r = subprocess.run(["git", "-c", "core.quotePath=false", "ls-files", "-z"], cwd=HQ, capture_output=True, text=True)
+        if r.returncode != 0:
+            self.skipTest("git 저장소 아님")
+        bad = [f for f in r.stdout.split("\0") if f and (f.lower().endswith((".pyc", ".pyo", ".so", ".pyd")) or "/__pycache__/" in "/" + f)]
+        self.assertEqual(bad, [])   # 커밋된 .pyc·.so 는 같은 이름의 .py 를 가릴 수 있다
 
 
 if __name__ == "__main__":
