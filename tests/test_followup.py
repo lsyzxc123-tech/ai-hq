@@ -391,3 +391,37 @@ class Isolation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModelLog(unittest.TestCase):
+    TID = "cmsg_011KNf4YMzqt3h8gs45bJ8CP11V8driBohgvesYeWNAkus"
+
+    def test_rejects_short_id_and_bad_values(self):
+        import model_log as ml
+        with self.assertRaises(ValueError):
+            ml.make_end("cmsg_…11V8d", "PASS")
+        with self.assertRaises(ValueError):
+            ml.make_start(self.TID, "doc", "Z", "sonnet")
+        with self.assertRaises(ValueError):
+            ml.make_end(self.TID, "PASS", rework=-1)
+        r = ml.make_end(self.TID, "PASS")
+        self.assertIsNone(r["rework"])  # 모르면 null, 0 아님
+
+    def test_check_finds_known_defects(self):
+        import model_log as ml
+        rows = [
+            {"ts": "2026-12-17T11:00Z", "event": "start", "thread": self.TID, "kind": "k", "risk": "A", "model": "opus"},
+            {"ts": "2026-12-17T12:28Z", "event": "end", "thread": "cmsg_…11V8d", "result": "PASS"},
+        ]
+        bad = "\n".join(ml.check(rows, now=datetime(2026, 12, 22, tzinfo=timezone.utc)))
+        self.assertIn("줄임", bad)
+        self.assertIn("칸 없음", bad)
+        self.assertIn("닫히지 않은 start", bad)
+        self.assertIn("끊김", bad)
+
+    def test_clean_log_ok_and_correction_covers(self):
+        import model_log as ml
+        now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+        rows = [ml.make_start(self.TID, "doc", "C", "sonnet", now="2026-12-22T10:00Z"),
+                ml.make_end(self.TID, "PASS", rework=0, gpt_hold=None, now="2026-12-22T11:00Z")]
+        self.assertEqual(ml.check(rows, now=now), [])
