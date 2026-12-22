@@ -1,0 +1,46 @@
+{
+ "version": 1,
+ "about": "확인 약속 장부 (격리 시제품). 한 줄 = 무엇을·언제까지·어떻게 확인하는지. 판정은 promises.py 가 근거로만 한다. 승인·실행 근거 아님. 비공개 수치·비밀값을 적지 않는다. 고치는 법은 README.md.",
+ "items": [
+  {
+   "id": "precheck-first-file",
+   "what": "사전 점검이 보관함에 precheck.json 을 만든다 (빈 회차 문구 확인은 이 줄 범위 밖)",
+   "source": "roadmap:사전 점검 첫 회차 확인",
+   "due": "2026-12-10",
+   "probe": {
+    "kind": "file_exists",
+    "repo": "ai-hq-inbox",
+    "path": "precheck.json"
+   }
+  },
+  {
+   "id": "ledger-first-file",
+   "what": "사전 점검이 보관함에 ledger.jsonl 을 만든다 (사이트 카드 표시 확인은 이 줄 범위 밖)",
+   "source": "roadmap:작업 기록판 첫 줄 확인",
+   "due": "2026-12-10",
+   "probe": {
+    "kind": "file_exists",
+    "repo": "ai-hq-inbox",
+    "path": "ledger.jsonl"
+   }
+  },
+  {
+   "id": "s3-r5-gpt-reply",
+   "what": "A1 C2 S3 5회차 GPT 독립 검토 회신이 보관함에 들어온다 (요청 만료일 기준)",
+   "source": "보관함 요청 05B",
+   "due": "2026-12-22",
+   "probe": {
+    "kind": "manual"
+   }
+  },
+  {
+   "id": "runs-false-red-after-a2",
+   "what": "신호등 '예약이 안 돔' 오탐 수정안을 A2 3차 판정 뒤에 적용할지 정한다",
+   "source": "roadmap:(후보) A2 판정(12-20) 뒤 신호등",
+   "due": "2027-01-19",
+   "probe": {
+    "kind": "manual"
+   }
+  }
+ ]
+}
