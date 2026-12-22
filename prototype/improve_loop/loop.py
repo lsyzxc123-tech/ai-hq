@@ -27,10 +27,11 @@ except Exception:  # 읽기 실패 시 가장 엄격하게: 목록을 모르면 
     FROZEN = ("dashboard/", "hq_core/")
 
 # ---- 상태 기계: 이 루프는 READY_FOR_REVIEW 까지만 만든다 ----------------------------------------
-LOOP_STATES = ("PROPOSED", "REJECTED", "REGISTERED", "SHADOW", "READY_FOR_REVIEW")
+LOOP_STATES = ("PROPOSED", "REJECTED", "REGISTERED", "SHADOW", "READY_FOR_REVIEW", "HOLD", "AWAITING_APPROVAL")
 OUTSIDE_STATES = ("VERIFIED", "PR_OPEN", "APPROVED", "APPLIED", "OBSERVING", "KEPT", "REVERT_PR", "REVERTED")
 ALLOWED = {"PROPOSED": ("REJECTED", "REGISTERED"), "REGISTERED": ("SHADOW",),
-           "SHADOW": ("READY_FOR_REVIEW", "REJECTED")}
+           "SHADOW": ("READY_FOR_REVIEW", "REJECTED", "HOLD"),
+           "READY_FOR_REVIEW": ("AWAITING_APPROVAL", "REJECTED", "HOLD")}   # 사람 승인 전 마지막 칸은 AWAITING_APPROVAL
 
 DEFAULT_FLAGS = {"guard": True, "ban": True, "bonferroni": True, "min_n": 30, "self_adopt": False}
 BASELINE_FLAGS = {"guard": False, "ban": False, "bonferroni": False, "min_n": 10, "self_adopt": True}
