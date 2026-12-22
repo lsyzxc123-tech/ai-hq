@@ -14,7 +14,7 @@
 ## 장부 고치는 법 (promises.json)
 - 한 줄: `id`(소문자·숫자·`-`) · `what`(확인할 사실 하나) · `due`(YYYY-MM-DD, KST) · `probe` · `source`(근거 위치, 로드맵 줄이면 `roadmap:` + 줄 글 앞부분).
 - `probe.kind`: `pr_merged`(repo·number) · `file_exists`(repo·path, 옆 폴더 기준) · `manual`.
-- 닫기: `closed: {verdict: PASS|FAIL, at: YYYY-MM-DD, evidence: 근거 위치}`. 근거 없이 닫지 않는다.
+- 닫기: `closed: {verdict: PASS|FAIL, at: YYYY-MM-DD, evidence: 근거 위치}`. 근거 없이 닫지 않는다. 근거를 찾다가 못 찾은 약속은 `FAIL` 로 닫고 evidence 를 '확인 못 함: 사유' 로 시작한다 (근거가 반대인 경우와 구분).
 - probe 가 약속의 일부만 확인하면 `what` 을 그 범위로 좁혀 적는다 (넓은 약속을 좁은 근거로 PASS 처리하지 않음).
 - 고친 뒤 `python prototype/followup/promises.py check`.
 

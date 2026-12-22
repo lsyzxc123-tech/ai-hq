@@ -60,6 +60,11 @@
    "due": "2026-12-05",
    "probe": {
     "kind": "manual"
+   },
+   "closed": {
+    "verdict": "FAIL",
+    "at": "2026-12-22",
+    "evidence": "3건 중 2건만 기록 있음: #107 사후 확인 b2f2d99, #108 사후 확인 35b0dbf. 엔진 #6(5882a3a)은 다음 일일 업무 693cc73 가 돌았지만 사후 확인 기록을 못 찾음(그 뒤 건강검진은 '경고' 6d00d36)"
    }
   },
   {
@@ -69,6 +74,11 @@
    "due": "2026-12-08",
    "probe": {
     "kind": "manual"
+   },
+   "closed": {
+    "verdict": "FAIL",
+    "at": "2026-12-22",
+    "evidence": "확인 못 함: 12-08 진단 실행의 커밋·문서 근거가 ai-securities main 에 없음. Actions 실행 기록은 이 환경에서 조회 불가"
    }
   },
   {
@@ -78,6 +88,11 @@
    "due": "2026-12-07",
    "probe": {
     "kind": "manual"
+   },
+   "closed": {
+    "verdict": "PASS",
+    "at": "2026-12-22",
+    "evidence": "ai-securities e7aa285 (12-06 진화 회의)는 회의 일지 1개만 바꿈. 참고: 그 뒤 12-14 회의 a70df62 에서 동결 폴더에 새 파일 1개가 생겼고 지금도 main 에 있음 — 이 줄 범위 밖. 재발 방지는 12-20 회의 기록만 모드(엔진 #32)로 이미 들어감"
    }
   },
   {
@@ -87,6 +102,11 @@
    "due": "2026-12-18",
    "probe": {
     "kind": "manual"
+   },
+   "closed": {
+    "verdict": "PASS",
+    "at": "2026-12-22",
+    "evidence": "ai-securities main: 12-07~12-18 거래일 10일 모두 '일일 업무' 커밋과 자산 파일(ledger/shadow_equity.csv) 날짜 줄 있음. 건강검진 '장애' 3회(4814a9c, 3a20cba, fbb16ac)는 같은 날 재실행 뒤 '정상'"
    }
   },
   {
@@ -96,6 +116,11 @@
    "due": "2026-12-04",
    "probe": {
     "kind": "manual"
+   },
+   "closed": {
+    "verdict": "FAIL",
+    "at": "2026-12-22",
+    "evidence": "확인 못 함: 게시 저장소(ai-hq-dashboard)는 회차마다 커밋을 남기지 않아 12-04 회차 근거가 없고(12-03 뒤 다음 커밋 12-10), 경고의 채팅 도착은 저장소로 확인할 수 없음"
    }
   },
   {
@@ -105,6 +130,11 @@
    "due": "2026-12-03",
    "probe": {
     "kind": "manual"
+   },
+   "closed": {
+    "verdict": "PASS",
+    "at": "2026-12-22",
+    "evidence": "price-tag-atlas pta-state 가지 219caff (12-03 07:26 KST): 운영 환경 실행 기록 1건이 정상 종료로 남음"
    }
   },
   {
@@ -114,6 +144,11 @@
    "due": "2026-12-03",
    "probe": {
     "kind": "manual"
+   },
+   "closed": {
+    "verdict": "PASS",
+    "at": "2026-12-22",
+    "evidence": "ai-securities 17c9692 (12-03 18:27 KST 첫 공개 엔진 일일 업무): 부서 후보 파일 3개·거부권 파일이 같은 커밋에서 갱신됨. 예정 시각보다 늦음(12-02 저녁~ Actions 정지), 문서 35b0dbf"
    }
   },
   {
@@ -123,6 +158,11 @@
    "due": "2026-12-11",
    "probe": {
     "kind": "manual"
+   },
+   "closed": {
+    "verdict": "FAIL",
+    "at": "2026-12-22",
+    "evidence": "확인 못 함: 12-10 회차는 돌았으나(ai-securities 27ed798) 직후 건강검진 '장애'(4814a9c), 같은 날 재실행 ab2c0ac 뒤 '정상'. 항목별(시각·중복·비용·기록 정합성) 확인 기록은 못 찾음"
    }
   }
  ]
