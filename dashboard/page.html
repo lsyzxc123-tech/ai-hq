@@ -65,6 +65,7 @@
 .hq-fold[open]>summary{margin-bottom:12px}
 .hq-folds{display:grid;gap:12px}
 .hq-dec{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end;max-width:22em}
+@media (pointer:coarse){.hq-dec{gap:12px}.hq-dec .hq-btn{min-height:48px;min-width:96px}}  /* 폰: 승인·거절 요청 버튼 사이 6px → 12px, 오탭 줄임 (night-1223/14) */
 .hq-btn{font:inherit;font-size:var(--cds-font-size-caption);min-height:36px;padding:4px 16px;border-radius:999px;border:1px solid var(--color-fg);background:var(--color-fg);color:var(--color-bg);cursor:pointer}
 .hq-btn.ghost{background:transparent;color:var(--color-fg);border-color:var(--color-border-line)}
 .hq-ask{display:grid;gap:8px}
@@ -1377,6 +1378,7 @@ hq('reqCards', (el) => {
 // hq 사이트(window.HQ_DECIDE 있음): 버튼은 승인이 아니라 '요청 카드' (효력 0). 대상·버전(HEAD)·만료를 보여 주고 요청만 보냄, 확정은 채팅 결정 카드
 const decCard = (repo, num, info) => {
   const box = mk('div', 'hq-dec');
+  if (location.origin !== 'https://hq.leeyeomblockforge.dev') { box.append(mk('span', 'hq-tag', '요청은 hq 주소에서만 (여기서는 보내도 거절됨)')); return box; }  // 다른 주소에선 늘 실패하는 버튼을 안 보임
   const head = info && /^[0-9a-f]{40}$/.test(String(info.head || '')) ? String(info.head) : '';
   if (!head) { box.append(mk('span', 'hq-tag', '버전(HEAD)을 몰라 요청 불가')); return box; }
   const first = () => ['승인', '거절', '보류'].map((d, i) => { const b = mk('button', 'hq-btn' + (i ? ' ghost' : ''), d + ' 요청'); b.type = 'button'; b.onclick = () => ask(d); return b; });
