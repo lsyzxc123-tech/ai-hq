@@ -41,6 +41,89 @@
    "probe": {
     "kind": "manual"
    }
+  },
+  {
+   "id": "scorecard-first-weekly",
+   "what": "성적표 첫 주간 보고서가 보관함 reports 에 생긴다",
+   "source": "roadmap:성적표 첫 주간 보고서가 보관함에 생기는지 확인",
+   "due": "2026-12-08",
+   "probe": {
+    "kind": "file_exists",
+    "repo": "ai-hq-inbox",
+    "path": "reports/2026-12-06-weekly-scorecard.md"
+   }
+  },
+  {
+   "id": "sec-fix-next-day-check",
+   "what": "증권사 수리 PR 머지마다 다음 날 일일 업무로 사후 확인한다",
+   "source": "roadmap:머지마다 다음 날 일일 업무로 사후 확인",
+   "due": "2026-12-05",
+   "probe": {
+    "kind": "manual"
+   }
+  },
+  {
+   "id": "sec-yahoo-diag-1208",
+   "what": "12-08 진단에서 장부 대조 1회로 시세 수집 동작을 확인한다",
+   "source": "roadmap:12-08(화) 11:30~12:00 KST 진단",
+   "due": "2026-12-08",
+   "probe": {
+    "kind": "manual"
+   }
+  },
+  {
+   "id": "sec-agents-no-new-file",
+   "what": "12-06 진화 회의 뒤 동결 폴더에 새 파일이 없는지 확인한다",
+   "source": "roadmap:12-06 진화 회의 뒤 agents/ 새 파일 없는지 확인",
+   "due": "2026-12-07",
+   "probe": {
+    "kind": "manual"
+   }
+  },
+  {
+   "id": "sec-daily-run-recheck",
+   "what": "3차 재점검 기간 중 매일 일일 업무 성공·자산 줄을 확인한다",
+   "source": "roadmap:기간 중 매일 일일 업무 성공·자산 줄 확인",
+   "due": "2026-12-18",
+   "probe": {
+    "kind": "manual"
+   }
+  },
+  {
+   "id": "dash-auto-refresh-first",
+   "what": "대시보드 자동 갱신 첫 회차에서 모은 시각이 바뀌고 경고가 채팅에 오는지 확인한다",
+   "source": "roadmap:자동 갱신 첫 회차(12-04 08:41 KST) 확인",
+   "due": "2026-12-04",
+   "probe": {
+    "kind": "manual"
+   }
+  },
+  {
+   "id": "pta-first-auto-make",
+   "what": "12-03 유튜브 첫 자동 제작을 확인한다 (로드맵에 '근거 못 찾음' 으로 남음)",
+   "source": "roadmap:12-03 07:20 유튜브 첫 자동 제작 확인",
+   "due": "2026-12-03",
+   "probe": {
+    "kind": "manual"
+   }
+  },
+  {
+   "id": "sec-first-daily-read",
+   "what": "12-03 증권사 첫 일일 업무 뒤 부서 결과 읽기까지 확인한다",
+   "source": "roadmap:12-03 08:47 증권사 첫 일일 업무",
+   "due": "2026-12-03",
+   "probe": {
+    "kind": "manual"
+   }
+  },
+  {
+   "id": "gate-fix-first-run",
+   "what": "게이트 수정 뒤 첫 정상 회차의 실제 운영 증거를 확인한다",
+   "source": "roadmap:게이트 수정 첫 정상 회차(12-10 장 마감) 실제 운영 증거 확인",
+   "due": "2026-12-11",
+   "probe": {
+    "kind": "manual"
+   }
   }
  ]
 }

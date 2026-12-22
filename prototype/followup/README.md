@@ -19,7 +19,7 @@
 - 고친 뒤 `python prototype/followup/promises.py check`.
 
 ## 알려진 한계
-- `intervention.py`: 요청 → 결정 대기 시간은 요청 시각이 기록에 없어 UNKNOWN. 기록에 안 옮겨진 채팅 결정은 안 세진다.
+- `intervention.py`: 요청 → 결정 대기 시간은 결정 줄에 `requested_at`(요청 카드·메시지 시각, UTC) 칸이 있는 줄만 잰다. 12-22 전 줄에는 칸이 없어 그 구간은 UNKNOWN. 기록에 안 옮겨진 채팅 결정은 안 세진다.
 - `pr_aging.py`: 갱신 시각은 댓글·본문 수정만으로도 바뀐다. 내용이 낡았는지는 못 본다.
 - `canary.py`: 시험 지시를 실제로 넣는 쪽은 없다(운영 연결 전). 처리 구간만 본다.
 - `gpt_roundtrip.py`: 시각은 파일이 보관함 main 에 들어온 때다. 얕은 복제에서는 전부 모름이 된다.

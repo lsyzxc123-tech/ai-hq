@@ -138,6 +138,26 @@ class Intervention(unittest.TestCase):
             rows, bad = iv.read(f)
             self.assertEqual((len(rows), bad), (1, 2))
 
+    def test_wait_uses_only_rows_with_request_time(self):
+        rows = [dec("2026-12-14T10:00:00Z", requested_at="2026-12-14T04:00:00Z"),      # 6시간
+                dec("2026-12-15T10:00:00Z", requested_at="2026-12-15T08:00:00Z"),      # 2시간
+                dec("2026-12-16T10:00:00Z"),                                           # 칸 없음 → 안 셈
+                dec("2026-12-16T11:00:00Z", requested_at=""),                          # 빈 칸 → 안 셈
+                dec("2026-12-17T10:00:00Z", requested_at="2026-12-17T11:00:00Z"),      # 결정보다 뒤 → 버림
+                dec("2026-12-17T12:00:00Z", requested_at="언제"),
+                dec("2026-12-18T10:00:00Z", requested_at="2026-12-18T09:00:00Z", correction_of="D-1")]  # 정정 줄은 안 셈
+        r = iv.report(rows)
+        self.assertEqual(r["decision_wait"], {"value": 4.0, "unit": "hours_median", "max": 6.0, "samples": 2,
+                                              "coverage": round(2 / 6, 3)})
+        w = r["weeks"][0]
+        self.assertEqual((w["wait_hours_median"], w["wait_samples"], w["bad_request_time"]), (4.0, 2, 2))
+        self.assertNotIn("_waits", w)
+
+    def test_wait_unknown_without_request_time(self):
+        r = iv.report([dec("2026-12-14T10:00:00Z")])
+        self.assertEqual(r["decision_wait"]["value"], "UNKNOWN")
+        self.assertIsNone(r["weeks"][0]["wait_hours_median"])
+
     def test_negative_delay_is_dropped(self):
         weeks, _ = iv.weekly([dec("2026-12-14T01:00:00Z", recorded_at="2026-12-14T00:00:00Z")])
         self.assertIsNone(weeks[0]["record_delay_min_median"])
