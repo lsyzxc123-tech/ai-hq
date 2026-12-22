@@ -164,6 +164,24 @@
     "at": "2026-12-22",
     "evidence": "확인 못 함: 12-10 회차는 돌았으나(ai-securities 27ed798) 직후 건강검진 '장애'(4814a9c), 같은 날 재실행 ab2c0ac 뒤 '정상'. 항목별(시각·중복·비용·기록 정합성) 확인 기록은 못 찾음"
    }
+  },
+  {
+   "id": "gate-run-after-freeze",
+   "what": "증권사 동결이 끝난 뒤 첫 일일 회차에서 게이트 실행·저장·시각·중복·비용·기록 정합성을 항목별로 확인해 기록한다 (12-10 회차 확인이 기록 없이 닫힌 것의 재등록)",
+   "source": "gate-fix-first-run 재등록 (동결 2027-01-06 까지, registry/freezes.json)",
+   "due": "2027-01-08",
+   "probe": {
+    "kind": "manual"
+   }
+  },
+  {
+   "id": "win-stress-db-lock",
+   "what": "windows 부하 시험(tests/test_hq_stress_1215 여러 프로세스 부하)의 간헐 'database is locked' 원인을 고친다. 원인 쪽 파일이 동결(hq_core)이라 동결 해제 뒤. 기한에도 동결이면 기한을 다시 잡는다",
+   "source": "ai-hq#425 첫 windows 회차 실패(재실행 1회로 통과)",
+   "due": "2027-01-31",
+   "probe": {
+    "kind": "manual"
+   }
   }
  ]
 }
