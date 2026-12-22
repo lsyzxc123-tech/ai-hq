@@ -1,6 +1,7 @@
 """C2 실제 운영 통제 검증 종류 (#123 검토 12-07): keys·restore·soak·reboot·precall·leak 합성 시험.
 실제 호스트 결과만 실제 PASS 로 인정된다 — 여기 PASS 는 도구가 맞게 판정하는지에 대한 합성 PASS."""
 import json
+from c2_result_helper import write_result
 import os
 import sqlite3
 import sys
@@ -182,6 +183,7 @@ class Kinds(Host):
         def ran(n, last="OK"):
             def run(env):
                 Path(env["TMPDIR"]).parent.joinpath("precall.log").write_text("....\n" + "-" * 10 + "\nRan %d tests in 1s\n\n%s\n" % (n, last))
+                write_result(env, n, last)
                 return 0
             return run
         p = c2_host.precall(self.data, [self.ops], SHA, self.digest, run=ran(12))
@@ -191,25 +193,57 @@ class Kinds(Host):
         self.assertEqual(zero["result"], "FAIL")              # 검증 1차: 시험 0개 실행은 PASS 아님
         self.assertTrue(all(t.startswith("tests.test_hq_router.") for t in c2_host.PRECALL_TESTS))
 
-    def test_suite_verdict_survives_output_after_the_summary(self):
-        """Output that tests print after the unittest summary (12-22 A1: two stray lines) must not hide a real result."""
-        def ran(text):
-            def run(env):
-                Path(env["TMPDIR"]).parent.joinpath("suite.log").write_text(text)
-                return 0 if "\nOK" in text else 1
-            return run
-        ok = "....\n" + "-" * 10 + "\nRan 12 tests in 1s\n\nOK (skipped=2, expected failures=1)\nchanged\nchanged\n"
-        res = c2_host.suite(self.data, [self.ops], SHA, self.digest, run=ran(ok))
+    def _suite(self, name, **kw):
+        """suite() whose runner only writes the structured verdict file (what the real child does)."""
+        def run(env):
+            write_result(env, kw.get("n", 12), kw.get("last", "OK"), **kw.get("override", {}))
+            return kw.get("rc", 0)
+        return c2_host.suite(self.fresh(name), [self.ops], SHA, self.digest, run=run)
+
+    def test_suite_verdict_comes_from_the_result_file_not_the_log(self):
+        """GPT S3 6th round: stray or forged log lines (even fake `Ran N tests` / `OK` pairs) never decide PASS/FAIL."""
+        fake = "Ran 12 tests in 1s\nOK (skipped=1)\nRan 1 test in 0.1s\nOK\nchanged\n"
+        def noisy(env, n, last, **o):
+            write_result(env, n, last, **o)
+            Path(env["TMPDIR"]).parent.joinpath("suite.log").write_text(fake)
+        def go(name, n, last, rc=0, **o):
+            return c2_host.suite(self.fresh(name), [self.ops], SHA, self.digest,
+                                 run=lambda env: (noisy(env, n, last, **o), rc)[1])["result"]
+        self.assertEqual(go("n1", 12, "OK (skipped=2, expected failures=1)"), "PASS")          # real OK + noise
+        self.assertEqual(go("n2", 12, "FAILED (failures=1)"), "FAIL")                          # fake OK after real FAILED
+        self.assertEqual(go("n3", 12, "FAILED (failures=1)", rc=0), "FAIL")                    # exit code 0 does not rescue it
+        self.assertEqual(go("n4", 0, "OK"), "FAIL")                                            # real 0 tests + fake success
+        self.assertEqual(go("n5", 12, "OK", unexpectedSuccesses=1), "FAIL")
+        self.assertEqual(go("n6", 12, "OK", errors=1), "FAIL")
+        self.assertEqual(go("n7", 12, "OK", rc=1), "FAIL")
+
+    def test_suite_without_valid_result_file_fails(self):
+        for i, content in enumerate((None, "not json", "[]", '{"ok": true}', '{"ok": true, "run": "12", "failures": 0, "errors": 0, '
+                                     '"skipped": 0, "expectedFailures": 0, "unexpectedSuccesses": 0}')):
+            def run(env, content=content):
+                Path(env["TMPDIR"]).parent.joinpath("suite.log").write_text("Ran 12 tests in 1s\n\nOK\n")   # a good log alone is not enough
+                if content is not None:
+                    Path(env["HQ_UNITTEST_RESULT"]).write_text(content)
+                return 0
+            self.assertEqual(c2_host.suite(self.fresh("w%d" % i), [self.ops], SHA, self.digest, run=run)["result"], "FAIL", content)
+
+    def test_real_runner_ignores_fake_summary_prints_and_counts_skips(self):
+        td = Path(self.tmp.name) / "faketests"
+        td.mkdir()
+        (td / "test_fake.py").write_text(
+            "import unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_a(self): print('Ran 1 test in 0.1s\\nOK')\n"
+            "    @unittest.skip('s')\n"
+            "    def test_b(self): pass\n")
+        res = c2_host._unittest("suite", ["discover", "-s", str(td)], self.fresh("rr"), [self.ops], SHA, self.digest, None, None)
         self.assertEqual(res["result"], "PASS", res["checks"])
-        bad = "..F\n" + "-" * 10 + "\nRan 12 tests in 1s\n\nFAILED (failures=1)\nOK\n"           # a later "OK" line is not the verdict
-        self.assertEqual(c2_host.suite(self.fresh("s1"), [self.ops], SHA, self.digest, run=ran(bad))["result"], "FAIL")
-        early = "Ran 3 tests in 1s\n\nOK\n" + "-" * 10 + "\nRan 12 tests in 1s\n\nFAILED (errors=1)\n"   # the last summary decides
-        self.assertEqual(c2_host.suite(self.fresh("s2"), [self.ops], SHA, self.digest, run=ran(early))["result"], "FAIL")
-        none = "OK\nchanged\n"                                                                      # no summary at all
-        self.assertEqual(c2_host.suite(self.fresh("s3"), [self.ops], SHA, self.digest, run=ran(none))["result"], "FAIL")
-        zero = "Ran 0 tests in 0s\n\nNO TESTS RAN\n"
-        self.assertEqual(c2_host.suite(self.fresh("s4"), [self.ops], SHA, self.digest, run=ran(zero))["result"], "FAIL")
-        self.assertEqual(c2_host._unittest_summary("Ran 1 test in 0.1s\n\nOK\n"), ("Ran 1 test in 0.1s", "OK"))
+        c3 = c2_host._unittest("suite", ["discover", "-s", str(td)], self.fresh("rr3"), [self.ops], SHA, self.digest, None, None,
+                               extra=lambda d, cfg: [])
+        self.assertEqual(c3["result"], "FAIL", c3["checks"])                                   # a skipped control test is not a C3 PASS
+        (td / "test_bad.py").write_text("import unittest\nclass B(unittest.TestCase):\n    def test_x(self):\n        self.fail('x')\n")
+        bad = c2_host._unittest("suite", ["discover", "-s", str(td)], self.fresh("rr2"), [self.ops], SHA, self.digest, None, None)
+        self.assertEqual(bad["result"], "FAIL", bad["checks"])
 
     def test_keys_records_targets_and_checks_folder(self):
         key = Path(self.tmp.name) / "approver.key"

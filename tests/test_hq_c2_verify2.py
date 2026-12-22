@@ -1,6 +1,7 @@
 """PR #123 독립 검증 2차 재현 → 회귀 시험 (결함 11개)."""
 import hashlib
 import json
+from c2_result_helper import write_result
 import os
 import shutil
 import sys
@@ -160,6 +161,7 @@ def ok_run(name, seen=None):
         if seen is not None:
             seen.update(env)
         Path(env["TMPDIR"]).parent.joinpath(name + ".log").write_text("Ran 5 tests in 1s\n\nOK\n")
+        write_result(env, 5)
         return 0
     return run
 
