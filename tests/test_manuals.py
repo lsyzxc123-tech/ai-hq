@@ -211,6 +211,8 @@ class Isolation(unittest.TestCase):
         for word in ("write_text", "open(", ".unlink", "subprocess", "push", "POST"):
             self.assertNotIn(word, src, word)
         for f in list((HQ / ".github" / "workflows").glob("*.yml")) + list((HQ / "dashboard").glob("*.py")):
+            if f.name == "brief.py":     # 브리핑 지표 칸이 읽기만 한다 (대표 12-22 승인)
+                continue
             self.assertNotIn("manuals", f.read_text(encoding="utf-8"), f.name)
 
     def test_proof_sections_do_not_name_frozen_files_as_targets(self):

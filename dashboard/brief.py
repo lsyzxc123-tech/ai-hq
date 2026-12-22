@@ -902,8 +902,28 @@ def _levels_text(stg):
     return " · 완료 수준 " + " ".join(f"{k} {v}" for k, v in cnt.items() if v) + (f" · 미기재 {unset}(UNKNOWN)" if unset else "")
 
 
+def read_manuals(root=None, ledger=None):
+    """매뉴얼 증명 칸 현황 (읽기 전용, 네트워크 없음): prototype/followup/manuals.py 형식 검사 + 약속 장부에서 증명 칸 연결 줄 수.
+    못 읽으면 None (칸에 UNKNOWN). 증거 판정(PR 머지·CI)은 gh 가 필요해 여기서 하지 않는다."""
+    root = Path(root) if root else HQ
+    try:
+        sys.path.insert(0, str(root / "prototype" / "followup"))
+        try:
+            import manuals
+        finally:
+            sys.path.pop(0)
+        reg = manuals.load_registry().get("manuals", [])
+        bad = manuals.check_all(root=root)
+        broken = sorted({str(b).split(":")[0] for b in bad})
+        led = json.loads((Path(ledger) if ledger else root / "prototype" / "followup" / "promises.json").read_text(encoding="utf-8")).get("items", [])
+        linked = sum(1 for i in led if isinstance(i, dict) and (i.get("probe") or {}).get("kind") == "manual_proof")
+        return {"total": len(reg), "broken": broken, "ledger_total": len(led), "ledger_linked": linked}
+    except Exception:  # noqa: BLE001 — 이 칸이 죽어도 브리핑 전체는 낸다
+        return None
+
+
 def panel_metrics(now, pn, stg, gst, ords, ost, lst, lrows, rc, fresh, counts):
-    """완성도 지표 6종을 따로 낸다 (12-10 사용자 판정 5절). 서로 더하거나 평균 내지 않는다.
+    """완성도 지표를 따로 낸다 (12-10 사용자 판정 5절: 6종, 12-22 ⑦ 매뉴얼 증명 칸 추가). 서로 더하거나 평균 내지 않는다.
     체크리스트 완료율은 '항목 수 비율'일 뿐 프로젝트 완성도·작업량이 아니다 → 작업량 기반 진행률은 입력이 없어 UNKNOWN."""
     rows, unk = [], []
     pr = pn.get("progress", {})
@@ -968,6 +988,14 @@ def panel_metrics(now, pn, stg, gst, ords, ost, lst, lrows, rc, fresh, counts):
     rows.append({"kind": "indicator", "id": "last_data", "value": None, "evidence": ["inputs"],
                  "text": "⑥ 최종 데이터 갱신: " + (f"가장 늦은 {known[-1][1]} {_iso(known[-1][0])} · 가장 오래된 {known[0][1]} {_iso(known[0][0])}" if known else "시각을 읽은 입력 없음")
                          + (f" · 시각 모름 {', '.join(miss)}" if miss else "")})
+    mn = read_manuals()
+    if mn is None:
+        rows.append({"kind": "indicator", "id": "manual_proof", "value": None, "evidence": ["prototype/followup/manuals.json"],
+                     "text": "⑦ 매뉴얼 증명 칸: UNKNOWN (등록부·문서를 못 읽음)"})
+    else:
+        rows.append({"kind": "indicator", "id": "manual_proof", "value": [len(mn["broken"]), mn["total"]], "evidence": ["prototype/followup/manuals.json", "prototype/followup/promises.json"],
+                     "text": f"⑦ 매뉴얼 증명 칸(형식 기준, 증거 판정은 약속 장부): 등록 {mn['total']}개 중 증명 없음·깨짐 {len(mn['broken'])}개" + (f" ({', '.join(mn['broken'])})" if mn["broken"] else "")
+                             + f" · 약속 장부 {mn['ledger_total']}줄 중 증명 칸 연결 {mn['ledger_linked']}줄"})
     rows.append({"kind": "indicator", "id": "workload_progress", "value": None, "evidence": ["roadmap.md"],
                  "text": "작업량 기반 프로젝트 진행률: UNKNOWN — 작업량·공수 입력이 없고 체크 항목 수는 작업량이 아님"})
     unk.append("작업량 기반 진행률(입력 없음)")

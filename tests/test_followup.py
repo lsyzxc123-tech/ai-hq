@@ -373,6 +373,8 @@ class Isolation(unittest.TestCase):
     def test_not_wired_into_ops(self):
         """운영 연결 0: 워크플로·대시보드 코드가 이 시제품을 부르지 않는다."""
         for f in list((HQ / ".github" / "workflows").glob("*.yml")) + list((HQ / "dashboard").glob("*.py")):
+            if f.name == "brief.py":     # 브리핑 지표 칸이 매뉴얼 증명 현황을 읽기만 한다 (대표 12-22 승인)
+                continue
             self.assertNotIn("followup", f.read_text(encoding="utf-8"), f.name)
 
     def test_modules_write_nothing(self):
