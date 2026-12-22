@@ -69,3 +69,49 @@ class FlowGaps1222(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(DEPS, f"흐름 의존 모듈 미머지: {DEPS}")
+class LiveTasksMerged(unittest.TestCase):
+    """관제 화면 한 업무 = 한 줄 (본 업무 + '/검토'). 검토가 실패·대기면 본 업무가 PASS 로 보이지 않음."""
+
+    def setUp(self):
+        self.f = Flow()
+
+    def tearDown(self):
+        self.f.close()
+
+    def rows(self):
+        r = self.f.report("o1")
+        return r, {t["task"]: t for t in r["live_tasks"]}
+
+    def test_one_row_per_task(self):
+        self.f.order("o1", ORDER)
+        self.f.run()
+        r, lt = self.rows()
+        self.assertFalse(any(k.endswith("/검토") for k in lt))
+        self.assertEqual(set(lt), {t["task"] for t in r["tasks"] if t["job"]})
+        self.assertEqual(lt["g1.t1"]["state"], "PASS")
+
+    def test_review_failure_not_shown_as_pass(self):
+        self.f.fail = {"g2.t2/review": 99}
+        self.f.order("o1", ORDER)
+        self.f.run()
+        self.f.approve("o1", "g2.t2")
+        self.f.approve_job(self.f.orders["o1"]["tasks"]["g2.t2"]["review_job"])
+        self.f.run()
+        r, lt = self.rows()
+        row = next(t for t in r["tasks"] if t["task"] == "g2.t2")
+        self.assertEqual(row["state"], "REVIEW_FAILED")
+        raw = {t["task"]: t["state"] for t in r["live_view"]["tasks"]}
+        self.assertEqual(raw["g2.t2"], "PASS")                 # 원본 사건 줄은 그대로
+        self.assertEqual(lt["g2.t2"]["state"], "FAIL")          # 합친 줄은 보고와 같은 결론
+        self.assertIn("독립 검토 실패", lt["g2.t2"]["detail"])
+
+    def test_review_awaiting_approval_shown(self):
+        self.f.order("o1", ORDER)
+        self.f.run()
+        self.f.approve("o1", "g2.t2")
+        self.f.run()
+        _, lt = self.rows()
+        self.assertEqual(lt["g2.t2"]["state"], "APPROVAL_REQUIRED")

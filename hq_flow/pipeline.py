@@ -314,6 +314,31 @@ class Flow:
             ls.ingest(ev)
         return ls, evs
 
+    def live_tasks(self, view, rows):
+        """관제 화면용 업무 한 줄씩: 본 업무와 '/검토' 사건 줄을 합친다(12-22 대표 승인 제안).
+        관제 원본(live_view)은 사건 그대로 두고(지문·수렴 시험용), 이 목록만 합친다. 본 업무가 PASS 여도 검토가 끝나지 않았거나
+        실패했으면 PASS 로 보이지 않는다 — 보고(REVIEW_FAILED·승인 대기)와 같은 결론."""
+        live = {(t["unit"], t["task"]): t for t in view["tasks"]}
+        out = []
+        for r in rows:
+            main = live.get((r["unit"], r["task"]))
+            rv = live.get((r["unit"], r["task"] + "/검토"))
+            if main is None and rv is None:
+                continue
+            state, detail = (main["state"], main["detail"]) if main else ("NOT_RUN", "")
+            if r["review_job"] is not None and state == "PASS":
+                if rv is None:
+                    state, detail = "RUNNING", "독립 검토 대기"
+                elif rv["state"] == "FAIL":
+                    state, detail = "FAIL", "독립 검토 실패: " + (rv["detail"] or "")
+                elif rv["state"] != "PASS":
+                    state, detail = rv["state"], "독립 검토 " + (rv["detail"] or rv["state"])
+            elif main is None:  # 본 업무 사건 전인데 검토 쪽 사건(승인 요청)이 먼저 옴
+                state, detail = rv["state"], "독립 검토 " + (rv["detail"] or rv["state"])
+            out.append({"unit": r["unit"], "task": r["task"], "state": state, "detail": detail,
+                        "actor": (main or rv)["actor"], "review_actor": rv["actor"] if rv else None})
+        return out
+
     def _final_state(self, row):
         job = row["job"]
         if job is None:
@@ -397,6 +422,7 @@ class Flow:
             mem, refused = None, None  # NOT_RUN: 기억 모듈 없음 (0건과 다름)
         cost = sum(e.get("cost", 0) for j, e in self.evidence.items() if self.job_task.get(j, ("",))[0] == order_id)
         return {"schema": A.FLOW_SCHEMA, "order_id": order_id, "level": level, "counts": counts, "tasks": rows,
+                "live_tasks": self.live_tasks(view, rows),
                 "approvals_pending": [r["task"] for r in rows if r["state"] == "APPROVAL_REQUIRED"],
                 "cost_micro": cost, "live_digest": live_state.digest(view), "live_view": view,
                 "live_missing": ls.missing(), "memory_rows": mem, "memory_refused": refused,
