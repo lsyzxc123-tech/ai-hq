@@ -41,7 +41,11 @@
   },
   {
    "id": "a1-c2-evidence-hold",
-   "name": "A1 C2 증거 머지 보류 (12-22 풀림: 시험 판정 결함 수정을 위해, 수정 머지 뒤 새 고정으로 복원)",
+   "files": [
+    "hq_core/*.py",
+    "tools/c2_host.py"
+   ],
+   "name": "A1 C2 증거 머지 보류",
    "scope": "A1 서버에 고정한 코드(hq_core/*.py·tools/c2_host.py) 변경 머지. 바꾸면 S3·C3 승인 묶음의 고정 해시가 달라져 서버 증거가 무효(RECHECK)가 됨",
    "since": "2026-12-17",
    "until": null,
@@ -49,7 +53,7 @@
    "source_repo": "ai-hq",
    "source_path": "roadmap.md",
    "verified_by": "checked",
-   "note": "12-20 대표 승인 합본(06 r3+07) 머지 035f9f7 뒤 전체 복원. 새 고정: APPROVED_SHA 035f9f7·런타임 지문 5a537013…6176. 고정 시점~C3 증거까지 hq_core/*.py·tools/c2_host.py 머지 보류 | 12-22: S3SUITE 판정 결함(로그 끝 3줄만 봄) 수정을 위해 files 를 임시로 지움. 수정 PR 머지 뒤 새 커밋·지문으로 files 복원 PR 을 바로 올려 다시 고정한다."
+   "note": "12-22 시험 판정 수정(#430 ed4b552)을 머지하려고 잠깐 풀었다가 복원. 새 고정: APPROVED_SHA ed4b552·런타임 지문 5a537013…6176(hq_core 변경 0, 상수는 S3 v6 에서 교체). 고정 시점~C3 증거까지 hq_core/*.py·tools/c2_host.py 머지 보류"
   },
   {
    "id": "securities-review-freeze",
