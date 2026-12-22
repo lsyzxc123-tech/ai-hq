@@ -12,7 +12,9 @@ from hq_core.queue import Queue
 
 def worker(directory, barrier, role, now, claim, output):
     barrier.wait(timeout=60)
-    q = Queue(directory, clock=lambda: now, allow_unregistered=True)
+    # 30 s like tests/test_hq_stress_1215.py: the default 2 s lock wait is a Linux-sized margin; Windows runners
+    # (spawn start-up + slow fsync, 3 cold opens at once) have lost it 3 times in CI (12-13, 12-15, 12-22).
+    q = Queue(directory, clock=lambda: now, allow_unregistered=True, timeout=30)
     try:
         if role.startswith("load"):
             shared = q.submit("same", {"value": 1})
