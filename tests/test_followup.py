@@ -10,6 +10,7 @@ from pathlib import Path
 
 HQ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HQ / "prototype" / "followup"))
+import canary as cn  # noqa: E402
 import gpt_roundtrip as gr  # noqa: E402
 import intervention as iv  # noqa: E402
 import pr_aging as pa  # noqa: E402
@@ -265,6 +266,89 @@ class GptRoundtrip(unittest.TestCase):
             self.assertEqual(gr.git_added(d), {})
 
 
+def orow(oid, hours, status, text=""):
+    return {"id": oid, "at": (NOW + timedelta(hours=hours)).strftime(cn.FMT), "status": status, "text": text, "answer": ""}
+
+
+def canary(n, start, end=None, status="완료"):
+    oid = f"o202612{n:02d}000000cnry"
+    rows = [orow(oid, start, "대기", cn.TEXT)]
+    if end is not None:
+        rows.append(orow(oid, end, status))
+    return rows
+
+
+class Canary(unittest.TestCase):
+    def test_make_id_matches_order_rule(self):
+        import importlib
+        sys.path.insert(0, str(HQ / "dashboard"))
+        orders = importlib.import_module("orders")
+        oid = cn.make_id(NOW)
+        self.assertTrue(orders.ID_RE.match(oid))
+        self.assertEqual(oid, "o20261222030000cnry")
+        self.assertIn("완료", orders.STATES)
+        self.assertEqual(set(cn.OPEN + cn.ENDED), orders.STATES)
+
+    def test_verdicts(self):
+        rows = (canary(1, -100, -99) + canary(2, -80, -60) + canary(3, -50) + canary(4, -40, -39, "막힘")
+                + canary(5, -2))
+        got = {r["id"][7:9]: r["verdict"] for r in cn.judge(rows, NOW)["rows"]}
+        self.assertEqual(got, {"01": "PASS", "02": "LATE", "03": "MISSING", "04": "WRONG", "05": "WAIT"})
+
+    def test_limit_edge(self):
+        self.assertEqual(cn.judge_one(canary(1, -20, -20 + cn.LIMIT_HOURS), NOW)[0], "PASS")
+        self.assertEqual(cn.judge_one(canary(1, -cn.LIMIT_HOURS), NOW)[0], "WAIT")
+        self.assertEqual(cn.judge_one(canary(1, -cn.LIMIT_HOURS - 0.1), NOW)[0], "MISSING")
+        self.assertEqual(cn.judge_one(canary(1, -5, -4), NOW), ("PASS", 60.0))
+
+    def test_alert_needs_two_in_a_row(self):
+        one = cn.judge(canary(1, -100, -99) + canary(2, -50), NOW)
+        self.assertEqual((one["bad_streak"], one["alert"]), (1, False))
+        two = cn.judge(canary(1, -100) + canary(2, -50) + canary(3, -1), NOW)   # 마지막 WAIT 는 건너뜀
+        self.assertEqual((two["bad_streak"], two["alert"]), (2, True))
+        ok = cn.judge(canary(1, -100) + canary(2, -50) + canary(3, -5, -4), NOW)
+        self.assertEqual((ok["bad_streak"], ok["alert"], ok["last"]), (0, False, "PASS"))
+
+    def test_same_tail_other_text_is_not_canary(self):
+        fake = [orow("o20261201000000cnry", -10, "대기", "진짜 지시를 숨김")]
+        cancel_first = [orow("o20261202000000cnry", -9, "완료", cn.TEXT)]
+        r = cn.judge(fake + cancel_first + [orow("o20261203000000abcd", -8, "대기", cn.TEXT)], NOW)
+        self.assertEqual(r["rows"], [])
+        self.assertEqual(r["impostors"], ["o20261201000000cnry", "o20261202000000cnry"])
+        self.assertIsNone(r["last"])
+
+    def test_plan_once_a_day_and_never_stacks(self):
+        self.assertTrue(cn.plan([], NOW)["emit"])
+        row = cn.plan([], NOW)["row"]
+        self.assertEqual((row["text"], row["status"], row["id"][-4:]), (cn.TEXT, "대기", "cnry"))
+        self.assertEqual(cn.plan(canary(1, -100), NOW)["why"], "앞 시험이 아직 열려 있음")
+        self.assertEqual(cn.plan(canary(1, -2, -1), NOW)["why"], "오늘 이미 1건")
+        self.assertTrue(cn.plan(canary(1, -30, -29), NOW)["emit"])                # 어제(KST) 것만 있으면 만듦
+        self.assertFalse(cn.plan([orow(cn.make_id(NOW), 0, "대기", "다른 글")], NOW)["emit"])
+
+    def test_plan_day_boundary_is_kst(self):
+        late = datetime(2026, 12, 22, 14, 59, tzinfo=timezone.utc)                  # 23:59 KST
+        nxt = datetime(2026, 12, 22, 15, 1, tzinfo=timezone.utc)                   # 다음 날 00:01 KST
+        oid = cn.make_id(late)
+        rows = [{"id": oid, "at": late.strftime(cn.FMT), "status": "대기", "text": cn.TEXT},
+                {"id": oid, "at": late.strftime(cn.FMT), "status": "완료", "text": ""}]
+        self.assertFalse(cn.plan(rows, late + timedelta(seconds=30))["emit"])
+        self.assertTrue(cn.plan(rows, nxt)["emit"])
+
+    def test_broken_times_do_not_pass(self):
+        oid = "o20261201000000cnry"
+        rows = [{"id": oid, "at": "언제", "status": "대기", "text": cn.TEXT}, {"id": oid, "at": "언제", "status": "완료"}]
+        self.assertEqual(cn.judge(rows, NOW)["rows"][0]["verdict"], "MISSING")
+        back = canary(1, -5, -6)                                                    # 끝이 시작보다 앞
+        self.assertEqual(cn.judge_one(back, NOW), ("LATE", None))
+
+    def test_read_skips_broken_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "orders.jsonl"
+            f.write_text(json.dumps(canary(1, -5, -4)[0], ensure_ascii=False) + "\n{깨짐\n[1]\n", encoding="utf-8")
+            self.assertEqual(len(cn.read(f)), 1)
+
+
 class Isolation(unittest.TestCase):
     def test_not_wired_into_ops(self):
         """운영 연결 0: 워크플로·대시보드 코드가 이 시제품을 부르지 않는다."""
@@ -272,10 +356,15 @@ class Isolation(unittest.TestCase):
             self.assertNotIn("followup", f.read_text(encoding="utf-8"), f.name)
 
     def test_modules_write_nothing(self):
-        for name in ("promises.py", "intervention.py", "pr_aging.py", "gpt_roundtrip.py"):
+        for name in ("promises.py", "intervention.py", "pr_aging.py", "gpt_roundtrip.py", "canary.py"):
             src = (HQ / "prototype" / "followup" / name).read_text(encoding="utf-8")
             for word in ("write_text", "open(", ".unlink", "-X\", \"POST", "-X\", \"PATCH", "-X\", \"PUT", "-X\", \"DELETE", "push"):
                 self.assertNotIn(word, src, f"{name}: {word}")
+
+    def test_canary_rule_not_in_ops_docs(self):
+        """카나리아 처리 규칙은 아직 운영 문서·지시 코드에 없다 (연결은 승인 뒤)."""
+        for rel in ("dashboard/지시처리.md", "dashboard/orders.py", "dashboard/page.html"):
+            self.assertNotIn("cnry", (HQ / rel).read_text(encoding="utf-8"), rel)
 
 
 if __name__ == "__main__":
