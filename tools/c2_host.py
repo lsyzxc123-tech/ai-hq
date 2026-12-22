@@ -647,26 +647,49 @@ def leak(data, protect, commit, expect, scan, cfg=None):
     return _guarded("leak", data, protect, commit, expect, cfg, body)
 
 
-def _unittest_summary(text):
-    """The unittest summary of a run log: the LAST `Ran N test(s)` line and the verdict line that follows it (blank
-    lines skipped). Output that tests print after the summary (late stdout, warnings) does not hide it; a log without
-    a summary, or whose summary is not followed by a verdict line, gives ("", "") and so cannot pass."""
-    lines = text.splitlines()
-    for i in range(len(lines) - 1, -1, -1):
-        if re.match(r"Ran \d+ tests? in ", lines[i]):
-            verdict = next((x for x in lines[i + 1:i + 4] if x.strip()), "")
-            return lines[i], verdict
-    return "", ""
+RESULT_FIELDS = ("run", "failures", "errors", "skipped", "expectedFailures", "unexpectedSuccesses")
+
+
+def _unittest_runner(result_path, args):
+    """Child side: run the tests and write the verdict to a SEPARATE result file (never parsed out of the shared log).
+    The file is written once, after the run, with the counts of the real unittest result object; test stdout/stderr
+    (late prints, fake `Ran N tests` / `OK` lines) go to the log only and cannot make a PASS."""
+    import unittest
+    sys.path.insert(0, str(ROOT))                 # `python -m unittest` puts the working directory first; keep that
+    prog = unittest.main(module=None, argv=["unittest"] + list(args), exit=False)
+    r = prog.result
+    data = {"run": r.testsRun, "failures": len(r.failures), "errors": len(r.errors), "skipped": len(r.skipped),
+            "expectedFailures": len(r.expectedFailures), "unexpectedSuccesses": len(r.unexpectedSuccesses),
+            "ok": bool(r.wasSuccessful())}
+    tmp = result_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, sort_keys=True)
+    os.replace(tmp, result_path)
+    return 0 if data["ok"] else 1
+
+
+def _unittest_result(path):
+    """Parent side: the structured verdict, or None when the file is missing/malformed (-> not a PASS)."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("ok"), bool) \
+            or any(type(data.get(k)) is not int or data[k] < 0 for k in RESULT_FIELDS):
+        return None
+    return data
 
 
 def _unittest(kind, args, data, protect, commit, expect, cfg, run, extra=None):
     cfg = dict(cfg or {}, commit=commit)          # a facts file (--facts) is judged against this commit only
     def body(d):
         log = d / (kind + ".log")
-        cmd = [sys.executable, "-m", "unittest", *(args or ["discover", "-s", "tests"])]
+        result = d / (kind + ".result.json")
+        cmd = [sys.executable, str(Path(__file__).resolve()), "_unittest_runner", str(result), "--",
+               *(args or ["discover", "-s", "tests"])]
         tmp = d / "tmp"
         tmp.mkdir()
-        env = dict(os.environ, TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp))   # test temp files stay in the data dir
+        env = dict(os.environ, TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp), HQ_UNITTEST_RESULT=str(result))   # test temp files stay in the data dir
         if extra is not None:        # the C3 entry kinds import sibling test modules by bare name
             env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "tests")] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
 
@@ -675,11 +698,12 @@ def _unittest(kind, args, data, protect, commit, expect, cfg, run, extra=None):
                 return subprocess.run(cmd, cwd=str(ROOT), stdout=fh, stderr=subprocess.STDOUT, env=env,
                                       timeout=3600).returncode
         rc = (run or default)(env)
-        ran, verdict = _unittest_summary(log.read_text(encoding="utf-8", errors="replace") if log.exists() else "")
-        m = re.match(r"Ran (\d+) test", ran)
-        ok = rc == 0 and m is not None and int(m.group(1)) > 0 and verdict.startswith("OK")
-        if ok and extra is not None and "skipped=" in verdict:
+        res = _unittest_result(result)
+        ok = rc == 0 and res is not None and res["ok"] and res["run"] > 0 and res["failures"] == 0 \
+            and res["errors"] == 0 and res["unexpectedSuccesses"] == 0
+        if ok and extra is not None and res["skipped"] > 0:
             ok = False         # C3 entry kinds: a skipped control test did not run on this host → not a PASS
+        ran = "시험 %d개 · 건너뜀 %d" % (res["run"], res["skipped"]) if res is not None else "결과 파일 없음/형식 오류"
         out = [_check(kind, ok, (ran + " · 종료 코드 %d" % rc).strip(" ·"))]     # 0 tests run is not a PASS
         if extra:
             try:
@@ -1028,6 +1052,11 @@ def _write(obj, out, protect=()):
 
 
 def main(argv=None):
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw[:1] == ["_unittest_runner"]:          # internal: the child process of _unittest (not a user command)
+        if len(raw) < 4 or raw[2] != "--":
+            sys.exit("usage: _unittest_runner RESULT -- unittest-args")
+        return _unittest_runner(raw[1], raw[3:])
     ap = argparse.ArgumentParser(prog="c2_host")
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fingerprint")

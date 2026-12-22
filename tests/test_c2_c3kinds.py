@@ -3,6 +3,7 @@
 운영 사실을 아직 못 보이면 NOT_RUN 이라 종류 혼자서는 PASS 가 안 된다 (관문 기준을 낮추지 않음).
 여기 PASS 는 도구가 맞게 판정하는지에 대한 합성 PASS 다 — 실제 PASS 는 그 호스트의 결과 파일로만 (dashboard/gates.py)."""
 import json
+from c2_result_helper import write_result
 import sys
 import unittest
 from pathlib import Path
@@ -23,6 +24,7 @@ KINDS = {"sidefx": ("G-1B-SIDEFX", ["V5"], c2_host.SIDEFX_TESTS), "anchor": ("G-
 def ran(kind, n=9, last="OK", rc=0):
     def run(env):
         Path(env["TMPDIR"]).parent.joinpath(kind + ".log").write_text("....\n" + "-" * 10 + "\nRan %d tests in 1s\n\n%s\n" % (n, last))
+        write_result(env, n, last)
         return rc
     return run
 
