@@ -12,6 +12,8 @@
 2. PR 연결 — 항목 끝의 `@저장소#번호` 표시를 GitHub 상태로 맞춘다 (모든 저장소).
    전부 머지됨 → [x] · 하나라도 열림 → [~] ('(너)' 결정 항목은 그대로) · 머지 없이 닫힘 → 그대로 두고 알림. gh 가 없으면 건너뜀.
 
+4. 하위 요약 — `<!-- 하위 시작: 프로젝트 이름 -->` ~ `<!-- 하위 끝 -->` 사이를 그 프로젝트의 단계 목록(항목 하나 = 단계 하나)으로 만든다 (link_rollup).
+
 0. 명부 연결 — 명부(registry/units.yaml)에서 로드맵을 읽는 저장소(roadmap: 경로 또는 PR)인데 roadmap.md 에 자동 구간이 없으면
    그 부서의 `## 로드맵 칸`(roadmap_section) 끝에 자동 구간을 새로 넣는다. 칸이 없으면 `## 일정` 앞에 새 칸을 만든다.
    → 새 부서·저장소는 명부에 한 항목만 넣으면 로드맵이 따라온다. 명부에 없는 자동 구간은 알림만 한다.
@@ -33,6 +35,7 @@ HQ = Path(__file__).resolve().parent.parent
 ROOT = HQ.parent
 OWNER = "lsyzxc123-tech"
 AUTO = re.compile(r"<!-- 자동 시작: (\S+) (\S+) -->\n.*?<!-- 자동 끝 -->", re.S)
+ROLLUP = re.compile(r"<!-- 하위 시작: (.+?) -->\n.*?<!-- 하위 끝 -->", re.S)
 TAG = re.compile(r"@([\w.-]+)#(\d+)")
 MARK = {"✅": "x", "🔵": "~", "⚪": " ", "🟡": " ", "⛔": " "}
 PR_KEEP = 10  # PR 단계에 남기는 머지된 PR 수 (최근 것부터). 열린 PR 은 전부 보인다
@@ -362,6 +365,23 @@ def ensure_sections(text, reg, log):
     return text
 
 
+def link_rollup(text, log):
+    """`<!-- 하위 시작: 프로젝트 이름 -->` ~ `<!-- 하위 끝 -->` 사이를 그 프로젝트의 단계 목록으로 다시 만든다 (단계 하나 = 항목 하나).
+    완료 100% → [x] · 진행 중 → [~] · 대기 → [ ]. 단계 이름·수는 로드맵 글에서 읽음. 없는 프로젝트면 그대로 둠."""
+    projects = {p["name"]: p for p in roadmap_md.parse(text.replace("`", ""))}
+    mark = {"완료": "x", "진행 중": "~"}
+
+    def fill(m):
+        p = projects.get(m.group(1).strip())
+        if not p or not p["phases"]:
+            log.append(f"하위 요약 건너뜀: {m.group(1)} 없음")
+            return m.group(0)
+        body = "\n".join(f"- [{mark.get(ph['status'], ' ')}] {ph['name']}" for ph in p["phases"])
+        log.append(f"하위 요약: {p['name']} → 항목 {len(p['phases'])}개")
+        return f"<!-- 하위 시작: {m.group(1)} -->\n{body}\n<!-- 하위 끝 -->"
+    return ROLLUP.sub(fill, text)
+
+
 def main():
     check = "--check" in sys.argv[1:]
     log = []
@@ -375,7 +395,7 @@ def main():
     except Exception as e:
         text = old
         log.append(f"명부를 못 읽어 명부 연결 건너뜀 ({type(e).__name__})")
-    new = roadmap_md.rewrite(prune_dates(link_prs(link_docs(text, log), log), log))
+    new = roadmap_md.rewrite(link_rollup(prune_dates(link_prs(link_docs(text, log), log), log), log))
     if check:  # 쓰지 않고 main 의 roadmap.md 가 자동 연결 결과와 얼마나 다른지만 본다 (게시 때 sync 결과는 커밋되지 않아 낡아지기 쉬움)
         diff = sum(1 for l in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0) if l[:1] in "+-" and l[:3] not in ("+++", "---"))
         print("\n".join(log) or "연결할 것 없음")
