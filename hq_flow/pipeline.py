@@ -7,8 +7,10 @@
 - 권한: 비서실장(chief)은 '요청'만. 승인은 사람 principal(owner) 서명만. 흐름 실행기는 시험에서 사람 역할을 흉내낼 뿐,
   운영에서 이 코드가 승인하는 경로는 없다(운영 연결 = 별도 승인).
 """
+import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -33,6 +35,11 @@ from . import adapters as A  # noqa: E402
 
 CHIEF, OWNER, EXEC = "chief", "owner", "exec"
 DAY = 86_400_000
+# 엔진 키(adapters.idem_key)는 지시 id 를 20자로 자르고 영숫자·_·- 밖 글자를 '_' 로 바꾼다. 그래서 그 모양이 아닌 id 는
+# 다른 지시와 같은 키가 될 수 있다(앞 20자 같음·구분자만 다름 → 두 번째 지시가 첫 지시의 일감을 이어받아 실행 누락).
+# 운영 지시 id(orders.ID_RE, o+14자리+4자 = 19자)는 이 모양 안이다. 밖이면 바꾸지 않고 거부한다(fail closed).
+ORDER_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,20}")
+WAIT_STEP = 10_000  # 대기 중 시계를 미는 한 걸음. 실행기 수명(queue.WORKER_TTL 30초)보다 짧아야 대기 중에도 심장 박동이 이어진다.
 
 # task_kind → 필요한 능력. 정형 코드가 되는 종류는 deterministic_ok.
 TASK_KINDS = {"research": (["analysis"], False, 1), "design": (["analysis", "writing"], False, 1),
@@ -141,11 +148,18 @@ class Flow:
         """지시 하나를 받아 계획하고 제출한다. 같은 order_id 를 다시 받으면 계획은 다시 하되 엔진 키가 같아 일감이 늘지 않는다."""
         if source not in ("dashboard", "chat", "synthetic"):
             raise A.ContractError("source")
+        if not isinstance(order_id, str) or not ORDER_ID_RE.fullmatch(order_id):
+            raise A.ContractError("지시 id 는 영숫자·_·- 1~20자 (엔진 키 충돌 방지)")
+        digest = hashlib.sha256(str(text).encode("utf-8")).hexdigest()
+        prev = self.orders.get(order_id, {}).get("digest")
+        if prev is not None and prev != digest:
+            # 같은 id 에 다른 내용: 이미 제출한 일감이 옛 내용으로 남아 새 내용이 조용히 실행 안 됨 → 정정은 새 id 로.
+            raise A.ContractError("같은 지시 id 에 다른 내용 — 정정은 새 지시 id 로")
         wo = workplan.parse_text(text)
         plan = workplan.analyse(wo, self.reg, frozen_paths=self.frozen)
         plan["schedule"] = workplan.schedule(plan) if any(t["state"] == "READY" for t in plan["tasks"].values()) else None
         rec = self.orders.setdefault(order_id, {"tasks": {}})
-        rec["plan"] = plan
+        rec["plan"], rec["digest"] = plan, digest
         for tid in sorted(plan["tasks"], key=workplan._sort_key):
             self._dispatch(order_id, plan, tid, rec)
         return plan
@@ -251,7 +265,15 @@ class Flow:
                                    (self.clock["wall"],)).fetchone()[0]
                 if due is None:
                     break
-                self.tick(due - self.clock["wall"] + 1)  # 재시도 대기 시각까지 시계를 민다
+                # 재시도 대기 시각까지 시계를 민다. 한 번에 밀면 실행기 심장 박동이 수명(30초)을 넘겨 끊기고, 그 뒤 claim 이
+                # 조용히 None 이라 일감이 retry_wait·queued 로 남은 채 run 이 끝났다(회로 차단 60초 대기에서 재현).
+                # 실제 실행기처럼 대기 중에도 박동한다.
+                left = due - self.clock["wall"] + 1
+                while left > 0:
+                    step = min(left, WAIT_STEP)
+                    self.tick(step)
+                    left -= step
+                    q.heartbeat(worker)
                 continue
             job = claim[0]
             route = q.explain(job)
@@ -310,12 +332,25 @@ class Flow:
             rj = row["review_job"]
             if rj is not None:
                 rs = self.q.db.execute("SELECT state FROM jobs WHERE id=?", (rj,)).fetchone()[0]
+                ra = self.q.db.execute("SELECT state FROM authorizations WHERE job=?", (rj,)).fetchone()[0]
+                # 검토가 사람 승인 대기·아직 도는 중이면 '검토 실패'가 아니다. 실패로 쓰면 대표 승인 대기 목록에서 빠지고
+                # 관제 화면(승인 1건)과 보고(승인 0건·실패)가 어긋난다.
+                if ra == "pending":
+                    return "APPROVAL_REQUIRED", "독립 검토 사람 승인 대기"
+                if rs in ("queued", "running", "retry_wait"):
+                    return rs.upper(), "독립 검토 진행 중"
                 if rs != "succeeded":
                     return "REVIEW_FAILED", self.evidence.get(rj, {}).get("summary", "검토 " + rs)
             if not ev.get("evidence"):  # 성공이라 했지만 산출물 근거 0 → 완료로 넘기지 않음 (검증 실패)
                 return "REVIEW_FAILED", "산출물(근거) 없음 — 성공 보고만 있고 evidence 0"
             return "DONE", ev.get("summary", "")
         if js == "failed":
+            if job not in self.evidence:
+                # 한 번도 실행되지 않은 실패 = 엔진이 선행 실패를 뒤 업무로 옮긴 것. '실패'만 쓰면 실행해서 실패한 것과 구별 안 됨.
+                dead = self.q.db.execute("""SELECT d.parent FROM dependencies d JOIN jobs p ON p.id=d.parent
+                    WHERE d.job=? AND p.state IN ('failed','cancelled') ORDER BY d.parent""", (job,)).fetchone()
+                if dead is not None:
+                    return "FAILED", f"실행 안 됨 — 선행 job {dead[0]} 실패·취소"
             return "FAILED", ev.get("summary", "실패")
         if js == "cancelled":
             last = self.q.db.execute("SELECT reason FROM events WHERE job=? ORDER BY id DESC LIMIT 1", (job,)).fetchone()
