@@ -30,7 +30,16 @@
    "source": "보관함 요청 05B",
    "due": "2026-12-22",
    "probe": {
-    "kind": "manual"
+    "kind": "manual_proof",
+    "manual": "gpt-review-request",
+    "only": [
+     "request-on-main",
+     "reply-on-main"
+    ],
+    "params": {
+     "request": "2026-12-20-claude-a1-c2-s3-review-r5b.md",
+     "reply": "2026-12-22-gpt-a1-c2-s3-review-r5b.md"
+    }
    }
   },
   {
