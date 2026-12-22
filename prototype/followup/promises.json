@@ -182,6 +182,23 @@
    "probe": {
     "kind": "manual"
    }
+  },
+  {
+   "id": "gpt-wake-expired-merged",
+   "what": "gpt_wake 만료 미회신 목록 PR(ai-hq #437)이 머지된다 (S등급: GPT 검토+대표 승인 뒤)",
+   "source": "PR 종결 매뉴얼 docs/manuals/PR_CLOSE.md",
+   "due": "2026-12-30",
+   "probe": {
+    "kind": "manual_proof",
+    "manual": "pr-close",
+    "only": [
+     "merged"
+    ],
+    "params": {
+     "repo": "ai-hq",
+     "pr": 437
+    }
+   }
   }
  ]
 }

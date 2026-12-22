@@ -1,0 +1,26 @@
+{
+ "version": 1,
+ "about": "반복 업무 매뉴얼 등록부. 매뉴얼 한 줄 = 문서 경로 + 그 문서 안 ```proof 블록(manual id 일치). 판정은 manuals.py. 승인·실행 근거 아님.",
+ "manuals": [
+  {
+   "id": "order-sweep",
+   "doc": "dashboard/지시처리.md"
+  },
+  {
+   "id": "s3-pc-guide",
+   "doc": "docs/C2_HOST_RUNBOOK.md"
+  },
+  {
+   "id": "pr-close",
+   "doc": "docs/manuals/PR_CLOSE.md"
+  },
+  {
+   "id": "gpt-review-request",
+   "doc": "dashboard/지시처리.md"
+  },
+  {
+   "id": "night-allocation",
+   "doc": "rules/parallel.md"
+  }
+ ]
+}
