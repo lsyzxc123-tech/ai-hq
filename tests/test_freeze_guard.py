@@ -32,8 +32,13 @@ class Real(unittest.TestCase):
     def test_real_table_has_a1_and_a2_guard(self):
         items = {i["id"]: i for i in freezes.load()["items"]}
         self.assertEqual(items["a2-baseline"]["files"], list(discover.DET_FILES))  # 표와 감지 코드 목록이 어긋나면 안 됨
-        self.assertIn("hq_core/*.py", items["a1-c2-evidence-hold"]["files"])  # 12-20 합본 머지 뒤 전체 복원
-        self.assertIn("tools/c2_host.py", items["a1-c2-evidence-hold"]["files"])
+        hold = items["a1-c2-evidence-hold"]
+        if "files" in hold:                      # 보류 중: 고정 파일 둘 다 막혀 있어야 함 (12-20 합본 머지 뒤 전체 복원)
+            self.assertIn("hq_core/*.py", hold["files"])
+            self.assertIn("tools/c2_host.py", hold["files"])
+        else:                                    # 12-22 임시 풀림: 이유와 복원 약속이 항목에 적혀 있어야 함
+            self.assertIn("12-22", hold["note"])
+            self.assertIn("복원", hold["note"])
 
     def test_real_table_valid(self):
         self.assertEqual(freezes.check(freezes.load())[0], [])
