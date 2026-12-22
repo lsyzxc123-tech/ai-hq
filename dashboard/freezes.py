@@ -126,10 +126,11 @@ def _check_a2(items, root):
 
 def _check_numleak(items, root):
     it = _by_id(items, "numleak-pending")
-    if not it:
-        return ["numleak-pending 항목 없음"]
     nl = json.loads((root / "dashboard" / "numleak_pending.json").read_text(encoding="utf-8"))
     ds = {x["until"] for x in nl.get("items", [])}
+    if not it:
+        # 12-23 대표 승인으로 항목 종료. 대기 줄이 남아 있는데 동결표에 없으면 날짜 없이 쉬는 경보가 생기므로 막는다.
+        return [f"numleak_pending.json 에 대기 {len(ds)}종이 있는데 동결표에 numleak-pending 항목 없음"] if nl.get("items") else []
     if ds and (len(ds) > 1 or it["until"] not in ds):
         return [f"numleak-pending: until {it['until']} 가 원본 날짜 {sorted(ds)} 와 다름"]
     return []
