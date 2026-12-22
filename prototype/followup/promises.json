@@ -169,9 +169,9 @@
     "kind": "manual"
    },
    "closed": {
-    "verdict": "FAIL",
-    "at": "2026-12-22",
-    "evidence": "확인 못 함: 12-10 회차는 돌았으나(ai-securities 27ed798) 직후 건강검진 '장애'(4814a9c), 같은 날 재실행 ab2c0ac 뒤 '정상'. 항목별(시각·중복·비용·기록 정합성) 확인 기록은 못 찾음"
+    "verdict": "PASS",
+    "at": "2026-12-23",
+    "evidence": "12-22 FAIL 정정(근거를 못 찾았던 것). 보관함 risk/register.md b92aabe(12-11): chart run 48658910231 저장 chart-ai 6e5c7a7·swing run 48664207166 저장 swing-lab 3726bc0, 시각 late=false, 비용 $0.0241, watchdog SUCCESS 2건, 정합성 항목별 기록 + 63b415c(12-11 22:10 KST) 운영 중복 차단 PASS. 범위는 chart·swing 게이트 회차. 증권사 게이트 회차는 gate-run-after-freeze 가 따로 확인(12-10 건강검진 장애 4814a9c 는 별건)"
    }
   },
   {
@@ -185,7 +185,7 @@
   },
   {
    "id": "win-stress-db-lock",
-   "what": "windows 부하 시험(tests/test_hq_stress_1215 여러 프로세스 부하)의 간헐 'database is locked' 원인을 고친다. 원인 쪽 파일이 동결(hq_core)이라 동결 해제 뒤. 기한에도 동결이면 기한을 다시 잡는다",
+   "what": "windows CI 간헐 'database is locked'(실제 실패 시험은 tests/test_hq_processes 의 cold open 시험, timeout=2 — stress 시험 아님)가 시험 timeout 상향 PR(ai-hq #443) 머지 뒤 windows 칸에서 재발 0인지 확인한다. 코어 쪽 원인(hq_core 기본 timeout, 동결)은 동결 해제 뒤 별도. 기한에도 동결이면 기한을 다시 잡는다",
    "source": "ai-hq#425 첫 windows 회차 실패(재실행 1회로 통과)",
    "due": "2027-01-31",
    "probe": {
