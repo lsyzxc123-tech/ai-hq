@@ -191,6 +191,26 @@ class Kinds(Host):
         self.assertEqual(zero["result"], "FAIL")              # 검증 1차: 시험 0개 실행은 PASS 아님
         self.assertTrue(all(t.startswith("tests.test_hq_router.") for t in c2_host.PRECALL_TESTS))
 
+    def test_suite_verdict_survives_output_after_the_summary(self):
+        """Output that tests print after the unittest summary (12-22 A1: two stray lines) must not hide a real result."""
+        def ran(text):
+            def run(env):
+                Path(env["TMPDIR"]).parent.joinpath("suite.log").write_text(text)
+                return 0 if "\nOK" in text else 1
+            return run
+        ok = "....\n" + "-" * 10 + "\nRan 12 tests in 1s\n\nOK (skipped=2, expected failures=1)\nchanged\nchanged\n"
+        res = c2_host.suite(self.data, [self.ops], SHA, self.digest, run=ran(ok))
+        self.assertEqual(res["result"], "PASS", res["checks"])
+        bad = "..F\n" + "-" * 10 + "\nRan 12 tests in 1s\n\nFAILED (failures=1)\nOK\n"           # a later "OK" line is not the verdict
+        self.assertEqual(c2_host.suite(self.fresh("s1"), [self.ops], SHA, self.digest, run=ran(bad))["result"], "FAIL")
+        early = "Ran 3 tests in 1s\n\nOK\n" + "-" * 10 + "\nRan 12 tests in 1s\n\nFAILED (errors=1)\n"   # the last summary decides
+        self.assertEqual(c2_host.suite(self.fresh("s2"), [self.ops], SHA, self.digest, run=ran(early))["result"], "FAIL")
+        none = "OK\nchanged\n"                                                                      # no summary at all
+        self.assertEqual(c2_host.suite(self.fresh("s3"), [self.ops], SHA, self.digest, run=ran(none))["result"], "FAIL")
+        zero = "Ran 0 tests in 0s\n\nNO TESTS RAN\n"
+        self.assertEqual(c2_host.suite(self.fresh("s4"), [self.ops], SHA, self.digest, run=ran(zero))["result"], "FAIL")
+        self.assertEqual(c2_host._unittest_summary("Ran 1 test in 0.1s\n\nOK\n"), ("Ran 1 test in 0.1s", "OK"))
+
     def test_keys_records_targets_and_checks_folder(self):
         key = Path(self.tmp.name) / "approver.key"
         key.write_text("k")

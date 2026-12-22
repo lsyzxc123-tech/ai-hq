@@ -647,6 +647,18 @@ def leak(data, protect, commit, expect, scan, cfg=None):
     return _guarded("leak", data, protect, commit, expect, cfg, body)
 
 
+def _unittest_summary(text):
+    """The unittest summary of a run log: the LAST `Ran N test(s)` line and the verdict line that follows it (blank
+    lines skipped). Output that tests print after the summary (late stdout, warnings) does not hide it; a log without
+    a summary, or whose summary is not followed by a verdict line, gives ("", "") and so cannot pass."""
+    lines = text.splitlines()
+    for i in range(len(lines) - 1, -1, -1):
+        if re.match(r"Ran \d+ tests? in ", lines[i]):
+            verdict = next((x for x in lines[i + 1:i + 4] if x.strip()), "")
+            return lines[i], verdict
+    return "", ""
+
+
 def _unittest(kind, args, data, protect, commit, expect, cfg, run, extra=None):
     cfg = dict(cfg or {}, commit=commit)          # a facts file (--facts) is judged against this commit only
     def body(d):
@@ -663,11 +675,10 @@ def _unittest(kind, args, data, protect, commit, expect, cfg, run, extra=None):
                 return subprocess.run(cmd, cwd=str(ROOT), stdout=fh, stderr=subprocess.STDOUT, env=env,
                                       timeout=3600).returncode
         rc = (run or default)(env)
-        tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:] if log.exists() else []
-        ran = next((t for t in tail if t.startswith("Ran ")), "")
+        ran, verdict = _unittest_summary(log.read_text(encoding="utf-8", errors="replace") if log.exists() else "")
         m = re.match(r"Ran (\d+) test", ran)
-        ok = rc == 0 and m is not None and int(m.group(1)) > 0 and bool(tail) and tail[-1].startswith("OK")
-        if ok and extra is not None and "skipped=" in tail[-1]:
+        ok = rc == 0 and m is not None and int(m.group(1)) > 0 and verdict.startswith("OK")
+        if ok and extra is not None and "skipped=" in verdict:
             ok = False         # C3 entry kinds: a skipped control test did not run on this host → not a PASS
         out = [_check(kind, ok, (ran + " · 종료 코드 %d" % rc).strip(" ·"))]     # 0 tests run is not a PASS
         if extra:
