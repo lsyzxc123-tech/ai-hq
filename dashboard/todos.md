@@ -11,4 +11,4 @@
 | 지금 | 본사 읽기 토큰(HQ_READ_TOKEN) 권한 확인 (읽기 전용만, 보안 최우선) — github.com → Settings → Developer settings → Fine-grained tokens → HQ_READ_TOKEN → Repository access 는 'Only select repositories' 로 명부의 읽는 저장소만(모든 저장소 X) → 권한은 Contents: Read-only, Pull requests: Read-only, Actions: Read-only (쓰기 권한 없음) → 만료일은 지금 값(2027-02-27) 이하로 → 저장. Actions 읽기가 있어야 비공개 저장소의 신호등이 '모름' 에서 바뀜 | ai-hq | dashboard/README.md |
 | 날짜 없음 | SEC_USER_AGENT 저장소 변수 값 정하기 (별도 연락용 주소) | ai-securities | docs/승인_대기.md 2절 |
 | 지금 | OCI 백업·점검 1회 (Cloud Shell) | oci-auto-retry | https://github.com/lsyzxc123-tech/oci-auto-retry/blob/main/docs/확보_순서.md |
-| 12-19 판정 뒤 | #281 (UTC 자정 경계 kick_due, 증권사 score 누락 자동 깨우기가 처음 가능해짐) 승인 여부 — 추천: 판정 뒤. 되돌리기: PR 닫기 | ai-hq | https://github.com/lsyzxc123-tech/ai-hq/pull/281 |
+| 2027-01-06 뒤 | #281 (UTC 자정 경계 kick_due, 증권사 score 누락 자동 깨우기가 처음 가능해짐) 승인 여부 — 추천: 증권사 4차 판정(01-06) 뒤 (12-19 판정은 보류로 연장). 되돌리기: PR 닫기 | ai-hq | https://github.com/lsyzxc123-tech/ai-hq/pull/281 |
