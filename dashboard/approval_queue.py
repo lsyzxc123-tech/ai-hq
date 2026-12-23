@@ -321,12 +321,27 @@ def merge_into_prs(prs_data, model):
     return out
 
 
+def split_scope_skipped(failed, live):
+    """못 읽은 저장소(failed: 이름→이유) 중 명부에 read:false·비공개로 적힌 것만 '토큰 범위 밖' 목록으로 옮긴다.
+    → (남은 failed, 정렬된 skipped 이름). 명부에 read:true 이거나 공개인 저장소의 실패는 그대로 failed (조용히 빠지지 않음)."""
+    out = {n: why for n, why in failed.items()}
+    skipped = sorted(n for n in out if any(r["name"] == n and r.get("read") is False and r.get("visibility") != "public" for r in live))
+    for n in skipped:
+        out.pop(n)
+    return out, skipped
+
+
 def model(now=None):
     """실제 자료로 모델을 만든다 (gh·보관함 읽기). 일부 못 읽어도 읽은 만큼 + 실패 표시. 요청 카드는 못 읽으면 requests_ok=False."""
     import registry
     reg = registry.load()
-    names = [r["name"] for r in registry.repos(reg) if r.get("status") != "archived"]
+    live = [r for r in registry.repos(reg) if r.get("status") != "archived"]
+    names = [r["name"] for r in live]
     prs, failed = collect(names)
+    # 명부 read:false 비공개 저장소는 게시 토큰(HQ_READ_TOKEN) 범위 밖일 수 있음 → 못 읽으면 '조회 실패'(목록 불완전) 대신 '토큰 범위 밖'으로
+    # 따로 적는다. 단 지우지 않는다: 이름은 scope_skipped 로 남고 화면 요약줄이 항상 '토큰 범위 밖 N개(이름)' 으로 보여 준다 (12-24 재설계,
+    # 12-21 첫 패치는 화면 표시가 없어 그 저장소의 승인 대기 PR 이 조용히 빠질 수 있었음).
+    failed, skipped = split_scope_skipped(failed, live)
     led, led_status = [], "UNREADABLE"
     try:
         import orders_view
@@ -354,6 +369,7 @@ def model(now=None):
     m["requests_ok"] = req_ok
     m["ledger"] = led_status
     m["scope_repos"] = len(names)
+    m["scope_skipped"] = skipped  # 화면은 '토큰 범위 밖 N개' 로만 (page.html 은 이 칸이 없으면 무시)
     return m
 
 
