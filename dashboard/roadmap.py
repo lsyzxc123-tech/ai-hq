@@ -15,12 +15,15 @@ from pathlib import Path
 PATH = Path(__file__).resolve().parent.parent / "roadmap.md"
 DATES, METRICS = "일정", "지표"
 HISTORY, DELTA = "일정 이력", "진행률 변동 기록"
-SKIP = ("아직 시작 안 함", "고치는 법", DATES, METRICS, HISTORY, DELTA)
+G7 = "7단계 기록"  # 본사 개발 순서 단계별 가중 진행률 기록 표 (날짜 | 1~7단계 %) — 7일 변동 계산용
+SKIP = ("아직 시작 안 함", "고치는 법", DATES, METRICS, HISTORY, DELTA, G7)
 CLOSED = "종료"  # 프로젝트 머리의 `- 상태: 종료 (날짜) 사유` — 활성 목록·평균에서만 빼고 기록은 그대로 둔다
+G7_PROJECT = "본사 개발 순서"
 STAGES = Path(__file__).resolve().parent.parent / "registry" / "stages.json"
 KST = timezone(timedelta(hours=9))
 BEGIN, END = "<!-- 요약 시작 -->", "<!-- 요약 끝 -->"
 STATE = {"x": "done", "X": "done", "~": "now", " ": "todo"}
+WEIGHT = re.compile(r"\s*\{(\d)\}")  # 항목의 무게 {1}~{9}: 서버 실증·운영 관문 3 · 구현·검증 2 · 문서·시제품 1 (없으면 1)
 TAG = re.compile(r"\s*@[\w.-]+#\d+")  # 항목 끝의 PR 연결 표시 (sync.py 가 읽음, 화면에는 안 나옴)
 HEAD = {"저장소": "repos", "목표": "goal", "고비": "milestone", "출처": "source", "상태": "state"}
 
@@ -48,7 +51,7 @@ def parse(text, closed=False):
         elif line.startswith("### "):
             m = re.match(r"### (\d+)\.\s*(.+)", line)
             if m:
-                phase = {"order": int(m.group(1)), "name": m.group(2).strip(), "note": "", "items": []}
+                phase = {"order": int(m.group(1)), "name": m.group(2).strip(), "note": "", "items": [], "w": []}
                 proj["phases"].append(phase)
         elif phase is None:
             m = re.match(r"- (저장소|목표|고비|출처|상태):\s*(.*)", line)
@@ -61,7 +64,9 @@ def parse(text, closed=False):
         else:
             m = re.match(r"- \[([ xX~])\]\s*(.+)", line)
             if m:
-                phase["items"].append((STATE[m.group(1)], TAG.sub("", m.group(2)).strip()))
+                wm = WEIGHT.search(m.group(2))
+                phase["w"].append(int(wm.group(1)) if wm else 1)
+                phase["items"].append((STATE[m.group(1)], WEIGHT.sub("", TAG.sub("", m.group(2))).strip()))
     out = []
     for p in projects:
         # 지금 여기 = '> 여기:' 줄이 있는 단계 → 진행 중(~) 항목이 있는 첫 단계 → 처음으로 100% 가 아닌 단계
@@ -75,9 +80,12 @@ def parse(text, closed=False):
             total, done, doing = len(ph["items"]), len(pick("done")), len(pick("now"))
             pct = round(done / total * 100) if total else 0
             current = ph is here
+            wt = sum(ph["w"])  # 가중 진행률: 완료 항목 무게 ÷ 전체 무게 (진행 중은 0)
+            wd = sum(w for (st, _), w in zip(ph["items"], ph["w"]) if st == "done")
+            wpct = round(wd / wt * 100) if wt else 0
             status = "완료" if pct == 100 else ("진행 중" if done or doing or current else "대기")
             phases.append({"order": ph["order"], "name": ph["name"], "note": ph["note"], "done": done, "doing": doing,
-                           "total": total, "pct": pct, "status": status, "current": current,
+                           "total": total, "pct": pct, "wpct": wpct, "wdone": wd, "wtotal": wt, "status": status, "current": current,
                            "done_items": pick("done"), "now_items": pick("now"), "remaining": pick("todo")})
         if phases:
             is_closed = p["state"] == CLOSED or p["state"].startswith(CLOSED + " (")
@@ -91,15 +99,37 @@ def parse(text, closed=False):
     return out
 
 
+def g7_history(text):
+    """'## 7단계 기록' 표 → [(날짜, [단계별 %])] 오래된 순."""
+    out = []
+    for c in table(text, G7):
+        try:
+            out.append((datetime.strptime(c[0], "%Y-%m-%d").date(), [int(x.strip("% ")) for x in c[1:8]]))
+        except (ValueError, IndexError):
+            continue
+    return sorted(out)
+
+
+def g7_prev(text, today=None):
+    """7일 이상 지난 가장 최근 기록 (날짜, [%]) — 없으면 None (기록이 아직 7일 안 쌓임)."""
+    today = today or today_kst()
+    old = [r for r in g7_history(text) if (today - r[0]).days >= 7]
+    return old[-1] if old else None
+
+
 def rows(text):
     """대시보드 자료: 단계마다 한 줄 (프로젝트 값은 줄마다 되풀이). 목록 칸은 줄바꿈으로 이어 붙인 글."""
     out = []
+    prev = g7_prev(text)
     for p in parse(text.replace("`", "")):  # 화면에는 코드 표시(`) 없이
         for ph in p["phases"]:
+            pv = prev[1][ph["order"] - 1] if prev and p["name"] == G7_PROJECT and ph["order"] <= len(prev[1]) else None
             nxt = (ph["now_items"] + ph["remaining"] + [""])[0]
             out.append({"id": f"{p['name']}~{ph['order']}", "project": p["name"], "repos": p["repos"], "goal": p["goal"],
                         "milestone": p["milestone"], "source": p["source"], "project_pct": p["pct"],
                         "order": ph["order"], "phase": ph["name"], "pct": ph["pct"],
+                        "wpct": ph["wpct"], "wdone": ph["wdone"], "wtotal": ph["wtotal"],
+                        "wprev": "" if pv is None else pv, "wprev_date": prev[0].isoformat() if pv is not None else "",
                         "done": ph["done"], "doing": ph["doing"], "total": ph["total"],
                         "status": ph["status"], "current": ph["current"], "next": nxt, "note": ph["note"],
                         "done_items": "\n".join(ph["done_items"]), "now_items": "\n".join(ph["now_items"]),
@@ -337,8 +367,31 @@ def audit(text, today=None, reg=None, stages_path=None):
     return out
 
 
+def snapshot(text, today=None):
+    """'## 7단계 기록' 표에 오늘 줄을 더한다 (이미 있으면 그대로). 본사 개발 순서 단계별 가중 진행률."""
+    today = today or today_kst()
+    if any(d == today for d, _ in g7_history(text)):
+        return text
+    p = next((x for x in parse(text) if x["name"] == G7_PROJECT), None)
+    if not p:
+        return text
+    row = "| " + today.isoformat() + " | " + " | ".join(str(ph["wpct"]) for ph in p["phases"]) + " |"
+    lines = text.split("\n")
+    i = next(k for k, l in enumerate(lines) if l.strip() == "## " + G7)
+    j = i + 1
+    while j < len(lines) and not lines[j].startswith("|"):
+        j += 1
+    while j < len(lines) and lines[j].startswith("|"):
+        j += 1
+    lines.insert(j, row)
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     import sys
+    if sys.argv[1:] == ["snapshot"]:
+        PATH.write_text(snapshot(PATH.read_text(encoding="utf-8")), encoding="utf-8")
+        sys.exit(0)
     if sys.argv[1:] == ["audit"]:
         try:
             import registry
