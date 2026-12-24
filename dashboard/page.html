@@ -109,7 +109,8 @@
 .hq-g7 li.cur .nm{font-weight:var(--cds-font-weight-medium)}
 .hq-g7 li.cur .bar i{background:var(--color-warn)}
 .hq-g7 .wh{grid-column:1 / -1;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
-.hq-g7sum{display:flex;gap:12px;align-items:baseline;margin-bottom:10px}
+.hq-g7sum{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;margin-bottom:10px}
+.hq-g7sum b small{font-size:18px;margin-left:10px;font-family:inherit;font-weight:var(--cds-font-weight-medium)}
 .hq-g7sum b{font-family:var(--font-anthropic-serif);font-size:clamp(36px,9cqi,56px);line-height:1.25;font-variant-numeric:tabular-nums}
 .hq-rtop{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:var(--cds-gap-md);align-items:stretch}
 .hq-rsum{display:grid;gap:10px;align-content:start}
@@ -243,6 +244,7 @@
 .hq-view{display:grid;gap:var(--cds-gap-lg);align-content:start}
 .hq-view[hidden]{display:none}
 .sl-flow{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}.sl-st{border:1px solid var(--cds-line,#2b3641);border-radius:10px;padding:8px 10px;display:grid;gap:2px}.sl-st strong{font-size:22px}.sl-st.waiting{border-color:#d29922}.sl-st.done{border-color:#2d4a3c}
+.sl-log{list-style:none;margin:0;padding:0;display:grid;gap:6px}.sl-log li{border-bottom:1px solid var(--cds-line,#2b3641);padding:6px 0}.sl-top{display:flex;gap:10px;align-items:baseline}.sl-top .sl-res{margin-left:auto;font-weight:700}.sl-res.ok{color:#3fb950}.sl-res.bad{color:#f85149}
 .sl-row{display:flex;align-items:center;gap:8px;margin:4px 0}.sl-row span:first-child{width:150px}.sl-row i{display:block;height:8px;border-radius:4px;background:#f85149}
 @media(max-width:760px){.sl-flow{grid-template-columns:1fr}.sl-row span:first-child{width:110px}}
 
@@ -653,7 +655,7 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 <section class='hq-view' data-view='summary'>
 <div class='ds-status' role='status' data-draw='opsStatus' data-source='built alerts runs leaks actions_usage tokens prs costs'></div>
 <section class='hq-card ds-split-card' id='ceoSplit'><div class='hq-h'><h2>한눈에: 내 결정 · AI 처리 중 · 막힘</h2><p class='hq-small'>읽기 전용 · 이 칸은 승인·실행의 근거가 아님 — 확정은 채팅 결정 카드</p></div><div class='ds-split' data-draw='ceoSplit' data-source='approval_queue orders_unified project_status runs todos units built'></div></section>
-<section class='hq-card' id='goal7'><div class='hq-h'><h2>최종 목표까지 7단계</h2><p class='hq-small'>자동 계산 · 완료 항목 ÷ 전체 항목 (roadmap.md '본사 개발 순서') · 합성·시제품은 완료로 안 셈</p></div><div class='hq-g7sum'><b data-draw='g7Total' data-source='goal7'>…</b><span class='hq-small'>7단계 평균 (작업량·기간 비율 아님)</span></div><ul class='hq-g7' data-draw='g7List' data-source='goal7'></ul></section>
+<section class='hq-card' id='goal7'><div class='hq-h'><h2>최종 목표까지 7단계</h2><p class='hq-small'>자동 계산 · 완료 항목 무게 ÷ 전체 무게 (서버 실증·운영 관문 3 · 구현·검증 2 · 문서·시제품 1) · 합성·시제품은 완료로 안 셈</p></div><div class='hq-g7sum'><b data-draw='g7Total' data-source='goal7'>…</b><span class='hq-small'>7단계 평균 · ▲▼ = 7일 전 대비 %p (기록 7일 쌓이기 전엔 없음) · 작업량·기간 비율 아님</span></div><ul class='hq-g7' data-draw='g7List' data-source='goal7'></ul></section>
 <div class='ds-kpis' data-draw='dsKpis' data-source='prs todos cost_total costs cost_month roadmap_total cost_unknown'></div>
 <div class='ds-one'>
 <section class='hq-card'><div class='hq-h'><h2>긴급한 문제</h2><p class='hq-small'>위험 먼저 · 상위 3건</p></div><div data-draw='urgent' data-source='alerts runs leaks actions_usage tokens prs costs built'></div></section>
@@ -1071,15 +1073,18 @@ const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 // ---- 최종 목표 7단계 (12-24): roadmap.md '본사 개발 순서' 단계에서 자동 계산. build.py 는 건드리지 않고 기존 roadmap 자료만 읽음 ----
 dash.calc('goal7', { title: '최종 목표 7단계', description: "roadmap.md '본사 개발 순서' 단계별 진행률(완료 항목 ÷ 전체 항목)",
   inputs: ['roadmap'], fn: (rows) => rows.filter((r) => r.project === '본사 개발 순서').sort((a, b) => Number(a.order) - Number(b.order))
-    .map((r) => ({ order: Number(r.order), name: r.phase, pct: Number(r.pct), done: Number(r.done), doing: Number(r.doing), total: Number(r.total), current: r.current === true || r.current === 'true', next: r.next })) });
+    .map((r) => ({ order: Number(r.order), name: r.phase, pct: r.wpct === undefined || r.wpct === '' ? Number(r.pct) : Number(r.wpct), prev: r.wprev === undefined || r.wprev === '' ? null : Number(r.wprev), done: Number(r.done), doing: Number(r.doing), total: Number(r.total), current: r.current === true || r.current === 'true', next: r.next })) });
+const g7Delta = (n) => (n == null ? '' : n > 0 ? ' ▲' + n : n < 0 ? ' ▼' + (-n) : ' ±0');
 dash.draw('g7Total', (el) => { const d = dash.data('goal7'); el.classList.toggle('dash-skeleton', d.status === 'loading');
-  el.textContent = d.status === 'ok' && d.data && d.data.length ? Math.round(d.data.reduce((s, r) => s + r.pct, 0) / d.data.length) + '%' : (d.status === 'loading' ? '…' : d.status === 'error' ? '못 읽음' : '미수집'); });
+  if (d.status !== 'ok' || !d.data || !d.data.length) { el.textContent = d.status === 'loading' ? '…' : d.status === 'error' ? '못 읽음' : '미수집'; return; }
+  const avg = (k) => Math.round(d.data.reduce((s, r) => s + r[k], 0) / d.data.length), has = d.data.every((r) => r.prev != null);
+  el.replaceChildren(avg('pct') + '%'); if (has) el.append(mk('small', null, g7Delta(avg('pct') - avg('prev')).trim())); });
 dash.draw('g7List', (el) => {
   const d = dash.data('goal7');
   if (d.status !== 'ok' || !d.data || !d.data.length) return el.replaceChildren(mk('li', 'hq-empty', d.status === 'error' ? '못 읽음' : '불러오는 중…'));
   el.replaceChildren(...d.data.map((r) => {
     const li = mk('li', r.current ? 'cur' : ''); const bar = mk('span', 'g7b'); const i = mk('i'); i.style.width = r.pct + '%'; bar.append(i);
-    li.append(mk('span', 'nm', r.order + '. ' + r.name), mk('span', 'pc', r.pct + '%'), bar,
+    li.append(mk('span', 'nm', r.order + '. ' + r.name), mk('span', 'pc', r.pct + '%' + g7Delta(r.prev == null ? null : r.pct - r.prev)), bar,
       mk('span', 'wh', r.done + '/' + r.total + ' 완료' + (r.doing ? ' · 진행 중 ' + r.doing : '') + (r.current ? ' · ▶ 지금 여기' : '') + (r.next ? ' · 다음: ' + r.next : '')));
     return li;
   }));
@@ -2292,9 +2297,8 @@ hq('secLive', (el) => {
   const pt = mk('table', 'sc'), ph = mk('tr'); ['종목', '상태', '부서', '손익'].forEach((h) => ph.append(mk('th', null, h))); pt.append(mk('thead')); pt.firstChild.append(ph);
   const pb = mk('tbody'); (s.positions || []).forEach((p) => { const tr = mk('tr'); tr.append(mk('td', null, p.ticker), mk('td', null, p.status === 'open' ? '보유' : '대기'), mk('td', null, p.dept), mk('td', 'n ' + (p.pl_pct > 0 ? 'ok' : p.pl_pct < 0 ? 'bad' : ''), pc(p.pl_pct))); pb.append(tr); }); pt.append(pb);
   kids.push(mk('h3', null, '보유 · 진입 대기'), scWrap(pt));
-  const lt = mk('table', 'sc'), lh = mk('tr'); ['날짜', '단계', '종목', '결과', '이유'].forEach((h) => lh.append(mk('th', null, h))); lt.append(mk('thead')); lt.firstChild.append(lh);
-  const lb = mk('tbody'); [...(s.events || [])].reverse().slice(0, 30).forEach((e) => { const tr = mk('tr'); tr.append(mk('td', null, e.date.slice(5)), mk('td', null, e.stage), mk('td', null, e.ticker), mk('td', 'n ' + (e.result === 'BLOCK' ? 'bad' : e.result === 'PASS' || e.win ? 'ok' : ''), e.result), mk('td', null, e.reason + (e.r != null ? ' (' + e.r + 'R)' : ''))); lb.append(tr); }); lt.append(lb);
-  kids.push(mk('h3', null, '매매 기록 · 판단마다 이유'), scWrap(lt));
+  const lg = mk('ul', 'sl-log'); [...(s.events || [])].reverse().slice(0, 30).forEach((e) => { const li = mk('li'), top = mk('div', 'sl-top'); top.append(mk('span', 'hq-small', e.date.slice(5) + ' · ' + e.stage), mk('b', null, e.ticker), mk('span', 'sl-res ' + (e.result === 'BLOCK' ? 'bad' : e.result === 'PASS' || e.win ? 'ok' : ''), e.result)); li.append(top, mk('div', 'hq-small', e.reason + (e.r != null ? ' (' + e.r + 'R)' : ''))); lg.append(li); });
+  kids.push(mk('h3', null, '매매 기록 · 판단마다 이유'), lg);
   el.replaceChildren(...kids);
 });
 

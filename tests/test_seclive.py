@@ -66,14 +66,14 @@ class Build(unittest.TestCase):
 JS = r"""
 const { chromium } = require('playwright');
 (async () => {
-  const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+  const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: Number(process.argv[4] || 390), height: 844 } });
   const errs = []; p.on('pageerror', (e) => errs.push(String(e)));
   await p.goto('file://' + process.argv[2]); await p.fill('#pw', 'p'.repeat(16)); await p.click('#gate button');
   await p.waitForSelector('#app:not([hidden])', { timeout: 90000 });
   await p.evaluate(() => document.querySelector('.hq-tab[data-v="score"]').click()); await p.waitForTimeout(400);
   const r = {};
   r.stages = await p.$$eval('.sl-st', (l) => l.length);
-  r.logRows = await p.$$eval('[data-draw="secLive"] table tbody tr', (l) => l.length);
+  r.logRows = await p.$$eval('.sl-log li', (l) => l.length);
   r.text = await p.$eval('[data-draw="secLive"]', (e) => e.innerText);
   if (process.argv[3]) await p.screenshot({ path: process.argv[3], fullPage: true });
   r.errs = errs; console.log(JSON.stringify(r)); await b.close();
@@ -103,7 +103,7 @@ class Ui(unittest.TestCase):
             except (OSError, subprocess.SubprocessError):
                 npm = ""
             env = {**os.environ, **({"NODE_PATH": npm} if npm else {})}
-            args = ["node", str(script), str(html)] + ([os.environ["SECLIVE_SHOT"]] if os.environ.get("SECLIVE_SHOT") else [])
+            args = ["node", str(script), str(html)] + ([os.environ["SECLIVE_SHOT"], os.environ.get("SECLIVE_W", "390")] if os.environ.get("SECLIVE_SHOT") else [])
             pr = subprocess.run(args, capture_output=True, text=True, env=env)
             if "Cannot find module 'playwright'" in pr.stderr or "Executable doesn't exist" in pr.stderr:
                 self.skipTest("playwright 없음")
