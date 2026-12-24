@@ -100,6 +100,17 @@
 .hq-tag.ok{color:var(--color-ok);border-color:currentColor}
 .hq-tag.warn{color:var(--color-warn);border-color:currentColor}
 .hq-tag.bad{color:var(--color-bad);border-color:currentColor}
+.hq-g7{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.hq-g7 li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;align-items:baseline}
+.hq-g7 .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-g7 .pc{font-variant-numeric:tabular-nums;font-weight:var(--cds-font-weight-medium)}
+.hq-g7 .g7b{grid-column:1 / -1;height:8px;border-radius:4px;background:var(--cds-chart-grid);overflow:hidden}
+.hq-g7 .g7b i{display:block;height:100%;background:var(--color-fg);border-radius:4px}
+.hq-g7 li.cur .nm{font-weight:var(--cds-font-weight-medium)}
+.hq-g7 li.cur .bar i{background:var(--color-warn)}
+.hq-g7 .wh{grid-column:1 / -1;font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.hq-g7sum{display:flex;gap:12px;align-items:baseline;margin-bottom:10px}
+.hq-g7sum b{font-family:var(--font-anthropic-serif);font-size:clamp(36px,9cqi,56px);line-height:1.25;font-variant-numeric:tabular-nums}
 .hq-rtop{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:var(--cds-gap-md);align-items:stretch}
 .hq-rsum{display:grid;gap:10px;align-content:start}
 .hq-rnum{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
@@ -638,6 +649,7 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 <section class='hq-view' data-view='summary'>
 <div class='ds-status' role='status' data-draw='opsStatus' data-source='built alerts runs leaks actions_usage tokens prs costs'></div>
 <section class='hq-card ds-split-card' id='ceoSplit'><div class='hq-h'><h2>한눈에: 내 결정 · AI 처리 중 · 막힘</h2><p class='hq-small'>읽기 전용 · 이 칸은 승인·실행의 근거가 아님 — 확정은 채팅 결정 카드</p></div><div class='ds-split' data-draw='ceoSplit' data-source='approval_queue orders_unified project_status runs todos units built'></div></section>
+<section class='hq-card' id='goal7'><div class='hq-h'><h2>최종 목표까지 7단계</h2><p class='hq-small'>자동 계산 · 완료 항목 ÷ 전체 항목 (roadmap.md '본사 개발 순서') · 합성·시제품은 완료로 안 셈</p></div><div class='hq-g7sum'><b data-draw='g7Total' data-source='goal7'>…</b><span class='hq-small'>7단계 평균 (작업량·기간 비율 아님)</span></div><ul class='hq-g7' data-draw='g7List' data-source='goal7'></ul></section>
 <div class='ds-kpis' data-draw='dsKpis' data-source='prs todos cost_total costs cost_month roadmap_total cost_unknown'></div>
 <div class='ds-one'>
 <section class='hq-card'><div class='hq-h'><h2>긴급한 문제</h2><p class='hq-small'>위험 먼저 · 상위 3건</p></div><div data-draw='urgent' data-source='alerts runs leaks actions_usage tokens prs costs built'></div></section>
@@ -1047,6 +1059,23 @@ dash.draw('builtAt', (el) => {
 });
 
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+// ---- 최종 목표 7단계 (12-24): roadmap.md '본사 개발 순서' 단계에서 자동 계산. build.py 는 건드리지 않고 기존 roadmap 자료만 읽음 ----
+dash.calc('goal7', { title: '최종 목표 7단계', description: "roadmap.md '본사 개발 순서' 단계별 진행률(완료 항목 ÷ 전체 항목)",
+  inputs: ['roadmap'], fn: (rows) => rows.filter((r) => r.project === '본사 개발 순서').sort((a, b) => Number(a.order) - Number(b.order))
+    .map((r) => ({ order: Number(r.order), name: r.phase, pct: Number(r.pct), done: Number(r.done), doing: Number(r.doing), total: Number(r.total), current: r.current === true || r.current === 'true', next: r.next })) });
+dash.draw('g7Total', (el) => { const d = dash.data('goal7'); el.classList.toggle('dash-skeleton', d.status === 'loading');
+  el.textContent = d.status === 'ok' && d.data && d.data.length ? Math.round(d.data.reduce((s, r) => s + r.pct, 0) / d.data.length) + '%' : (d.status === 'loading' ? '…' : d.status === 'error' ? '못 읽음' : '미수집'); });
+dash.draw('g7List', (el) => {
+  const d = dash.data('goal7');
+  if (d.status !== 'ok' || !d.data || !d.data.length) return el.replaceChildren(mk('li', 'hq-empty', d.status === 'error' ? '못 읽음' : '불러오는 중…'));
+  el.replaceChildren(...d.data.map((r) => {
+    const li = mk('li', r.current ? 'cur' : ''); const bar = mk('span', 'g7b'); const i = mk('i'); i.style.width = r.pct + '%'; bar.append(i);
+    li.append(mk('span', 'nm', r.order + '. ' + r.name), mk('span', 'pc', r.pct + '%'), bar,
+      mk('span', 'wh', r.done + '/' + r.total + ' 완료' + (r.doing ? ' · 진행 중 ' + r.doing : '') + (r.current ? ' · ▶ 지금 여기' : '') + (r.next ? ' · 다음: ' + r.next : '')));
+    return li;
+  }));
+});
 // ---- 상태 7종 (12-12): 기존 판정 값은 바꾸지 않고 보여 주는 이름만 7종으로 맞춘다. 원래 표시는 title 에 남김 ----
 const ST7 = {
   PASS: ['✓', '정상', '정상 (PASS) · 검증 통과'], FAIL: ['✕', '실패', '실패 (FAIL) · 바로 확인 필요'],
