@@ -5,11 +5,11 @@
  "items": [
   {
    "id": "revenue-ban",
-   "name": "수익 창출 금지 기간",
+   "name": "수익화 승인 규칙(날짜 제한 없음)",
    "scope": "수익화 활성화·유료 판매·광고 수익·결제 수취·실매매·타인 명의 우회·승인 없는 상업 활동",
    "since": "2026-12-09",
-   "until": "2027-11-25",
-   "release_condition": "날짜 도달만으로 해제 안 됨. 법적 요건 확인 뒤 사용자 명시 승인",
+   "until": null,
+   "release_condition": "날짜 제한 없음(사용자 12-24 개정). 법적 요건 확인 뒤 사용자 명시 승인, 자동 수익화 없음",
    "source_repo": "ai-hq",
    "source_path": "rules/approval.md",
    "verified_by": "checked",

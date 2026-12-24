@@ -260,7 +260,7 @@ units:
     type: project
     parent: hq
     aliases: [벤처 스튜디오, ai-venture-studio, venture-studio]
-    role: 사업 기회 발굴 + 100점 평가 + Compliance Guard + Business Memory (비상업 연구 모드, 수익화 전역 2027-11-25 이후 별도 단계)
+    role: 사업 기회 발굴 + 100점 평가 + Compliance Guard + Business Memory (비상업 연구 모드, 수익화는 법적 요건 확인·명시 승인 뒤 별도 단계)
     capabilities: [사업 기회 발굴, 100점 평가, Compliance Guard]
     status: quarantined  # 12-08 연결 지시 (등록만으로 권한 없음). 시험·검토 뒤 사용자 확인 받고 paused/active 로
     claude_project: 모름
