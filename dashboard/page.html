@@ -819,6 +819,12 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 
 <section class='hq-view' data-view='score'>
 <div class='hq-main'>
+  <section class='hq-card' id='bizscore' style='grid-column:1/-1'>
+    <div class='hq-h'><h2>사업 점수표</h2><p class='hq-small'>보정점수(100점 만점) · 등급 · 근거 커버리지 · 관문 · 참고용 계량이며 승인·판정의 근거 아님 · 규칙 ai-hq rules/evaluation.md · 근거 숫자는 비공개</p></div>
+    <ul class='hq-limits' data-draw='bizScore' data-source='bizscore units'></ul>
+    <div class='hq-h'><h2>대표 개입 주간 추이</h2><p class='hq-small'>결정 건수·카드·정정 · 기록된 것만 셈(채팅 결정 일부 누락 가능) · 줄어드는지 보는 추세용</p></div>
+    <ul class='hq-limits' data-draw='bizWeeks' data-source='bizscore'></ul>
+  </section>
   <section class='hq-card' style='grid-column:1/-1'>
     <div class='hq-h'><h2>증권사 흐름판</h2><p class='hq-small'>모의(섀도) 거래만 · 실매매 아님 · 가격·수량·금액은 표시하지 않음 · 장부 갱신 때 같이 바뀜(서버 연결 전)</p></div>
     <div data-draw='secLive' data-source='seclive'></div>
@@ -2302,6 +2308,36 @@ hq('secLive', (el) => {
   el.replaceChildren(...kids);
 });
 
+// ---- 사업 점수표 (bizscore 자료: 비공개 보관함 scorecard/latest.json 의 공개 칸만) ----
+const BZ_GATE = { PASS: ['ok', '통과'], FAIL: ['bad', '불통과'], UNKNOWN: ['warn', '미확인'] };
+hq('bizScore', (el) => {
+  const d = dash.data('bizscore');
+  if (d.status !== 'ok' || !d.data || !d.data[0]) return failed(el, d, '사업 점수표');
+  const b = d.data[0];
+  if (!b.exists) return el.replaceChildren(mk('li', null, '채점 결과가 아직 없음 (밤 채점 뒤 표시)'));
+  const keep = (r) => !F.unit || subtree(F.unit).some((u) => u.id === r.unit);
+  const rows = b.units.filter(keep).sort((x, y) => (y.score ?? -99) - (x.score ?? -99));
+  if (!rows.length) return el.replaceChildren(mk('li', null, '이 범위에 채점된 사업이 없음'));
+  const lis = rows.map((r) => {
+    const li = mk('li'), nm = mk('span', null, String(r.name));
+    nm.style.fontWeight = '600';
+    const v = mk('span', 'v ' + (r.grade === 'UNKNOWN' ? 'warn' : ''), (r.score == null ? '—' : r.score.toFixed(1)) + '점 · ' + r.grade + (r.tags.length ? ' · ' + r.tags.join(' · ') : ''));
+    const sub = mk('span', 'hq-small', '근거 커버리지 ' + (r.coverage_pct == null ? '—' : Math.round(r.coverage_pct) + '%') + ' · 관문 ');
+    ['G1', 'G2', 'G3'].forEach((k, i) => { const g = BZ_GATE[r.gates[k]] || BZ_GATE.UNKNOWN; const s = mk('span', 'v ' + g[0], k + ' ' + g[1]); if (i) sub.append(' · '); sub.append(s); });
+    const wrap = mk('div'); wrap.style.cssText = 'display:flex;flex-direction:column;gap:2px;flex:1 1 100%'; wrap.append(sub);
+    li.append(nm, v, wrap); return li;
+  });
+  lis.push(mk('li', 'hq-small', '채점 ' + (b.scored_kst || '시각 모름') + ' KST · 근거가 없으면 점수가 낮게 나오는 것이 정상이며 사업 실패 판정이 아님'));
+  el.replaceChildren(...lis);
+});
+hq('bizWeeks', (el) => {
+  const d = dash.data('bizscore');
+  if (d.status !== 'ok' || !d.data || !d.data[0]) return failed(el, d, '대표 개입 추이');
+  const w = d.data[0].weeks || [];
+  if (!w.length) return el.replaceChildren(mk('li', null, '결정 기록을 못 읽음 (미수집)'));
+  el.replaceChildren(...w.slice().reverse().map((r, i) => { const li = mk('li'); li.append(mk('span', null, r.week.slice(5) + ' 주' + (i === 0 ? ' (진행 중일 수 있음)' : '')), mk('span', 'v', '결정 ' + r.decisions + ' · 카드 ' + r.cards + ' · 정정 ' + r.corrections)); return li; }));
+});
+
 hq('scoreGaps', (el) => {
   const d = dash.data('scorecard');
   if (d.status !== 'ok' || !d.data || !d.data[0]) return failed(el, d, '성적표');
@@ -2462,7 +2498,7 @@ const dsState = (id) => {
   const age = at ? (Date.now() - at) / 3600e3 : null;
   return { state: age == null ? 'unknown' : age > STALE_H ? 'stale' : f.partial ? 'partial' : 'ok', age, partial: f.partial || 0 };
 };
-const DS_NAME = { runs: '실행 신호등', leaks: '공개 점검', actions_usage: 'Actions 사용량', project_status: '한 줄 보고', alerts: '알림', tokens: '토큰', prs: 'PR', costs: '비용 기록', units: '명부', roadmap_projects: '로드맵', stages: '단계 명부', gates: '관문 명부', cutover: '운영 전환', orders: '지시', approval_queue: '승인 목록', orders_unified: '지시 통합 목록', todos: '할 일' };
+const DS_NAME = { runs: '실행 신호등', leaks: '공개 점검', actions_usage: 'Actions 사용량', project_status: '한 줄 보고', bizscore: '사업 점수표', alerts: '알림', tokens: '토큰', prs: 'PR', costs: '비용 기록', units: '명부', roadmap_projects: '로드맵', stages: '단계 명부', gates: '관문 명부', cutover: '운영 전환', orders: '지시', approval_queue: '승인 목록', orders_unified: '지시 통합 목록', todos: '할 일' };
 const prov = (src, kind, ids) => {
   const f = mk('div', 'ds-prov'); const [c, l] = KINDS[kind] || KINDS.real;
   f.append(mk('span', 'ds-badge ' + c, l), mk('span', null, '출처 ' + src));
