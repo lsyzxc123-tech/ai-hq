@@ -104,6 +104,22 @@ def gpt_reviews_rows():
         return None
 
 
+def seclive_rows():
+    """증권사 실시간 화면 자료 (seclive.py, 모의 매매 전용·가격·수량 없음). build.py 는 A2 고정 파일이라 여기서 읽는다.
+    못 읽거나 가림 대상 칸이 섞였으면 None (화면은 '미수집')."""
+    try:
+        import seclive
+        m = seclive.build()
+        bad = seclive.leaked_keys(m)
+        if bad:
+            print("증권사 화면 자료에 가림 대상 칸이 있어 뺌:", len(bad))
+            return None
+        return m
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print("증권사 화면 자료 읽기 실패:", type(e).__name__)
+        return None
+
+
 def main():
     pw = os.environ.get("HQ_DASHBOARD_PASSWORD", "")
     if len(pw) < 8:
@@ -124,6 +140,9 @@ def main():
     ou = orders_unified_rows()
     if ou is not None:
         data["orders_unified"] = [ou]
+    sl = seclive_rows()
+    if sl is not None:
+        data["seclive"] = [sl]
     # 보기 전용 (2026-12-06): 실행·승인 토큰은 암호문에도 넣지 않는다. 자료에 토큰 이름 칸이 생기면 게시를 멈춘다
     bad = [k for k in data if k.lower() == "token" or k.lower().endswith("_token")]  # 'tokens'(만료일 표)는 값이 없어 괜찮음
     if bad:
