@@ -268,5 +268,30 @@ class Page(unittest.TestCase):
         self.assertIn("대기 0건이라는 뜻 아님", block)
 
 
+class ScopeSkipped(unittest.TestCase):
+    LIVE = [{"name": "a", "read": True, "visibility": "private"}, {"name": "b", "read": False, "visibility": "private"},
+            {"name": "c", "read": False, "visibility": "public"}]
+
+    def test_only_registry_read_false_private_moves_out(self):
+        failed, skipped = aq.split_scope_skipped({"a": "E", "b": "E", "c": "E", "zzz": "E"}, self.LIVE)
+        self.assertEqual(skipped, ["b"])
+        self.assertEqual(sorted(failed), ["a", "c", "zzz"])  # 읽혀야 하는 저장소·공개 저장소·명부에 없는 것은 그대로 조회 실패
+
+    def test_nothing_disappears(self):
+        inp = {"a": "E", "b": "E", "c": "E"}
+        failed, skipped = aq.split_scope_skipped(inp, self.LIVE)
+        self.assertEqual(sorted(set(failed) | set(skipped)), sorted(inp))
+        self.assertEqual(inp, {"a": "E", "b": "E", "c": "E"})  # 입력은 안 바꿈
+
+    def test_skipped_does_not_hide_other_failures(self):
+        failed, _ = aq.split_scope_skipped({"b": "E", "a": "E"}, self.LIVE)
+        self.assertFalse(aq.build([], failed, "", [], now=NOW)["complete"])
+
+    def test_screen_always_shows_skipped(self):
+        self.assertIn("v.scope_skipped", PAGE)
+        self.assertIn("토큰 범위 밖", PAGE)
+        self.assertIn("승인 대기 PR 은 모름", PAGE)
+
+
 if __name__ == "__main__":
     unittest.main()
