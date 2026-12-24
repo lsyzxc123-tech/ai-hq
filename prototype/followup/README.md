@@ -6,7 +6,7 @@
 | 파일 | 하는 일 | 읽는 것 |
 |---|---|---|
 | `promises.py` + `promises.json` | 확인 약속 장부. 기한이 지나면 근거로만 PASS·FAIL·OVERDUE·UNKNOWN 판정, 로드맵의 미등록 '확인' 줄 찾기 | 장부, PR 머지 여부(gh), 옆 폴더 파일, roadmap.md |
-| `intervention.py` | 대표 개입 계량. 주별 결정 건수·정정·카드·근무시간 안 결정·기록 지연 | 보관함 decisions/*.jsonl (건수·시각만) |
+| `intervention.py` | 대표 개입 계량. 주별 결정 건수·정정·카드·평일 낮(참고용) 결정·기록 지연 | 보관함 decisions/*.jsonl (건수·시각만) |
 | `pr_aging.py` | 열린 PR 나이·멈춘 날·대체·선행 → 권고(닫기 후보·검토·대기·유지) | 열린 PR 목록(gh) |
 | `canary.py` | 지시 경로 카나리아 판정(PASS·LATE·MISSING·WRONG·WAIT)·다음 시험 지시 계획(쓰지 않음). 설계 `docs/ORDER_CANARY_DESIGN.md` | 보관함 orders.jsonl |
 | `manuals.py` + `manuals.json` | 반복 업무 매뉴얼의 '증명 칸'(문서 안 ```proof 블록) 형식 검사와 증거 판정. 약속 장부 probe `manual_proof` 가 이걸 불러 PASS·FAIL 판정 | 매뉴얼 문서 5개, PR·CI(gh), 옆 폴더 파일 |

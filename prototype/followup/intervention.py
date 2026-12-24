@@ -2,7 +2,7 @@
 
 평가 기준의 '개입 시간'을 재는 수단이 없어서, 이미 있는 결정 기록(보관함 decisions/*.jsonl)만으로 셀 수 있는 것만 센다.
 
-- 주별(월요일 시작, KST): 결정 건수 · 정정 줄 수 · 결정 카드로 받은 건수 · 근무시간(평일 09~18 KST) 안 결정 건수 · 기록 지연(결정 → 기록) 중앙값.
+- 주별(월요일 시작, KST): 결정 건수 · 정정 줄 수 · 결정 카드로 받은 건수 · 평일 낮(09~18 KST, 참고용 시간대 — 무개입 규정 아님, 사용자 12-24 폐지) 안 결정 건수 · 기록 지연(결정 → 기록) 중앙값.
 - 결정 대기 시간(요청 → 결정)은 줄에 `requested_at`(결정을 요청한 카드·메시지의 시각, UTC)이 있을 때만 잰다.
   칸이 없는 줄은 추정으로 채우지 않고 빼며, 몇 줄에서 쟀는지(samples·coverage)를 같이 낸다. 한 줄도 없으면 UNKNOWN.
   `requested_at` 이 결정 시각보다 뒤거나 못 읽는 값이면 쓰지 않고 bad_request_time 으로 센다.
@@ -50,7 +50,7 @@ def read(path):
 
 
 def work_hours(dt):
-    """평일 09:00~18:00 KST 안인가. 공휴일·추가 복무시간은 모른다(평일 낮만 본다)."""
+    """평일 09:00~18:00 KST 안인가. 시간대 분포를 보는 참고용이며 개입 제한과 무관하다. 공휴일은 모른다."""
     k = dt.astimezone(KST)
     return k.weekday() < 5 and WORK_START <= k.hour < WORK_END
 
@@ -112,7 +112,7 @@ def report(rows, bad=0):
         wait = {"value": "UNKNOWN", "why": "요청 시각(requested_at)이 있는 결정 줄이 없음"}
     return {"weeks": weeks, "rows": len(rows), "unreadable_lines": bad, "no_time": no_time,
             "decision_wait": wait,
-            "limits": ["채팅에서 한 결정 중 기록에 안 옮겨진 것은 안 세짐", "공휴일·추가 복무시간 구분 없음(평일 09~18 KST 만)"],
+            "limits": ["채팅에서 한 결정 중 기록에 안 옮겨진 것은 안 세짐", "공휴일 구분 없음. 평일 09~18 KST 칸은 분포 참고용(개입 제한 아님)"],
             "effect": "none"}
 
 
