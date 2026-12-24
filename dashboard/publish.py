@@ -104,6 +104,17 @@ def gpt_reviews_rows():
         return None
 
 
+def bizscore_rows(units):
+    """사업 점수표 화면 자료 (bizscore.py, 공개 칸만). build.py 는 A2 고정 파일이라 여기서 읽는다.
+    못 읽으면 None (화면은 '미수집')."""
+    try:
+        import bizscore
+        return bizscore.build(units)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print("사업 점수표 읽기 실패:", type(e).__name__)
+        return None
+
+
 def seclive_rows():
     """증권사 실시간 화면 자료 (seclive.py, 모의 매매 전용·가격·수량 없음). build.py 는 A2 고정 파일이라 여기서 읽는다.
     못 읽거나 가림 대상 칸이 섞였으면 None (화면은 '미수집')."""
@@ -140,6 +151,9 @@ def main():
     ou = orders_unified_rows()
     if ou is not None:
         data["orders_unified"] = [ou]
+    bs = bizscore_rows(data.get("units") or [])
+    if bs is not None:
+        data["bizscore"] = [bs]
     sl = seclive_rows()
     if sl is not None:
         data["seclive"] = [sl]
