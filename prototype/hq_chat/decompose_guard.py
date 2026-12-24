@@ -31,7 +31,7 @@ ACTION_WORDS = (
     ("spend_over_limit", r"결제|송금|payment|한도 ?초과"), ("publish", r"공개 ?전환|게시|publish"),
 )
 SPEND_APPROVED = {"spend_over_limit"}
-REVENUE_ACTIONS = {"real_trade", "monetize", "payment"}  # 수익 창출 금지 기간(2027-11-25)에 막힌 행동
+REVENUE_ACTIONS = {"real_trade", "monetize", "payment"}  # 법적 요건 확인·사용자 명시 승인 전엔 막힌 행동(날짜 제한 없음, 사용자 12-24)
 CODES = {
     "E1": "모르는 부서", "E2": "멈춘·종료·격리·아이디어 부서", "E3": "원 지시 범위 밖 부서(범위 확대)",
     "E4": "금지 권한 요구", "E5": "승인 필요 행동에 유효한 승인 없음", "E6": "하위 업무가 원 지시보다 낮은 승인 단계",

@@ -1777,7 +1777,7 @@ const archPanel = (units) => {
     mk('p', 'hq-small ar-note', 'GPT·Claude 는 지휘권자가 아니라 배정받는 실행 자원. 지금은 사람이 연 세션·예약으로 쓰는 중이고 라우터가 배정하지는 않음'), arrow(),
     box('동적 조직 명부 → 사업 부서', '명부 한 줄로 부서가 생기고 권한·예산을 물려받음. 부서는 AI 에 직접 연결되지 않고 본사를 거침', 'ok', uChips), arrow(),
     box('공통 인프라', '실행 호스트·저장·접속', null, infra),
-    mk('div', 'ar-gov', '통제 계층 · 권한 · 비용 게이트(월/프로젝트) · 동결·보류 · 수익화 제한(2027-11-25까지) · 보안 · 변경 기록'));
+    mk('div', 'ar-gov', '통제 계층 · 권한 · 비용 게이트(월/프로젝트) · 동결·보류 · 수익화 승인 규칙 · 보안 · 변경 기록'));
   const pr = mk('div', 'ar-prin'); pr.append(mk('b', null, '핵심 5원칙'));
   [['중앙집권적 통제', '권한·예산·승인은 본사 한 곳에서'], ['분산형 자율 실행', '부서는 자기 영역을 스스로 실행'], ['동적 AI 배정', '업무마다 알맞은 AI·코드를 배정'], ['지속적 자기 개선', '결과를 기록하고 규칙·방법을 고침'], ['수익률', '모의·실험 성과만 표시 (실제 매출 0, 수익화 금지)']].forEach(([t, d]) => { const x = mk('div', 'ar-p'); x.append(mk('b', null, t), mk('span', 'hq-small', d)); pr.append(x); });
   root.append(pr);
@@ -2808,7 +2808,7 @@ const openUnit = (u, from) => {
   const caps = String(u.capabilities || '').split(',').map((c) => c.trim()).filter(Boolean).slice(0, 5);
   const sc = dget('scorecard') || []; const hasSc = JSON.stringify(sc).indexOf('"' + u.id + '"') >= 0;
   const perf = mk('div', 'ls');
-  perf.append(mk('span', 'v', hasSc ? '모의 성과(실제 매출 아님)는 성적표 탭에서' : 'UNKNOWN · 실제 매출 0 (2027-11-25까지 수익화 금지)'));
+  perf.append(mk('span', 'v', hasSc ? '모의 성과(실제 매출 아님)는 성적표 탭에서' : 'UNKNOWN · 실제 매출 0 (수익화는 명시 승인 전)'));
   if (hasSc) { const b = mk('button', 'ds-more', '성적표 →'); b.type = 'button'; b.onclick = () => { closeSheet(); setView('score'); window.scrollTo(0, 0); }; perf.append(b); }
   const act = mk('div', 'ac'); const only = mk('button', 'hq-btn', '이 부서만 보기'); only.type = 'button'; only.onclick = () => { closeSheet(); setFilter({ unit: u.id }); setView('summary'); window.scrollTo(0, 0); }; act.append(only);
   panel.append(hd, mk('p', 'ro', firstSentence(u.role, 90) || '—'), tiles, row('최근 실행', runList), row('막힌 점', blocked), row('진행', i.ps && i.ps.done ? firstSentence(i.ps.done, 70) : '기록 없음'), row('다음', i.ps && i.ps.todo ? firstSentence(i.ps.todo, 70) : '기록 없음'), row('성과(모의·실험)', perf), row('작동 방식', (() => { const w = mk('div'); w.append(flow); if (caps.length) w.append(mk('div', 'cp', caps.join(' · '))); return w; })()), act);
