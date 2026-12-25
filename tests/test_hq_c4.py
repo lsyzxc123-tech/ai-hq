@@ -175,11 +175,30 @@ class Toctou(NoThreadErrors):
         w2 = World(remote=w.remote, started={"present": True})
         with self.assertRaises(Refused): w2.go()
 
+    def test_receipt_other_key_same_claim_id_and_vice_versa(self):
+        """key 만 다르거나 claim_id 만 다른 영수증도 각 포트에서 미확정."""
+        other_key = {"key": "b" * 64, "claim_id": CID}; other_cid = {"key": FP, "claim_id": "claim-0002"}
+        full = {k: True for k in ("approval", "expiry", "revoked_absent", "not_stopped", "budget_reserved", "owner")}
+        for oc in (other_key, other_cid):
+            with self.assertRaises(Refused): World(started={"present": False, **oc}).go()
+            self.assertEqual(World(claim={"claimed": True, **oc}).go().state, "CLAIM_UNKNOWN")
+            self.assertEqual(World(push={"pushed": True, **oc}).go().state, "PUSH_UNKNOWN")
+            self.assertEqual(World(push={"pushed": False, **oc}).go().state, "PUSH_UNKNOWN")
+            self.assertEqual(World(recheck={**oc, "checks": full}).go().state, "RECHECK_DENIED")
+            self.assertEqual(World(run={"executed": True, "effect_id": "e", **oc}).go().state, "EXEC_UNKNOWN")
+            self.assertEqual(World(run={"executed": False, **oc}).go().state, "EXEC_UNKNOWN")
+            self.assertEqual(World(record={"recorded": True, **oc}).go().state, "RECORD_FAILED")
+            self.assertEqual(World(claim={"claimed": False, "dup": True, **oc}).go().state, "CLAIM_UNKNOWN")
+
     def test_bad_inputs(self):
         with self.assertRaises(ValueError): guarded_run("short", CID, World())
         with self.assertRaises(ValueError): guarded_run(FP, "x y", World())
         with self.assertRaises(ValueError): fingerprint(task="t")
-        self.assertTrue(KEY_RE.match(FP))
+        self.assertTrue(KEY_RE.fullmatch(FP))
+        for k, c in ((FP + "\n", CID), (FP, CID + "\n"), (FP.upper(), CID), (FP[:-1], CID)):
+            w = World()
+            with self.assertRaises(ValueError): guarded_run(k, c, w)
+            self.assertEqual(w.calls, [])
 
     def test_fingerprint_changes_with_any_field(self):
         base = dict(task="t1", kind="shadow", target="a1", inputs_sha256="ab" * 32, approval_id="cmsg_x1", executor="a1")

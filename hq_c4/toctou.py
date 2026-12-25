@@ -20,8 +20,8 @@ import json
 import re
 from dataclasses import dataclass
 
-KEY_RE = re.compile(r"^[0-9a-f]{64}$")
-ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{8,64}$")
+KEY_RE = re.compile(r"[0-9a-f]{64}")
+ID_RE = re.compile(r"[A-Za-z0-9_.:-]{8,64}")
 RECHECK_FIELDS = ("approval", "expiry", "revoked_absent", "not_stopped", "budget_reserved", "owner")
 FP_FIELDS = ("task", "kind", "target", "inputs_sha256", "approval_id", "executor")
 
@@ -70,7 +70,7 @@ def guarded_run(key, claim_id, ports):
       record(ctx, state, detail) -> {"recorded": True, key, claim_id}   영속 상태 전이(같은 ctx 에 대해)
     모든 영수증은 키 집합이 정확히 위와 같아야 한다(여분 필드·누락=미확정).
     """
-    if not isinstance(key, str) or not KEY_RE.match(key) or not isinstance(claim_id, str) or not ID_RE.match(claim_id):
+    if not isinstance(key, str) or not KEY_RE.fullmatch(key) or not isinstance(claim_id, str) or not ID_RE.fullmatch(claim_id):
         raise ValueError("key(sha256 hex)·claim_id 형식 오류")
     ctx = {"key": key, "claim_id": claim_id}
 
