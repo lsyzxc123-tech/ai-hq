@@ -28,14 +28,14 @@ class World:
             raise v
         return v(default) if callable(v) else v
 
-    def started(self, key):
-        self.calls.append("started"); return self._ov("started", {"present": False})
+    def started(self, ctx):
+        self.calls.append("started"); return self._ov("started", {"present": False, **ctx})
 
     def claim(self, ctx):
         self.calls.append("claim")
         assert self.ctx_ok(ctx)
         if ctx["key"] in self.claimed:
-            return {"claimed": False, "dup": True}
+            return {"claimed": False, "dup": True, **ctx}
         self.claimed[ctx["key"]] = True
         return self._ov("claim", {"claimed": True, **ctx})
 
@@ -70,7 +70,22 @@ class World:
         return guarded_run(FP, cid or self.cid, self)
 
 
-class Toctou(unittest.TestCase):
+CTX = {"key": FP, "claim_id": CID}
+OTHER = {"key": "b" * 64, "claim_id": "claim-0002"}
+
+
+class NoThreadErrors(unittest.TestCase):
+    """스레드 안에서 처리 안 된 예외는 시험 실패로 전달한다(스레드가 조용히 죽어도 OK 로 끝나는 거짓 통과 방지)."""
+    def setUp(self):
+        self._errs, self._old = [], threading.excepthook
+        threading.excepthook = lambda a: self._errs.append(a)
+
+    def tearDown(self):
+        threading.excepthook = self._old
+        self.assertEqual(self._errs, [], "스레드 미처리 예외: %r" % [(e.exc_type.__name__, str(e.exc_value)) for e in self._errs])
+
+
+class Toctou(NoThreadErrors):
     def test_ok_order_and_state(self):
         w = World(); o = w.go()
         self.assertEqual((o.state, o.success, o.executed, o.pushed), ("DONE", True, True, True))
@@ -78,13 +93,17 @@ class Toctou(unittest.TestCase):
         self.assertEqual(w.states, ["DONE"]); self.assertEqual(w.remote["effects"], [CID])
 
     def test_started_must_be_confirmed_absent(self):
-        for v in (None, False, True, {"present": True}, {"present": None}, {"present": 0}, "no", OSError("x")):
+        for v in (None, False, True, {"present": True}, {"present": None}, {"present": 0}, "no", OSError("x"), {"present": False},
+                  {"present": False, **OTHER}, {"present": False, "key": FP, "claim_id": "claim-0002"}, {"present": False, **CTX, "extra": 1},
+                  {"present": True, **CTX}, {"present": 0, **CTX}):
             w = World(started=v)
             with self.assertRaises(Refused): w.go()
             self.assertEqual(w.calls, ["started"])   # claim 도 안 함
 
     def test_claim_unconfirmed_blocks_push(self):
-        for v in (None, False, {"claimed": False}, {"claimed": 1, "key": FP, "claim_id": CID}, {"claimed": True}, {"claimed": True, "key": FP, "claim_id": "other"}, OSError("db")):
+        for v in (None, False, {"claimed": False}, {"claimed": 1, "key": FP, "claim_id": CID}, {"claimed": True}, {"claimed": True, "key": FP, "claim_id": "other"}, OSError("db"),
+                  {"claimed": True, "dup": True, **CTX}, {"claimed": True, **CTX, "extra": 1}, {"claimed": False, **CTX}, {"claimed": False, "dup": True}, {"claimed": False, "dup": 1, **CTX},
+                  {"claimed": True, "dup": False, **CTX}, {"claimed": True, **OTHER}):
             w = World(claim=v); o = w.go()
             self.assertEqual(o.state, "CLAIM_UNKNOWN"); self.assertFalse(o.success); self.assertFalse(o.retryable)
             self.assertNotIn("push", w.calls); self.assertEqual(w.remote["effects"], [])
@@ -102,7 +121,8 @@ class Toctou(unittest.TestCase):
         o = w.go(); self.assertFalse(o.retryable); self.assertFalse(o.recorded); self.assertEqual(w.states, [])
 
     def test_push_unknown_variants(self):
-        for v in (None, False, True, "ok", {"pushed": True}, {"pushed": "yes", "key": FP, "claim_id": CID}, {"pushed": True, "key": FP, "claim_id": "other"}, OSError("net")):
+        for v in (None, False, True, "ok", {"pushed": True}, {"pushed": "yes", "key": FP, "claim_id": CID}, {"pushed": True, "key": FP, "claim_id": "other"}, OSError("net"),
+                  {"pushed": True, **CTX, "extra": 1}, {"pushed": False, **CTX, "extra": 1}, {"pushed": True, **OTHER}):
             w = World(push=v); o = w.go()
             self.assertEqual((o.state, o.executed, o.pushed, o.retryable), ("PUSH_UNKNOWN", False, "UNKNOWN", False), v)
             self.assertNotIn("run", w.calls); self.assertEqual(w.states, ["PUSH_UNKNOWN"])
@@ -115,14 +135,16 @@ class Toctou(unittest.TestCase):
             self.assertNotIn("run", w.calls)
 
     def test_recheck_error_or_bad_shape_denies(self):
-        for v in (OSError("조회 실패"), None, True, {"key": FP, "claim_id": CID}, {"key": FP, "claim_id": CID, "checks": {"approval": True}},
+        full = {k: True for k in ("approval", "expiry", "revoked_absent", "not_stopped", "budget_reserved", "owner")}
+        for v in (OSError("조회 실패"), None, True, {"key": FP, "claim_id": CID}, {**CTX, "checks": full, "extra": False}, {**OTHER, "checks": full}, {"checks": full}, {"key": FP, "claim_id": CID, "checks": {"approval": True}},
                   {"key": FP, "claim_id": "other", "checks": {k: True for k in ("approval", "expiry", "revoked_absent", "not_stopped", "budget_reserved", "owner")}},
                   {"key": FP, "claim_id": CID, "checks": {k: 1 for k in ("approval", "expiry", "revoked_absent", "not_stopped", "budget_reserved", "owner")}}):
             w = World(recheck=v); self.assertEqual(w.go().state, "RECHECK_DENIED", v); self.assertNotIn("run", w.calls)
 
     def test_run_failure_values_never_done(self):
         for v in (None, False, True, "ok", {}, {"executed": 1}, {"executed": True}, {"executed": True, "effect_id": "", "key": FP, "claim_id": CID},
-                  {"executed": True, "effect_id": "e", "key": FP, "claim_id": "other"}, TimeoutError("t")):
+                  {"executed": True, "effect_id": "e", "key": FP, "claim_id": "other"}, TimeoutError("t"),
+                  {"executed": True, "effect_id": "e", **CTX, "extra": 1}, {"executed": True, "effect_id": 5, **CTX}, {"executed": True, "effect_id": "e", **OTHER}):
             w = World(run=v); o = w.go()
             self.assertEqual((o.state, o.executed, o.success), ("EXEC_UNKNOWN", "UNKNOWN", False), v)
             self.assertNotIn("record:DONE", w.calls); self.assertEqual(w.states, ["EXEC_UNKNOWN"])
@@ -130,9 +152,10 @@ class Toctou(unittest.TestCase):
     def test_run_explicit_refusal(self):
         w = World(run={"executed": False, "key": FP, "claim_id": CID}); o = w.go()
         self.assertEqual((o.state, o.executed, o.retryable, o.success), ("EXEC_REFUSED", False, False, False))
+        w = World(run={"executed": False, "key": FP, "claim_id": CID, "extra": 1}); self.assertEqual(w.go().state, "EXEC_UNKNOWN")
 
     def test_record_failure_values_not_success(self):
-        for v in (None, False, {"recorded": False}, {"recorded": 1, "key": FP, "claim_id": CID}, {"recorded": True}, {"recorded": True, "key": FP, "claim_id": "other"}, OSError("w")):
+        for v in (None, False, {"recorded": False}, {"recorded": 1, "key": FP, "claim_id": CID}, {"recorded": True}, {"recorded": True, "key": FP, "claim_id": "other"}, OSError("w"), {"recorded": True, **CTX, "extra": 1}):
             w = World(record=lambda d, v=v: (_ for _ in ()).throw(v) if isinstance(v, Exception) else v); o = w.go()
             self.assertFalse(o.success, v); self.assertEqual(o.state, "RECORD_FAILED"); self.assertTrue(o.executed); self.assertFalse(o.retryable)
 
@@ -230,7 +253,7 @@ def resign(row, **chg):
     r["sig"] = hmac.new(K, raw, hashlib.sha256).hexdigest(); return r
 
 
-class Sign(unittest.TestCase):
+class Sign(NoThreadErrors):
     def test_valid_and_progress(self):
         rows, store = mk(); self.assertEqual(v(rows)["unprotected_tail"], 0); self.assertEqual(store.get().seq, 3)
 
@@ -361,14 +384,39 @@ class Sign(unittest.TestCase):
         with self.assertRaises(sl.ChainError): store.cas(cur, same_seq_other)
         self.assertFalse(store.cas(older, cur))
 
-    def test_concurrent_writers_fork_prevented(self):
-        rows, store = mk(2); n = 6; barrier = threading.Barrier(n); res = []
+    def test_concurrent_writers_same_old_anchor(self):
+        """6명이 모두 같은 옛 기준점을 읽은 뒤(동기화) cas 경쟁: 전원 종료·예외 0·True 1·False 5."""
+        rows, store = mk(2); n = 6; barrier = threading.Barrier(n); res, errs = [], []
+        class SyncStore(sl.AnchorStore):
+            def get(s):
+                v = store.get(); barrier.wait(timeout=5); return v
+            def cas(s, o, nw): return store.cas(o, nw)
+        ss = SyncStore()
         def w(i):
-            barrier.wait(timeout=5)
-            res.append(sl.commit(rows, K, LED, KID, ENV, store, T0 + 10, T0 + 10, f"roundW{i}", {"w": i})["complete"])
+            try:
+                res.append(sl.commit(rows, K, LED, KID, ENV, ss, T0 + 10, T0 + 10, f"roundW{i}", {"w": i})["complete"])
+            except Exception as e:
+                errs.append(e)
         ts = [threading.Thread(target=w, args=(i,)) for i in range(n)]
         [t.start() for t in ts]; [t.join(10) for t in ts]
-        self.assertEqual(res.count(True), 1); self.assertEqual(store.get().seq, 3)
+        self.assertFalse([t for t in ts if t.is_alive()]); self.assertEqual(errs, [])
+        self.assertEqual((res.count(True), res.count(False)), (1, 5)); self.assertEqual(store.get().seq, 3)
+
+    def test_concurrent_writers_late_reader_is_explicit_error(self):
+        """늦게 읽은 쪽은 낡은 rows 스냅숏이 최신 기준점보다 짧아 ChainError 로 거부돼야 한다(예상된 오류만 허용, 그 밖은 실패)."""
+        rows, store = mk(2); n = 6; barrier = threading.Barrier(n); outcome, other = [], []
+        def w(i):
+            barrier.wait(timeout=5)
+            try:
+                outcome.append(("done" if sl.commit(rows, K, LED, KID, ENV, store, T0 + 10, T0 + 10, f"roundW{i}", {"w": i})["complete"] else "lost"))
+            except sl.ChainError:
+                outcome.append("stale")
+            except Exception as e:
+                other.append(e)
+        ts = [threading.Thread(target=w, args=(i,)) for i in range(n)]
+        [t.start() for t in ts]; [t.join(10) for t in ts]
+        self.assertFalse([t for t in ts if t.is_alive()]); self.assertEqual(other, [])
+        self.assertEqual(len(outcome), n); self.assertEqual(outcome.count("done"), 1); self.assertEqual(store.get().seq, 3)
 
     def test_key_rotation_requires_new_kid(self):
         rows, _ = mk()

@@ -49,22 +49,26 @@ class Outcome:
     detail: str = ""
 
 
-def _is(x, **want):
-    return isinstance(x, dict) and all(x.get(k) == v for k, v in want.items()) and all(type(x.get(k)) is type(v) for k, v in want.items())
-
-
-def _echo(r, ctx):
-    return isinstance(r, dict) and r.get("key") == ctx["key"] and r.get("claim_id") == ctx["claim_id"]
+def _rx(x, ctx, extra=(), **want):
+    """엄격 영수증: 키 집합이 정확히 {key, claim_id} + want + extra 이고, key·claim_id 가 ctx 와 같고, want 값은 값·자료형이 같아야 함.
+    여분 필드·누락·모순은 전부 불일치(=미확정)."""
+    if not isinstance(x, dict) or set(x) != {"key", "claim_id"} | set(want) | set(extra):
+        return False
+    if x["key"] != ctx["key"] or x["claim_id"] != ctx["claim_id"]:
+        return False
+    return all(x[k] == v and type(x[k]) is type(v) for k, v in want.items())
 
 
 def guarded_run(key, claim_id, ports):
     """ports: 객체. 필요한 메서드(전부 ctx={'key','claim_id'} 를 받음, 영수증은 key·claim_id 를 되돌려야 함):
-      started(key)        -> {"present": False}  확정 부재만 통과. True·예외·그 밖은 차단
-      claim(ctx)          -> {"claimed": True,...}  원자적 유일 삽입. 이미 있으면 {"claimed": False,"dup": True}
-      push(ctx)           -> {"pushed": True|False, ...}  원격 예상 HEAD 조건부 갱신 결과(True=반영, False=확정 거절)
-      recheck(ctx)        -> {"checks": {approval,expiry,revoked_absent,not_stopped,budget_reserved,owner: True}}  push 뒤 최신 값
-      run(ctx)            -> {"executed": True, "effect_id": str}  | {"executed": False}
-      record(ctx, state, detail) -> {"recorded": True}   영속 상태 전이(같은 ctx 에 대해)
+      started(ctx)        -> {"present": False, key, claim_id}  확정 부재만 통과(다른 작업·회차의 부재는 불통과). 예외·그 밖은 차단
+      claim(ctx)          -> {"claimed": True, key, claim_id}  원자적 유일 삽입. 이미 있으면 {"claimed": False, "dup": True, key, claim_id}
+                             (claimed·dup 동시 True 같은 모순·여분 필드는 CLAIM_UNKNOWN)
+      push(ctx)           -> {"pushed": True|False, key, claim_id}  원격 예상 HEAD 조건부 갱신 결과(True=반영, False=확정 거절)
+      recheck(ctx)        -> {key, claim_id, "checks": {approval,expiry,revoked_absent,not_stopped,budget_reserved,owner: True}}  push 뒤 최신 값
+      run(ctx)            -> {"executed": True, "effect_id": str, key, claim_id}  | {"executed": False, key, claim_id}
+      record(ctx, state, detail) -> {"recorded": True, key, claim_id}   영속 상태 전이(같은 ctx 에 대해)
+    모든 영수증은 키 집합이 정확히 위와 같아야 한다(여분 필드·누락=미확정).
     """
     if not isinstance(key, str) or not KEY_RE.match(key) or not isinstance(claim_id, str) or not ID_RE.match(claim_id):
         raise ValueError("key(sha256 hex)·claim_id 형식 오류")
@@ -73,37 +77,37 @@ def guarded_run(key, claim_id, ports):
     def rec(state, executed, pushed, retryable, detail="", success=False):
         try:
             r = ports.record(dict(ctx), state, detail)
-            ok = _is(r, recorded=True) and _echo(r, ctx)
+            ok = _rx(r, ctx, recorded=True)
         except Exception:
             ok = False
         return Outcome(state if ok else (state + "(기록 못 함)"), executed, pushed, retryable and ok, ok, success and ok, detail)
 
     try:
-        s = ports.started(key)
+        s = ports.started(dict(ctx))
     except Exception as e:
         raise Refused("started 조회 불확정 -> 실행 금지(%s)" % type(e).__name__)
-    if not _is(s, present=False):
+    if not _rx(s, ctx, present=False):
         raise Refused("이미 시작 기록 있음 또는 확정 부재 아님 -> 정산 전 재실행 금지")
     try:
         c = ports.claim(dict(ctx))
     except Exception as e:
         return Outcome("CLAIM_UNKNOWN", False, False, False, False, False, "claim 예외 %s" % type(e).__name__)
-    if isinstance(c, dict) and c.get("dup") is True and c.get("claimed") is False:
+    if _rx(c, ctx, claimed=False, dup=True):
         raise Refused("claim 중복(다른 회차가 같은 지문을 이미 가짐)")
-    if not (_is(c, claimed=True) and _echo(c, ctx)):
+    if not _rx(c, ctx, claimed=True):
         return Outcome("CLAIM_UNKNOWN", False, False, False, False, False, "claim 영수증 불확정 -> push 안 함")
     try:
         p = ports.push(dict(ctx))
     except Exception as e:
         return rec("PUSH_UNKNOWN", False, "UNKNOWN", False, "push 예외 %s" % type(e).__name__)
-    if _is(p, pushed=False) and _echo(p, ctx):
+    if _rx(p, ctx, pushed=False):
         return rec("PUSH_REJECTED", False, False, True, "원격 확정 거절")
-    if not (_is(p, pushed=True) and _echo(p, ctx)):
+    if not _rx(p, ctx, pushed=True):
         return rec("PUSH_UNKNOWN", False, "UNKNOWN", False, "push 영수증 불확정")
     try:
         r = ports.recheck(dict(ctx))
         checks = r.get("checks") if isinstance(r, dict) else None
-        ok = _echo(r, ctx) and isinstance(checks, dict) and set(checks) == set(RECHECK_FIELDS) and all(checks[k] is True for k in RECHECK_FIELDS)
+        ok = _rx(r, ctx, extra=("checks",)) and isinstance(checks, dict) and set(checks) == set(RECHECK_FIELDS) and all(checks[k] is True for k in RECHECK_FIELDS)
     except Exception:
         ok = False
     if not ok:
@@ -112,9 +116,9 @@ def guarded_run(key, claim_id, ports):
         x = ports.run(dict(ctx))
     except Exception as e:
         return rec("EXEC_UNKNOWN", "UNKNOWN", True, False, "실행 예외 %s" % type(e).__name__)
-    if _is(x, executed=False) and _echo(x, ctx):
+    if _rx(x, ctx, executed=False):
         return rec("EXEC_REFUSED", False, True, False, "실행기가 실행 안 함")
-    if not (_is(x, executed=True) and _echo(x, ctx) and isinstance(x.get("effect_id"), str) and x["effect_id"]):
+    if not (_rx(x, ctx, extra=("effect_id",), executed=True) and isinstance(x["effect_id"], str) and x["effect_id"]):
         return rec("EXEC_UNKNOWN", "UNKNOWN", True, False, "실행 영수증 불확정")
     out = rec("DONE", True, True, False, "effect=%s" % x["effect_id"], success=True)
     if not out.recorded:

@@ -1,15 +1,15 @@
 # C4 진입 관문 합격 기준 초안 (G-A3-TOCTOU · G-A4-SIGN)
 
-> 2026-12-25 v2 (GPT 1회차 HOLD 7개 영역 반영) · **초안 — 승인 전 `registry/stages.json` 에 넣지 않음.** 기준은 결과 보기 전에 고정. 현재 두 관문은 `checks: []`·`evidence: []`.
+> 2026-12-25 v3 (GPT 1·2회차 HOLD 반영) · **초안 — 승인 전 `registry/stages.json` 에 넣지 않음.** 기준은 결과 보기 전에 고정. 현재 두 관문은 `checks: []`·`evidence: []`.
 > 구현 격리: `hq_c4/`(hq_core·`tools/c2_host.py` 밖 → C2 증거 고정 경로 불변). 운영에서 부르지 않음. **격리 합성 통과만으로 C4 PASS 아님**, 연결·registry 변경·운영 승인은 별개.
 
 ## G-A3-TOCTOU — 계약
-**포트 영수증**: 모든 포트는 명시적 dict 영수증을 돌려주고 `key`·`claim_id` 를 되돌려야 한다. 예외·None·False·모양 다른 값은 전부 '미확정'(성공 아님).
+**포트 영수증**: 모든 포트(started 포함)는 명시적 dict 영수증을 돌려주고 키 집합이 **정확히** `{key, claim_id}` + 그 포트의 필드여야 한다(여분 필드·누락·모순 조합[claimed·dup 동시 True 등]·다른 작업/회차의 key·claim_id 는 전부 '미확정', 성공 아님).
 작업 지문 = 고정 필드 6개(task·kind·target·inputs_sha256·approval_id·executor)의 정규 JSON sha256 (필드 과부족 거부, 승인 뒤 입력이 바뀌면 다른 지문).
 
 | 단계 | 규칙 | 미확정 시 |
 |---|---|---|
-| started(key) | `{"present": False}` 확정 부재만 통과 | 예외·True·그 밖 → 실행 금지 |
+| started(ctx) | `{"present": False, key, claim_id}` 자기 문맥의 확정 부재만 통과 | 예외·True·그 밖 → 실행 금지 |
 | claim | 원자적 유일 삽입 영수증 | 미확정 → **push 금지**, CLAIM_UNKNOWN |
 | push | 원격 예상 HEAD 조건부 갱신, 영수증이 자기 claim 을 되돌림 | 거절 확정 ≠ 반영 불명(PUSH_UNKNOWN) |
 | recheck | push **뒤** 최신 6항목(승인·만료·철회·중지·예산 예약·소유권) 전부 True | 하나라도 아니거나 조회 실패 → 실행 0 |
@@ -45,9 +45,9 @@ NOT_STARTED 만 보고 재큐잉하지 않는다: 재시도는 `retryable=True`(
 | S4 검증기 독립 위조 18종(올바른 키로 서명한 비정상 행) | `test_verifier_independent_row_forgeries` |
 | S5 prev·seq·sig 하나씩만 틀린 fixture | `test_each_condition_individually` |
 | S6 기준점: 필수·형식·0 seq·다른 원장/환경/키 버전·꼬리 보고·잘림·소실·분기·init 한정·후퇴·동시 writer·commit 중단 | `test_anchor_*`·`test_truncation_*`·`test_commit_*`·`test_concurrent_writers_*` |
-| 변이 시험: 검사 한 줄씩 제거한 변이 28개 전부 시험이 잡음 | 아래 '변이' |
+| 변이 시험: 검사 한 줄씩 제거한 변이 전부 시험이 잡음 | 아래 '변이' |
 
-**변이 확인**: 위 두 모듈의 핵심 검사(영수증·echo·재검증 6항목·기록 확인·예외 원문·at 하한/역행/미래·회차 재등장·필드 집합·기준점 해시/길이/필수/바인딩·cas 후퇴 등) 28곳을 각각 무력화했을 때 `tests.test_hq_c4` 가 실패함을 확인(생존 0).
+**변이 확인**: 위 두 모듈의 핵심 검사(영수증·echo·재검증 6항목·기록 확인·예외 원문·at 하한/역행/미래·회차 재등장·필드 집합·기준점 해시/길이/필수/바인딩·cas 후퇴 등) 31곳을 각각 무력화했을 때 `tests.test_hq_c4` 가 실패함을 확인(생존 0). 스레드 시험은 `threading.excepthook` 로 미처리 예외를 수집해 실패로 전달(조용히 죽은 스레드의 거짓 통과 방지). A4 경쟁은 '같은 옛 기준점을 읽은 뒤 cas 경쟁'(전원 종료·예외 0·True 1·False 5)과 '늦게 읽은 쪽은 ChainError 로 명시 거부'를 나눠 검증.
 
 ## 한계 (숨기지 않기)
 - HMAC 은 검증 키 보유자도 쓸 수 있다 → '키를 가진 쓰기 계정이 썼다'까지만. 역할 경계(쓰기 계정만 키, 검증자는 읽기 전용)는 A1 실제 증거 몫. 사람 서명 정정(공개 키 검증)은 C4 이후.
