@@ -71,7 +71,11 @@ def evaluate(runs, jobs, drill_run, base, observed_at):
         return {"id": i, "result": "PASS" if ok else "FAIL", "note": note}
     items = runs.get("workflow_runs") if isinstance(runs, dict) else None
     items = [r for r in items if isinstance(r, dict)] if isinstance(items, list) else []
-    mine = [r for r in items if _own_run(r, base)]
+    seen_ids, mine = set(), []
+    for r in items:                       # 같은 run id 가 두 번 들어와도 한 번만 센다
+        if _own_run(r, base) and r.get("id") not in seen_ids:
+            seen_ids.add(r.get("id"))
+            mine.append(r)
     foreign = len(items) - len(mine)
     sched = sorted((r for r in mine if r.get("event") == "schedule"), key=lambda r: r.get("created_at", ""), reverse=True)[:base["min_runs"]]
     ok_sched, note = False, "예약 실행 %d회 (최소 %d), 다른 저장소·워크플로 %d건" % (len(sched), base["min_runs"], foreign)

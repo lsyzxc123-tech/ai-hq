@@ -81,6 +81,11 @@ class Evaluate(unittest.TestCase):
         self.assertEqual(self.ids(r, jobs())["schedule_recent"], "FAIL")
         self.assertEqual(self.ids(good_runs(), jobs(run_id=51))["drill_failed"], "FAIL")
 
+    def test_duplicated_run_ids_count_once(self):
+        r = good_runs()
+        r["workflow_runs"] = [x for x in r["workflow_runs"] if x["id"] in (1, 2, 99)] * 3     # 3개 id 를 9번 복제
+        self.assertEqual(self.ids(r, jobs())["schedule_recent"], "FAIL")
+
     def test_too_few_runs_and_odd_input_fail(self):
         r = good_runs()
         r["workflow_runs"] = r["workflow_runs"][3:]
@@ -171,8 +176,9 @@ class Gate(unittest.TestCase):
             b["provenance"]["selected_runs"] = b["provenance"]["selected_runs"][:-1]
         def forged_pass(b):
             b["provenance"]["observed_at"] = "2027-03-01T00:00:00Z"      # 같은 원자료인데 최신성은 FAIL 이어야
-        def path_escape(b):
-            b["provenance"]["runs_file"] = "../a.runs.json"
+        def path_escape(b):         # 부모 폴더에 해시가 맞는 사본을 실제로 두고 ../ 로 가리킨다
+            (self.inbox.parent / "esc.runs.json").write_bytes((self.inbox / "a.runs.json").read_bytes())
+            b["provenance"]["runs_file"] = "../esc.runs.json"
         for f in (bad_digest, other_selected, forged_pass, path_escape):
             self.assertFalse(self.met(self.made(tamper=f)), f.__name__)
         g = self.made()
