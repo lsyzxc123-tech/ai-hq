@@ -174,3 +174,13 @@ html,body{overflow-x:hidden}
 #benchBody table{border-collapse:collapse;width:100%;font-size:12px;margin-top:6px}#benchBody td,#benchBody th{border-bottom:1px solid #ffffff14;padding:1px 6px;text-align:left;vertical-align:top}
 .bsum{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:8px}.bsum div{border:1px solid #2a3a6a;border-radius:10px;padding:8px 12px}.bsum b{font-size:20px;display:block;line-height:1.2}.bsum div{padding:5px 12px}
 .bpass{color:var(--ok)}.bfail{color:var(--bad)}.bchk{color:var(--warn)}
+
+.turnbar{flex:1 1 auto;min-width:0;margin:0 16px;padding:5px 12px;font:inherit;font-size:13px;color:var(--ok);background:#0b1a24cc;border:1px solid #3df5a055;border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;text-align:left}
+.turnbar.go{color:#ffc83d;border-color:#ffc83d88;font-weight:700}
+.turnbar.old{color:#9aa4b5;border-color:#9aa4b555}
+.turnbar.bad{color:var(--bad);border-color:#ff4d6d88}
+.turnbar.flash{animation:tflash 1.2s ease-out 1}
+@keyframes tflash{0%{box-shadow:0 0 0 0 #ffc83daa}100%{box-shadow:0 0 0 14px #ffc83d00}}
+.tag.old{color:#9aa4b5;border-color:#9aa4b555}
+.agechip{color:#8b95a8;font-size:10px;margin-left:6px}.agechip.old{color:#9aa4b5}.agechip.bad{color:var(--bad)}
+@media (max-width:900px){.turnbar{margin:0;width:100%;flex:none}}

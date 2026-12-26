@@ -63,18 +63,20 @@ globalThis.VS = globalThis.VS || {};
   const lsrc = () => { const L = VS.data.local(); return L && L.progress ? [{ label: "진행 요약(이 PC 조회)", asOf: L.progress.asOf, stale: (VS.data.progressAgeMin() || 0) > 360 }] : []; };
   const PL = VS.data.plain;
   const age1 = () => ageNote(VS.data.progressAgeMin());
+  // 요약이 2시간 넘게 낡았으면 '없어'라고 단정하지 않도록 답 앞에 언제 자료인지 붙인다.
+  function oldNote() { const L = VS.data.local(), t = L && L.progress && VS.data.kst(L.progress.asOf), m = t ? Math.max(0, Math.round((Date.now() - t) / 60000)) : null; return m != null && m > 120 ? `요약이 ${VS.data.ageWord(m)} 기준이야, 그 뒤 생긴 건 못 봤어. ` : ""; }
   function mineAnswer(asked) {
     const L = VS.data.local(), P = L && L.progress;
     if (!P) return R("answer", `비공개 요약을 못 읽었어. ${whyNoProgress()}.`);
     const todo = P.todo_ceo.slice(0, 2).map(x => PL(cut(x.what, 40)));
     const approving = /(승인|카드|결정)/.test(asked || "");
-    return R("answer", todo.length ? `대표가 할 일은 ${todo.join(", ")}${P.todo_ceo.length > 2 ? " 등 " + P.todo_ceo.length + "건" : ""}이야. 자세한 건 오른쪽 칸을 봐.` + (approving ? " " + CARDNOTE + " 승인은 채팅 카드에서만 눌러." : "") : "요약에는 대표가 할 일이 없어." + (approving ? " " + CARDNOTE : ""), { sources: lsrc() });
+    return R("answer", oldNote() + (todo.length ? `대표가 할 일은 ${todo.join(", ")}${P.todo_ceo.length > 2 ? " 등 " + P.todo_ceo.length + "건" : ""}이야. 자세한 건 오른쪽 칸을 봐.` + (approving ? " " + CARDNOTE + " 승인은 채팅 카드에서만 눌러." : "") : "요약에는 대표가 할 일이 없어." + (approving ? " " + CARDNOTE : "")), { sources: lsrc() });
   }
   // 승인 대기 카드 보여 주기: 화면이 카드를 크게 띄운다(안내만). 승인은 채팅의 진짜 카드에서만.
   function cardsAnswer() {
     const list = VS.data.approvals();
     if (list === null) return R("answer", `${CARDNOTE} 승인 카드 요약도 ${whyNoProgress()}. 채팅에서 직접 확인해줘.`);
-    if (!list.length) return R("answer", `요약에 적힌 승인 대기 카드는 없어. ${CARDNOTE} 채팅에서도 한 번 확인해줘.`, { sources: lsrc() });
+    if (!list.length) return R("answer", `${oldNote()}요약에 적힌 승인 대기 카드는 없어. ${CARDNOTE} 채팅에서도 한 번 확인해줘.`, { sources: lsrc() });
     return R("show_cards", `승인 대기 카드가 ${list.length}건 있어. 급한 것부터 한 장씩 보여 줄게. 승인은 이 화면에서 안 되고 채팅의 진짜 카드에서만 눌러.`, { cards: list, sources: lsrc() });
   }
   function suggestAnswer() {

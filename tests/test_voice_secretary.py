@@ -269,6 +269,45 @@ class RealQuestionsTest(unittest.TestCase):
             self.assertEqual(o[q][0], "refuse", q)
 
 
+class TurnLineTest(unittest.TestCase):
+    """맨 위 '지금 네 차례' 줄: 오래된 요약은 '할 일 없음'이라고 말하지 않고 언제 자료인지 밝힌다."""
+
+    @unittest.skipUnless(shutil.which("node"), "node 없음")
+    def test_turn_line_and_age(self):
+        js = (
+            "globalThis.window=globalThis;require('@D/src/data.js');const D=VS.data;"
+            "const none={approvals:[],todo_ceo:[],upcoming:[{what:'유튜브 2편',when:'12-27 저녁'}]};"
+            "const one={approvals:[{title:'서버 경보 승인'}],todo_ceo:[{what:'E4 재실행'},{what:'나중 일',now:false}],upcoming:[]};"
+            "const o={fresh_none:D.turnLine(none,10),fresh_one:D.turnLine(one,10),old_none:D.turnLine(none,200),old_one:D.turnLine(one,200),stale:D.turnLine(none,400),nul:D.turnLine(none,null),noP:D.turnLine(null,5),"
+            "lv:[D.ageLevel(119),D.ageLevel(121),D.ageLevel(361),D.ageLevel(null)],w:[D.ageWord(1),D.ageWord(50),D.ageWord(300)]};console.log(JSON.stringify(o))"
+        ).replace("@D", D.as_posix())
+        o = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(o["fresh_none"]["level"], "ok"); self.assertIn("할 건 없어", o["fresh_none"]["text"]); self.assertIn("유튜브 2편", o["fresh_none"]["text"])
+        self.assertEqual((o["fresh_one"]["level"], o["fresh_one"]["n"]), ("go", 2))  # now:false 는 세지 않음
+        for k in ("old_none", "old_one", "stale", "nul", "noP"):  # 오래됐거나 모르면 '없어'라고 안 한다
+            self.assertNotIn("할 건 없어", o[k]["text"], k)
+        self.assertIn("3시간 전", o["old_none"]["text"]); self.assertEqual(o["old_none"]["level"], "old")
+        self.assertEqual(o["stale"]["level"], "bad"); self.assertIn("그때 네 차례 2건", o["old_one"]["text"])
+        self.assertEqual(o["lv"], ["ok", "old", "bad", "bad"]); self.assertEqual(o["w"], ["방금", "50분 전", "5시간 전"])
+
+
+class OldSummaryAnswerTest(unittest.TestCase):
+    """요약이 낡았을 때 '없어' 대신 언제 자료인지 붙는다."""
+
+    @unittest.skipUnless(shutil.which("node"), "node 없음")
+    def test_old_note_on_answers(self):
+        js = (
+            "globalThis.window=globalThis;require('@D/src/data.js');require('@D/src/brain.js');VS.data.set(VS.data.SAMPLE);"
+            "const mk=h=>{const t=new Date(Date.now()+9*3600e3-h*3600e3).toISOString().slice(0,16).replace('T',' ');return {asOf:t+' KST',headline:'',doing:[],todo_ceo:[],cards:[],suggest:[],upcoming:[],approvals:[]}};"
+            "const o={};for(const h of [0.1,5]){VS.data.local=()=>({progress:mk(h),links:{},brain:false});o[h]=[VS.brain.ruleBrain('내가 할건?').text,VS.brain.ruleBrain('내가 해야할거').text]}console.log(JSON.stringify(o))"
+        ).replace("@D", D.as_posix())
+        o = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        for t in o["5"]:
+            self.assertIn("5시간 전 기준", t); self.assertIn("못 봤어", t)
+        for t in o["0.1"]:
+            self.assertNotIn("못 봤어", t)
+
+
 class BenchJudgeTest(unittest.TestCase):
     """성능 점검 판정: 애매하면 PASS 가 아니라 CHECK, 없는 숫자를 말하면 FAIL."""
 

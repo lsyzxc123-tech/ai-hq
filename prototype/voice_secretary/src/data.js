@@ -43,6 +43,20 @@ globalThis.VS = globalThis.VS || {};
     L.changed = sig !== Lsig; Lsig = sig;  // 바뀐 게 없으면 화면을 다시 그리지 않는다
     return L;
   }
+  // 맨 위 '지금 네 차례' 한 줄. 요약이 오래됐으면 '할 일 없음'이라고 말하지 않고 언제 자료인지 먼저 밝힌다.
+  const AGE_OLD = 120, AGE_STALE = 360;  // 분: 2시간 넘으면 회색, 6시간 넘으면 빨강
+  function ageWord(m) { return m == null ? "시각 모름" : m < 2 ? "방금" : m < 120 ? m + "분 전" : Math.round(m / 60) + "시간 전"; }
+  function ageLevel(m) { return m == null || m > AGE_STALE ? "bad" : m > AGE_OLD ? "old" : "ok"; }
+  function turnLine(P, m) {
+    const cut = (x, n) => { x = String(x || "").trim(); return x.length > n ? x.slice(0, n - 1) + "…" : x; };
+    if (!P) return { text: "요약을 못 읽었어 · 할 일이 있는지 몰라, 채팅에서 확인해줘", level: "bad", n: null };
+    const ap = P.approvals || [], td = (P.todo_ceo || []).filter(x => x.now !== false && x.now !== "false"), n = ap.length + td.length;
+    const first = ap.length ? ap[0].title : td.length ? td[0].what : "", lv = ageLevel(m), when = ageWord(m);
+    if (lv !== "ok") return { text: `요약 ${when} 기준 · 그 뒤 카드는 못 봤어, 채팅 확인${n ? " · 그때 네 차례 " + n + "건" : ""}`, level: lv, n };
+    if (n) return { text: `네 차례 ${n}건 · ${cut(first, 34)}`, level: "go", n };
+    const nx = (P.upcoming || [])[0];
+    return { text: `지금 네가 할 건 없어 (${when} 기준)${nx ? " · 다음: " + cut(nx.what, 20) + " " + cut(nx.when, 14) : ""}`, level: "ok", n: 0 };
+  }
   const progressAgeMin = () => L && L.progress && Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T")) ? Math.max(0, Math.round((Date.now() - Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T"))) / 60000)) : null;
   const localAgeMin = () => L && L.generatedAt ? Math.max(0, Math.round((Date.now() - L.generatedAt) / 60000)) : null;
   function kst(s) { const m = String(s || "").match(/(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/); return m ? Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`) : null; }
@@ -98,7 +112,7 @@ globalThis.VS = globalThis.VS || {};
     brainOn, brainWhy, brainUse, askBrain, links, fetchFile,
     plain, unparen, ya,
     kst, approvals,
-    loadLocal, local: () => L, localAgeMin, progressAgeMin,
+    loadLocal, local: () => L, localAgeMin, progressAgeMin, turnLine, ageWord, ageLevel,
     SRC, SAMPLE, parseRoadmap, load,
     get: () => D, set: x => { D = x; },
     stale: () => D.ageH != null && D.ageH > 72,

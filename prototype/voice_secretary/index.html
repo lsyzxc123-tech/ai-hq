@@ -183,12 +183,23 @@ html,body{overflow-x:hidden}
 .bsum{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:8px}.bsum div{border:1px solid #2a3a6a;border-radius:10px;padding:8px 12px}.bsum b{font-size:20px;display:block;line-height:1.2}.bsum div{padding:5px 12px}
 .bpass{color:var(--ok)}.bfail{color:var(--bad)}.bchk{color:var(--warn)}
 
+.turnbar{flex:1 1 auto;min-width:0;margin:0 16px;padding:5px 12px;font:inherit;font-size:13px;color:var(--ok);background:#0b1a24cc;border:1px solid #3df5a055;border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;text-align:left}
+.turnbar.go{color:#ffc83d;border-color:#ffc83d88;font-weight:700}
+.turnbar.old{color:#9aa4b5;border-color:#9aa4b555}
+.turnbar.bad{color:var(--bad);border-color:#ff4d6d88}
+.turnbar.flash{animation:tflash 1.2s ease-out 1}
+@keyframes tflash{0%{box-shadow:0 0 0 0 #ffc83daa}100%{box-shadow:0 0 0 14px #ffc83d00}}
+.tag.old{color:#9aa4b5;border-color:#9aa4b555}
+.agechip{color:#8b95a8;font-size:10px;margin-left:6px}.agechip.old{color:#9aa4b5}.agechip.bad{color:var(--bad)}
+@media (max-width:900px){.turnbar{margin:0;width:100%;flex:none}}
+
 </style>
 </head>
 <body data-state="idle">
 <div class="grid-bg"></div>
 <header>
   <div class="brand"><b>天軸</b> CHEONCHUK · VOICE SECRETARY</div>
+  <button class="turnbar" id="turnBar" type="button" title="누르면 대표가 할 것 칸으로 가" hidden></button>
   <a class="dashbtn" id="dashBtn" target="_blank" rel="noopener" hidden>대시보드 열기 ↗</a>
   <button class="dashbtn" id="benchBtn" type="button" hidden>성능 점검</button>
   <div class="banner" id="banner">이 PC 전용 · 읽기만 · 비용 $0</div>
@@ -333,6 +344,20 @@ globalThis.VS = globalThis.VS || {};
     L.changed = sig !== Lsig; Lsig = sig;  // 바뀐 게 없으면 화면을 다시 그리지 않는다
     return L;
   }
+  // 맨 위 '지금 네 차례' 한 줄. 요약이 오래됐으면 '할 일 없음'이라고 말하지 않고 언제 자료인지 먼저 밝힌다.
+  const AGE_OLD = 120, AGE_STALE = 360;  // 분: 2시간 넘으면 회색, 6시간 넘으면 빨강
+  function ageWord(m) { return m == null ? "시각 모름" : m < 2 ? "방금" : m < 120 ? m + "분 전" : Math.round(m / 60) + "시간 전"; }
+  function ageLevel(m) { return m == null || m > AGE_STALE ? "bad" : m > AGE_OLD ? "old" : "ok"; }
+  function turnLine(P, m) {
+    const cut = (x, n) => { x = String(x || "").trim(); return x.length > n ? x.slice(0, n - 1) + "…" : x; };
+    if (!P) return { text: "요약을 못 읽었어 · 할 일이 있는지 몰라, 채팅에서 확인해줘", level: "bad", n: null };
+    const ap = P.approvals || [], td = (P.todo_ceo || []).filter(x => x.now !== false && x.now !== "false"), n = ap.length + td.length;
+    const first = ap.length ? ap[0].title : td.length ? td[0].what : "", lv = ageLevel(m), when = ageWord(m);
+    if (lv !== "ok") return { text: `요약 ${when} 기준 · 그 뒤 카드는 못 봤어, 채팅 확인${n ? " · 그때 네 차례 " + n + "건" : ""}`, level: lv, n };
+    if (n) return { text: `네 차례 ${n}건 · ${cut(first, 34)}`, level: "go", n };
+    const nx = (P.upcoming || [])[0];
+    return { text: `지금 네가 할 건 없어 (${when} 기준)${nx ? " · 다음: " + cut(nx.what, 20) + " " + cut(nx.when, 14) : ""}`, level: "ok", n: 0 };
+  }
   const progressAgeMin = () => L && L.progress && Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T")) ? Math.max(0, Math.round((Date.now() - Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T"))) / 60000)) : null;
   const localAgeMin = () => L && L.generatedAt ? Math.max(0, Math.round((Date.now() - L.generatedAt) / 60000)) : null;
   function kst(s) { const m = String(s || "").match(/(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/); return m ? Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`) : null; }
@@ -388,7 +413,7 @@ globalThis.VS = globalThis.VS || {};
     brainOn, brainWhy, brainUse, askBrain, links, fetchFile,
     plain, unparen, ya,
     kst, approvals,
-    loadLocal, local: () => L, localAgeMin, progressAgeMin,
+    loadLocal, local: () => L, localAgeMin, progressAgeMin, turnLine, ageWord, ageLevel,
     SRC, SAMPLE, parseRoadmap, load,
     get: () => D, set: x => { D = x; },
     stale: () => D.ageH != null && D.ageH > 72,
@@ -462,18 +487,20 @@ globalThis.VS = globalThis.VS || {};
   const lsrc = () => { const L = VS.data.local(); return L && L.progress ? [{ label: "진행 요약(이 PC 조회)", asOf: L.progress.asOf, stale: (VS.data.progressAgeMin() || 0) > 360 }] : []; };
   const PL = VS.data.plain;
   const age1 = () => ageNote(VS.data.progressAgeMin());
+  // 요약이 2시간 넘게 낡았으면 '없어'라고 단정하지 않도록 답 앞에 언제 자료인지 붙인다.
+  function oldNote() { const L = VS.data.local(), t = L && L.progress && VS.data.kst(L.progress.asOf), m = t ? Math.max(0, Math.round((Date.now() - t) / 60000)) : null; return m != null && m > 120 ? `요약이 ${VS.data.ageWord(m)} 기준이야, 그 뒤 생긴 건 못 봤어. ` : ""; }
   function mineAnswer(asked) {
     const L = VS.data.local(), P = L && L.progress;
     if (!P) return R("answer", `비공개 요약을 못 읽었어. ${whyNoProgress()}.`);
     const todo = P.todo_ceo.slice(0, 2).map(x => PL(cut(x.what, 40)));
     const approving = /(승인|카드|결정)/.test(asked || "");
-    return R("answer", todo.length ? `대표가 할 일은 ${todo.join(", ")}${P.todo_ceo.length > 2 ? " 등 " + P.todo_ceo.length + "건" : ""}이야. 자세한 건 오른쪽 칸을 봐.` + (approving ? " " + CARDNOTE + " 승인은 채팅 카드에서만 눌러." : "") : "요약에는 대표가 할 일이 없어." + (approving ? " " + CARDNOTE : ""), { sources: lsrc() });
+    return R("answer", oldNote() + (todo.length ? `대표가 할 일은 ${todo.join(", ")}${P.todo_ceo.length > 2 ? " 등 " + P.todo_ceo.length + "건" : ""}이야. 자세한 건 오른쪽 칸을 봐.` + (approving ? " " + CARDNOTE + " 승인은 채팅 카드에서만 눌러." : "") : "요약에는 대표가 할 일이 없어." + (approving ? " " + CARDNOTE : "")), { sources: lsrc() });
   }
   // 승인 대기 카드 보여 주기: 화면이 카드를 크게 띄운다(안내만). 승인은 채팅의 진짜 카드에서만.
   function cardsAnswer() {
     const list = VS.data.approvals();
     if (list === null) return R("answer", `${CARDNOTE} 승인 카드 요약도 ${whyNoProgress()}. 채팅에서 직접 확인해줘.`);
-    if (!list.length) return R("answer", `요약에 적힌 승인 대기 카드는 없어. ${CARDNOTE} 채팅에서도 한 번 확인해줘.`, { sources: lsrc() });
+    if (!list.length) return R("answer", `${oldNote()}요약에 적힌 승인 대기 카드는 없어. ${CARDNOTE} 채팅에서도 한 번 확인해줘.`, { sources: lsrc() });
     return R("show_cards", `승인 대기 카드가 ${list.length}건 있어. 급한 것부터 한 장씩 보여 줄게. 승인은 이 화면에서 안 되고 채팅의 진짜 카드에서만 눌러.`, { cards: list, sources: lsrc() });
   }
   function suggestAnswer() {
@@ -810,28 +837,38 @@ globalThis.VS = globalThis.VS || {};
     no_access: "gh 로그인은 됐는데 이 계정으로는 비공개 보관함이 안 보여. 계정이 맞는지 확인해줘.",
     not_found: "보관함은 보이는데 진행 요약 파일이 아직 없어.",
   };
+  let lastTurn = "";
+  function renderTurn(L) {
+    const b = $("turnBar"); if (!b || !L) return;
+    const P = L.progress, r = VS.data.turnLine(P, VS.data.progressAgeMin());
+    b.hidden = false; b.textContent = r.text; b.className = "turnbar " + r.level;
+    const key = r.level + "|" + r.n;
+    if (lastTurn && key !== lastTurn && r.level === "go") { b.classList.add("flash"); }  // 네 차례가 새로 생기면 한 번 번쩍
+    lastTurn = key;
+  }
   function renderLocal() {
     const L = VS.data.local(), tag = $("tagAppr");
     if (!L) return;
+    renderTurn(L);
     const P = L.progress, m = VS.data.progressAgeMin(), hud = $("sumHud");
     if (P) {
-      tag.textContent = ageStr(m) + " · " + (L.progressFrom === "file" ? "파일 요약" : "진행 요약"); tag.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
+      tag.textContent = ageStr(m) + " · " + (L.progressFrom === "file" ? "파일 요약" : "진행 요약"); tag.className = "tag " + VS.data.ageLevel(m);
       const ap = VS.data.approvals() || [], PL = VS.data.plain, UP = VS.data.unparen;
       const bn = $("banner"); if (!bn.classList.contains("filewarn") && !globalThis.VS_PREVIEW_SAMPLE) bn.textContent = VS.data.brainOn() ? "이 PC 전용 · 읽기만 · 머리: 구독 사용량 씀" : "이 PC 전용 · 읽기만 · 비용 $0 · 머리 꺼짐";
       $("stepsHud").hidden = true;
       $("benchBtn").hidden = !VS.data.brainOn();
       const lk = L.links; if (lk && lk.dashboard) { $("dashBtn").href = lk.dashboard; $("dashBtn").hidden = false; }
       renderResults(P); renderSync(P, m);
-      $("apprBig").innerHTML = ap.length + "<small>건 승인 카드 (요약에 적힌 것)</small>";
+      $("apprBig").innerHTML = ap.length + `<small>건 승인 카드 (요약에 적힌 것)</small><span class="agechip ${VS.data.ageLevel(m)}">${esc(ageStr(m))} 기준</span>`;
       $("apprNote").innerHTML = P.todo_ceo.slice(0, 3).map(x => `<div class="row3"><span>${esc(PL(x.what))}</span><small>${esc(UP(x.where || ""))}</small></div>`).join("") +
         (ap.length ? `<div style="margin-top:8px"><button id="openCards">승인 카드 ${ap.length}건 보기</button></div>` : "") +
         "<div style='margin-top:6px'>채팅 결정 카드는 이 화면이 아직 못 읽어. 승인은 채팅 카드에서만 눌러.</div>";
       const SG = P.stages || [];
       const stg = SG.length ? `<div class="stg">${SG.map(x => `<span class="${x.state}" title="${esc(x.note || "")}">${esc(x.plain ? x.plain + "(" + x.name + ")" : PL(x.name))}${x.state === "done" ? " ✓" : ""}</span>`).join("")}</div>` + (P.stagesPct != null && P.stagesPctBasis ? `<div class="row3"><small>진행 ${P.stagesPct}% · 근거: ${esc(P.stagesPctBasis)}</small></div>` : "") : "";
-      hud.hidden = false; const st = $("tagSum"); st.textContent = ageStr(m) + " 기준"; st.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
+      hud.hidden = false; const st = $("tagSum"); st.textContent = ageStr(m) + " 기준"; st.className = "tag " + VS.data.ageLevel(m);
       $("sumBody").innerHTML = (L.brainNote ? `<div class="row3"><small style="color:var(--warn)">${esc(L.brainNote)}</small></div>` : "") + (P.headline ? `<div class="row3"><b>${esc(P.headline)}</b></div>` : "") + stg +
-        P.doing.slice(0, 5).map(x => `<div class="row3"><span>${esc(PL(x.name))}</span><span class="pc">${esc(x.owner || "")}</span><small>${esc(PL(x.where))}${x.next ? " → 다음: " + esc(PL(x.next)) : ""}</small></div>`).join("") +
-        ((P.upcoming || []).length ? `<div class="row3"><small>앞으로: ${P.upcoming.slice(0, 5).map(u => esc(PL(u.what) + " " + u.when)).join(" · ")}</small></div>` : "");
+        (P.doing.length ? `<div class="row3"><small>하는 중<span class="agechip ${VS.data.ageLevel(m)}">${esc(ageStr(m))} 기준</span></small></div>` : "") + P.doing.slice(0, 5).map(x => `<div class="row3"><span>${esc(PL(x.name))}</span><span class="pc">${esc(x.owner || "")}</span><small>${esc(PL(x.where))}${x.next ? " → 다음: " + esc(PL(x.next)) : ""}</small></div>`).join("") +
+        ((P.upcoming || []).length ? `<div class="row3"><small>앞으로<span class="agechip ${VS.data.ageLevel(m)}">${esc(ageStr(m))} 기준</span>: ${P.upcoming.slice(0, 5).map(u => esc(PL(u.what) + " " + u.when)).join(" · ")}</small></div>` : "");
     } else {
       hud.hidden = true; $("stepsHud").hidden = false;
       tag.textContent = L.progressErr === "no_access" ? "권한 없음" : L.progressErr === "not_found" ? "파일 없음" : "요약 없음"; tag.className = "tag bad";
@@ -1028,6 +1065,7 @@ globalThis.VS = globalThis.VS || {};
     rows.forEach(r => { const tr = tb.insertRow(); [NAME[r.set], r.q, (r.ans || "").slice(0, 60), r.set === "speed" ? (r.ms / 1000).toFixed(1) + "초" : VMARK[r.v][0]].forEach((t, i) => { const td = tr.insertCell(); td.textContent = t; if (i === 3 && r.set !== "speed") td.className = VMARK[r.v][1]; }); });
     box.appendChild(tb); $("benchTitle").textContent = "성능 점검 결과 (캡처해서 보내 줘)";
   }
+  $("turnBar").addEventListener("click", () => { const h = $("apprHud"); if (h && !h.hidden) h.scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("benchBtn").addEventListener("click", openBench);
   $("benchGo").addEventListener("click", runBench);
   $("benchClose").addEventListener("click", () => { if (!benchBusy) $("benchOv").hidden = true; });

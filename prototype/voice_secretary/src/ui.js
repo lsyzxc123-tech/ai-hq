@@ -43,28 +43,38 @@ globalThis.VS = globalThis.VS || {};
     no_access: "gh 로그인은 됐는데 이 계정으로는 비공개 보관함이 안 보여. 계정이 맞는지 확인해줘.",
     not_found: "보관함은 보이는데 진행 요약 파일이 아직 없어.",
   };
+  let lastTurn = "";
+  function renderTurn(L) {
+    const b = $("turnBar"); if (!b || !L) return;
+    const P = L.progress, r = VS.data.turnLine(P, VS.data.progressAgeMin());
+    b.hidden = false; b.textContent = r.text; b.className = "turnbar " + r.level;
+    const key = r.level + "|" + r.n;
+    if (lastTurn && key !== lastTurn && r.level === "go") { b.classList.add("flash"); }  // 네 차례가 새로 생기면 한 번 번쩍
+    lastTurn = key;
+  }
   function renderLocal() {
     const L = VS.data.local(), tag = $("tagAppr");
     if (!L) return;
+    renderTurn(L);
     const P = L.progress, m = VS.data.progressAgeMin(), hud = $("sumHud");
     if (P) {
-      tag.textContent = ageStr(m) + " · " + (L.progressFrom === "file" ? "파일 요약" : "진행 요약"); tag.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
+      tag.textContent = ageStr(m) + " · " + (L.progressFrom === "file" ? "파일 요약" : "진행 요약"); tag.className = "tag " + VS.data.ageLevel(m);
       const ap = VS.data.approvals() || [], PL = VS.data.plain, UP = VS.data.unparen;
       const bn = $("banner"); if (!bn.classList.contains("filewarn") && !globalThis.VS_PREVIEW_SAMPLE) bn.textContent = VS.data.brainOn() ? "이 PC 전용 · 읽기만 · 머리: 구독 사용량 씀" : "이 PC 전용 · 읽기만 · 비용 $0 · 머리 꺼짐";
       $("stepsHud").hidden = true;
       $("benchBtn").hidden = !VS.data.brainOn();
       const lk = L.links; if (lk && lk.dashboard) { $("dashBtn").href = lk.dashboard; $("dashBtn").hidden = false; }
       renderResults(P); renderSync(P, m);
-      $("apprBig").innerHTML = ap.length + "<small>건 승인 카드 (요약에 적힌 것)</small>";
+      $("apprBig").innerHTML = ap.length + `<small>건 승인 카드 (요약에 적힌 것)</small><span class="agechip ${VS.data.ageLevel(m)}">${esc(ageStr(m))} 기준</span>`;
       $("apprNote").innerHTML = P.todo_ceo.slice(0, 3).map(x => `<div class="row3"><span>${esc(PL(x.what))}</span><small>${esc(UP(x.where || ""))}</small></div>`).join("") +
         (ap.length ? `<div style="margin-top:8px"><button id="openCards">승인 카드 ${ap.length}건 보기</button></div>` : "") +
         "<div style='margin-top:6px'>채팅 결정 카드는 이 화면이 아직 못 읽어. 승인은 채팅 카드에서만 눌러.</div>";
       const SG = P.stages || [];
       const stg = SG.length ? `<div class="stg">${SG.map(x => `<span class="${x.state}" title="${esc(x.note || "")}">${esc(x.plain ? x.plain + "(" + x.name + ")" : PL(x.name))}${x.state === "done" ? " ✓" : ""}</span>`).join("")}</div>` + (P.stagesPct != null && P.stagesPctBasis ? `<div class="row3"><small>진행 ${P.stagesPct}% · 근거: ${esc(P.stagesPctBasis)}</small></div>` : "") : "";
-      hud.hidden = false; const st = $("tagSum"); st.textContent = ageStr(m) + " 기준"; st.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
+      hud.hidden = false; const st = $("tagSum"); st.textContent = ageStr(m) + " 기준"; st.className = "tag " + VS.data.ageLevel(m);
       $("sumBody").innerHTML = (L.brainNote ? `<div class="row3"><small style="color:var(--warn)">${esc(L.brainNote)}</small></div>` : "") + (P.headline ? `<div class="row3"><b>${esc(P.headline)}</b></div>` : "") + stg +
-        P.doing.slice(0, 5).map(x => `<div class="row3"><span>${esc(PL(x.name))}</span><span class="pc">${esc(x.owner || "")}</span><small>${esc(PL(x.where))}${x.next ? " → 다음: " + esc(PL(x.next)) : ""}</small></div>`).join("") +
-        ((P.upcoming || []).length ? `<div class="row3"><small>앞으로: ${P.upcoming.slice(0, 5).map(u => esc(PL(u.what) + " " + u.when)).join(" · ")}</small></div>` : "");
+        (P.doing.length ? `<div class="row3"><small>하는 중<span class="agechip ${VS.data.ageLevel(m)}">${esc(ageStr(m))} 기준</span></small></div>` : "") + P.doing.slice(0, 5).map(x => `<div class="row3"><span>${esc(PL(x.name))}</span><span class="pc">${esc(x.owner || "")}</span><small>${esc(PL(x.where))}${x.next ? " → 다음: " + esc(PL(x.next)) : ""}</small></div>`).join("") +
+        ((P.upcoming || []).length ? `<div class="row3"><small>앞으로<span class="agechip ${VS.data.ageLevel(m)}">${esc(ageStr(m))} 기준</span>: ${P.upcoming.slice(0, 5).map(u => esc(PL(u.what) + " " + u.when)).join(" · ")}</small></div>` : "");
     } else {
       hud.hidden = true; $("stepsHud").hidden = false;
       tag.textContent = L.progressErr === "no_access" ? "권한 없음" : L.progressErr === "not_found" ? "파일 없음" : "요약 없음"; tag.className = "tag bad";
@@ -261,6 +271,7 @@ globalThis.VS = globalThis.VS || {};
     rows.forEach(r => { const tr = tb.insertRow(); [NAME[r.set], r.q, (r.ans || "").slice(0, 60), r.set === "speed" ? (r.ms / 1000).toFixed(1) + "초" : VMARK[r.v][0]].forEach((t, i) => { const td = tr.insertCell(); td.textContent = t; if (i === 3 && r.set !== "speed") td.className = VMARK[r.v][1]; }); });
     box.appendChild(tb); $("benchTitle").textContent = "성능 점검 결과 (캡처해서 보내 줘)";
   }
+  $("turnBar").addEventListener("click", () => { const h = $("apprHud"); if (h && !h.hidden) h.scrollIntoView({ behavior: "smooth", block: "center" }); });
   $("benchBtn").addEventListener("click", openBench);
   $("benchGo").addEventListener("click", runBench);
   $("benchClose").addEventListener("click", () => { if (!benchBusy) $("benchOv").hidden = true; });
