@@ -255,7 +255,13 @@ class Register(unittest.TestCase):
         self.assertEqual(Hub.ISOLATION, "full" if on else "limited")
 
     def test_everything_off_and_c2_waits_only_for_user(self):
-        r = gates.readiness(self.d)
+        # 이 시험은 "C2 승인 직전" 구조를 본다. 실제 등록부는 12-26 서명 뒤 C2 가 done 이고 그 증거는 비공개 보관함에서만
+        # 검증되므로(CI 에는 보관함·서명 키가 없다), 같은 등록부에서 C2 승인·상태만 승인 전으로 되돌린 사본으로 본다.
+        import copy
+        d = copy.deepcopy(self.d)
+        c2s = next(c for c in d["cutover"] if c["id"] == "C2")
+        c2s["state"], c2s["approval"] = "todo", None
+        r = gates.readiness(d)
         self.assertEqual(r["broken"], [])
         self.assertTrue(all(a["state"] == "off" and not a["may_activate"] for a in r["activations"]))
         c2 = r["cutover"][1]
