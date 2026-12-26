@@ -31,7 +31,9 @@ def sha(p):
 
 
 def run(args):
-    r = subprocess.run([sys.executable, "-I"] + args, capture_output=True, text=True, cwd=str(HERE))
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    r = subprocess.run([sys.executable, "-I"] + args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       cwd=str(HERE), env=env)
     return r.returncode, r.stdout, r.stderr
 
 
