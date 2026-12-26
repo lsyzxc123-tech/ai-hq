@@ -75,14 +75,24 @@ RESULT_SCOPE = {
     "sign": ("sign", "store_host_probe", "store_in_operation", "protect"),
     "store": ("store", "store_host_probe", "store_in_operation", "protect"),
 }
+# tools/alert_proof.py (human receipt = the user's attest signature only); kept apart: RESULT_SCOPE mirrors c2_host.SCOPE
+ALERT_SCOPE = {"alert": ("schedule_recent", "schedule_owner", "drill_failed")}
+ALL_SCOPE = {**RESULT_SCOPE, **ALERT_SCOPE}
+# result generator: tool name -> its file; every kind other than "alert" comes from c2_host
+TOOL_FILE = {"c2_host": "tools/c2_host.py", "alert_proof": "tools/alert_proof.py"}
+ALERT_KIND = "alert"
 
 
-def tool_sha_at(commit):
-    """sha256 of tools/c2_host.py as committed at `commit` (the generator of a result must be that exact tool)."""
+def tool_of(kind):
+    return "alert_proof" if kind == ALERT_KIND else "c2_host"
+
+
+def tool_sha_at(commit, tool="c2_host"):
+    """sha256 of the generator tool file as committed at `commit` (a result must come from that exact tool)."""
     if not isinstance(commit, str) or not SHA.fullmatch(commit):
         return None
     try:
-        out = subprocess.run(["git", "-C", str(ROOT), "show", commit + ":tools/c2_host.py"], capture_output=True,
+        out = subprocess.run(["git", "-C", str(ROOT), "show", commit + ":" + TOOL_FILE[tool]], capture_output=True,
                              timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -116,12 +126,14 @@ def verify_artifact(path, digest, record=None, accepts=None):
             return True
         kind = res.get("kind")
         # generator: the exact tool of the verified commit; kind: one this gate accepts, for the checks it may prove
-        if res.get("tool") != "c2_host" or kind not in RESULT_SCOPE or kind not in accepts \
-                or not set(record["covers"]) <= set(accepts[kind]) or res.get("tool_sha") != TOOL_SHA_AT(record["commit"]):
+        if kind not in ALL_SCOPE or res.get("tool") != tool_of(kind) or kind not in accepts \
+                or not set(record["covers"]) <= set(accepts[kind]) \
+                or res.get("tool_sha") != (TOOL_SHA_AT(record["commit"]) if kind != ALERT_KIND
+                                           else TOOL_SHA_AT(record["commit"], "alert_proof")):
             return False
         if record["result"] == "PASS":   # scope: everything this kind must check was checked and passed
             got = {c.get("id"): c.get("result") for c in res.get("checks", []) if isinstance(c, dict)}
-            if any(got.get(c) != "PASS" for c in RESULT_SCOPE[kind]):
+            if any(got.get(c) != "PASS" for c in ALL_SCOPE[kind]):
                 return False
         # anyone who can write to the inbox can write such a file: it counts only when the user signed this exact
         # file (approval ledger line what = "evidence:<sha256>") after running the tool on the host
@@ -588,7 +600,7 @@ def structure_errors(d):
             out.append("gate %r accepts must map result kinds to check lists" % g.get("id"))
         req = g.get("require", [])
         if not isinstance(req, list) or not all(isinstance(k, str) for k in req) or \
-                (isinstance(acc, dict) and set(req) - set(acc)) or set(acc if isinstance(acc, dict) else {}) - set(RESULT_SCOPE):
+                (isinstance(acc, dict) and set(req) - set(acc)) or set(acc if isinstance(acc, dict) else {}) - set(ALL_SCOPE):
             out.append("gate %r require must list result kinds it accepts (known kinds only)" % g.get("id"))
     return out
 

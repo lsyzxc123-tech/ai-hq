@@ -1206,6 +1206,14 @@
    ],
    "required_for": [
     "C3.entry/real"
+   ],
+   "accepts": {
+    "alert": [
+     "V7"
+    ]
+   },
+   "require": [
+    "alert"
    ]
   },
   {
