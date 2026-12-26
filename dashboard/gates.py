@@ -76,7 +76,7 @@ RESULT_SCOPE = {
     "store": ("store", "store_host_probe", "store_in_operation", "protect"),
 }
 # tools/alert_proof.py (human receipt = the user's attest signature only); kept apart: RESULT_SCOPE mirrors c2_host.SCOPE
-ALERT_SCOPE = {"alert": ("schedule_recent", "schedule_owner", "drill_failed")}
+ALERT_SCOPE = {"alert": ("schedule_recent", "schedule_fresh", "schedule_owner", "drill_failed")}
 ALL_SCOPE = {**RESULT_SCOPE, **ALERT_SCOPE}
 # result generator: tool name -> its file; every kind other than "alert" comes from c2_host
 TOOL_FILE = {"c2_host": "tools/c2_host.py", "alert_proof": "tools/alert_proof.py"}

@@ -1,15 +1,17 @@
 """G-P8-ALERT 증거 도구: 예약 연결·알림 전달을 GitHub Actions 공개 기록으로 확인한다 (Claude, 2026-12-26).
 
 기계가 확인하는 것 (결과 파일 checks)
-  schedule_recent  hq-watcher 최근 예약 실행 N회가 전부 성공이고 간격이 기한 안
-  schedule_owner   그 예약 실행의 실행 계정이 지정한 소유자 (GitHub 는 예약 실패 메일을 이 계정에 보낸다)
-  drill_failed     수동 훈련 실행이 '일부러 실패' 로 끝났다 (앞 단계 성공, 훈련 단계만 실패)
+  schedule_recent  이 저장소·워크플로의 최근 예약 실행 N회가 전부 성공이고 간격이 기한 안
+  schedule_fresh   도구가 찍은 관측 시각 기준 최신 예약 실행이 허용 지연 안 (미래 시각 거부)
+  schedule_owner   그 예약 실행의 실행 계정(login·id)이 기준선(registry/alert_baseline.json) 소유자 — 입력값 아님
+  drill_failed     수동 훈련 실행이 '일부러 실패' 로 끝났고 작업 목록이 그 실행의 것
+결과에는 저장소·워크플로·기준선·원자료(runs·jobs) 해시와 선택한 실행(id·시각·head·계정)을 남긴다.
 기계가 모르는 것 = 대표가 메일을 실제로 받았는가. 결과 파일은 이를 human_receipt 에 "attest_signature" 로만 적고,
 받았다는 사실은 대표가 이 파일에 attest 서명할 때만 증거가 된다 (서명이 없으면 gates.py 가 인정하지 않음).
 한계(limits)는 결과 파일에 항상 적는다: 이 경로는 GitHub 작업 실패만 다루고, A1 서버 자체 경보는 다루지 않는다.
 네트워크·비밀값 없음: 입력은 `gh api` 로 받아 둔 공개 JSON 파일 (실행 목록, 훈련 실행의 작업 목록).
 
-  python tools/alert_proof.py collect --runs R.json --jobs J.json --drill-run ID --owner LOGIN --commit SHA --out FILE
+  python tools/alert_proof.py collect --runs R.json --jobs J.json --drill-run ID --commit SHA --out FILE
   python tools/alert_proof.py record --result ai-hq-inbox/<경로> --env-name NAME --gate G --covers V7
 """
 import argparse
@@ -25,11 +27,11 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOL = "alert_proof"
 VERSION = 1
 WORKFLOW = ".github/workflows/hq-watcher.yml"
+BASELINE = "registry/alert_baseline.json"
 OK_STEP = "예약 작업 회차 기록 확인"
 DRILL_STEP = "알림 전달 훈련"
-MIN_RUNS = 6
-MAX_GAP_H = 13       # cron 31 2,8,14: 가장 긴 간격 12시간 + 여유
-LIMITS = ("이 경로는 GitHub 작업 실패 알림만 증명한다. A1 서버 자체 경보(디스크·실행기 정지)는 외부로 안 나가며 이 증거에 포함되지 않는다.",
+LIMITS = ("이 경로는 GitHub 작업 실패 알림만 증명한다. A1 서버 자체 경보(디스크·실행기 정지)는 외부로 안 나가며 이 증거에 포함되지 않는다 (별도 관문 G-P8-ALERT-A1).",
+          "예약 실행 계정은 메일 수신 계정의 단서일 뿐이다.",
           "메일 수신은 기계가 모른다: 대표의 attest 서명만이 수신 확인이다.")
 
 
@@ -38,50 +40,87 @@ def _t(s):
 
 
 def workflow_fingerprint(commit):
-    out = subprocess.run(["git", "-C", str(ROOT), "show", commit + ":" + WORKFLOW], capture_output=True, timeout=30)
+    return hashlib.sha256(_git(commit, WORKFLOW)).hexdigest()
+
+
+def _git(commit, path):
+    out = subprocess.run(["git", "-C", str(ROOT), "show", commit + ":" + path], capture_output=True, timeout=30)
     if out.returncode != 0:
-        raise ValueError("workflow file not found at commit")
-    return hashlib.sha256(out.stdout.replace(b"\r\n", b"\n")).hexdigest()
+        raise ValueError("file not found at commit: " + path)
+    return out.stdout.replace(b"\r\n", b"\n")
 
 
-def evaluate(runs, jobs, drill_run, owner):
-    """-> list of {id, result, note}. Never raises on odd input: a bad shape is a FAIL."""
+def load_baseline(commit):
+    """The versioned baseline at the tool's own commit (never a CLI value): owner, counts and limits are fixed there."""
+    b = json.loads(_git(commit, BASELINE))
+    ok = isinstance(b, dict) and all(k in b for k in ("repo", "workflow_path", "owner_login", "owner_id", "min_runs",
+                                                        "max_gap_hours", "max_age_hours"))
+    if not ok or not isinstance(b["owner_id"], int) or not isinstance(b["min_runs"], int):
+        raise ValueError("bad baseline")
+    return b, hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest()
+
+
+def _own_run(r, base):
+    return isinstance(r, dict) and r.get("path") == base["workflow_path"] \
+        and (r.get("repository") or {}).get("full_name") == base["repo"]
+
+
+def evaluate(runs, jobs, drill_run, base, observed_at):
+    """-> (checks, selected). A bad shape is a FAIL, never an exception."""
     def chk(i, ok, note):
         return {"id": i, "result": "PASS" if ok else "FAIL", "note": note}
     items = runs.get("workflow_runs") if isinstance(runs, dict) else None
     items = [r for r in items if isinstance(r, dict)] if isinstance(items, list) else []
-    sched = sorted((r for r in items if r.get("event") == "schedule"), key=lambda r: r.get("created_at", ""), reverse=True)[:MIN_RUNS]
-    ok_sched, note = False, "예약 실행 %d회 (최소 %d)" % (len(sched), MIN_RUNS)
+    mine = [r for r in items if _own_run(r, base)]
+    foreign = len(items) - len(mine)
+    sched = sorted((r for r in mine if r.get("event") == "schedule"), key=lambda r: r.get("created_at", ""), reverse=True)[:base["min_runs"]]
+    ok_sched, note = False, "예약 실행 %d회 (최소 %d), 다른 저장소·워크플로 %d건" % (len(sched), base["min_runs"], foreign)
+    fresh, fnote = False, "최신 예약 실행 시각 확인 못 함"
     try:
-        if len(sched) >= MIN_RUNS and all(r.get("conclusion") == "success" and r.get("status") == "completed" for r in sched):
+        if len(sched) >= base["min_runs"] and all(r.get("conclusion") == "success" and r.get("status") == "completed" for r in sched):
             ts = sorted(_t(r["created_at"]) for r in sched)
             gaps = [(b - a).total_seconds() / 3600 for a, b in zip(ts, ts[1:])]
-            ok_sched, note = max(gaps) <= MAX_GAP_H, "최근 %d회 전부 성공, 가장 긴 간격 %.1f시간" % (len(sched), max(gaps))
-        elif len(sched) >= MIN_RUNS:
+            ok_sched, note = max(gaps) <= base["max_gap_hours"], "최근 %d회 전부 성공, 가장 긴 간격 %.1f시간" % (len(sched), max(gaps))
+        elif len(sched) >= base["min_runs"]:
             note = "실패·미완료 실행이 있음"
+        if sched:
+            age = (_t(observed_at) - max(_t(r["created_at"]) for r in sched)).total_seconds() / 3600
+            fresh, fnote = 0 <= age <= base["max_age_hours"], "관측 시각 기준 최신 예약 실행이 %.1f시간 전 (허용 %s시간, 미래 시각은 거부)" % (age, base["max_age_hours"])
     except (KeyError, ValueError, TypeError):
         note = "시각을 읽지 못함"
-    own = bool(sched) and bool(owner) and all((r.get("actor") or {}).get("login") == owner for r in sched)
-    d = next((r for r in items if r.get("id") == drill_run), None)
+    own = bool(sched) and all((r.get("actor") or {}).get("login") == base["owner_login"]
+                               and (r.get("actor") or {}).get("id") == base["owner_id"] for r in sched)
+    d = next((r for r in mine if r.get("id") == drill_run), None)
+    jl = [j for j in (jobs.get("jobs", []) if isinstance(jobs, dict) else []) if isinstance(j, dict)]
+    bound = bool(jl) and all(j.get("run_id") == drill_run for j in jl)
     steps = {}
-    for j in (jobs.get("jobs", []) if isinstance(jobs, dict) else []):
-        for s in (j.get("steps", []) if isinstance(j, dict) else []):
+    for j in jl:
+        for s in (j.get("steps", []) if isinstance(j.get("steps"), list) else []):
             if isinstance(s, dict) and isinstance(s.get("name"), str):
                 steps[s["name"]] = s.get("conclusion")
     okk = [c for n, c in steps.items() if n.startswith(OK_STEP)]
     drl = [c for n, c in steps.items() if n.startswith(DRILL_STEP)]
-    drill = bool(d) and d.get("event") == "workflow_dispatch" and d.get("conclusion") == "failure" \
+    drill = bool(d) and bound and d.get("event") == "workflow_dispatch" and d.get("conclusion") == "failure" \
         and okk == ["success"] and drl == ["failure"]
-    return [chk("schedule_recent", ok_sched, note),
-            chk("schedule_owner", own, "예약 실행 계정이 소유자와 같음" if own else "소유자와 다르거나 확인 못 함"),
-            chk("drill_failed", drill, "훈련 실행이 일부러 실패로 끝남" if drill else "훈련 실행 조건 불충분")]
+    sel = [{"id": r.get("id"), "created_at": r.get("created_at"), "head_sha": r.get("head_sha"), "event": r.get("event"),
+            "actor_login": (r.get("actor") or {}).get("login"), "actor_id": (r.get("actor") or {}).get("id")}
+           for r in sched + ([d] if d else [])]
+    return [chk("schedule_recent", ok_sched, note), chk("schedule_fresh", fresh, fnote),
+            chk("schedule_owner", own, "예약 실행 계정(login·id)이 기준선 소유자와 같음" if own else "기준선 소유자와 다르거나 확인 못 함"),
+            chk("drill_failed", drill, "훈련 실행이 일부러 실패로 끝남(작업 목록이 이 실행의 것)" if drill else "훈련 실행 조건 불충분 또는 작업 목록이 이 실행의 것이 아님")], sel
 
 
-def collect(runs, jobs, drill_run, owner, commit):
-    checks = evaluate(runs, jobs, drill_run, owner)
+def collect(runs_raw, jobs_raw, drill_run, commit, observed_at=None):
+    """Raw bytes of the two API files are kept by digest; observed_at is the tool's own clock (UTC), never a CLI value."""
+    observed_at = observed_at or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    base, base_sha = load_baseline(commit)
+    checks, sel = evaluate(json.loads(runs_raw), json.loads(jobs_raw), drill_run, base, observed_at)
     return {"tool": TOOL, "version": VERSION, "kind": "alert", "commit": commit, "env": "github-actions-hq",
             "fingerprint": workflow_fingerprint(commit), "drill_run": drill_run, "checks": checks,
             "result": "PASS" if all(c["result"] == "PASS" for c in checks) else "FAIL",
+            "provenance": {"repo": base["repo"], "workflow_path": base["workflow_path"], "baseline_sha256": base_sha,
+                           "runs_sha256": hashlib.sha256(runs_raw).hexdigest(), "jobs_sha256": hashlib.sha256(jobs_raw).hexdigest(),
+                           "observed_at": observed_at, "selected_runs": sel},
             "human_receipt": "attest_signature", "limits": list(LIMITS), "tool_sha": tool_sha()}
 
 
@@ -116,7 +155,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="alert_proof")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("collect")
-    for a in ("--runs", "--jobs", "--owner", "--commit", "--out"):
+    for a in ("--runs", "--jobs", "--commit", "--out"):
         c.add_argument(a, required=True)
     c.add_argument("--drill-run", type=int, required=True)
     r = sub.add_parser("record")
@@ -129,8 +168,7 @@ def main(argv=None):
         out = Path(a.out)
         if out.exists():
             sys.exit("결과 파일은 새 파일로 (--out)")
-        obj = collect(json.loads(Path(a.runs).read_text("utf-8")), json.loads(Path(a.jobs).read_text("utf-8")),
-                      a.drill_run, a.owner, a.commit)
+        obj = collect(Path(a.runs).read_bytes(), Path(a.jobs).read_bytes(), a.drill_run, a.commit)
         raw = (json.dumps(obj, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode()
         out.write_bytes(raw)
         print("alert %s sha256=%s" % (obj["result"], hashlib.sha256(raw).hexdigest()))

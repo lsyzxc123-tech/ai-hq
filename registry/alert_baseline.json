@@ -1,0 +1,10 @@
+{
+ "about": "G-P8-ALERT(GitHub 경로) 기준선. tools/alert_proof.py 가 읽는다. 결과를 보고 바꾸지 않는다 (바꾸면 PR 검토).",
+ "repo": "lsyzxc123-tech/ai-hq",
+ "workflow_path": ".github/workflows/hq-watcher.yml",
+ "owner_login": "lsyzxc123-tech",
+ "owner_id": 345356654,
+ "min_runs": 6,
+ "max_gap_hours": 13,
+ "max_age_hours": 13
+}

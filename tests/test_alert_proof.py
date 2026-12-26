@@ -19,26 +19,29 @@ from test_hq_c2_gates import FP, NEVER, REAL, gate  # noqa: E402
 ENVS = {"github-actions-hq": {"fingerprint": FP}}
 
 
-def run(i, hours, event="schedule", concl="success", actor="owner1"):
-    t = "2026-12-26T%02d:31:00Z" % hours if hours < 24 else "2026-12-27T00:31:00Z"
-    return {"id": i, "event": event, "status": "completed", "conclusion": concl, "created_at": t, "actor": {"login": actor}}
+BASE = {"repo": "lsyzxc123-tech/ai-hq", "workflow_path": ".github/workflows/hq-watcher.yml", "owner_login": "owner1",
+        "owner_id": 7, "min_runs": 6, "max_gap_hours": 13, "max_age_hours": 13}
+NOW = "2026-12-26T15:00:00Z"
+
+
+def run(i, created, event="schedule", concl="success", actor="owner1", aid=7, path=BASE["workflow_path"], repo=BASE["repo"]):
+    return {"id": i, "event": event, "status": "completed", "conclusion": concl, "created_at": created, "head_sha": "a" * 40,
+            "path": path, "repository": {"full_name": repo}, "actor": {"login": actor, "id": aid}}
 
 
 def good_runs():
-    rs = [run(i, h) for i, h in zip(range(1, 7), (2, 8, 14))]
-    base = [("2026-12-%02dT%s:31:00Z" % (d, h)) for d in (24, 25) for h in ("02", "08", "14")]
-    sched = [dict(run(i, 0), created_at=t) for i, t in enumerate(base, 1)]
-    return {"workflow_runs": sched + [run(99, 12, "workflow_dispatch", "failure")]}
+    base = ["2026-12-%02dT%s:31:00Z" % (d, h) for d in (25, 26) for h in ("02", "08", "14")]
+    return {"workflow_runs": [run(i, t) for i, t in enumerate(base, 1)] + [run(99, "2026-12-26T12:09:05Z", "workflow_dispatch", "failure")]}
 
 
-def jobs(ok="success", drill="failure"):
-    return {"jobs": [{"steps": [{"name": "예약 작업 회차 기록 확인 (읽기만)", "conclusion": ok},
-                                {"name": "알림 전달 훈련 (수동 실행·drill 켠 때만, 일부러 실패)", "conclusion": drill}]}]}
+def jobs(ok="success", drill="failure", run_id=99):
+    return {"jobs": [{"run_id": run_id, "steps": [{"name": "예약 작업 회차 기록 확인 (읽기만)", "conclusion": ok},
+                                                 {"name": "알림 전달 훈련 (수동 실행·drill 켠 때만, 일부러 실패)", "conclusion": drill}]}]}
 
 
 class Evaluate(unittest.TestCase):
-    def ids(self, rs, js, owner="owner1"):
-        return {c["id"]: c["result"] for c in alert_proof.evaluate(rs, js, 99, owner)}
+    def ids(self, rs, js, now=NOW, base=BASE):
+        return {c["id"]: c["result"] for c in alert_proof.evaluate(rs, js, 99, base, now)[0]}
 
     def test_all_pass(self):
         self.assertEqual(set(self.ids(good_runs(), jobs()).values()), {"PASS"})
@@ -46,24 +49,66 @@ class Evaluate(unittest.TestCase):
     def test_failed_scheduled_run_or_gap_fails(self):
         r = good_runs()
         r["workflow_runs"][0]["conclusion"] = "failure"
-        r["workflow_runs"][1]["created_at"] = "2026-12-20T02:31:00Z"
         self.assertEqual(self.ids(r, jobs())["schedule_recent"], "FAIL")
         r = good_runs()
         r["workflow_runs"][3]["created_at"] = "2026-12-20T02:31:00Z"
         self.assertEqual(self.ids(r, jobs())["schedule_recent"], "FAIL")
 
-    def test_too_few_runs_other_owner_and_odd_input_fail(self):
+    def test_old_but_dense_runs_and_future_time_fail_freshness(self):
+        """GPT r1 #1: 오래됐지만 촘촘한 6개·미래 시각."""
+        self.assertEqual(self.ids(good_runs(), jobs(), "2027-03-01T00:00:00Z")["schedule_fresh"], "FAIL")
+        self.assertEqual(self.ids(good_runs(), jobs(), "2026-12-25T00:00:00Z")["schedule_fresh"], "FAIL")
+        self.assertEqual(self.ids(good_runs(), jobs(), "2026-12-26T16:00:00Z")["schedule_fresh"], "PASS")
+
+    def test_owner_comes_from_the_baseline_not_the_input(self):
+        """GPT r1 #2: 입력의 계정을 그대로 기대값으로 줘도 기준선과 다르면 FAIL, login 이 같아도 id 가 다르면 FAIL."""
+        self.assertEqual(self.ids(good_runs(), jobs(), base=dict(BASE, owner_login="someone"))["schedule_owner"], "FAIL")
+        r = good_runs()
+        for x in r["workflow_runs"]:
+            x["actor"]["id"] = 8
+        self.assertEqual(self.ids(r, jobs())["schedule_owner"], "FAIL")
+
+    def test_other_repo_workflow_or_mixed_jobs_never_count(self):
+        """GPT r1 #3: 다른 저장소·워크플로 실행, 다른 실행의 작업 목록."""
+        r = good_runs()
+        for x in r["workflow_runs"]:
+            x["repository"] = {"full_name": "other/repo"}
+        self.assertEqual(set(self.ids(r, jobs()).values()), {"FAIL"})
+        r = good_runs()
+        for x in r["workflow_runs"]:
+            x["path"] = ".github/workflows/other.yml"
+        self.assertEqual(self.ids(r, jobs())["schedule_recent"], "FAIL")
+        self.assertEqual(self.ids(good_runs(), jobs(run_id=51))["drill_failed"], "FAIL")
+
+    def test_too_few_runs_and_odd_input_fail(self):
         r = good_runs()
         r["workflow_runs"] = r["workflow_runs"][3:]
         self.assertEqual(self.ids(r, jobs())["schedule_recent"], "FAIL")
-        self.assertEqual(self.ids(good_runs(), jobs(), "someone")["schedule_owner"], "FAIL")
         for bad in (None, [], {"workflow_runs": "x"}, {"workflow_runs": [1, None]}):
             self.assertIn("FAIL", self.ids(bad, jobs()).values())
 
     def test_drill_must_fail_only_at_the_drill_step(self):
-        self.assertEqual(self.ids(good_runs(), jobs(drill="success"))["drill_failed"], "FAIL")   # 훈련 단계가 안 실패
-        self.assertEqual(self.ids(good_runs(), jobs(ok="failure"))["drill_failed"], "FAIL")      # 감시 자체가 실패한 것
+        self.assertEqual(self.ids(good_runs(), jobs(drill="success"))["drill_failed"], "FAIL")
+        self.assertEqual(self.ids(good_runs(), jobs(ok="failure"))["drill_failed"], "FAIL")
         self.assertEqual(self.ids(good_runs(), {"jobs": []})["drill_failed"], "FAIL")
+
+    def test_collect_binds_raw_digests_and_selected_runs(self):
+        """GPT r1 #3: 원자료 해시·선택 실행이 결과에 남고, 자료가 바뀌면 해시도 바뀐다."""
+        rr, jj = json.dumps(good_runs()).encode(), json.dumps(jobs()).encode()
+        with mock.patch.object(alert_proof, "load_baseline", lambda c: (BASE, "b" * 64)), \
+                mock.patch.object(alert_proof, "workflow_fingerprint", lambda c: "c" * 64):
+            a = alert_proof.collect(rr, jj, 99, "d" * 40, NOW)
+            b = alert_proof.collect(rr + b" ", jj, 99, "d" * 40, NOW)
+        p = a["provenance"]
+        self.assertEqual((p["runs_sha256"], p["jobs_sha256"]), (hashlib.sha256(rr).hexdigest(), hashlib.sha256(jj).hexdigest()))
+        self.assertNotEqual(p["runs_sha256"], b["provenance"]["runs_sha256"])
+        self.assertEqual((a["result"], p["observed_at"], len(p["selected_runs"])), ("PASS", NOW, 7))
+        self.assertEqual(p["repo"], BASE["repo"])
+
+    def test_real_baseline_is_pinned_and_versioned(self):
+        b = json.loads((ROOT / "registry" / "alert_baseline.json").read_text("utf-8"))
+        self.assertEqual((b["owner_login"], b["repo"]), ("lsyzxc123-tech", "lsyzxc123-tech/ai-hq"))
+        self.assertIsInstance(b["owner_id"], int)
 
 
 class Gate(unittest.TestCase):
@@ -107,7 +152,11 @@ class Gate(unittest.TestCase):
 
     def test_real_register_is_consistent_and_gate_still_needs_real_evidence(self):
         self.assertEqual(gates.structure_errors(gates.load()), [])
-        g = next(x for x in gates.load()["gates"] if x["id"] == "G-P8-ALERT")
+        ids = {x["id"]: x for x in gates.load()["gates"]}
+        a1 = ids["G-P8-ALERT-A1"]       # GPT r1 #4: A1 호스트 경보는 별도 관문, 방법 없음 = 통과 불가
+        self.assertEqual((a1.get("accepts"), a1["required_for"]), (None, ["C3.exit/real"]))
+        self.assertFalse(gates.gate_view(a1, NEVER, {})["met"]["real"])
+        g = ids["G-P8-ALERT"]
         self.assertEqual((g["accepts"], g["require"]), ({"alert": ["V7"]}, ["alert"]))
         self.assertFalse(gates.gate_view(g, NEVER, {})["met"]["real"])
 
