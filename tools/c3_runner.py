@@ -408,9 +408,22 @@ class ShadowRunner:
         hub = self.hub or self._open_hub()
         try:
             job = int(num)
-            st = hub.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()
-            if unit != self.policy["unit"] or st is None or st[0] not in ("blocked", "failed"):
-                raise Halt("시도 %s 의 작업이 멈춘 상태가 아님(서비스를 먼저 멈춤)" % attempt)
+            # A runner that was killed (kill -9, OOM) leaves its job 'running' with a lease nobody renews. Nothing else
+            # calls recover(), so do it here: an expired lease of controlled work becomes 'blocked' (never re-run by
+            # itself) and its reservation 'unknown' — exactly what the loop below reconciles. A live lease stays as it is.
+            hub.recover()
+            st = hub.db.execute("SELECT state,attempt FROM jobs WHERE id=?", (job,)).fetchone()
+            if unit != self.policy["unit"] or st is None:
+                raise Halt("시도 %s 의 작업이 큐에 없음" % attempt)
+            if st[0] == "running":
+                raise Halt("시도 %s 의 작업 임대가 아직 살아 있음 — 서비스를 멈추고 1분 뒤 다시(큐가 멈춘 상태면 resume-clock 먼저)" % attempt)
+            if st[0] not in ("blocked", "failed", "succeeded") and not (st[0] == "queued" and st[1] == 0):
+                raise Halt("시도 %s 의 작업이 닫을 수 있는 상태가 아님(%s)" % (attempt, st[0]))
+            # queued with attempt 0 = the ledger line was written but the Hub never gave the job out (died in between):
+            # nothing ran. succeeded = the Hub finished it but the ledger never got its end line (G5 refused, or died in
+            # between). Both are closed FAILED like any person-checked attempt: the job is never taken again (the glue
+            # permits only the job of a new ledger claim, and a new claim gets a new key).
+            reason = "%s [큐 상태 %s]" % (reason.strip()[:80], st[0])
             # The Hub froze the unit on the unknown cost; a shadow job runs only on the cost-0 deterministic resource, so
             # the confirmed cost is 0 (signed reconcile, audited). Reconcile first, then close the ledger: a failure in
             # between leaves the attempt open and settle can simply be run again. The job stays blocked: never re-run.
