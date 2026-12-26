@@ -41,6 +41,7 @@ WAIT_MIN = 20       # 요청을 올리고 이만큼 지나도 회신이 없으�
 BUSY_MIN = 5        # GPT 회신이 이만큼 안에 들어왔으면 아직 처리 중일 수 있음
 COOLDOWN_MIN = 20   # 깨우기 메모 사이 최소 간격 (세션 여럿이 동시에 깨우지 않게)
 MAX_IDS = 20        # 메모 하나에 넣을 id 상한
+EXPIRED_LOOKBACK_H = 72  # 회신 없이 만료된 요청을 알릴 범위(만료 시각 기준). 보관함 복제 --shallow-since 3일과 같게 — 첫 실행에 옛 요청이 한꺼번에 뜨지 않게
 KST = timezone(timedelta(hours=9))
 WAKE_GLOB = "*-claude-gpt-wake-*.md"
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,120}$")
@@ -119,6 +120,7 @@ def scan(folder, now, added_at=_added_at, upper_at=None):
     requests, replied, woken, wake_times, gpt_times, unknown = {}, set(), {}, [], [], []
     where = {}
     notified = {}
+    expired = {}
     for f in sorted((folder / "wakes").glob("*.md")):
         try:
             ids, t, notes = _marker(f.read_text(encoding="utf-8"))
@@ -166,6 +168,10 @@ def scan(folder, now, added_at=_added_at, upper_at=None):
             unknown.append(rel)
             continue
         if exp <= now:
+            # 회신 없이 만료된 요청은 due·exhausted 어디에도 안 남아 조용히 사라졌다(12-22 모의: 만료 2~4시간 요청의 미회신 중
+            # 약 1/3 — 깨움 뒤 20분 확인이 다음 정기 회차(최대 12시간 뒤)까지 밀림). 알림 대상으로 따로 남긴다.
+            if ID_RE.fullmatch(bid) and now - exp <= timedelta(hours=EXPIRED_LOOKBACK_H):
+                expired.setdefault(bid, rel)
             continue
         t = added_at(folder, rel)
         if t is None:
@@ -187,10 +193,13 @@ def scan(folder, now, added_at=_added_at, upper_at=None):
     if busy or cooldown:
         due = []
     paths = {i: where[i] for i in set(due) | set(exhausted) if i in where}
-    conflict = sorted(i for i, t in requests.items() if t is None)  # 같은 id 여러 요청 = 깨우지도 알리지도 않음 → 드러내기
+    conflict = sorted(i for i, t in requests.items() if t is None)
+    # 회신 없이 만료: 한 번만 알림(표식에 notified 가 있으면 끝). 같은 id 가 아직 살아 있는 요청으로도 있으면(재요청) 그쪽이 맡음.
+    expired_unreplied = sorted(i for i in expired if i not in replied and i not in notified and i not in requests)
+    paths.update({i: expired[i] for i in expired_unreplied})  # 같은 id 여러 요청 = 깨우지도 알리지도 않음 → 드러내기
     return {"due": due, "exhausted": exhausted, "busy": busy, "cooldown": cooldown, "unknown": unknown,
             "shallow": _shallow(folder), "paths": paths, "conflict": conflict,
-            "woken_at": {i: woken[i].isoformat() for i in exhausted}}
+            "woken_at": {i: woken[i].isoformat() for i in exhausted}, "expired_unreplied": expired_unreplied}
 
 
 PATH_RE = re.compile(r"reports/[A-Za-z0-9._-]+\.md")
@@ -322,11 +331,17 @@ def claim(folder, ids, now, added_at=_added_at, git="git", origin_re=bridge.INBO
 def mark_notified(folder, ids, now, git="git", origin_re=bridge.INBOX_ORIGIN_RE):
     files = {}
     woken_at = None
+    expired_ids = set()
     for i in ids:
         p = Path(folder) / "wakes" / f"{i}.md"
         if ID_RE.fullmatch(i) and not p.exists():  # 옛 방식 메모로만 깨운 id: 표식이 없어 기록 못 하면 회차마다 같은 알림
-            woken_at = woken_at if woken_at is not None else scan(folder, now).get("woken_at", {})
+            if woken_at is None:
+                sc = scan(folder, now)
+                woken_at, expired_ids = sc.get("woken_at", {}), set(sc.get("expired_unreplied", []))
             t = bridge._time(woken_at.get(i, ""))
+            if t is None and i in expired_ids:  # 깨운 적 없이 회신 없이 만료: 알린 기록만 남김(표식이 생겨도 만료라 깨우기와 무관)
+                files[f"wakes/{i}.md"] = (marker_text(i, now) + f"notified: {now.astimezone(timezone.utc).isoformat()}\n", True)
+                continue
             if t is None:
                 return False, f"표식 없음·exhausted 아님: {i}"
             files[f"wakes/{i}.md"] = (marker_text(i, t) + f"notified: {now.astimezone(timezone.utc).isoformat()}\n", True)
