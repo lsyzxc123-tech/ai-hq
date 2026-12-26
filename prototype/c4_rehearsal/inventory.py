@@ -8,10 +8,10 @@ import sys
 
 import yaml
 
-REPOS = {  # 저장소 → (부서 표시, 동결·보류 이름, 풀리는 날(KST 기준 날짜 문자열))
-    "ai-hq": ("본사", "a2-baseline", "동결"),
-    "ai-securities-engine": ("증권사", "securities-review-freeze", "동결"),
-    "price-tag-atlas-pipeline": ("PTA", "pta-verdict", "동결"),
+REPOS = {  # 저장소 → (부서 표시, 동결 표시, 동결 표시)
+    "ai-hq": ("본사", "동결", "동결"),
+    "ai-securities-engine": ("증권사", "동결", "동결"),
+    "price-tag-atlas-pipeline": ("PTA", "동결", "동결"),
     "chart-ai-engine": ("차트", None, None),
     "earnings-ai-engine": ("실적", None, None),
     "swing-lab-engine": ("스윙", None, None),
@@ -25,7 +25,7 @@ NEEDS = (  # (필요 이름, 찾을 낱말) — 승인 대상 단위(S): 외부 
 
 
 def git(repo, *a):
-    return subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, check=True).stdout
+    return subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
 
 def rows(base):

@@ -163,8 +163,8 @@ class InterruptEachStep(Rig, unittest.TestCase):
         self.cut.transfer("a1", rollback=True)           # (사람이 승인한 옮김으로 가정)
         self.cut.resume()
         before = len(self.sink.effects())
-        for _ in range(3):
-            self.a1.tick()
+        results = [self.a1.tick() for _ in range(3)]
+        self.assertNotIn("down", results)
         self.assertEqual(len(self.sink.effects()), before)           # 같은 키 다시 돌려도 효과 늘지 않음
 
 
@@ -204,7 +204,7 @@ class ServerDeath(Rig, unittest.TestCase):
 
 class G8Gap(Rig, unittest.TestCase):
     def test_gap_still_exists_in_current_queue(self):
-        """docs/OPS_GLUE_DESIGN.md 2-4 에 이미 적힌 갭의 현재 상태 고정(닫는 방법은 비공개)."""
+        """docs/OPS_GLUE_DESIGN.md 2-4 에 이미 적힌 갭의 현재 상태 고정(닫는 방법은 비공개). 갭이 닫혀 이 시험이 깨지면 주인 검사 시험으로 바꾼다."""
         self.build("hq/watcher")
         self.submit("x", 1)
         self.cut.stop()
