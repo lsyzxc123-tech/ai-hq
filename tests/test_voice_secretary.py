@@ -61,7 +61,8 @@ class VoiceSecretaryTest(unittest.TestCase):
         self.assertIn("do_POST = do_PUT = do_DELETE", srv)
         # gh 는 고정 인자로만: 로그인 확인 + 파일 하나 GET
         self.assertEqual(srv.count("_gh("), 5)  # 정의 1 + 호출 4(로그인 확인·요약 GET·저장소 보이는지·결과 보고서 GET)
-        self.assertEqual(srv.count("read_text("), 1)  # 서버 옆 progress.json 하나만
+        self.assertEqual(srv.count("read_text("), 2)  # 서버 옆 progress.json 하나 + VERSION.txt 하나(판 번호 표시)
+        self.assertIn("VERSION.txt", srv)
         self.assertIn('HERE / "progress.json"', srv)
         self.assertIn('GH_REPO = "repos/lsyzxc123-tech/ai-hq-inbox"', srv)
         self.assertIn("/contents/status/progress.json", srv)
