@@ -9,9 +9,9 @@ import sys
 import yaml
 
 REPOS = {  # 저장소 → (부서 표시, 동결·보류 이름, 풀리는 날(KST 기준 날짜 문자열))
-    "ai-hq": ("본사", "a2-baseline", "2027-01-19"),
-    "ai-securities-engine": ("증권사", "securities-review-freeze", "2027-01-06"),
-    "price-tag-atlas-pipeline": ("PTA", "pta-verdict", "2027-01-07"),
+    "ai-hq": ("본사", "a2-baseline", "동결"),
+    "ai-securities-engine": ("증권사", "securities-review-freeze", "동결"),
+    "price-tag-atlas-pipeline": ("PTA", "pta-verdict", "동결"),
     "chart-ai-engine": ("차트", None, None),
     "earnings-ai-engine": ("실적", None, None),
     "swing-lab-engine": ("스윙", None, None),

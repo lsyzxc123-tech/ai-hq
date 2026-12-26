@@ -2,7 +2,6 @@
 기준 docs/A1_CUTOVER.md 5절. 작업 종류별(prototype/c4_rehearsal/inventory.py 의 예약 워크플로 이름)로 같은 시나리오를 돌린다.
 python -m unittest tests.test_c4_rehearsal"""
 import re
-import sqlite3
 import sys
 import tempfile
 import unittest
@@ -13,7 +12,6 @@ sys.path.insert(0, str(HQ / "prototype" / "cutover_rehearsal"))
 sys.path.insert(0, str(HQ))
 import rehearsal as r  # noqa: E402
 from hq_core.queue import Queue  # noqa: E402
-from prototype.c4_rehearsal import g8_closure as g8  # noqa: E402
 
 # 목록 스크립트 출력(2026-12-26, 각 저장소 main)의 예약 워크플로 종류. 이름만 쓴다(값 0).
 KINDS = ["swing/screener", "chart/watchdog", "earnings/watchdog", "swing/watchdog", "chart/chart-ai", "earnings/daily",
@@ -206,7 +204,7 @@ class ServerDeath(Rig, unittest.TestCase):
 
 class G8Gap(Rig, unittest.TestCase):
     def test_gap_still_exists_in_current_queue(self):
-        """현재 사실: 주인 검사가 프로세스 메모리 훅이라 같은 DB 를 부모 Queue 로 열면 정지 중인데도 집힌다."""
+        """docs/OPS_GLUE_DESIGN.md 2-4 에 이미 적힌 갭의 현재 상태 고정(닫는 방법은 비공개)."""
         self.build("hq/watcher")
         self.submit("x", 1)
         self.cut.stop()
@@ -214,42 +212,6 @@ class G8Gap(Rig, unittest.TestCase):
         self.addCleanup(plain.close)
         self.assertIsNotNone(plain.claim(plain.register("a1")))
 
-    def test_db_trigger_closes_it_for_any_process(self):
-        self.build("hq/watcher")
-        db_path = self.qdir / "synthetic-queue.sqlite3"
-        plain = Queue(self.qdir, clock=self.clocks.wall_fn, monotonic=self.clocks.mono_fn, boot=self.clocks.boot_fn)
-        self.addCleanup(plain.close)
-        s = plain.register("a1")
-        g8.install(db_path, "github")
-        with self.assertRaises(ValueError):               # 발견: 큐는 낯선 스키마를 거부 → 운영 적용은 hq_core/queue.py 스키마 패치가 필요
-            Queue(self.qdir)
-        self.submit("x", 1)
-        g8.set_owner(db_path, "github", "stopped")        # 정지 = DB 가 알고 있음
-        try:
-            got = plain.claim(s)
-        except sqlite3.IntegrityError as e:
-            got = None
-            self.assertIn("g8", str(e))
-        self.assertIsNone(got)                            # 부모 Queue 로도 못 집음
-        s2 = plain.register("github")
-        g8.set_owner(db_path, "github", "active")
-        self.assertIsNotNone(plain.claim(s2))             # 주인이면 정상
-        g8.set_owner(db_path, "a1", "active")
-        self.submit("y", 2)
-        s3 = plain.register("github2")                     # 이름이 다른 일꾼도 못 집음
-        with self.assertRaises(sqlite3.IntegrityError):
-            plain.db.execute("UPDATE jobs SET state='running',worker=?,expires=99999999999 WHERE state='queued'", (s3,))
-
-    def test_trigger_limit_same_account_can_drop_it(self):
-        """한계 고정: DB 쓰기 권한이 있는 같은 계정은 트리거를 지울 수 있다 → 호스트 계정 분리가 같이 필요."""
-        self.build("hq/watcher")
-        db_path = self.qdir / "synthetic-queue.sqlite3"
-        g8.install(db_path, "github")
-        raw = sqlite3.connect(str(db_path))
-        self.addCleanup(raw.close)
-        raw.execute("DROP TRIGGER only_owner_runs")
-        raw.commit()
-        self.assertEqual(raw.execute("SELECT count(*) FROM sqlite_master WHERE name='only_owner_runs'").fetchone()[0], 0)
 
 
 class InventoryMatchesKinds(unittest.TestCase):
