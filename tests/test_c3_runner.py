@@ -458,6 +458,24 @@ class Runs(Base):
         self.assertTrue(rec.called)
         self.assertEqual(r.tick().status, "REPORTED")
 
+    def test_settle_closes_an_attempt_whose_completion_line_could_not_be_written(self):
+        r = self.started()
+        real = r.glue.ledger.finish
+
+        def full_disk(task, attempt, state, *a, **kw):
+            if state == "COMPLETED":
+                raise OSError(28, "No space left on device")
+            return real(task, attempt, state, *a, **kw)
+        with mock.patch.object(r.glue.ledger, "finish", full_disk):
+            with self.assertRaisesRegex(R.Halt, "completion not recorded"):
+                r.tick()
+        att = [x for x in R.ledger.read(self.root / F.LEDGER) if x["state"] == "RUNNING"][0]["attempt"]
+        self.assertEqual(r.hub.db.execute("SELECT state FROM jobs ORDER BY id DESC").fetchone()[0], "succeeded")
+        with self.assertRaisesRegex(R.Halt, "끝나지 않은 시도"):
+            r.tick()                                                    # 사람이 닫기 전엔 새 claim 없음
+        self.assertEqual(r.settle(att, "디스크 가득 확인, 공간 확보"), "c3s-q-1")
+        self.assertEqual(r.tick().status, "REPORTED")
+
     def test_replay_is_deterministic_and_fixed(self):
         self.assertEqual(R.replay(1, 250), R.replay(1, 250))
         self.assertEqual([R.replay(s, 250) for s in (1, 2, 3)], GOLDEN)

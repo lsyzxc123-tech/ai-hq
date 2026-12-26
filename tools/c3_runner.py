@@ -413,8 +413,10 @@ class ShadowRunner:
             # is stopped first), which blocks the job on the unknown cost, the state settle needs.
             hub.recover()
             st = hub.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()
-            if unit != self.policy["unit"] or st is None or st[0] not in ("blocked", "failed"):
+            if unit != self.policy["unit"] or st is None or st[0] not in ("blocked", "failed", "succeeded"):
                 raise Halt("시도 %s 의 작업이 멈춘 상태가 아님(서비스를 먼저 멈춤)" % attempt)
+            # 'succeeded' = the Hub finished the job but the COMPLETED line could not be written (disk full, ...): the
+            # attempt stays open in the ledger and only a person can close it (as FAILED: it is counted, never re-run).
             # The Hub froze the unit on the unknown cost; a shadow job runs only on the cost-0 deterministic resource, so
             # the confirmed cost is 0 (signed reconcile, audited). Reconcile first, then close the ledger: a failure in
             # between leaves the attempt open and settle can simply be run again. The job stays blocked: never re-run.
