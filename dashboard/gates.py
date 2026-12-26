@@ -76,7 +76,7 @@ RESULT_SCOPE = {
     "store": ("store", "store_host_probe", "store_in_operation", "protect"),
 }
 # tools/alert_proof.py (human receipt = the user's attest signature only); kept apart: RESULT_SCOPE mirrors c2_host.SCOPE
-ALERT_SCOPE = {"alert": ("schedule_recent", "schedule_fresh", "schedule_owner", "drill_failed")}
+ALERT_SCOPE = {"alert": ("baseline_window", "schedule_recent", "schedule_fresh", "schedule_owner", "drill_failed")}
 ALL_SCOPE = {**RESULT_SCOPE, **ALERT_SCOPE}
 # result generator: tool name -> its file; every kind other than "alert" comes from c2_host
 TOOL_FILE = {"c2_host": "tools/c2_host.py", "alert_proof": "tools/alert_proof.py"}
@@ -85,6 +85,47 @@ ALERT_KIND = "alert"
 
 def tool_of(kind):
     return "alert_proof" if kind == ALERT_KIND else "c2_host"
+
+
+def alert_provenance(f, res, commit):
+    """kind alert only: the collector's own claim is not trusted. The preserved raw runs/jobs files (beside the result,
+    same sha256), the baseline at the verified commit and the observation time must reproduce the checks and the
+    selected runs exactly. Any missing or different piece -> False."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("alert_proof", ROOT / "tools" / "alert_proof.py")
+        ap = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ap)
+        p = res.get("provenance")
+        if not isinstance(p, dict) or any(not isinstance(p.get(k), str) for k in
+                                          ("runs_file", "jobs_file", "runs_sha256", "jobs_sha256", "baseline_sha256", "observed_at")):
+            return False
+        base, base_sha = ALERT_BASELINE_AT(commit)
+        if base_sha != p["baseline_sha256"] or (p.get("repo"), p.get("workflow_path")) != (base["repo"], base["workflow_path"]):
+            return False
+        raws = []
+        for name, want in ((p["runs_file"], p["runs_sha256"]), (p["jobs_file"], p["jobs_sha256"])):
+            if "/" in name or "\\" in name or name.startswith("."):
+                return False
+            raw = (f.parent / name).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != want:
+                return False
+            raws.append(raw)
+        checks, sel = ap.evaluate(json.loads(raws[0]), json.loads(raws[1]), res.get("drill_run"), base, p["observed_at"])
+        return checks == res.get("checks") and sel == p.get("selected_runs")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, RecursionError):
+        return False
+
+
+def _alert_baseline_at(commit):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("alert_proof", ROOT / "tools" / "alert_proof.py")
+    ap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ap)
+    return ap.load_baseline(commit)
+
+
+ALERT_BASELINE_AT = _alert_baseline_at   # replaceable in tests
 
 
 def tool_sha_at(commit, tool="c2_host"):
@@ -135,6 +176,8 @@ def verify_artifact(path, digest, record=None, accepts=None):
             got = {c.get("id"): c.get("result") for c in res.get("checks", []) if isinstance(c, dict)}
             if any(got.get(c) != "PASS" for c in ALL_SCOPE[kind]):
                 return False
+        if kind == ALERT_KIND and not alert_provenance(f, res, record["commit"]):
+            return False
         # anyone who can write to the inbox can write such a file: it counts only when the user signed this exact
         # file (approval ledger line what = "evidence:<sha256>") after running the tool on the host
         if ATTEST_CHECK is None or ATTEST_CHECK(digest, ENV.fullmatch(record["env"]).group(1),

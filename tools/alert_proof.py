@@ -54,7 +54,7 @@ def load_baseline(commit):
     """The versioned baseline at the tool's own commit (never a CLI value): owner, counts and limits are fixed there."""
     b = json.loads(_git(commit, BASELINE))
     ok = isinstance(b, dict) and all(k in b for k in ("repo", "workflow_path", "owner_login", "owner_id", "min_runs",
-                                                        "max_gap_hours", "max_age_hours"))
+                                                        "max_gap_hours", "max_age_hours", "effective_at"))
     if not ok or not isinstance(b["owner_id"], int) or not isinstance(b["min_runs"], int):
         raise ValueError("bad baseline")
     return b, hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest()
@@ -105,12 +105,21 @@ def evaluate(runs, jobs, drill_run, base, observed_at):
     sel = [{"id": r.get("id"), "created_at": r.get("created_at"), "head_sha": r.get("head_sha"), "event": r.get("event"),
             "actor_login": (r.get("actor") or {}).get("login"), "actor_id": (r.get("actor") or {}).get("id")}
            for r in sched + ([d] if d else [])]
-    return [chk("schedule_recent", ok_sched, note), chk("schedule_fresh", fresh, fnote),
+    try:     # 기준선 고정 뒤 관측: 선택한 모든 실행(예약 N회+훈련)이 effective_at 이후에 만들어졌다
+        since = _t(base["effective_at"])
+        window = bool(sel) and all(_t(r["created_at"]) >= since for r in sel)
+    except (KeyError, ValueError, TypeError):
+        window = False
+    return [chk("baseline_window", window, "선택한 실행이 모두 기준선 고정(effective_at) 뒤" if window else "기준선 고정 전 실행이 섞였거나 실행이 없음"),
+            chk("schedule_recent", ok_sched, note), chk("schedule_fresh", fresh, fnote),
             chk("schedule_owner", own, "예약 실행 계정(login·id)이 기준선 소유자와 같음" if own else "기준선 소유자와 다르거나 확인 못 함"),
             chk("drill_failed", drill, "훈련 실행이 일부러 실패로 끝남(작업 목록이 이 실행의 것)" if drill else "훈련 실행 조건 불충분 또는 작업 목록이 이 실행의 것이 아님")], sel
 
 
-def collect(runs_raw, jobs_raw, drill_run, commit, observed_at=None):
+RAW_RUNS, RAW_JOBS = ".runs.json", ".jobs.json"      # 원자료는 결과 파일 옆에 <결과 이름>.runs.json / .jobs.json 으로 보존
+
+
+def collect(runs_raw, jobs_raw, drill_run, commit, observed_at=None, stem="alert"):
     """Raw bytes of the two API files are kept by digest; observed_at is the tool's own clock (UTC), never a CLI value."""
     observed_at = observed_at or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     base, base_sha = load_baseline(commit)
@@ -119,6 +128,7 @@ def collect(runs_raw, jobs_raw, drill_run, commit, observed_at=None):
             "fingerprint": workflow_fingerprint(commit), "drill_run": drill_run, "checks": checks,
             "result": "PASS" if all(c["result"] == "PASS" for c in checks) else "FAIL",
             "provenance": {"repo": base["repo"], "workflow_path": base["workflow_path"], "baseline_sha256": base_sha,
+                           "runs_file": stem + RAW_RUNS, "jobs_file": stem + RAW_JOBS,
                            "runs_sha256": hashlib.sha256(runs_raw).hexdigest(), "jobs_sha256": hashlib.sha256(jobs_raw).hexdigest(),
                            "observed_at": observed_at, "selected_runs": sel},
             "human_receipt": "attest_signature", "limits": list(LIMITS), "tool_sha": tool_sha()}
@@ -148,7 +158,7 @@ def record(result_path, env_name, gate, covers, register=None, inbox=None, verif
         raise ValueError("gate %s does not accept an alert result for %s" % (gate, ",".join(covers) or "-"))
     return {"level": "real", "result": res["result"], "commit": res["commit"], "env": "%s@%s" % (env_name, res["fingerprint"]),
             "method": "tools/alert_proof.py", "basis": "ai-hq-inbox:%s#%s" % (p.relative_to(inbox).as_posix(), hashlib.sha256(raw).hexdigest()),
-            "verifier": verifier, "recheck": [WORKFLOW, "tools/alert_proof.py"], "covers": list(covers), "replaces": replaces}
+            "verifier": verifier, "recheck": [WORKFLOW, BASELINE, "tools/alert_proof.py"], "covers": list(covers), "replaces": replaces}
 
 
 def main(argv=None):
@@ -168,8 +178,14 @@ def main(argv=None):
         out = Path(a.out)
         if out.exists():
             sys.exit("결과 파일은 새 파일로 (--out)")
-        obj = collect(Path(a.runs).read_bytes(), Path(a.jobs).read_bytes(), a.drill_run, a.commit)
+        rr, jr = Path(a.runs).read_bytes(), Path(a.jobs).read_bytes()
+        obj = collect(rr, jr, a.drill_run, a.commit, stem=out.stem)
         raw = (json.dumps(obj, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode()
+        for sfx in (RAW_RUNS, RAW_JOBS):
+            if out.with_name(out.stem + sfx).exists():
+                sys.exit("원자료 사본이 이미 있음")
+        out.with_name(out.stem + RAW_RUNS).write_bytes(rr)
+        out.with_name(out.stem + RAW_JOBS).write_bytes(jr)
         out.write_bytes(raw)
         print("alert %s sha256=%s" % (obj["result"], hashlib.sha256(raw).hexdigest()))
         return 0 if obj["result"] == "PASS" else 1

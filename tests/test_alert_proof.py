@@ -20,7 +20,8 @@ ENVS = {"github-actions-hq": {"fingerprint": FP}}
 
 
 BASE = {"repo": "lsyzxc123-tech/ai-hq", "workflow_path": ".github/workflows/hq-watcher.yml", "owner_login": "owner1",
-        "owner_id": 7, "min_runs": 6, "max_gap_hours": 14, "max_age_hours": 14}
+        "owner_id": 7, "min_runs": 6, "max_gap_hours": 14, "max_age_hours": 14,
+        "effective_at": "2026-12-25T00:00:00Z"}
 NOW = "2026-12-26T15:00:00Z"
 
 
@@ -105,6 +106,12 @@ class Evaluate(unittest.TestCase):
         self.assertEqual((a["result"], p["observed_at"], len(p["selected_runs"])), ("PASS", NOW, 7))
         self.assertEqual(p["repo"], BASE["repo"])
 
+    def test_runs_before_the_baseline_was_fixed_never_count(self):
+        """GPT r2 #3: 기준선 고정 전에 이미 있던 실행으로는 바로 PASS 못 한다."""
+        late = dict(BASE, effective_at="2026-12-26T13:00:00Z")
+        self.assertEqual(self.ids(good_runs(), jobs(), base=late)["baseline_window"], "FAIL")
+        self.assertEqual(self.ids(good_runs(), jobs())["baseline_window"], "PASS")
+
     def test_real_baseline_is_pinned_and_versioned(self):
         b = json.loads((ROOT / "registry" / "alert_baseline.json").read_text("utf-8"))
         self.assertEqual((b["owner_login"], b["repo"]), ("lsyzxc123-tech", "lsyzxc123-tech/ai-hq"))
@@ -117,21 +124,35 @@ class Gate(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.inbox, True)
         self.attest = mock.Mock(return_value=True)
         for p in (mock.patch.object(gates, "INBOX", self.inbox), mock.patch.object(gates, "TOOL_SHA_AT", lambda c, t="c2_host": t + "-" * 3),
-                  mock.patch.object(gates, "ATTEST_CHECK", self.attest)):
+                  mock.patch.object(gates, "ATTEST_CHECK", self.attest),
+                  mock.patch.object(gates, "ALERT_BASELINE_AT", lambda c: (BASE, "b" * 64))):
             p.start()
             self.addCleanup(p.stop)
 
-    def made(self, **kw):
-        body = {"tool": "alert_proof", "kind": "alert", "result": "PASS", "commit": REAL["commit"], "fingerprint": FP,
-                "tool_sha": "alert_proof---", "checks": [{"id": c, "result": "PASS"} for c in gates.ALL_SCOPE["alert"]]}
+    def made(self, tamper=None, drop_prov=False, **kw):
+        """결과 파일을 실제 수집기(collect)로 만들고 원자료를 옆에 보존한다. tamper(body) 로 결과만 고친다."""
+        rr, jj = json.dumps(good_runs()).encode(), json.dumps(jobs()).encode()
+        with mock.patch.object(alert_proof, "load_baseline", lambda c: (BASE, "b" * 64)), \
+                mock.patch.object(alert_proof, "workflow_fingerprint", lambda c: FP):
+            body = alert_proof.collect(rr, jj, 99, REAL["commit"], NOW, stem="a")
+        body["tool_sha"] = "alert_proof---"
+        (self.inbox / "a.runs.json").write_bytes(rr)
+        (self.inbox / "a.jobs.json").write_bytes(jj)
         body.update(kw)
+        if drop_prov:
+            body.pop("provenance")
+        if tamper:
+            tamper(body)
         (self.inbox / "a.json").write_text(json.dumps(body))
         rec = dict(REAL, env="github-actions-hq@" + FP, covers=["V7"],
                    basis="ai-hq-inbox:a.json#" + hashlib.sha256((self.inbox / "a.json").read_bytes()).hexdigest())
         return gate(checks=["V7"], ev=[rec], accepts={"alert": ["V7"]}, req=["C3.entry/real"]) | {"require": ["alert"]}
 
-    def test_signed_alert_result_closes_the_gate(self):
-        self.assertTrue(gates.gate_view(self.made(), NEVER, ENVS)["met"]["real"])
+    def met(self, g):
+        return gates.gate_view(g, NEVER, ENVS)["met"]["real"]
+
+    def test_signed_collector_result_closes_the_gate(self):
+        self.assertTrue(self.met(self.made()))
 
     def test_no_receipt_signature_means_no_pass(self):
         self.attest.return_value = False
@@ -139,22 +160,44 @@ class Gate(unittest.TestCase):
         self.assertFalse(v["met"]["real"])
         self.assertEqual(v["real"], "UNVERIFIED")
 
+    def test_handmade_result_without_provenance_never_counts(self):
+        """GPT r2 #1: 올바른 tool_sha·PASS checks 만 적은 수제 파일 + 대표 서명으로는 닫히지 않는다."""
+        self.assertFalse(self.met(self.made(drop_prov=True)))
+
+    def test_raw_files_baseline_and_claims_must_reproduce(self):
+        def bad_digest(b):
+            b["provenance"]["runs_sha256"] = "0" * 64
+        def other_selected(b):
+            b["provenance"]["selected_runs"] = b["provenance"]["selected_runs"][:-1]
+        def forged_pass(b):
+            b["provenance"]["observed_at"] = "2027-03-01T00:00:00Z"      # 같은 원자료인데 최신성은 FAIL 이어야
+        def path_escape(b):
+            b["provenance"]["runs_file"] = "../a.runs.json"
+        for f in (bad_digest, other_selected, forged_pass, path_escape):
+            self.assertFalse(self.met(self.made(tamper=f)), f.__name__)
+        g = self.made()
+        (self.inbox / "a.jobs.json").write_text("{}")          # 보존한 원자료가 바뀜
+        self.assertFalse(self.met(g))
+        with mock.patch.object(gates, "ALERT_BASELINE_AT", lambda c: (BASE, "c" * 64)):   # 그 커밋 기준선과 해시 불일치
+            self.assertFalse(self.met(self.made()))
+
     def test_wrong_tool_or_failed_scope_or_tool_sha_never_counts(self):
-        for kw in ({"tool": "c2_host"}, {"tool_sha": "x" * 64},
-                   {"checks": [{"id": c, "result": "PASS" if c != "drill_failed" else "FAIL"} for c in gates.ALL_SCOPE["alert"]]}):
-            self.assertFalse(gates.gate_view(self.made(**kw), NEVER, ENVS)["met"]["real"], kw)
+        for kw in ({"tool": "c2_host"}, {"tool_sha": "x" * 64}):
+            self.assertFalse(self.met(self.made(**kw)), kw)
+        def fail_scope(b):
+            b["checks"] = [dict(c, result="FAIL" if c["id"] == "drill_failed" else "PASS") for c in b["checks"]]
+        self.assertFalse(self.met(self.made(tamper=fail_scope)))
 
     def test_c2_host_cannot_forge_an_alert_kind_and_back(self):
-        body = self.made(tool="c2_host", tool_sha="c2_host---")
-        self.assertFalse(gates.gate_view(body, NEVER, ENVS)["met"]["real"])
+        self.assertFalse(self.met(self.made(tool="c2_host", tool_sha="c2_host---")))
         self.assertEqual(gates.tool_of("alert"), "alert_proof")
         self.assertEqual(gates.tool_of("soak"), "c2_host")
 
     def test_real_register_is_consistent_and_gate_still_needs_real_evidence(self):
         self.assertEqual(gates.structure_errors(gates.load()), [])
         ids = {x["id"]: x for x in gates.load()["gates"]}
-        a1 = ids["G-P8-ALERT-A1"]       # GPT r1 #4: A1 호스트 경보는 별도 관문, 방법 없음 = 통과 불가
-        self.assertEqual((a1.get("accepts"), a1["required_for"]), (None, ["C3.exit/real"]))
+        a1 = ids["G-P8-ALERT-A1"]
+        self.assertEqual(a1.get("accepts"), None)
         self.assertFalse(gates.gate_view(a1, NEVER, {})["met"]["real"])
         g = ids["G-P8-ALERT"]
         self.assertEqual((g["accepts"], g["require"]), ({"alert": ["V7"]}, ["alert"]))
@@ -171,7 +214,7 @@ class Record(unittest.TestCase):
         f.write_text(json.dumps({"tool": "alert_proof", "kind": "alert", "result": "PASS", "commit": "a" * 40, "fingerprint": "b" * 64}))
         reg = {"gates": [{"id": "G-P8-ALERT", "accepts": {"alert": ["V7"]}}, {"id": "G-X", "accepts": {}}]}
         r = alert_proof.record(f, "github-actions-hq", "G-P8-ALERT", ["V7"], reg, inbox)
-        self.assertEqual((r["level"], r["recheck"][0]), ("real", alert_proof.WORKFLOW))
+        self.assertEqual((r["level"], r["recheck"]), ("real", [alert_proof.WORKFLOW, alert_proof.BASELINE, "tools/alert_proof.py"]))
         with self.assertRaises(ValueError):
             alert_proof.record(f, "github-actions-hq", "G-X", ["V7"], reg, inbox)
         f.write_text(json.dumps({"tool": "c2_host", "kind": "soak"}))

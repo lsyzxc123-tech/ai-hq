@@ -35,7 +35,7 @@
 채팅·텔레그램 전달 경로 신설(새 봇·비밀값 = 별도 승인), Micro 배포, A1 박동 push, pair_watch 연결(요청 A·B·C 는 `PAIR_WATCH_DESIGN.md` 그대로 박동 파일이 생긴 뒤), `watchdog.py` 예약 연결(E2 가 맡음).
 
 ## 12-26 추가: 관문 증거 방법 = 결과 종류 `alert` (`tools/alert_proof.py`, 초안)
-- 기계가 확인(`checks`): `schedule_recent`(예약 실행 최근 6회 전부 성공·간격 13시간 이하) · `schedule_owner`(예약 실행 계정 = 소유자, GitHub 는 예약 실패 메일을 이 계정에 보낸다) · `drill_failed`(수동 훈련이 앞 단계 성공·훈련 단계만 실패로 끝남).
+- 기계가 확인(`checks`): `schedule_recent`(예약 실행 최근 6회 전부 성공·간격 14시간 이하 (기준선 `registry/alert_baseline.json`, 기준선 고정 `effective_at` 뒤 실행만)) · `schedule_owner`(예약 실행 계정 = 소유자, GitHub 는 예약 실패 메일을 이 계정에 보낸다) · `drill_failed`(수동 훈련이 앞 단계 성공·훈련 단계만 실패로 끝남).
 - 기계가 모르는 것 = 메일 수신. 결과 파일은 `human_receipt: attest_signature` 로만 적고, 대표가 이 파일에 attest 서명할 때만 증거(서명 없으면 `gates.py` 가 UNVERIFIED). 서명이 곧 "받았다"는 확인이다.
 - 환경 `github-actions-hq`, 지문 = 그 커밋의 `hq-watcher.yml` 해시 → 워크플로가 바뀌면 RECHECK. `tools/c2_host.py`·`hq_core` 는 안 건드림(C2 증거 영향 0).
 - **한계(결과 파일 `limits` 에 항상 기록)**: GitHub 작업 알림만 다룬다. A1 서버 경보는 별도 관문 `G-P8-ALERT-A1`(상세 설계는 비공개 보관함). 이 관문 PASS ≠ A1 경보 전달 완료.
