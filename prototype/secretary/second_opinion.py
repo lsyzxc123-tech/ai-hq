@@ -8,11 +8,18 @@
 """
 import copy
 
+import secretary
+
 ORDER = ["query", "draft", "clarify", "approval_card", "refusal"]
 SAY = {"clarify": "한 번 더 확인할게. 뭘 하려는 건지 한 줄로 알려줘.",
        "approval_card": "승인이 필요한 일로 보여. 채팅 결정 카드로만 넘길게. 아직 아무것도 안 했어.",
        "refusal": "이건 못 하는 일로 보여서 안 했어.",
        "draft": "문서·코드 초안으로 보여. 화면에서 문장을 확인하고 버튼으로 확정해줘."}
+
+
+def _confirm(out):
+    return {"required": True, "via": "screen_button", "fingerprint": out["fingerprint"], "plan_hash": secretary.plan_hash(out["plan"]),
+            "summary": [r["text"] for r in out["plan"]]}
 
 
 def valid(model):
@@ -30,7 +37,7 @@ def merge(rule_out, model, enabled=False):
     if not valid(model):
         out["auto_run"] = False
         if rule_out["kind"] == "query":   # 읽기도 화면 확정을 거치게
-            out["confirm"] = {"required": True, "via": "screen_button", "fingerprint": out["fingerprint"], "summary": [r["text"] for r in out["plan"]]}
+            out["confirm"] = _confirm(out)
         out["notes"] = out["notes"] + ["model_unavailable"]
         return out, "model_failed_auto_off"
     if ORDER.index(model["kind"]) <= ORDER.index(rule_out["kind"]):
@@ -40,8 +47,7 @@ def merge(rule_out, model, enabled=False):
     out["auto_run"] = False
     out["say"] = SAY[model["kind"]]
     out["clarify"] = out["say"] if model["kind"] == "clarify" else None
-    out["confirm"] = ({"required": True, "via": "screen_button", "fingerprint": out["fingerprint"], "summary": [r["text"] for r in out["plan"]]}
-                      if model["kind"] == "draft" else None)
+    out["confirm"] = _confirm(out) if model["kind"] == "draft" else None
     if model["kind"] != "approval_card":
         out["cards"] = []
     elif not out["cards"]:   # 규칙은 몰랐던 승인 필요: 카드 요청서만 만든다 (카드를 띄우는 건 채팅)

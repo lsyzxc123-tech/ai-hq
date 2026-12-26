@@ -75,7 +75,7 @@ def run_confirmed(out, fingerprint, now, via="screen_button", existing=None):
     v = rep["검증"]
     name = out["plan"][0]["text"][:30]
     where = f"모의 실행 {v['모의 PASS']}/{v['모의 전체']} 통과 (실제 실행 NOT_RUN)"
-    cards = [{"title": f"{x['대상'][:60]} ({x['등급']}등급)", "kind": x["등급"] if x["등급"] in "SAB" else "S"} for x in rep["승인 필요"]]
+    cards = [{"title": f"{x['대상'][:60]} ({x['등급']}등급)", "kind": x["등급"] if x["등급"] in ("S", "A", "B") else "S"} for x in rep["승인 필요"]]
     todo = [{"what": "승인 카드 확인", "why": f"{len(cards)}건이 승인 대기", "where": "채팅 카드"}] if cards else []
     doing = [{"name": name, "where": where, "next": "실제 실행은 운영 연결 뒤", "owner": "대기" if cards else "AI"}]
     return {"stage": "done", "confirm": c, "flow": r, "progress": _merge(existing, now, doing=doing, todo=todo, cards=cards)}

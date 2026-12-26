@@ -178,6 +178,7 @@
      "required": true,
      "via": "screen_button",
      "fingerprint": "314ef97eff5c6fa8",
+     "plan_hash": "a4489376a06524ee",
      "summary": [
       "본사 문서 오타 고쳐줘"
      ]
@@ -206,6 +207,7 @@
      "required": true,
      "via": "screen_button",
      "fingerprint": "314ef97eff5c6fa8",
+     "plan_hash": "a4489376a06524ee",
      "summary": [
       "본사 문서 오타 고쳐줘"
      ]

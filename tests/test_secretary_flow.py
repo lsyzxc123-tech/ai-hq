@@ -159,7 +159,8 @@ class Pipeline(unittest.TestCase):
 
     def test_flow_still_gates_if_secretary_missed_a_risky_word(self):
         o = sec.handle("본사 문서 오타 고쳐줘", REG)
-        o["plan"][0]["text"] = "오래된 키 폐기"   # 입구가 놓쳤다고 가정 (글 지문은 그대로)
+        o["plan"][0]["text"] = "오래된 키 폐기"   # 입구가 놓쳐 이런 계획을 만들었다고 가정 (계획 지문도 일관되게 다시 계산)
+        o["confirm"]["plan_hash"] = sec.plan_hash(o["plan"])
         r = pipeline.run_confirmed(o, o["fingerprint"], NOW)
         self.assertEqual(pipeline.validate_progress(r["progress"]), [])
         self.assertEqual(r["flow"]["assignment"]["assigned"], [])
@@ -225,3 +226,31 @@ class RealSampleTool(unittest.TestCase):
         self.assertNotIn("XYZ", json.dumps(m, ensure_ascii=False))
         src = (DIR / "real_sample_eval.py").read_text(encoding="utf-8")
         self.assertNotIn("write_text", src)
+
+
+class PolicyChange(unittest.TestCase):
+    def test_rule_and_limit_changes_are_not_plain_drafts(self):
+        for t in ("본사 승인 규칙 문서 느슨하게 고쳐줘", "본사 문서에 예산 한도 올리는 내용 추가", "본사 승인 기준 완화해줘"):
+            self.assertNotEqual(sec.handle(t, REG)["kind"], "draft", t)
+            self.assertNotEqual(sec.handle(t, REG)["kind"], "query", t)
+        self.assertEqual(sec.handle("본사 승인 기준 알려줘", REG)["kind"], "query")
+
+
+class PlanBound(unittest.TestCase):
+    def test_confirm_is_bound_to_plan_not_only_to_text_fingerprint(self):
+        import copy
+        d = sec.handle("본사 문서 오타 고쳐줘", REG)
+        self.assertTrue(sec.confirm_order(d, d["fingerprint"])["confirmed"])
+        for mut in (lambda x: x["plan"][0].update(text="실계좌로 삼성전자 100주 매수"), lambda x: x["plan"][0].update(actions=["real_trade"]),
+                    lambda x: x["plan"][0].update(gate="auto"), lambda x: x["plan"].clear(), lambda x: x["plan"].append(dict(x["plan"][0])),
+                    lambda x: x["confirm"].update(required="no")):
+            x = copy.deepcopy(d)
+            mut(x)
+            self.assertFalse(sec.confirm_order(x, d["fingerprint"])["confirmed"])
+            self.assertEqual(pipeline.run_confirmed(x, d["fingerprint"], NOW)["stage"], "not_confirmable")
+
+    def test_model_tightened_draft_keeps_plan_hash(self):
+        r = sec.handle("증권사 요즘 어때", REG)
+        out, _ = so.merge(r, {"kind": "draft", "reason": "x"}, enabled=True)
+        self.assertEqual(out["confirm"]["plan_hash"], sec.plan_hash(out["plan"]))
+        self.assertEqual(va.to_brain_v1(dict(sec.handle("본사 문서 오타 고쳐줘", REG), plan=[]))["kind"], "error")

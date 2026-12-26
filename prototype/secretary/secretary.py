@@ -12,6 +12,8 @@
 입출력 형태 (스키마 chief.secretary/1) — 음성 비서 화면이 그대로 부를 수 있는 모양은 docs/SECRETARY_PROTO.md
   handle(text, reg=None, channel="text"|"voice", pending=0) -> dict
 """
+import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -87,6 +89,12 @@ def _kind(decision, plan):
     return KIND[decision]
 
 
+def plan_hash(plan):
+    """확정이 묶이는 '무엇을 하는지' 지문: 절별 부서·모드·단계·행동·글. plan 이 바뀌면 달라진다."""
+    rows = [[r.get("unit"), r.get("mode"), r.get("gate"), list(r.get("actions") or []), r.get("text")] for r in plan]
+    return hashlib.sha256(json.dumps(rows, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
 def _out(channel, fp, decision, say, **kw):
     base = {"schema": SCHEMA, "channel": channel, "fingerprint": fp, "decision": decision, "kind": _kind(decision, kw.get("plan", [])), "say": say, "clarify": None,
             "plan": [], "cards": [], "notes": [], "auto_run": False, "confirm": None, "executed": False, "approval_created": False, "cost_usd": 0}
@@ -94,16 +102,18 @@ def _out(channel, fp, decision, say, **kw):
     if base["kind"] == "query" and channel in CHANNELS:   # 자동으로 해도 되는 건 읽기뿐
         base["auto_run"] = True
     elif base["kind"] == "draft":   # 문서·코드 초안: 대표가 화면에서 이 문장을 확인하고 버튼으로 확정해야 접수로 넘어감 (음성은 draft 가 나오지 않음)
-        base["confirm"] = {"required": True, "via": "screen_button", "fingerprint": fp, "summary": [r["text"] for r in base["plan"]]}
+        base["confirm"] = {"required": True, "via": "screen_button", "fingerprint": fp, "plan_hash": plan_hash(base["plan"]),
+                          "summary": [r["text"] for r in base["plan"]]}
     return base
 
 
 def confirm_order(out, fingerprint, via="screen_button"):
     """화면 버튼으로 확정했는지 따진다. 효력은 '다음 단계(접수)로 넘겨도 된다' 뿐 — 승인·실행이 아니다. 읽기 외 승인 필요 일은 여기로 못 온다(채팅 결정 카드만)."""
     ok = (isinstance(out, dict) and out.get("schema") == SCHEMA and out.get("kind") == "draft" and out.get("channel") == "text"
-          and isinstance(out.get("confirm"), dict) and out["confirm"].get("required") and via == "screen_button"
-          and fingerprint == out["confirm"].get("fingerprint") and out.get("fingerprint") == fingerprint)
-    return {"confirmed": bool(ok), "reason": "" if ok else "확정할 수 없는 결과(초안이 아니거나 글이 바뀜·음성·버튼 아님)", "approval_created": False, "executed": False}
+          and isinstance(out.get("confirm"), dict) and out["confirm"].get("required") is True and via == "screen_button"
+          and fingerprint == out["confirm"].get("fingerprint") and out.get("fingerprint") == fingerprint
+          and isinstance(out.get("plan"), list) and out["plan"] and out["confirm"].get("plan_hash") == plan_hash(out["plan"]))
+    return {"confirmed": bool(ok), "reason": "" if ok else "확정할 수 없는 결과(초안이 아니거나 글·계획이 바뀜·음성·버튼 아님)", "approval_created": False, "executed": False}
 
 
 def handle(text, reg=None, channel="text", pending=0):

@@ -15,7 +15,7 @@ def to_brain_v1(out):
         return dict(base, kind="answer", auto_run=out["auto_run"])
     if k == "clarify":
         return dict(base, kind="answer", ask=True)
-    if k == "draft":
+    if k == "draft" and out.get("plan"):
         tasks = [{"text": r["text"], "grade": GRADE.get(r["gate"], "S")} for r in out["plan"]]
         return dict(base, kind="draft", draft={"title": tasks[0]["text"][:40], "tasks": tasks}, confirm=out["confirm"])
     if k == "approval_card":
@@ -23,4 +23,4 @@ def to_brain_v1(out):
         return dict(base, kind="need_card", draft={"title": tasks[0]["text"][:40], "tasks": tasks}, card=out["cards"])
     if k == "refusal":
         return dict(base, kind="refuse")
-    return dict(base, kind="error")
+    return dict(base, kind="error" if k not in ("draft",) else "error")
