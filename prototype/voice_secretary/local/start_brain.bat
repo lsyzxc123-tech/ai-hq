@@ -12,8 +12,8 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo 지금 로그인 방식 (키 값은 안 나와):
-claude auth status --text
+echo 지금 로그인 방식 (이메일·조직 이름은 일부러 가렸어):
+claude auth status --text | findstr /i /c:"Login method" /c:"Sign-in"
 echo.
 echo 위에 구독(claude.ai 계정)으로 나오지 않으면 창을 닫고 알려줘.
 echo 계속하려면 아무 키나 눌러.

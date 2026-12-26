@@ -160,6 +160,8 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._host_ok():
             return self._send(403, '{"error":"host"}')
+        if (self.headers.get("Sec-Fetch-Site") or "same-origin") == "cross-site":
+            return self._send(403, '{"error":"cross-site"}')  # 다른 웹페이지가 브라우저로 부르는 것 한 겹 더 차단
         path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
             return self._send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
@@ -177,7 +179,7 @@ class H(BaseHTTPRequestHandler):
         """머리에게 질문 하나. 읽기 전용(답 글자만 돌려줌). 토큰·Host 확인, 동시 1건, 1초 간격."""
         if not (brain_cc and brain_cc.available()):
             return self._send(404, '{"error":"brain off"}')
-        if not secrets.compare_digest(self.headers.get("X-Ask-Token") or "", TOKEN):
+        if not secrets.compare_digest((self.headers.get("X-Ask-Token") or "").encode("utf-8", "replace"), TOKEN.encode()):
             return self._send(403, '{"error":"token"}')
         q = parse_qs(urlparse(self.path).query)
         text = (q.get("q") or [""])[0][:200].strip()
@@ -185,7 +187,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(400, '{"error":"empty"}')
         try:
             hist = json.loads((q.get("h") or ["[]"])[0][:800])
-            hist = hist if isinstance(hist, list) else []
+            hist = [t for t in hist if isinstance(t, dict)] if isinstance(hist, list) else []
         except Exception:
             hist = []
         with _lock:
