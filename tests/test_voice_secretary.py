@@ -19,7 +19,7 @@ class VoiceSecretaryTest(unittest.TestCase):
     def test_only_one_public_read_url(self):
         urls = set(re.findall(r"https?://[^\s\"'<>)]+", HTML))
         self.assertEqual(urls, {"https://raw.githubusercontent.com/lsyzxc123-tech/ai-hq/main/roadmap.md"})
-        self.assertEqual(HTML.count("fetch("), 3)  # 공개 로드맵 1 + 같은 주소(127.0.0.1) 로컬 서버 2(상태·머리 질문)
+        self.assertEqual(HTML.count("fetch("), 4)  # 공개 로드맵 1 + 같은 주소(127.0.0.1) 로컬 서버 3(상태·머리 질문·결과 글)
         self.assertIn('fetch("/api/ask?', HTML)
         self.assertIn('fetch("/api/state"', HTML)
         self.assertIn("127", HTML)
@@ -56,11 +56,11 @@ class VoiceSecretaryTest(unittest.TestCase):
         srv = (D / "local" / "local_server.py").read_text(encoding="utf-8")
         self.assertIn('("127.0.0.1", port)', srv)
         self.assertIn("_host_ok", srv)
-        for bad in ("open(", "write_text(", "write_bytes(", "os.system", "shell=True", "Access-Control-Allow-Origin", "0.0.0.0", "dashboard", "approval_queue"):
+        for bad in ("open(", "write_text(", "write_bytes(", "os.system", "shell=True", "Access-Control-Allow-Origin", "0.0.0.0", "approval_queue"):
             self.assertNotIn(bad, srv, bad)
         self.assertIn("do_POST = do_PUT = do_DELETE", srv)
         # gh 는 고정 인자로만: 로그인 확인 + 파일 하나 GET
-        self.assertEqual(srv.count("_gh("), 4)  # 정의 1 + 호출 3(로그인 확인·파일 GET·저장소 보이는지)
+        self.assertEqual(srv.count("_gh("), 5)  # 정의 1 + 호출 4(로그인 확인·요약 GET·저장소 보이는지·결과 보고서 GET)
         self.assertEqual(srv.count("read_text("), 1)  # 서버 옆 progress.json 하나만
         self.assertIn('HERE / "progress.json"', srv)
         self.assertIn('GH_REPO = "repos/lsyzxc123-tech/ai-hq-inbox"', srv)
@@ -82,7 +82,7 @@ class VoiceSecretaryTest(unittest.TestCase):
             out = Path(td) / "t.zip"
             subprocess.run(["python3", str(D / "make_zip.py"), str(out)], check=True, capture_output=True)
             names = sorted(zipfile.ZipFile(out).namelist())
-        self.assertEqual(names, ["cheonchuk/READ_ME_읽어보기.txt", "cheonchuk/index.html", "cheonchuk/local_server.py", "cheonchuk/start.bat"])
+        self.assertEqual(names, ["cheonchuk/READ_ME_읽어보기.txt", "cheonchuk/brain_cc.py", "cheonchuk/index.html", "cheonchuk/local_server.py", "cheonchuk/start.bat", "cheonchuk/start_brain.bat"])
 
     def test_never_claims_zero_cards(self):
         brain = (D / "src" / "brain.js").read_text(encoding="utf-8")
@@ -258,13 +258,13 @@ class LocalBrainTest(unittest.TestCase):
         self.assertNotIn('get("email")', src)
         self.assertNotIn("organization", src.lower().replace("조직 이름", ""))
 
-    def test_brain_not_in_zip_and_off_by_default(self):
+    def test_brain_in_full_zip_but_off_by_default(self):
         import tempfile
         import zipfile
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "t.zip"
             subprocess.run(["python3", str(D / "make_zip.py"), str(out)], check=True, capture_output=True)
-            self.assertFalse(any("brain_cc" in n for n in zipfile.ZipFile(out).namelist()))
+            self.assertTrue(any("brain_cc" in n for n in zipfile.ZipFile(out).namelist()))  # 전체 zip 은 항상 전부 담는다
         srv = (D / "local" / "local_server.py").read_text(encoding="utf-8")
         self.assertIn("compare_digest", srv)
         self.assertIn("cross-site", srv)
@@ -280,3 +280,22 @@ class BrainAddonTest(unittest.TestCase):
         self.assertIn("claude auth status --text", t)
         self.assertIn("findstr", t)  # 이메일·조직 줄은 화면에 안 보이게 거름
         self.assertLess(t.index("goto haskey"), t.index("set VS_BRAIN=claude"))
+
+
+class OneScreenFrontTest(unittest.TestCase):
+    def test_results_whitelist_and_links(self):
+        import sys
+        code = ("import sys,json;sys.path.insert(0,%r);import local_server as s;"
+                "r=s.results({'results':[{'title':'a','path':'reports/x.md'},{'title':'b','path':'reports/../secret.md'},{'title':'c','path':'src/x.py'},"
+                "{'title':'d','link':'https://claude.ai/x'},{'title':'e','link':'https://evil.example/x'},{'title':'f','path':'reports/v.mp4'}]});"
+                "print(json.dumps([x['title'] for x in r]))" % str(D / "local"))
+        o = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertEqual(o.returncode, 0, o.stderr)
+        self.assertEqual(json.loads(o.stdout), ["a", "d"])
+
+    def test_public_page_has_no_private_repo_or_write_paths(self):
+        for bad in ("ai-hq-inbox", "issues/new", "orderNew\": \"", "progress.json"):
+            self.assertNotIn(bad, HTML, bad)  # 공개 페이지 본문엔 비공개 보관함 이름·경로가 없다(서버가 링크를 내려 줌)
+        self.assertIn("본사에 보내기", HTML)
+        self.assertIn("GitHub에서 확정", HTML)
+        self.assertIn("대시보드 열기", HTML)

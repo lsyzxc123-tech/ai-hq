@@ -38,7 +38,7 @@ globalThis.VS = globalThis.VS || {};
       "승인 필요": risky ? [{ task: "t1", "대상": text.slice(0, 30), "등급": "S" }] : [] }, true);
   }
 
-  // 로컬 모드 답: 이 PC 의 진행 요약 파일(비공개 보관함 status/progress.json)을 읽은 값. 읽기 전용, 승인·실행의 근거가 아님.
+  // 로컬 모드 답: 이 PC 의 진행 요약 파일(비공개 보관함의 요약 파일)을 읽은 값. 읽기 전용, 승인·실행의 근거가 아님.
   const CARDNOTE = "채팅 결정 카드는 이 화면이 아직 직접 못 읽어.";
   const eun = w => { const c = String(w).trim().slice(-1).charCodeAt(0); return c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 === 0 ? "는" : "은"; };
   const cut = (x, n) => { x = String(x || "").trim(); return x.length > n ? x.slice(0, n - 1) + "…" : x; };

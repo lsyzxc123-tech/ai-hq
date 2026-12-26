@@ -52,6 +52,8 @@ globalThis.VS = globalThis.VS || {};
       const ap = VS.data.approvals() || [], PL = VS.data.plain, UP = VS.data.unparen;
       const bn = $("banner"); if (!bn.classList.contains("filewarn") && !globalThis.VS_PREVIEW_SAMPLE) bn.textContent = "이 PC 전용 · 읽기만 · 비용 $0";
       $("stepsHud").hidden = true;
+      const lk = L.links; if (lk && lk.dashboard) { $("dashBtn").href = lk.dashboard; $("dashBtn").hidden = false; }
+      renderResults(P); renderSync(P, m);
       $("apprBig").innerHTML = ap.length + "<small>건 승인 카드 (요약에 적힌 것)</small>";
       $("apprNote").innerHTML = P.todo_ceo.slice(0, 3).map(x => `<div class="row3"><span>${esc(PL(x.what))}</span><small>${esc(UP(x.where || ""))}</small></div>`).join("") +
         (ap.length ? `<div style="margin-top:8px"><button id="openCards">승인 카드 ${ap.length}건 보기</button></div>` : "") +
@@ -69,6 +71,33 @@ globalThis.VS = globalThis.VS || {};
       $("apprNote").textContent = (WHY[L.gh !== "ok" ? L.gh : L.progressErr] || "진행 요약을 읽지 못했어.") + " 채팅 결정 카드는 못 읽으니 채팅에서 확인해줘.";
     }
   }
+  // 어긋남 표시: 공개 로드맵 단계와 비공개 요약 단계를 비교해 어느 쪽이 낡았는지 시각으로 보여 준다.
+  function renderSync(P, m) {
+    const hud = $("syncHud"), D = VS.data.get(); hud.hidden = true;
+    if (!P || !(P.stages || []).length || D.read !== "ok" || !D.steps) return;
+    const code = n => (String(n).match(/\b(C[0-9]|E[0-9])\b/) || [])[1];
+    const pub = {}; D.steps.forEach(([n, st]) => { const c = code(n); if (c) pub[c] = st === "done" ? "done" : st === "now" ? "doing" : "wait"; });
+    const diff = P.stages.filter(x => pub[x.name] && pub[x.name] !== x.state).map(x => x.name);
+    if (!diff.length) return;
+    const dm = VS.data.ageMin ? VS.data.ageMin() : null;
+    hud.hidden = false;
+    $("syncBody").innerHTML = `<div class="row3"><span>${esc(diff.join(", "))} 단계 상태가 서로 달라</span><small>대시보드(공개 로드맵) ${esc(D.asOf || "시각 모름")} · 요약 ${ageStr(m)}. 시각이 더 오래된 쪽이 낡은 거야.</small></div>`;
+  }
+  // 결과 보기: 목록에 있는 것만. 보고서 글은 화면 안에서, 나머지는 새 탭 링크.
+  function renderResults(P) {
+    const hud = $("resHud"), R = (P && P.results) || [];
+    hud.hidden = !R.length; if (!R.length) return;
+    $("resBody").innerHTML = R.map((x, i) => x.kind === "link"
+      ? `<div class="row3"><a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.title)} ↗</a><small>${esc(x.at)}</small></div>`
+      : `<div class="row3"><button data-res="${i}">${esc(x.title)}</button><small>${esc(x.at)}</small></div>`).join("");
+  }
+  document.addEventListener("click", e => {
+    const i = e.target.dataset && e.target.dataset.res; if (i == null) return;
+    const it = VS.data.local().progress.results[+i];
+    $("viewTitle").textContent = it.title; $("viewBody").textContent = "읽는 중…"; $("viewOv").hidden = false;
+    VS.data.fetchFile(+i).then(t => { $("viewBody").textContent = t; }, () => { $("viewBody").textContent = "못 읽었어. 보관함 권한이나 파일 위치를 확인해줘."; });
+  });
+  $("viewClose").onclick = () => { $("viewOv").hidden = true; };
   setInterval(renderLocal, 15000);
 
   // ── 입 모양 ──
@@ -129,12 +158,24 @@ globalThis.VS = globalThis.VS || {};
       box.hidden = false;
       box.innerHTML = `<b>${BADGE[r.kind]}${r.mock ? " · 모의(비서실장 연결 전)" : ""}</b><div>${esc(r.draft.title)}</div>` +
         (r.draft.tasks.length ? "<ul>" + r.draft.tasks.map(t => `<li>${esc(t.text)} <em>${esc(t.grade)}</em></li>`).join("") + "</ul>" : "");
+      if (r.kind === "draft") sendBox(box, r);
     } else box.hidden = true;
     if (r.kind === "show_cards") openCards(r.cards);
   }
+  // 일 시키기 (방법 A): 지시 문장을 보여 주고 고치게 한 뒤, 버튼은 GitHub 새 글 화면을 채워서 '열기'만 한다. 제출은 대표가 GitHub 에서.
+  let lastText = "";
+  function sendBox(box, r) {
+    const lk = VS.data.links(); if (!lk || !lk.orderNew) return;
+    const sentence = ("대표 지시: " + lastText + "\n초안: " + r.draft.title + (r.draft.tasks.length ? "\n- " + r.draft.tasks.map(t => t.text).join("\n- ") : "")).slice(0, 800);
+    const d = document.createElement("div"); d.className = "sendbox";
+    d.innerHTML = `<textarea id="orderText" maxlength="800">${esc(sentence)}</textarea><div class="note">이 문장 그대로 본사에 접수돼. 고쳐도 돼. 아래 버튼은 GitHub 새 글 화면을 여는 것뿐이고, 거기서 제출을 눌러야 접수돼. 승인은 아니야.</div><a class="go" id="orderGo" target="_blank" rel="noopener">본사에 보내기 (GitHub에서 확정) ↗</a>`;
+    box.appendChild(d);
+    const upd = () => { const t = $("orderText").value.trim(); $("orderGo").href = lk.orderNew + "?labels=hq-order&title=" + encodeURIComponent("[지시] " + t.split("\n")[0].slice(0, 60)) + "&body=" + encodeURIComponent(t); };
+    $("orderText").addEventListener("input", upd); upd();
+  }
   const hist = [];
   function ask(text, source) {
-    $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("draft").hidden = true;
+    lastText = text; $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("draft").hidden = true;
     VS.brain.handle({ v: 1, text, source: source || "text", history: hist }).then(r => setTimeout(() => {
       hist.push({ role: "user", text }, { role: "bot", text: r.text }); if (hist.length > 8) hist.splice(0, hist.length - 8);
       showResponse(r);

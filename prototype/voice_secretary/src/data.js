@@ -62,6 +62,12 @@ globalThis.VS = globalThis.VS || {};
   const ya = t => { t = String(t).replace(/[)\s]+$/, ""); const c = t.slice(-1).charCodeAt(0); return (c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 === 0) ? t + "야" : t + "이야"; };
   const unparen = t => String(t || "").replace(/\s*[(（]([^)）]*)[)）]/g, " · $1").replace(/\s+/g, " ").trim();
   // 머리(Claude Code) 질문: 이 PC 서버가 켜 둔 경우에만. 답 글자만 받는다(읽기). 승인 전엔 서버가 404 를 돌려준다.
+  const links = () => (L && L.links) || null;
+  async function fetchFile(i) {
+    const r = await fetch("/api/file?i=" + encodeURIComponent(i), { headers: { "X-Ask-Token": L.askToken } });
+    if (!r.ok) throw new Error("file " + r.status);
+    return r.text();
+  }
   const brainOn = () => !!(L && L.brain && L.askToken);
   async function askBrain(text, hist) {
     const r = await fetch("/api/ask?q=" + encodeURIComponent(text) + "&h=" + encodeURIComponent(JSON.stringify((hist || []).slice(-4))), { headers: { "X-Ask-Token": L.askToken } });
@@ -69,7 +75,7 @@ globalThis.VS = globalThis.VS || {};
     return r.json();
   }
   VS.data = {
-    brainOn, askBrain,
+    brainOn, askBrain, links, fetchFile,
     plain, unparen, ya,
     kst, approvals,
     loadLocal, local: () => L, localAgeMin, progressAgeMin,

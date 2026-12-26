@@ -151,6 +151,16 @@ main{height:100vh;grid-template-rows:minmax(0,1fr);align-items:stretch}
 .col{justify-content:flex-start;padding-top:56px}
 @media (max-height:700px){.col{padding-top:40px}}
 @media (max-width:900px){.col{padding-top:0}}
+.dashbtn{font-size:12px;color:var(--cy);border:1px solid #2a3a6a;border-radius:99px;padding:5px 14px;text-decoration:none;margin-right:10px;white-space:nowrap}
+.dashbtn:hover{border-color:var(--cy)}
+#viewOv{position:fixed;inset:0;z-index:60;background:#030612e6;display:flex;align-items:center;justify-content:center;padding:20px}
+#viewOv[hidden]{display:none}
+#viewBody{white-space:pre-wrap;word-break:break-word;font:15px/1.6 inherit;max-height:62vh;overflow:auto;margin:12px 0}
+.sendbox{margin-top:10px}.sendbox textarea{width:100%;min-height:96px;background:#0a1230;color:var(--tx);border:1px solid #2a3a6a;border-radius:10px;padding:10px;font:inherit;resize:vertical}
+.sendbox .note{font-size:13px;color:var(--dim);margin:6px 0}.sendbox a.go{display:inline-block;font:inherit;color:#04101f;background:var(--warn);border-radius:10px;padding:8px 16px;font-weight:800;text-decoration:none}
+.sendbox textarea{min-height:58px}
+.stage{min-height:0;max-height:100%;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#2a3a6a transparent}
+#resBody a{color:var(--cy)}
 
 </style>
 </head>
@@ -158,11 +168,14 @@ main{height:100vh;grid-template-rows:minmax(0,1fr);align-items:stretch}
 <div class="grid-bg"></div>
 <header>
   <div class="brand"><b>天軸</b> CHEONCHUK · VOICE SECRETARY</div>
+  <a class="dashbtn" id="dashBtn" target="_blank" rel="noopener" hidden>대시보드 열기 ↗</a>
   <div class="banner" id="banner">이 PC 전용 · 읽기만 · 비용 $0</div>
 </header>
 <main>
   <section class="col" aria-label="왼쪽 상태판">
     <div class="hud" id="sumHud" hidden><span class="tag" id="tagSum">요약</span><h3>지금 상황 · 최신 요약</h3><div id="sumBody"></div></div>
+    <div class="hud" id="syncHud" hidden><span class="tag bad">어긋남</span><h3>대시보드와 비서가 달라</h3><div id="syncBody"></div></div>
+    <div class="hud" id="resHud" hidden><span class="tag" id="tagRes">결과</span><h3>결과 보기</h3><div id="resBody"></div></div>
     <div class="hud" id="stepsHud"><span class="tag" id="tagSteps">읽는 중</span><h3>A1 서버 이전</h3>
       <ul class="steps" id="steps"></ul>
       <div class="bar"><span id="stepbar"></span></div>
@@ -230,6 +243,9 @@ main{height:100vh;grid-template-rows:minmax(0,1fr);align-items:stretch}
       <div class="chips" id="chips"></div></div>
   </section>
 </main>
+<div id="viewOv" hidden role="dialog" aria-modal="true" aria-label="결과 보기">
+  <div class="cardbox"><div class="cardtop"><span id="viewTitle"></span></div><pre id="viewBody"></pre><div class="cardbtns"><button id="viewClose">닫기</button></div></div>
+</div>
 <div id="cardOv" hidden role="dialog" aria-modal="true" aria-label="승인 대기 카드 안내">
   <div class="cardbox">
     <div class="cardtop"><span id="cardIdx"></span><span class="grade" id="cardGrade"></span></div>
@@ -307,6 +323,12 @@ globalThis.VS = globalThis.VS || {};
   const ya = t => { t = String(t).replace(/[)\s]+$/, ""); const c = t.slice(-1).charCodeAt(0); return (c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 === 0) ? t + "야" : t + "이야"; };
   const unparen = t => String(t || "").replace(/\s*[(（]([^)）]*)[)）]/g, " · $1").replace(/\s+/g, " ").trim();
   // 머리(Claude Code) 질문: 이 PC 서버가 켜 둔 경우에만. 답 글자만 받는다(읽기). 승인 전엔 서버가 404 를 돌려준다.
+  const links = () => (L && L.links) || null;
+  async function fetchFile(i) {
+    const r = await fetch("/api/file?i=" + encodeURIComponent(i), { headers: { "X-Ask-Token": L.askToken } });
+    if (!r.ok) throw new Error("file " + r.status);
+    return r.text();
+  }
   const brainOn = () => !!(L && L.brain && L.askToken);
   async function askBrain(text, hist) {
     const r = await fetch("/api/ask?q=" + encodeURIComponent(text) + "&h=" + encodeURIComponent(JSON.stringify((hist || []).slice(-4))), { headers: { "X-Ask-Token": L.askToken } });
@@ -314,7 +336,7 @@ globalThis.VS = globalThis.VS || {};
     return r.json();
   }
   VS.data = {
-    brainOn, askBrain,
+    brainOn, askBrain, links, fetchFile,
     plain, unparen, ya,
     kst, approvals,
     loadLocal, local: () => L, localAgeMin, progressAgeMin,
@@ -366,7 +388,7 @@ globalThis.VS = globalThis.VS || {};
       "승인 필요": risky ? [{ task: "t1", "대상": text.slice(0, 30), "등급": "S" }] : [] }, true);
   }
 
-  // 로컬 모드 답: 이 PC 의 진행 요약 파일(비공개 보관함 status/progress.json)을 읽은 값. 읽기 전용, 승인·실행의 근거가 아님.
+  // 로컬 모드 답: 이 PC 의 진행 요약 파일(비공개 보관함의 요약 파일)을 읽은 값. 읽기 전용, 승인·실행의 근거가 아님.
   const CARDNOTE = "채팅 결정 카드는 이 화면이 아직 직접 못 읽어.";
   const eun = w => { const c = String(w).trim().slice(-1).charCodeAt(0); return c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 === 0 ? "는" : "은"; };
   const cut = (x, n) => { x = String(x || "").trim(); return x.length > n ? x.slice(0, n - 1) + "…" : x; };
@@ -580,6 +602,8 @@ globalThis.VS = globalThis.VS || {};
       const ap = VS.data.approvals() || [], PL = VS.data.plain, UP = VS.data.unparen;
       const bn = $("banner"); if (!bn.classList.contains("filewarn") && !globalThis.VS_PREVIEW_SAMPLE) bn.textContent = "이 PC 전용 · 읽기만 · 비용 $0";
       $("stepsHud").hidden = true;
+      const lk = L.links; if (lk && lk.dashboard) { $("dashBtn").href = lk.dashboard; $("dashBtn").hidden = false; }
+      renderResults(P); renderSync(P, m);
       $("apprBig").innerHTML = ap.length + "<small>건 승인 카드 (요약에 적힌 것)</small>";
       $("apprNote").innerHTML = P.todo_ceo.slice(0, 3).map(x => `<div class="row3"><span>${esc(PL(x.what))}</span><small>${esc(UP(x.where || ""))}</small></div>`).join("") +
         (ap.length ? `<div style="margin-top:8px"><button id="openCards">승인 카드 ${ap.length}건 보기</button></div>` : "") +
@@ -597,6 +621,33 @@ globalThis.VS = globalThis.VS || {};
       $("apprNote").textContent = (WHY[L.gh !== "ok" ? L.gh : L.progressErr] || "진행 요약을 읽지 못했어.") + " 채팅 결정 카드는 못 읽으니 채팅에서 확인해줘.";
     }
   }
+  // 어긋남 표시: 공개 로드맵 단계와 비공개 요약 단계를 비교해 어느 쪽이 낡았는지 시각으로 보여 준다.
+  function renderSync(P, m) {
+    const hud = $("syncHud"), D = VS.data.get(); hud.hidden = true;
+    if (!P || !(P.stages || []).length || D.read !== "ok" || !D.steps) return;
+    const code = n => (String(n).match(/\b(C[0-9]|E[0-9])\b/) || [])[1];
+    const pub = {}; D.steps.forEach(([n, st]) => { const c = code(n); if (c) pub[c] = st === "done" ? "done" : st === "now" ? "doing" : "wait"; });
+    const diff = P.stages.filter(x => pub[x.name] && pub[x.name] !== x.state).map(x => x.name);
+    if (!diff.length) return;
+    const dm = VS.data.ageMin ? VS.data.ageMin() : null;
+    hud.hidden = false;
+    $("syncBody").innerHTML = `<div class="row3"><span>${esc(diff.join(", "))} 단계 상태가 서로 달라</span><small>대시보드(공개 로드맵) ${esc(D.asOf || "시각 모름")} · 요약 ${ageStr(m)}. 시각이 더 오래된 쪽이 낡은 거야.</small></div>`;
+  }
+  // 결과 보기: 목록에 있는 것만. 보고서 글은 화면 안에서, 나머지는 새 탭 링크.
+  function renderResults(P) {
+    const hud = $("resHud"), R = (P && P.results) || [];
+    hud.hidden = !R.length; if (!R.length) return;
+    $("resBody").innerHTML = R.map((x, i) => x.kind === "link"
+      ? `<div class="row3"><a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.title)} ↗</a><small>${esc(x.at)}</small></div>`
+      : `<div class="row3"><button data-res="${i}">${esc(x.title)}</button><small>${esc(x.at)}</small></div>`).join("");
+  }
+  document.addEventListener("click", e => {
+    const i = e.target.dataset && e.target.dataset.res; if (i == null) return;
+    const it = VS.data.local().progress.results[+i];
+    $("viewTitle").textContent = it.title; $("viewBody").textContent = "읽는 중…"; $("viewOv").hidden = false;
+    VS.data.fetchFile(+i).then(t => { $("viewBody").textContent = t; }, () => { $("viewBody").textContent = "못 읽었어. 보관함 권한이나 파일 위치를 확인해줘."; });
+  });
+  $("viewClose").onclick = () => { $("viewOv").hidden = true; };
   setInterval(renderLocal, 15000);
 
   // ── 입 모양 ──
@@ -657,12 +708,24 @@ globalThis.VS = globalThis.VS || {};
       box.hidden = false;
       box.innerHTML = `<b>${BADGE[r.kind]}${r.mock ? " · 모의(비서실장 연결 전)" : ""}</b><div>${esc(r.draft.title)}</div>` +
         (r.draft.tasks.length ? "<ul>" + r.draft.tasks.map(t => `<li>${esc(t.text)} <em>${esc(t.grade)}</em></li>`).join("") + "</ul>" : "");
+      if (r.kind === "draft") sendBox(box, r);
     } else box.hidden = true;
     if (r.kind === "show_cards") openCards(r.cards);
   }
+  // 일 시키기 (방법 A): 지시 문장을 보여 주고 고치게 한 뒤, 버튼은 GitHub 새 글 화면을 채워서 '열기'만 한다. 제출은 대표가 GitHub 에서.
+  let lastText = "";
+  function sendBox(box, r) {
+    const lk = VS.data.links(); if (!lk || !lk.orderNew) return;
+    const sentence = ("대표 지시: " + lastText + "\n초안: " + r.draft.title + (r.draft.tasks.length ? "\n- " + r.draft.tasks.map(t => t.text).join("\n- ") : "")).slice(0, 800);
+    const d = document.createElement("div"); d.className = "sendbox";
+    d.innerHTML = `<textarea id="orderText" maxlength="800">${esc(sentence)}</textarea><div class="note">이 문장 그대로 본사에 접수돼. 고쳐도 돼. 아래 버튼은 GitHub 새 글 화면을 여는 것뿐이고, 거기서 제출을 눌러야 접수돼. 승인은 아니야.</div><a class="go" id="orderGo" target="_blank" rel="noopener">본사에 보내기 (GitHub에서 확정) ↗</a>`;
+    box.appendChild(d);
+    const upd = () => { const t = $("orderText").value.trim(); $("orderGo").href = lk.orderNew + "?labels=hq-order&title=" + encodeURIComponent("[지시] " + t.split("\n")[0].slice(0, 60)) + "&body=" + encodeURIComponent(t); };
+    $("orderText").addEventListener("input", upd); upd();
+  }
   const hist = [];
   function ask(text, source) {
-    $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("draft").hidden = true;
+    lastText = text; $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("draft").hidden = true;
     VS.brain.handle({ v: 1, text, source: source || "text", history: hist }).then(r => setTimeout(() => {
       hist.push({ role: "user", text }, { role: "bot", text: r.text }); if (hist.length > 8) hist.splice(0, hist.length - 8);
       showResponse(r);

@@ -13,11 +13,14 @@
 <div class="grid-bg"></div>
 <header>
   <div class="brand"><b>天軸</b> CHEONCHUK · VOICE SECRETARY</div>
+  <a class="dashbtn" id="dashBtn" target="_blank" rel="noopener" hidden>대시보드 열기 ↗</a>
   <div class="banner" id="banner">이 PC 전용 · 읽기만 · 비용 $0</div>
 </header>
 <main>
   <section class="col" aria-label="왼쪽 상태판">
     <div class="hud" id="sumHud" hidden><span class="tag" id="tagSum">요약</span><h3>지금 상황 · 최신 요약</h3><div id="sumBody"></div></div>
+    <div class="hud" id="syncHud" hidden><span class="tag bad">어긋남</span><h3>대시보드와 비서가 달라</h3><div id="syncBody"></div></div>
+    <div class="hud" id="resHud" hidden><span class="tag" id="tagRes">결과</span><h3>결과 보기</h3><div id="resBody"></div></div>
     <div class="hud" id="stepsHud"><span class="tag" id="tagSteps">읽는 중</span><h3>A1 서버 이전</h3>
       <ul class="steps" id="steps"></ul>
       <div class="bar"><span id="stepbar"></span></div>
@@ -85,6 +88,9 @@
       <div class="chips" id="chips"></div></div>
   </section>
 </main>
+<div id="viewOv" hidden role="dialog" aria-modal="true" aria-label="결과 보기">
+  <div class="cardbox"><div class="cardtop"><span id="viewTitle"></span></div><pre id="viewBody"></pre><div class="cardbtns"><button id="viewClose">닫기</button></div></div>
+</div>
 <div id="cardOv" hidden role="dialog" aria-modal="true" aria-label="승인 대기 카드 안내">
   <div class="cardbox">
     <div class="cardtop"><span id="cardIdx"></span><span class="grade" id="cardGrade"></span></div>

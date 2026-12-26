@@ -11,6 +11,7 @@
 """
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -25,6 +26,9 @@ HERE = Path(__file__).resolve().parent
 INDEX = HERE / "index.html" if (HERE / "index.html").exists() else HERE.parent / "index.html"
 GH_REPO = "repos/lsyzxc123-tech/ai-hq-inbox"
 GH_PATH = GH_REPO + "/contents/status/progress.json"  # 고정 경로 하나
+LINKS = {"dashboard": "https://lsyzxc123-tech.github.io/ai-hq-dashboard/",  # 공개 대시보드(새 탭으로 열기만)
+         "orderNew": "https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/new"}  # 방법 A: 채워진 새 글 화면을 열기만(제출은 대표가 GitHub 에서)
+FILE_OK = re.compile(r"^reports/[A-Za-z0-9_.\-/]{1,120}\.(md|txt)$")
 TTL = 120
 TOKEN = secrets.token_hex(16)  # 이 서버를 켤 때마다 새로 만든다. 같은 출처 화면만 /api/state 로 받아 간다.
 try:  # 머리(Claude Code) 어댑터는 승인 전이라 zip 에 없다. 없으면 규칙 답만 쓴다.
@@ -67,6 +71,25 @@ def stages(j):
     return out
 
 
+def results(j):
+    """결과 목록(안내용). 화면 안에서 열 수 있는 건 보고서 글(md/txt)뿐, 나머지는 https 링크(claude.ai·github.com)만."""
+    out = []
+    for it in (j.get("results") or [])[:12]:
+        if not isinstance(it, dict):
+            continue
+        d = {"title": _s(it.get("title", ""), 80), "kind": "md", "path": "", "link": "", "at": _s(it.get("at", ""), 30)}
+        path = str(it.get("path", ""))
+        link = str(it.get("link", ""))
+        if FILE_OK.match(path) and ".." not in path:
+            d["path"] = path
+        elif link.startswith(("https://claude.ai/", "https://github.com/")):
+            d["kind"], d["link"] = "link", link[:300]
+        else:
+            continue
+        out.append(d)
+    return out
+
+
 def clean(j):
     """모양 검사: 모르는 칸은 버리고 글자 수를 자른다. 틀리면 None."""
     if not isinstance(j, dict) or j.get("v") != 1 or not isinstance(j.get("asOf"), str):
@@ -80,7 +103,7 @@ def clean(j):
     return {"v": 1, "asOf": _s(j["asOf"], 40), "doing": items("doing", ("name", "where", "next", "owner")),
             "todo_ceo": items("todo_ceo", ("what", "why", "where")), "cards": items("cards", ("title", "kind")),
             "upcoming": items("upcoming", ("what", "when")), "suggest": items("suggest", ("what", "why", "where")), "headline": _s(j.get("headline", ""), 120),
-            "approvals": approvals(j), "stages": stages(j),
+            "approvals": approvals(j), "stages": stages(j), "results": results(j),
             "stagesPct": (j.get("stagesPct") if isinstance(j.get("stagesPct"), (int, float)) and 0 <= j.get("stagesPct") <= 100 else None),
             "stagesPctBasis": _s(j.get("stagesPctBasis", ""), 120)}
 
@@ -169,11 +192,34 @@ class H(BaseHTTPRequestHandler):
             st = dict(state())
             st["brain"] = bool(brain_cc and brain_cc.available())
             st["askToken"] = TOKEN
+            st["links"] = LINKS
             st["brainNote"] = brain_cc.expiry_note() if st["brain"] else ""
             return self._send(200, json.dumps(st, ensure_ascii=False))
         if path == "/api/ask":
             return self._ask()
+        if path == "/api/file":
+            return self._file()
         self._send(404, '{"error":"not found"}')
+
+    def _file(self):
+        """결과 목록에 있는 보고서 글(md/txt) 하나를 읽어 글자로 돌려준다. 읽기만, 2MB 상한."""
+        if not secrets.compare_digest((self.headers.get("X-Ask-Token") or "").encode("utf-8", "replace"), TOKEN.encode()):
+            return self._send(403, '{"error":"token"}')
+        try:
+            i = int((parse_qs(urlparse(self.path).query).get("i") or ["-1"])[0])
+            item = ((state() or {}).get("progress") or {}).get("results", [])[i]
+            path = item["path"]
+        except Exception:
+            return self._send(404, '{"error":"not in list"}')
+        if not FILE_OK.match(path) or ".." in path:
+            return self._send(404, '{"error":"not in list"}')
+        try:
+            r = _gh(["api", "-H", "Accept: application/vnd.github.raw", GH_REPO + "/contents/" + path], 30)
+        except Exception:
+            return self._send(502, '{"error":"read failed"}')
+        if r.returncode != 0 or len(r.stdout) > 2_000_000:
+            return self._send(502, '{"error":"read failed"}')
+        return self._send(200, r.stdout, "text/plain; charset=utf-8")
 
     def _ask(self):
         """머리에게 질문 하나. 읽기 전용(답 글자만 돌려줌). 토큰·Host 확인, 동시 1건, 1초 간격."""
