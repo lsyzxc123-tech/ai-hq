@@ -1221,7 +1221,7 @@
    "stage": "P8",
    "kind": "verify",
    "status": "open",
-   "title": "A1 서버 자체 경보(디스크·실행기 정지) 외부 전달 훈련 — 무인 시범 전 필요, 방법 미정(A1 외부 연결 차단)",
+   "title": "A1 서버 경보 전달 훈련 (무인 시범 전 필요, 방법 미정)",
    "doc": "docs/ALERT_DELIVERY_PLAN.md",
    "checks": [
     "V7"

@@ -38,5 +38,5 @@
 - 기계가 확인(`checks`): `schedule_recent`(예약 실행 최근 6회 전부 성공·간격 13시간 이하) · `schedule_owner`(예약 실행 계정 = 소유자, GitHub 는 예약 실패 메일을 이 계정에 보낸다) · `drill_failed`(수동 훈련이 앞 단계 성공·훈련 단계만 실패로 끝남).
 - 기계가 모르는 것 = 메일 수신. 결과 파일은 `human_receipt: attest_signature` 로만 적고, 대표가 이 파일에 attest 서명할 때만 증거(서명 없으면 `gates.py` 가 UNVERIFIED). 서명이 곧 "받았다"는 확인이다.
 - 환경 `github-actions-hq`, 지문 = 그 커밋의 `hq-watcher.yml` 해시 → 워크플로가 바뀌면 RECHECK. `tools/c2_host.py`·`hq_core` 는 안 건드림(C2 증거 영향 0).
-- **한계(결과 파일 `limits` 에 항상 기록)**: GitHub 작업 실패만 닿는다. A1 서버 자체 경보(디스크·실행기 정지)는 `alerts/disk.log` 에만 쌓이고 A1 은 외부 연결이 차단이라 대표에게 닿는 길이 없다. 그러니 이 관문 PASS ≠ A1 경보 전달 완료.
+- **한계(결과 파일 `limits` 에 항상 기록)**: GitHub 작업 알림만 다룬다. A1 서버 경보는 별도 관문 `G-P8-ALERT-A1`(상세 설계는 비공개 보관함). 이 관문 PASS ≠ A1 경보 전달 완료.
 - 머지 시점: 서명 묶음(`prototype/c2_close`)이 `gates.py`·`stages.json` 을 담으므로 **C2 서명 끝난 뒤** 머지.

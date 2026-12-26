@@ -8,7 +8,7 @@
 결과에는 저장소·워크플로·기준선·원자료(runs·jobs) 해시와 선택한 실행(id·시각·head·계정)을 남긴다.
 기계가 모르는 것 = 대표가 메일을 실제로 받았는가. 결과 파일은 이를 human_receipt 에 "attest_signature" 로만 적고,
 받았다는 사실은 대표가 이 파일에 attest 서명할 때만 증거가 된다 (서명이 없으면 gates.py 가 인정하지 않음).
-한계(limits)는 결과 파일에 항상 적는다: 이 경로는 GitHub 작업 실패만 다루고, A1 서버 자체 경보는 다루지 않는다.
+한계(limits)는 결과 파일에 항상 적는다: 이 경로는 GitHub 작업 실패만 다루고, A1 서버 경보는 다루지 않는다.
 네트워크·비밀값 없음: 입력은 `gh api` 로 받아 둔 공개 JSON 파일 (실행 목록, 훈련 실행의 작업 목록).
 
   python tools/alert_proof.py collect --runs R.json --jobs J.json --drill-run ID --commit SHA --out FILE
@@ -30,7 +30,7 @@ WORKFLOW = ".github/workflows/hq-watcher.yml"
 BASELINE = "registry/alert_baseline.json"
 OK_STEP = "예약 작업 회차 기록 확인"
 DRILL_STEP = "알림 전달 훈련"
-LIMITS = ("이 경로는 GitHub 작업 실패 알림만 증명한다. A1 서버 자체 경보(디스크·실행기 정지)는 외부로 안 나가며 이 증거에 포함되지 않는다 (별도 관문 G-P8-ALERT-A1).",
+LIMITS = ("이 경로는 GitHub 작업 실패 알림만 증명한다. A1 서버 경보는 이 증거에 포함되지 않는다 (별도 관문 G-P8-ALERT-A1).",
           "예약 실행 계정은 메일 수신 계정의 단서일 뿐이다.",
           "메일 수신은 기계가 모른다: 대표의 attest 서명만이 수신 확인이다.")
 
