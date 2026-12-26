@@ -277,6 +277,26 @@ class FreshAndOnline(Gate):
         self.assertEqual(make_receipt(rr, jj, fake_fetch(r))[0]["status"], "FAIL")
         self.assertEqual(make_receipt(rr, jj, fake_fetch(jobs_obj=jobs(drill="success")))[0]["status"], "FAIL")
 
+    def test_duplicate_run_id_forgery_is_refused(self):
+        rr, jj = good_runs(), jobs()
+        fake = dict(rr["workflow_runs"][5], conclusion="failure"); real = dict(rr["workflow_runs"][5], conclusion="failure")
+        forged = {"workflow_runs": [dict(rr["workflow_runs"][5], conclusion="success")] + [r for r in rr["workflow_runs"] if r["id"] != 6] + [real]}
+        truth = {"workflow_runs": [r for r in rr["workflow_runs"] if r["id"] != 6] + [real]}
+        rec, _, _ = make_receipt(json.dumps(forged).encode(), json.dumps(jj).encode(), fake_fetch(truth))
+        self.assertEqual(rec["status"], "FAIL"); self.assertTrue(any("두 번" in m for m in rec["mismatches"]))
+
+    def test_omitted_or_inserted_run_in_the_window_is_refused(self):
+        rr, jj = good_runs(), jobs()
+        newer_fail = run(50, "2026-12-26T14:31:00Z", concl="failure")
+        truth = {"workflow_runs": rr["workflow_runs"] + [newer_fail]}                    # 온라인엔 더 최신 실패 예약 실행이 있는데 원자료에서 뺌
+        rec, _, _ = make_receipt(json.dumps(rr).encode(), json.dumps(jj).encode(), fake_fetch(truth))
+        self.assertEqual(rec["status"], "FAIL")
+        inserted = {"workflow_runs": rr["workflow_runs"] + [run(51, "2026-12-26T14:40:00Z")]}   # 원자료에만 있는 가짜 실행
+        rec, _, _ = make_receipt(json.dumps(inserted).encode(), json.dumps(jj).encode(), fake_fetch(rr))
+        self.assertEqual(rec["status"], "FAIL")
+        old_extra = {"workflow_runs": rr["workflow_runs"] + [run(52, "2026-12-01T02:31:00Z")]}   # 선택 구간 이전의 차이는 상관없음
+        self.assertEqual(make_receipt(json.dumps(old_extra).encode(), json.dumps(jj).encode(), fake_fetch(rr))[0]["status"], "PASS")
+
     def test_stored_copies_are_recompared_and_hashed(self):
         for name in ("a.online.runs.json", "a.online.jobs.json", "a.online.json"):
             g = self.made(); (self.inbox / name).write_bytes((self.inbox / name).read_bytes() + b" ")

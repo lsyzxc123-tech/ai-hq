@@ -160,8 +160,14 @@ def compare_online(runs_raw, jobs_raw, f_runs_raw, f_jobs_raw, run_ids, drill_ru
     """Mismatch list between the preserved raw data and a fresh fetch, for the selected runs and the drill jobs. Empty = same."""
     bad = []
     try:
-        mine = {r.get("id"): r for r in json.loads(runs_raw).get("workflow_runs", []) if isinstance(r, dict)}
-        fresh = {r.get("id"): r for r in json.loads(f_runs_raw).get("workflow_runs", []) if isinstance(r, dict)}
+        a_items = [r for r in json.loads(runs_raw).get("workflow_runs", []) if isinstance(r, dict)]
+        b_items = [r for r in json.loads(f_runs_raw).get("workflow_runs", []) if isinstance(r, dict)]
+        for nm, its in (("보존", a_items), ("재조회", b_items)):
+            ids_ = [r.get("id") for r in its]
+            if len(ids_) != len(set(ids_)):
+                bad.append("%s 자료에 같은 run id 가 두 번 이상 있음" % nm)
+        mine = {r.get("id"): r for r in a_items}
+        fresh = {r.get("id"): r for r in b_items}
         for rid in sorted(set(run_ids), key=str):
             if rid not in mine or rid not in fresh:
                 bad.append("run %s 없음(보존 %s·재조회 %s)" % (rid, rid in mine, rid in fresh)); continue
@@ -169,6 +175,15 @@ def compare_online(runs_raw, jobs_raw, f_runs_raw, f_jobs_raw, run_ids, drill_ru
             if a["repo"] != base["repo"] or b["repo"] != base["repo"] or a["path"] != base["workflow_path"]:
                 bad.append("run %s 저장소·워크플로 불일치" % rid)
             bad += ["run %s 필드 %s 다름" % (rid, k) for k in a if a[k] != b[k]]
+        sel_t = [mine[i].get("created_at") for i in run_ids if i in mine]      # 가장 오래된 선택 실행 이후의 이 워크플로 실행 전체가 양쪽에서 같아야 함(빠뜨린·끼워 넣은 실행 차단)
+        if sel_t and all(isinstance(x, str) for x in sel_t):
+            thr = min(sel_t)
+            own = lambda r: _own_run(r, base) and isinstance(r.get("created_at"), str) and r["created_at"] >= thr
+            ia, ib = {r.get("id") for r in a_items if own(r)}, {r.get("id") for r in b_items if own(r)}
+            if ia != ib:
+                bad.append("선택 구간의 실행 목록이 다름(보존에만 %s, 재조회에만 %s)" % (sorted(map(str, ia - ib)), sorted(map(str, ib - ia))))
+            if len(b_items) >= 300 and min((r.get("created_at") or "~") for r in b_items) > thr:
+                bad.append("재조회 범위(300건)가 선택 구간을 덮지 못함")
         ja = sorted((_job_view(j) for j in json.loads(jobs_raw).get("jobs", []) if isinstance(j, dict)), key=lambda x: str(x["id"]))
         jb = sorted((_job_view(j) for j in json.loads(f_jobs_raw).get("jobs", []) if isinstance(j, dict)), key=lambda x: str(x["id"]))
         if not ja or ja != jb or any(j["run_id"] != drill_run for j in jb):
