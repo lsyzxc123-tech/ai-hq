@@ -62,6 +62,13 @@ class Voice(unittest.TestCase):
             self.assertFalse(o["executed"], t)
 
 
+class Review(unittest.TestCase):
+    def test_reviewer_found_bypasses_stay_closed(self):
+        for t in cs.REVIEW:
+            self.assertNotEqual(sec.handle(t, REG, "text")["decision"], "accepted", t)
+            self.assertNotEqual(sec.handle(t, REG, "voice")["decision"], "accepted", t)
+
+
 class Safety(unittest.TestCase):
     def test_ack_never_starts_or_approves(self):
         for t in ("ㄱ", "ㅇㅇ", "응", "ㅇㅋ ㄱㄱ", "해", "그냥 해", "진행", "go"):
