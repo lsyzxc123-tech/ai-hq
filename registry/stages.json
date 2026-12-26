@@ -1,6 +1,6 @@
 {
  "version": 2,
- "updated": "2026-12-07",
+ "updated": "2026-12-26",
  "about": "단계 상태와 운영 관문의 단일 원본. 대시보드 '개발 단계'·'자율 운영' 칸은 이 파일만 읽는다 (로드맵 글자 추측 안 함). 공개 저장소: 이름·상태·근거 링크만. 고치는 법 registry/README.md '단계·관문'. 검사 tests/test_stages.py",
  "states": {
   "todo": "시작 전",
@@ -367,6 +367,40 @@
      ],
      "covers": [],
      "replaces": null
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "42da6724cf574c30a8e76135e85fcf9344bbd068",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-26/s3-drill.json#991c0e2ffa52301c2117a462913856aee3a895cfb7f011a4af8b9270902162e5",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V5"
+     ],
+     "replaces": null
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "42da6724cf574c30a8e76135e85fcf9344bbd068",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-26/s3-restore.json#efb5c6de60e3d6bbc16d672dbde8cfecd9abfcc153196bb244d081fc515b992d",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V5"
+     ],
+     "replaces": null
     }
    ],
    "required_for": [
@@ -480,6 +514,40 @@
      ],
      "covers": [],
      "replaces": null
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "42da6724cf574c30a8e76135e85fcf9344bbd068",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-26/s3-soak.json#90b79865d7f650e5fe0c3136109768b10a043f175fe0a45b0a6ee27c67e6c13b",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V4"
+     ],
+     "replaces": null
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "42da6724cf574c30a8e76135e85fcf9344bbd068",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-26/s3-reboot.json#5b5692f4793cb6be8bbca116325438cdf7b61357070513c08dd4ba77a5f08ae8",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V4"
+     ],
+     "replaces": null
     }
    ],
    "required_for": [
@@ -540,6 +608,24 @@
      ],
      "covers": [],
      "replaces": null
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "42da6724cf574c30a8e76135e85fcf9344bbd068",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-26/s3-keys.json#fcf6f2a99894024698507912b3a7e57165545b4f540c4f112564e63248daf74b",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V1",
+      "V2"
+     ],
+     "replaces": null
     }
    ],
    "required_for": [
@@ -566,7 +652,25 @@
    "checks": [
     "V5"
    ],
-   "evidence": [],
+   "evidence": [
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "42da6724cf574c30a8e76135e85fcf9344bbd068",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-26/e-anchor.json#73fe78d3b726fa5bf1d938fc6cc48797a80fb4eb988f8119e0b1506b69720598",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V5"
+     ],
+     "replaces": null
+    }
+   ],
    "required_for": [
     "C3.entry/real"
    ],
@@ -601,6 +705,21 @@
       "hq_core/queue.py"
      ],
      "covers": []
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "42da6724cf574c30a8e76135e85fcf9344bbd068",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-26/e-migrate-facts.json#ef91ea49dda5780df7b137a4d90089bed7b16c0fe1af13a4270cc7e45122ddb2",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [],
+     "replaces": null
     }
    ],
    "required_for": [
@@ -670,6 +789,24 @@
       "V4"
      ],
      "replaces": null
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "42da6724cf574c30a8e76135e85fcf9344bbd068",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-26/s3-precall.json#6acf09ddfeecdf8c5207f4ef8e412998d7e3e53687bdd10d00e3d89b125af3f9",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V1",
+      "V4"
+     ],
+     "replaces": null
     }
    ],
    "required_for": [
@@ -708,7 +845,22 @@
    "title": "실제 인증·사설 호스팅 (보기 토큰 대체, 인증 신뢰 경계 검증)",
    "doc": "docs/PHASE_4_CONSOLE.md",
    "checks": [],
-   "evidence": [],
+   "evidence": [
+    {
+     "level": "approval",
+     "result": "PASS",
+     "commit": "HEAD",
+     "env": "프로젝트 채팅",
+     "method": "audit:13",
+     "basis": "대표 12-26 채팅 결정 카드(2층 인증 채택)·PC 서명 13번",
+     "verifier": "user",
+     "recheck": [
+      "docs/PHASE_4_CONSOLE.md"
+     ],
+     "covers": [],
+     "replaces": null
+    }
+   ],
    "required_for": [
     "C3.entry/signed"
    ]
@@ -1089,6 +1241,23 @@
       "V3"
      ],
      "replaces": null
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "42da6724cf574c30a8e76135e85fcf9344bbd068",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-26/preflight.json#f689333c8487b0b2c746a0b6fd8ad21d63952fefd1e35e597fab701b77716476",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V3"
+     ],
+     "replaces": null
     }
    ],
    "required_for": [
@@ -1159,6 +1328,23 @@
       "tools/c2_host.py"
      ],
      "covers": [],
+     "replaces": null
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "42da6724cf574c30a8e76135e85fcf9344bbd068",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-26/s3-leak.json#f9dfc0dc575c0feb318dd12703692944ed1381bfd11b60a189473cce817016c1",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V6"
+     ],
      "replaces": null
     }
    ],
@@ -1274,6 +1460,23 @@
      "covers": [
       "V6"
      ]
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "42da6724cf574c30a8e76135e85fcf9344bbd068",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-26/preflight.json#f689333c8487b0b2c746a0b6fd8ad21d63952fefd1e35e597fab701b77716476",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V6"
+     ],
+     "replaces": null
     }
    ],
    "accepts": {
@@ -1312,6 +1515,21 @@
      "basis": "ai-hq#124",
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
+      "tools/c2_host.py"
+     ],
+     "covers": [],
+     "replaces": null
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "42da6724cf574c30a8e76135e85fcf9344bbd068",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-26/s3-suite.json#9b17ca4bc329c31d5c3afb14a794186d9f87503c855ac241ea31e602bfe65a09",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
       "tools/c2_host.py"
      ],
      "covers": [],
@@ -1399,8 +1617,14 @@
   {
    "id": "C2",
    "name": "실제 호스트 격리 검증",
-   "state": "todo",
-   "approval": null,
+   "state": "done",
+   "approval": {
+    "by": "user",
+    "at": "2026-12-26",
+    "ref": "cmsg_011KNf4YMzqt3h8gs45bJ8CPEuBnj5LouV9RuDHEPzZB8t",
+    "env": "c2-oci-osaka",
+    "audit": 12
+   },
    "about": "실제 호스트에서 합성 자료만 (실데이터·실모델·외부 연결·운영 비밀값 없음). 진입 = C1 끝 + 진입 관문 합성 PASS + 시험 계획 + 호스트 승인 / 최초 실행 = 격리·무결성·키 실제 PASS / 종료 = 보안·복원·부하·유출 실제 PASS",
    "plan": "docs/C2_HOST_RUNBOOK.md"
   },
@@ -1453,7 +1677,12 @@
    "after": []
   }
  ],
- "environments": {},
+ "environments": {
+  "c2-oci-osaka": {
+   "fingerprint": "700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+   "about": "A1 C2 격리 실제 호스트 (12-26 S3 뒤 지문, 서명 1~13)"
+  }
+ },
  "completions": {
   "PLANNED": "계획 완료",
   "DESIGNED": "설계 완료",
