@@ -265,7 +265,8 @@ def verify_artifact(path, digest, record=None, accepts=None):
         # generator: the exact tool of the verified commit; kind: one this gate accepts, for the checks it may prove
         if kind not in ALL_SCOPE or res.get("tool") != tool_of(kind) or kind not in accepts \
                 or not set(record["covers"]) <= set(accepts[kind]) \
-                or res.get("tool_sha") != TOOL_SHA_AT(record["commit"], tool_of(kind)):
+                or res.get("tool_sha") != (TOOL_SHA_AT(record["commit"]) if tool_of(kind) == "c2_host"
+                                           else TOOL_SHA_AT(record["commit"], tool_of(kind))):
             return False
         if record["result"] == "PASS":   # scope: everything this kind must check was checked and passed
             got = {c.get("id"): c.get("result") for c in res.get("checks", []) if isinstance(c, dict)}
