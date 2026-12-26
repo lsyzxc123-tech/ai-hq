@@ -13,16 +13,16 @@
 <div class="grid-bg"></div>
 <header>
   <div class="brand"><b>天軸</b> CHEONCHUK · VOICE SECRETARY</div>
-  <div class="banner" id="banner">시제품 · 공개 로드맵 읽기 전용 · 비용 $0</div>
+  <div class="banner" id="banner">이 PC 전용 · 읽기만 · 비용 $0</div>
 </header>
 <main>
   <section class="col" aria-label="왼쪽 상태판">
     <div class="hud" id="sumHud" hidden><span class="tag" id="tagSum">요약</span><h3>지금 상황 · 최신 요약</h3><div id="sumBody"></div></div>
-    <div class="hud"><span class="tag" id="tagSteps">읽는 중</span><h3>A1 서버 이전</h3>
+    <div class="hud" id="stepsHud"><span class="tag" id="tagSteps">읽는 중</span><h3>A1 서버 이전</h3>
       <ul class="steps" id="steps"></ul>
       <div class="bar"><span id="stepbar"></span></div>
     </div>
-    <div class="hud"><span class="tag" id="tagJobs">읽는 중</span><h3>사업별 지금 위치</h3><div id="jobs"></div></div>
+    <details class="hud" id="jobsHud"><summary><span class="tag" id="tagJobs">읽는 중</span>사업별 지금 위치 <small>(눌러서 펼치기)</small></summary><div id="jobs"></div></details>
   </section>
 
   <section class="stage">

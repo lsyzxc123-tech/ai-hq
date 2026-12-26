@@ -48,6 +48,16 @@ def approvals(j):
     return out
 
 
+def stages(j):
+    """단계 상태(예: C2 끝, C3 준비 중, C4 대기). state 는 done/doing/wait 만 받는다."""
+    out = []
+    for it in (j.get("stages") or [])[:8]:
+        if isinstance(it, dict):
+            st = it.get("state") if it.get("state") in ("done", "doing", "wait") else "wait"
+            out.append({"name": _s(it.get("name", ""), 40), "plain": _s(it.get("plain", ""), 40), "state": st, "note": _s(it.get("note", ""), 80)})
+    return out
+
+
 def clean(j):
     """모양 검사: 모르는 칸은 버리고 글자 수를 자른다. 틀리면 None."""
     if not isinstance(j, dict) or j.get("v") != 1 or not isinstance(j.get("asOf"), str):
@@ -61,7 +71,9 @@ def clean(j):
     return {"v": 1, "asOf": _s(j["asOf"], 40), "doing": items("doing", ("name", "where", "next", "owner")),
             "todo_ceo": items("todo_ceo", ("what", "why", "where")), "cards": items("cards", ("title", "kind")),
             "upcoming": items("upcoming", ("what", "when")), "suggest": items("suggest", ("what", "why", "where")), "headline": _s(j.get("headline", ""), 120),
-            "approvals": approvals(j)}
+            "approvals": approvals(j), "stages": stages(j),
+            "stagesPct": (j.get("stagesPct") if isinstance(j.get("stagesPct"), (int, float)) and 0 <= j.get("stagesPct") <= 100 else None),
+            "stagesPctBasis": _s(j.get("stagesPctBasis", ""), 120)}
 
 
 def _local_file():

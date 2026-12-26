@@ -49,17 +49,21 @@ globalThis.VS = globalThis.VS || {};
     const P = L.progress, m = VS.data.progressAgeMin(), hud = $("sumHud");
     if (P) {
       tag.textContent = ageStr(m) + " · " + (L.progressFrom === "file" ? "파일 요약" : "진행 요약"); tag.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
-      const ap = VS.data.approvals() || [];
+      const ap = VS.data.approvals() || [], PL = VS.data.plain, UP = VS.data.unparen;
+      const bn = $("banner"); if (!bn.classList.contains("filewarn") && !globalThis.VS_PREVIEW_SAMPLE) bn.textContent = "이 PC 전용 · 읽기만 · 비용 $0";
+      $("stepsHud").hidden = true;
       $("apprBig").innerHTML = ap.length + "<small>건 승인 카드 (요약에 적힌 것)</small>";
-      $("apprNote").innerHTML = P.todo_ceo.slice(0, 3).map(x => `<div class="row3"><span>${esc(x.what)}</span><small>${esc(x.where || "")}</small></div>`).join("") +
+      $("apprNote").innerHTML = P.todo_ceo.slice(0, 3).map(x => `<div class="row3"><span>${esc(PL(x.what))}</span><small>${esc(UP(x.where || ""))}</small></div>`).join("") +
         (ap.length ? `<div style="margin-top:8px"><button id="openCards">승인 카드 ${ap.length}건 보기</button></div>` : "") +
         "<div style='margin-top:6px'>채팅 결정 카드는 이 화면이 아직 못 읽어. 승인은 채팅 카드에서만 눌러.</div>";
+      const SG = P.stages || [];
+      const stg = SG.length ? `<div class="stg">${SG.map(x => `<span class="${x.state}" title="${esc(x.note || "")}">${esc(x.plain ? x.plain + "(" + x.name + ")" : PL(x.name))}${x.state === "done" ? " ✓" : ""}</span>`).join("")}</div>` + (P.stagesPct != null && P.stagesPctBasis ? `<div class="row3"><small>진행 ${P.stagesPct}% · 근거: ${esc(P.stagesPctBasis)}</small></div>` : "") : "";
       hud.hidden = false; const st = $("tagSum"); st.textContent = ageStr(m) + " 기준"; st.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
-      $("sumBody").innerHTML = (P.headline ? `<div class="row3"><b>${esc(P.headline)}</b></div>` : "") +
-        P.doing.slice(0, 5).map(x => `<div class="row3"><span>${esc(x.name)}</span><span class="pc">${esc(x.owner || "")}</span><small>${esc(x.where)}${x.next ? " → 다음: " + esc(x.next) : ""}</small></div>`).join("") +
-        ((P.upcoming || []).length ? `<div class="row3"><small>앞으로: ${P.upcoming.slice(0, 5).map(u => esc(u.what + " " + u.when)).join(" · ")}</small></div>` : "");
+      $("sumBody").innerHTML = (P.headline ? `<div class="row3"><b>${esc(P.headline)}</b></div>` : "") + stg +
+        P.doing.slice(0, 5).map(x => `<div class="row3"><span>${esc(PL(x.name))}</span><span class="pc">${esc(x.owner || "")}</span><small>${esc(PL(x.where))}${x.next ? " → 다음: " + esc(PL(x.next)) : ""}</small></div>`).join("") +
+        ((P.upcoming || []).length ? `<div class="row3"><small>앞으로: ${P.upcoming.slice(0, 5).map(u => esc(PL(u.what) + " " + u.when)).join(" · ")}</small></div>` : "");
     } else {
-      hud.hidden = true;
+      hud.hidden = true; $("stepsHud").hidden = false;
       tag.textContent = L.progressErr === "no_access" ? "권한 없음" : L.progressErr === "not_found" ? "파일 없음" : "요약 없음"; tag.className = "tag bad";
       $("apprBig").innerHTML = "?<small>건</small>";
       $("apprNote").textContent = (WHY[L.gh !== "ok" ? L.gh : L.progressErr] || "진행 요약을 읽지 못했어.") + " 채팅 결정 카드는 못 읽으니 채팅에서 확인해줘.";

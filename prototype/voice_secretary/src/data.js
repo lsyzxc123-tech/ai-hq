@@ -51,7 +51,17 @@ globalThis.VS = globalThis.VS || {};
     return (L.progress.approvals || []).filter(a => { const e = kst(a.expires); return !(e && e < now); })
       .sort((a, b) => (+a.urgency || 9) - (+b.urgency || 9) || (kst(a.expires) || 9e15) - (kst(b.expires) || 9e15));
   }
+  // 어려운 이름 앞에 쉬운 뜻을 붙인다(처음 한 번만, 이미 뜻이 붙어 있으면 그대로).
+  const GLOSS = { E4: "서버 자동 실행기 시험", C2: "격리 시험", C3: "제한 시범", C4: "전면 운영" };
+  function plain(t) {
+    t = String(t == null ? "" : t); const used = {};
+    return t.replace(/(^|[^A-Za-z0-9(])(E4|C2|C3|C4)(?![A-Za-z0-9])(?!\s*\()/g, (m, a, k) => used[k] ? m : (used[k] = 1, `${a}${GLOSS[k]}(${k})`));
+  }
+  // 문장 끝 '야' 앞에 받침이 있으면 '이야'
+  const ya = t => { t = String(t).replace(/[)\s]+$/, ""); const c = t.slice(-1).charCodeAt(0); return (c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 === 0) ? t + "야" : t + "이야"; };
+  const unparen = t => String(t || "").replace(/[()（）]/g, " ").replace(/\s+/g, " ").trim();
   VS.data = {
+    plain, unparen, ya,
     kst, approvals,
     loadLocal, local: () => L, localAgeMin, progressAgeMin,
     SRC, SAMPLE, parseRoadmap, load,

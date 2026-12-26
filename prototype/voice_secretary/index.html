@@ -141,6 +141,12 @@ main{height:100vh;grid-template-rows:minmax(0,1fr);align-items:stretch}
 .cardbtns a.off{opacity:.4;pointer-events:none}
 .newcard{animation:blink 1s infinite}
 @media (max-width:600px){.cardbox{padding:16px}.cardbox h2{font-size:22px}.cardbox dl{grid-template-columns:1fr;font-size:17px}}
+.col{scrollbar-width:thin;scrollbar-color:#2a3a6a transparent}
+.col::-webkit-scrollbar{width:6px}.col::-webkit-scrollbar-thumb{background:#2a3a6a;border-radius:6px}.col::-webkit-scrollbar-track{background:transparent}
+#jobsHud summary{cursor:pointer;list-style:none;font-size:14px;color:var(--cy)}#jobsHud summary::-webkit-details-marker{display:none}#jobsHud summary small{color:var(--dim)}
+#jobsHud[open] summary{margin-bottom:8px}
+.stg{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px}.stg span{padding:3px 10px;border-radius:99px;font-size:13px;border:1px solid #2a3a6a;color:var(--dim)}
+.stg span.done{color:var(--ok);border-color:#3df5a066}.stg span.doing{color:#04101f;background:var(--cy);border-color:var(--cy);font-weight:800}
 
 </style>
 </head>
@@ -148,16 +154,16 @@ main{height:100vh;grid-template-rows:minmax(0,1fr);align-items:stretch}
 <div class="grid-bg"></div>
 <header>
   <div class="brand"><b>天軸</b> CHEONCHUK · VOICE SECRETARY</div>
-  <div class="banner" id="banner">시제품 · 공개 로드맵 읽기 전용 · 비용 $0</div>
+  <div class="banner" id="banner">이 PC 전용 · 읽기만 · 비용 $0</div>
 </header>
 <main>
   <section class="col" aria-label="왼쪽 상태판">
     <div class="hud" id="sumHud" hidden><span class="tag" id="tagSum">요약</span><h3>지금 상황 · 최신 요약</h3><div id="sumBody"></div></div>
-    <div class="hud"><span class="tag" id="tagSteps">읽는 중</span><h3>A1 서버 이전</h3>
+    <div class="hud" id="stepsHud"><span class="tag" id="tagSteps">읽는 중</span><h3>A1 서버 이전</h3>
       <ul class="steps" id="steps"></ul>
       <div class="bar"><span id="stepbar"></span></div>
     </div>
-    <div class="hud"><span class="tag" id="tagJobs">읽는 중</span><h3>사업별 지금 위치</h3><div id="jobs"></div></div>
+    <details class="hud" id="jobsHud"><summary><span class="tag" id="tagJobs">읽는 중</span>사업별 지금 위치 <small>(눌러서 펼치기)</small></summary><div id="jobs"></div></details>
   </section>
 
   <section class="stage">
@@ -286,7 +292,17 @@ globalThis.VS = globalThis.VS || {};
     return (L.progress.approvals || []).filter(a => { const e = kst(a.expires); return !(e && e < now); })
       .sort((a, b) => (+a.urgency || 9) - (+b.urgency || 9) || (kst(a.expires) || 9e15) - (kst(b.expires) || 9e15));
   }
+  // 어려운 이름 앞에 쉬운 뜻을 붙인다(처음 한 번만, 이미 뜻이 붙어 있으면 그대로).
+  const GLOSS = { E4: "서버 자동 실행기 시험", C2: "격리 시험", C3: "제한 시범", C4: "전면 운영" };
+  function plain(t) {
+    t = String(t == null ? "" : t); const used = {};
+    return t.replace(/(^|[^A-Za-z0-9(])(E4|C2|C3|C4)(?![A-Za-z0-9])(?!\s*\()/g, (m, a, k) => used[k] ? m : (used[k] = 1, `${a}${GLOSS[k]}(${k})`));
+  }
+  // 문장 끝 '야' 앞에 받침이 있으면 '이야'
+  const ya = t => { t = String(t).replace(/[)\s]+$/, ""); const c = t.slice(-1).charCodeAt(0); return (c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 === 0) ? t + "야" : t + "이야"; };
+  const unparen = t => String(t || "").replace(/[()（）]/g, " ").replace(/\s+/g, " ").trim();
   VS.data = {
+    plain, unparen, ya,
     kst, approvals,
     loadLocal, local: () => L, localAgeMin, progressAgeMin,
     SRC, SAMPLE, parseRoadmap, load,
@@ -356,38 +372,44 @@ globalThis.VS = globalThis.VS || {};
   // 요약이 공개 로드맵보다 새것이면 요약을 먼저 쓴다.
   function progFresher() { if (!hasP()) return false; const D = VS.data.get(); const pm = VS.data.progressAgeMin(); return D.read !== "ok" || (pm != null && pm < D.ageH * 60); }
   const lsrc = () => { const L = VS.data.local(); return L && L.progress ? [{ label: "진행 요약(이 PC 조회)", asOf: L.progress.asOf, stale: (VS.data.progressAgeMin() || 0) > 360 }] : []; };
-  function mineAnswer() {
+  const PL = VS.data.plain;
+  const age1 = () => ageNote(VS.data.progressAgeMin());
+  function mineAnswer(asked) {
     const L = VS.data.local(), P = L && L.progress;
-    if (!P) return R("answer", `${CARDNOTE} 대표가 할 일 요약도 ${whyNoProgress()}. 채팅에서 결정 카드를 직접 확인해줘.`);
-    const todo = P.todo_ceo.slice(0, 3).map(x => `${cut(x.what, 50)}${x.where ? "(" + cut(x.where, 20) + ")" : ""}`);
-    const cards = P.cards.slice(0, 3).map(x => cut(x.title, 40));
-    return R("answer", (P.headline ? P.headline + " " : "") + (todo.length ? "요약에 적힌 대표가 할 일은 " + todo.join(", ") + "이야." : "요약에는 대표가 할 일이 적혀 있지 않아.") +
-      (cards.length ? " 승인 카드로는 " + cards.join(", ") + "이 적혀 있어." : "") + " " + CARDNOTE + " 승인은 채팅 카드에서만 눌러." + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
+    if (!P) return R("answer", `비공개 요약을 못 읽었어. ${whyNoProgress()}.`);
+    const todo = P.todo_ceo.slice(0, 2).map(x => PL(cut(x.what, 40)));
+    const approving = /(승인|카드|결정)/.test(asked || "");
+    return R("answer", todo.length ? `대표가 할 일은 ${todo.join(", ")}${P.todo_ceo.length > 2 ? " 등 " + P.todo_ceo.length + "건" : ""}이야. 자세한 건 오른쪽 칸을 봐.` + (approving ? " " + CARDNOTE + " 승인은 채팅 카드에서만 눌러." : "") : "요약에는 대표가 할 일이 없어." + (approving ? " " + CARDNOTE : ""), { sources: lsrc() });
   }
   // 승인 대기 카드 보여 주기: 화면이 카드를 크게 띄운다(안내만). 승인은 채팅의 진짜 카드에서만.
   function cardsAnswer() {
     const list = VS.data.approvals();
-    if (list === null) return R("answer", `${CARDNOTE} 승인 카드 요약도 ${whyNoProgress()}. 채팅에서 결정 카드를 직접 확인해줘.`);
-    if (!list.length) return R("answer", `요약에 적힌 승인 대기 카드는 없어. ${CARDNOTE} 채팅에서도 한 번 확인해줘.` + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
-    return R("show_cards", `승인 대기 카드가 ${list.length}건 요약에 있어. 급한 것부터 한 장씩 보여 줄게. 첫 번째는 ${cut(list[0].title, 40)}야. 승인은 이 화면에서 안 되고, 채팅의 진짜 카드에서만 눌러.` + ageNote(VS.data.progressAgeMin()), { cards: list, sources: lsrc() });
+    if (list === null) return R("answer", `${CARDNOTE} 승인 카드 요약도 ${whyNoProgress()}. 채팅에서 직접 확인해줘.`);
+    if (!list.length) return R("answer", `요약에 적힌 승인 대기 카드는 없어. ${CARDNOTE} 채팅에서도 한 번 확인해줘.`, { sources: lsrc() });
+    return R("show_cards", `승인 대기 카드가 ${list.length}건 있어. 급한 것부터 한 장씩 보여 줄게. 승인은 이 화면에서 안 되고 채팅의 진짜 카드에서만 눌러.`, { cards: list, sources: lsrc() });
   }
   function suggestAnswer() {
     const P = VS.data.local() && VS.data.local().progress;
-    if (!P || !(P.suggest || []).length) return R("answer", "추천 목록이 아직 없어. 지금 할 수 있는 건 서버 이전 상황, 대표가 할 일, 사업별 위치를 묻는 거야. " + (P ? "" : whyNoProgress() + "."));
-    return R("answer", "할 게 없을 때 해 볼 만한 건 " + P.suggest.slice(0, 3).map(x => cut(x.what, 50)).join(", ") + "이야." + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
+    if (!P || !(P.suggest || []).length) return R("answer", "추천 목록이 아직 없어." + (P ? "" : " " + whyNoProgress() + "."));
+    return R("answer", "할 게 없으면 " + P.suggest.slice(0, 2).map(x => PL(cut(x.what, 40))).join(", ") + " 정도가 있어.", { sources: lsrc() });
   }
-  function upcomingText(P) { return (P.upcoming || []).slice(0, 3).map(x => `${cut(x.what, 30)} ${cut(x.when, 24)}`).join(", "); }
   function serverFromProgress() {
-    const P = VS.data.local().progress, hit = P.doing.filter(x => /서버|이전|E[0-9]|C[0-9]/i.test(x.name + x.where));
+    const P = VS.data.local().progress, st = P.stages || [];
+    if (st.length) {
+      const doing = st.find(x => x.state === "doing"), done = st.filter(x => x.state === "done"), wait = st.filter(x => x.state === "wait");
+      const nm = x => (x.plain ? x.plain + "(" + x.name + ")" : PL(x.name));
+      return R("answer", `${done.length ? done.map(nm).join(", ") + " 끝, " : ""}${doing ? "지금 " + nm(doing) + (doing.note ? ", " + cut(doing.note, 30) : "") : "진행 중인 단계가 없어"}${wait.length ? ", 그다음 " + wait.map(nm).join(", ") + " 순서" : ""}야.`, { sources: lsrc() });
+    }
+    const hit = P.doing.filter(x => /서버|이전|E[0-9]|C[0-9]/i.test(x.name + x.where));
     if (!hit.length) return null;
-    const x = hit[0], up = (P.upcoming || []).find(u => /C3|이전/.test(u.what));
-    return R("answer", `최신 요약으로는 ${cut(x.name, 30)}${eun(x.name)} 지금 ${cut(x.where, 50)}, 다음은 ${cut(x.next, 50) || "적힌 게 없어"}야.` + (up ? ` ${cut(up.what, 30)}은 ${cut(up.when, 24)}이야.` : "") + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
+    const x = hit[0];
+    return R("answer", PL(`${cut(x.name, 30)}${eun(x.name)} 지금 ${cut(x.where, 40)}, 다음은 ${VS.data.ya(cut(x.next, 40) || "적힌 게 없어")}.`), { sources: lsrc() });
   }
   function workingAnswer() {
     const L = VS.data.local(), P = L && L.progress;
-    if (P && P.doing.length) return R("answer", "지금 하는 일은 " + P.doing.slice(0, 3).map(x => `${cut(x.name, 40)}: ${cut(x.where, 40)}${x.next ? ", 다음은 " + cut(x.next, 40) : ""}`).join(" / ") + "이야." + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
+    if (P && P.doing.length) return R("answer", `지금 ${P.doing.length}가지를 하고 있어. 가장 앞은 ${PL(cut(P.doing[0].name, 30))}${eun(P.doing[0].name)} ${VS.data.ya(PL(cut(P.doing[0].where, 40)))}. 나머지는 왼쪽 칸을 봐.`, { sources: lsrc() });
     const D = VS.data.get(); if (D.read !== "ok" && D.read !== "sample") return null;
-    return R("answer", "공개 로드맵 기준으로 말할게. " + D.rows.slice(0, 3).map(r => `${r[0]}${eun(r[0])} 지금 ${cut(r[2], 40)}, 다음은 ${cut(r[3], 40) || "적힌 게 없어"}`).join(". ") + ". 자세한 진행 요약: " + whyNoProgress() + "." + note(), { sources: src() });
+    return R("answer", "공개 로드맵 기준으로 말할게. " + D.rows.slice(0, 2).map(r => `${r[0]}${eun(r[0])} 지금 ${cut(r[2], 40)}`).join(". ") + "." + note(), { sources: src() });
   }
 
   function ruleBrain(text) {
@@ -397,7 +419,7 @@ globalThis.VS = globalThis.VS || {};
       return R("refuse", "그건 음성으로 못 해. 승인·삭제·결제·실행은 채팅 결정 카드에서만 받아.");
     if (/(승인|카드)/.test(t) && /(알려|보여|읽어|띄워|있어|있나|몇|뭐|할거|할것)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)) return cardsAnswer();
     if (/(더할만|할만한|추천|심심|할게없|할거없|할일없|뭐하면좋|다음에뭐|더할거)/.test(t)) return suggestAnswer();
-    if (/(승인|결정|카드|대기|할거|할일|할것|해야|뭐하면|뭘하면|내몫|숙제|할게있|내가뭐)/.test(t)) return mineAnswer();
+    if (/(승인|결정|카드|대기|할거|할일|할것|해야|뭐하면|뭘하면|내몫|숙제|할게있|내가뭐)/.test(t)) return mineAnswer(t);
     if (/(뭐하|하고있|진행중|지금.*(작업|일)|돌고|돌아가|돌려|진행돼|어떻게돼|어떻게되|뭐해)/.test(t) && !DRAFTISH.test(t)) { const a = workingAnswer(); if (a) return a; }
     const D = VS.data.get();
     const need = () => D.read === "fail" ? R("error", "공개 로드맵을 못 읽어서 답할 값이 없어. 지어내진 않을게.") : D.read === "loading" ? R("answer", "아직 읽는 중이야. 잠깐만.") : null;
@@ -528,17 +550,21 @@ globalThis.VS = globalThis.VS || {};
     const P = L.progress, m = VS.data.progressAgeMin(), hud = $("sumHud");
     if (P) {
       tag.textContent = ageStr(m) + " · " + (L.progressFrom === "file" ? "파일 요약" : "진행 요약"); tag.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
-      const ap = VS.data.approvals() || [];
+      const ap = VS.data.approvals() || [], PL = VS.data.plain, UP = VS.data.unparen;
+      const bn = $("banner"); if (!bn.classList.contains("filewarn") && !globalThis.VS_PREVIEW_SAMPLE) bn.textContent = "이 PC 전용 · 읽기만 · 비용 $0";
+      $("stepsHud").hidden = true;
       $("apprBig").innerHTML = ap.length + "<small>건 승인 카드 (요약에 적힌 것)</small>";
-      $("apprNote").innerHTML = P.todo_ceo.slice(0, 3).map(x => `<div class="row3"><span>${esc(x.what)}</span><small>${esc(x.where || "")}</small></div>`).join("") +
+      $("apprNote").innerHTML = P.todo_ceo.slice(0, 3).map(x => `<div class="row3"><span>${esc(PL(x.what))}</span><small>${esc(UP(x.where || ""))}</small></div>`).join("") +
         (ap.length ? `<div style="margin-top:8px"><button id="openCards">승인 카드 ${ap.length}건 보기</button></div>` : "") +
         "<div style='margin-top:6px'>채팅 결정 카드는 이 화면이 아직 못 읽어. 승인은 채팅 카드에서만 눌러.</div>";
+      const SG = P.stages || [];
+      const stg = SG.length ? `<div class="stg">${SG.map(x => `<span class="${x.state}" title="${esc(x.note || "")}">${esc(x.plain ? x.plain + "(" + x.name + ")" : PL(x.name))}${x.state === "done" ? " ✓" : ""}</span>`).join("")}</div>` + (P.stagesPct != null && P.stagesPctBasis ? `<div class="row3"><small>진행 ${P.stagesPct}% · 근거: ${esc(P.stagesPctBasis)}</small></div>` : "") : "";
       hud.hidden = false; const st = $("tagSum"); st.textContent = ageStr(m) + " 기준"; st.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
-      $("sumBody").innerHTML = (P.headline ? `<div class="row3"><b>${esc(P.headline)}</b></div>` : "") +
-        P.doing.slice(0, 5).map(x => `<div class="row3"><span>${esc(x.name)}</span><span class="pc">${esc(x.owner || "")}</span><small>${esc(x.where)}${x.next ? " → 다음: " + esc(x.next) : ""}</small></div>`).join("") +
-        ((P.upcoming || []).length ? `<div class="row3"><small>앞으로: ${P.upcoming.slice(0, 5).map(u => esc(u.what + " " + u.when)).join(" · ")}</small></div>` : "");
+      $("sumBody").innerHTML = (P.headline ? `<div class="row3"><b>${esc(P.headline)}</b></div>` : "") + stg +
+        P.doing.slice(0, 5).map(x => `<div class="row3"><span>${esc(PL(x.name))}</span><span class="pc">${esc(x.owner || "")}</span><small>${esc(PL(x.where))}${x.next ? " → 다음: " + esc(PL(x.next)) : ""}</small></div>`).join("") +
+        ((P.upcoming || []).length ? `<div class="row3"><small>앞으로: ${P.upcoming.slice(0, 5).map(u => esc(PL(u.what) + " " + u.when)).join(" · ")}</small></div>` : "");
     } else {
-      hud.hidden = true;
+      hud.hidden = true; $("stepsHud").hidden = false;
       tag.textContent = L.progressErr === "no_access" ? "권한 없음" : L.progressErr === "not_found" ? "파일 없음" : "요약 없음"; tag.className = "tag bad";
       $("apprBig").innerHTML = "?<small>건</small>";
       $("apprNote").textContent = (WHY[L.gh !== "ok" ? L.gh : L.progressErr] || "진행 요약을 읽지 못했어.") + " 채팅 결정 카드는 못 읽으니 채팅에서 확인해줘.";

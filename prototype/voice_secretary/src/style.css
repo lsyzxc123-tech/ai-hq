@@ -133,3 +133,9 @@ main{height:100vh;grid-template-rows:minmax(0,1fr);align-items:stretch}
 .cardbtns a.off{opacity:.4;pointer-events:none}
 .newcard{animation:blink 1s infinite}
 @media (max-width:600px){.cardbox{padding:16px}.cardbox h2{font-size:22px}.cardbox dl{grid-template-columns:1fr;font-size:17px}}
+.col{scrollbar-width:thin;scrollbar-color:#2a3a6a transparent}
+.col::-webkit-scrollbar{width:6px}.col::-webkit-scrollbar-thumb{background:#2a3a6a;border-radius:6px}.col::-webkit-scrollbar-track{background:transparent}
+#jobsHud summary{cursor:pointer;list-style:none;font-size:14px;color:var(--cy)}#jobsHud summary::-webkit-details-marker{display:none}#jobsHud summary small{color:var(--dim)}
+#jobsHud[open] summary{margin-bottom:8px}
+.stg{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px}.stg span{padding:3px 10px;border-radius:99px;font-size:13px;border:1px solid #2a3a6a;color:var(--dim)}
+.stg span.done{color:var(--ok);border-color:#3df5a066}.stg span.doing{color:#04101f;background:var(--cy);border-color:var(--cy);font-weight:800}

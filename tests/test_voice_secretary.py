@@ -101,7 +101,8 @@ class VoiceSecretaryTest(unittest.TestCase):
         o = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         for t in ("내가 해야할거", "할거 있나", "뭐 하면 돼"):
             self.assertIn("요약 할 일", o[t])
-            self.assertIn("채팅 결정 카드는 이 화면이 아직 직접 못 읽어", o[t])
+            self.assertNotIn("직접 못 읽어", o[t])  # 주의 문구는 옆 칸에 늘 있어서 매번 말하지 않는다
+            self.assertLess(len(o[t]), 90)  # 읽어 주는 말은 짧게
         self.assertIn("요약 위치", o["지금 뭐 돌고 있어"])
         self.assertIn("추천 하나", o["더 할만한거 뭐야?/"])
         self.assertIn("요약 위치", o["서버 이전 어디까지 왔어"])  # 요약이 로드맵보다 새것이면 요약 먼저
