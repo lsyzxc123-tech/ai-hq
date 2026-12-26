@@ -57,7 +57,7 @@ python tools/c2_host.py record --result <보관함>/c2/<날짜>/e-migrate-facts.
 나온 기록을 `stages.json` 각 관문 `evidence` 에 붙이고 `environments` 에 `{"<ENV>": {"fingerprint": "<지문>", "about": "..."}}` 등록. **이 PR 은 `registry/stages.json` 을 바꾸므로 서명 뒤에 올린다(서명 버전이 안 깨지게 서명 전엔 머지 X).** `hq_core/*.py`·`tools/c2_host.py` 는 안 건드림.
 
 ## 2. 대표 PC 서명 (한 세션, 명령은 줄마다)
-번호 `N` 은 0절 기준으로 이어서. 날짜는 `YYYY-MM-DD`, `until` 은 `at` 으로부터 90일 이내. `ref` = 대표가 이 승인을 말한 채팅 메시지 id(`cmsg_…`).
+번호 `N` 은 0절 기준으로 이어서(처음이면 1). **attest 는 파일마다 번호를 하나씩 쓴다**: 11개면 N~N+10 을 쓰므로 C2 단계 서명은 N+11, G-P4-AUTH 는 N+12 (예행 연습에서 확인). 날짜는 `YYYY-MM-DD`, `until` 은 `at` 으로부터 90일 이내. `ref` = 대표가 이 승인을 말한 채팅 메시지 id(`cmsg_…`).
 
 1. 결과 11개(C2 9개 + e-anchor·e-migrate-facts) attest (환경·검증 커밋·만료에 묶임):
 ```
@@ -66,12 +66,12 @@ python tools/approve.py attest --private <개인키> --seq N --env <ENV> --until
 2. C2 단계 승인(`what=C2`):
 ```
 python tools/approve.py version --what C2
-python tools/approve.py sign --private <개인키> --seq N+1 --what C2 --scope <ENV> --version <위 출력> --until <YYYY-MM-DD> --at <YYYY-MM-DD> --ref <cmsg_…> --ledger <보관함>/approvals/signed.jsonl
+python tools/approve.py sign --private <개인키> --seq N+11 --what C2 --scope <ENV> --version <위 출력> --until <YYYY-MM-DD> --at <YYYY-MM-DD> --ref <cmsg_…> --ledger <보관함>/approvals/signed.jsonl
 ```
 3. G-P4-AUTH 승인(대표가 채택 카드에 답한 뒤만, `docs/A1_REMAINING_STEPS.md` 3절):
 ```
 python tools/approve.py version --what G-P4-AUTH
-python tools/approve.py sign --private <개인키> --seq N+2 --what G-P4-AUTH --scope - --version <위 출력> --until <YYYY-MM-DD> --at <YYYY-MM-DD> --ref <cmsg_…> --ledger <보관함>/approvals/signed.jsonl
+python tools/approve.py sign --private <개인키> --seq N+12 --what G-P4-AUTH --scope - --version <위 출력> --until <YYYY-MM-DD> --at <YYYY-MM-DD> --ref <cmsg_…> --ledger <보관함>/approvals/signed.jsonl
 ```
 4. 장부 줄을 보관함에 커밋·푸시(대표 PC) → 알려 주면 Claude 가 1절 PR 을 올리고 `HQ_APPROVER_FP=7f63f7036e612efc python dashboard/gates.py` 로 C2 가 `done` 으로 읽히는지 확인.
 
@@ -83,4 +83,4 @@ python tools/approve.py sign --private <개인키> --seq N+2 --what G-P4-AUTH --
 - 결과 파일에 FAIL·NOT_RUN 이 하나라도 있으면 그 종류만 호스트 재실행 후 `--replaces` 로 대체.
 
 ## 4. 예행 연습 기록 (2026-12-26, 가상 키)
-저장소 복사본 + 가상 보관함 + 가상 서명 키 + 가상 결과 11개(도구 지문·검사 항목 구조는 실제와 같게)로 위 1·2절을 끝까지 돌렸다. 결과: `attest` 11줄 + `sign --what C2` 1줄 모두 통과, `gates.py` 가 C2 = **진입 가능·최초 실행 가능·종료 전 남음 없음**, G-P2-RESTORE·G-P2-MIGRATE 실제 PASS 로 읽음. 잡힌 함정 3개: ① `record` 출력의 바깥 `gate` 를 `evidence` 에 붙이면 명부 오류 12건 → 안쪽 `record` 만 ② 재부팅 결과의 `previous_sha256` 이 같은 관문 soak 파일 해시와 같아야 G-HOST 가 닫힘(실제 파일은 도구가 채움) ③ `approver.pub` 과 `HQ_APPROVER_FP` 가 같은 키가 아니면 서명이 하나도 안 셈. 가상 키라 NOT_RUN 인 것: 실제 대표 키 서명·실제 S3 결과 내용.
+저장소 복사본 + 가상 보관함 + 가상 서명 키 + 가상 결과 11개(도구 지문·검사 항목 구조는 실제와 같게)로 위 1·2절을 끝까지 돌렸다. 결과: `attest` 11줄 + `sign --what C2` 1줄 모두 통과, `gates.py` 가 C2 = **진입 가능·최초 실행 가능·종료 전 남음 없음**, G-P2-RESTORE·G-P2-MIGRATE 실제 PASS 로 읽음. 잡힌 함정 5개: ① `record` 출력의 바깥 `gate` 를 `evidence` 에 붙이면 명부 오류 12건 → 안쪽 `record` 만 ② 재부팅 결과의 `previous_sha256` 이 같은 관문 soak 파일 해시와 같아야 G-HOST 가 닫힘(실제 파일은 도구가 채움) ③ `approver.pub` 과 `HQ_APPROVER_FP` 가 같은 키가 아니면 서명이 하나도 안 셈. ④ G-P4-AUTH 는 서명(`--scope -`) 뒤 `stages.json` 그 관문 `evidence` 에 `{level: approval, result: PASS, commit: HEAD, env: 프로젝트 채팅, method: audit:<번호>, basis: …, verifier: user, recheck: [docs/PHASE_4_CONSOLE.md], covers: [], replaces: null}` 를 붙이면 SIGNED 로 읽힘(C3 대기 목록에서 빠짐) ⑤ attest 번호 위 설명. 가상 키라 NOT_RUN 인 것: 실제 대표 키 서명·실제 S3 결과 내용.
