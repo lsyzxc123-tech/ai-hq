@@ -223,6 +223,28 @@ class DateAnswerTest(unittest.TestCase):
             self.assertTrue(o[q][1], q)
 
 
+class DoingAnswerTest(unittest.TestCase):
+    """'어디까지 왔어' 즉답: 하는 중 항목 하나가 분명할 때만 그 줄을 그대로 읽고, 애매하면 머리로 넘긴다."""
+
+    @unittest.skipUnless(shutil.which("node"), "node 없음")
+    def test_instant_doing_or_hand_over(self):
+        js = (
+            "globalThis.window=globalThis;require('@D/src/data.js');require('@D/src/brain.js');"
+            "VS.data.set(VS.data.SAMPLE);"
+            "const P={asOf:'x',headline:'',upcoming:[],todo_ceo:[],cards:[],suggest:[],"
+            "doing:[{name:'서버 자동 실행기',where:'수리와 시험 중',next:'대표 PC 앞에서 재실행'},{name:'정식 서버 이전 예행연습',where:'서명 끝, 제한 시범 기준 준비',next:'제한 시범 시작'},{name:'비서실장 기능',where:'입구는 본사에 합쳐짐',next:''}]};"
+            "VS.data.local=()=>({progress:P,links:{},brain:false});"
+            "(async()=>{const o={};for(const t of ['서버 자동 실행기 지금 어디까지 왔어?','정식 서버 이전 예행연습 지금 어디까지 왔어?','비서실장 기능 지금 어디까지 왔어?','서버 어디까지 왔어?','서버 자동 실행기 어디까지 왔어 승인해줘','서버 자동 실행기 지워줘']){const r=await VS.brain.handle({v:1,text:t});o[t]=[r.text,/머리\(Claude\)가 꺼져/.test(r.text)]}console.log(JSON.stringify(o))})()"
+        ).replace("@D", D.as_posix())
+        o = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertIn("수리와 시험", o["서버 자동 실행기 지금 어디까지 왔어?"][0])
+        self.assertIn("서명 끝", o["정식 서버 이전 예행연습 지금 어디까지 왔어?"][0])
+        self.assertIn("입구는 본사에", o["비서실장 기능 지금 어디까지 왔어?"][0])
+        self.assertFalse(o["서버 어디까지 왔어?"][0] == "", "ambiguous must not crash")
+        for q in ("서버 자동 실행기 어디까지 왔어 승인해줘", "서버 자동 실행기 지워줘"):  # 시키는 말은 여전히 거절
+            self.assertIn("못 해", o[q][0], q)
+
+
 class BenchJudgeTest(unittest.TestCase):
     """성능 점검 판정: 애매하면 PASS 가 아니라 CHECK, 없는 숫자를 말하면 FAIL."""
 
