@@ -408,9 +408,15 @@ class ShadowRunner:
         hub = self.hub or self._open_hub()
         try:
             job = int(num)
+            # After a crash without a reboot nobody has expired the dead worker's lease yet, so the job still reads
+            # 'running'. Expire it here (only leases already past their time or whose worker is lost; the service
+            # is stopped first), which blocks the job on the unknown cost, the state settle needs.
+            hub.recover()
             st = hub.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()
-            if unit != self.policy["unit"] or st is None or st[0] not in ("blocked", "failed"):
+            if unit != self.policy["unit"] or st is None or st[0] not in ("blocked", "failed", "succeeded"):
                 raise Halt("시도 %s 의 작업이 멈춘 상태가 아님(서비스를 먼저 멈춤)" % attempt)
+            # 'succeeded' = the Hub finished the job but the COMPLETED line could not be written (disk full, ...): the
+            # attempt stays open in the ledger and only a person can close it (as FAILED: it is counted, never re-run).
             # The Hub froze the unit on the unknown cost; a shadow job runs only on the cost-0 deterministic resource, so
             # the confirmed cost is 0 (signed reconcile, audited). Reconcile first, then close the ledger: a failure in
             # between leaves the attempt open and settle can simply be run again. The job stays blocked: never re-run.
@@ -614,14 +620,25 @@ class ShadowRunner:
             self.hub.close()
 
 
+HEARTBEAT_S = 10   # one third of the Hub's worker TTL (30 s): two late beats in a row are still tolerated
+
+
+def _beat(runner):
+    # An expired worker cannot be renewed (the Hub refuses it). Never re-register it silently:
+    # that would weaken the single-executor guard. Stop and let a person restart the unit.
+    if not runner.hub.heartbeat(runner.worker):
+        raise Halt("작업자 신호가 만료됨(Hub 가 갱신을 거부) — 조용히 다시 등록하지 않음, 사람이 확인")
+
+
 def _serve(runner, interval, stop):
     runner.tick()
     while not stop():
         end = time.monotonic() + interval
+        _beat(runner)   # right after the tick: a long tick must not eat the first beat's slack
         while time.monotonic() < end and not stop():
-            time.sleep(min(30, max(0.0, end - time.monotonic())))
+            time.sleep(min(HEARTBEAT_S, max(0.0, end - time.monotonic())))
             if not stop():
-                runner.hub.heartbeat(runner.worker)
+                _beat(runner)
         if not stop():
             runner.tick()
 

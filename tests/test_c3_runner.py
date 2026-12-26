@@ -336,6 +336,51 @@ class Runs(Base):
         R._serve(r, 0, lambda: next(calls))
         self.assertEqual(r.jobs_done(), 2)
 
+    def test_serve_beats_at_most_a_third_of_the_worker_ttl(self):
+        from hq_core import queue as Q
+        self.assertLessEqual(R.HEARTBEAT_S * 3 * 1000, Q.WORKER_TTL)
+        clock = [0.0]
+        sleeps = []
+        beats = []
+
+        class Fake:
+            worker = "w"
+            policy = {"interval_s": 900}
+            class hub:
+                @staticmethod
+                def heartbeat(w):
+                    beats.append(clock[0])
+                    return True
+            def tick(self):
+                return None
+
+        def sleep(t):
+            sleeps.append(t)
+            clock[0] += t
+        with mock.patch.object(R.time, "sleep", sleep), mock.patch.object(R.time, "monotonic", lambda: clock[0]):
+            R._serve(Fake(), 900, lambda: clock[0] >= 900)
+        self.assertTrue(sleeps and max(sleeps) <= R.HEARTBEAT_S)
+        gaps = [b - a for a, b in zip([0.0] + beats, beats)]
+        self.assertLessEqual(max(gaps), R.HEARTBEAT_S)
+
+    def test_serve_halts_when_the_worker_signal_is_refused(self):
+        clock = [0.0]
+
+        class Fake:
+            worker = "w"
+            class hub:
+                @staticmethod
+                def heartbeat(w):
+                    return False
+            def tick(self):
+                return None
+
+        def sleep(t):
+            clock[0] += t
+        with mock.patch.object(R.time, "sleep", sleep), mock.patch.object(R.time, "monotonic", lambda: clock[0]):
+            with self.assertRaises(R.Halt):
+                R._serve(Fake(), 900, lambda: clock[0] > 5000)   # finite even if the guard is missing
+
     def test_reformatting_the_same_approval_does_not_reset_its_count(self):
         self.write_policy(max_jobs=1)
         self.approve()
@@ -398,6 +443,38 @@ class Runs(Base):
         self.assertEqual(r.settle(att, "로그 확인, 외부 효과 없음"), "c3s-q-1")
         self.assertEqual(r.tick().status, "REPORTED")
         self.assertEqual(F._trace(self.root)["violations"], [])
+
+    def test_settle_after_a_crash_without_reboot_expires_the_dead_lease_first(self):
+        r = self.started()
+        with mock.patch.object(R.ShadowRunner, "selfcheck", side_effect=RuntimeError("crash")):
+            with self.assertRaisesRegex(R.Halt, "UNKNOWN_OUTCOME"):
+                r.tick()
+        att = [x for x in R.ledger.read(self.root / F.LEDGER) if x["state"] == "RUNNING"][0]["attempt"]
+        # 프로세스가 아예 죽었으면 작업은 running 으로 남고 리스만 지나감(가상 서버 실험): 그 상태로 되돌림
+        r.hub.db.execute("UPDATE jobs SET state='running', worker=?, expires=1 WHERE state='blocked'", (r.worker,))
+        r.hub.db.commit()
+        with mock.patch.object(r.hub, "recover", wraps=r.hub.recover) as rec:
+            self.assertEqual(r.settle(att, "프로세스 죽음 확인, 외부 효과 없음"), "c3s-q-1")
+        self.assertTrue(rec.called)
+        self.assertEqual(r.tick().status, "REPORTED")
+
+    def test_settle_closes_an_attempt_whose_completion_line_could_not_be_written(self):
+        r = self.started()
+        real = r.glue.ledger.finish
+
+        def full_disk(task, attempt, state, *a, **kw):
+            if state == "COMPLETED":
+                raise OSError(28, "No space left on device")
+            return real(task, attempt, state, *a, **kw)
+        with mock.patch.object(r.glue.ledger, "finish", full_disk):
+            with self.assertRaisesRegex(R.Halt, "completion not recorded"):
+                r.tick()
+        att = [x for x in R.ledger.read(self.root / F.LEDGER) if x["state"] == "RUNNING"][0]["attempt"]
+        self.assertEqual(r.hub.db.execute("SELECT state FROM jobs ORDER BY id DESC").fetchone()[0], "succeeded")
+        with self.assertRaisesRegex(R.Halt, "끝나지 않은 시도"):
+            r.tick()                                                    # 사람이 닫기 전엔 새 claim 없음
+        self.assertEqual(r.settle(att, "디스크 가득 확인, 공간 확보"), "c3s-q-1")
+        self.assertEqual(r.tick().status, "REPORTED")
 
     def test_replay_is_deterministic_and_fixed(self):
         self.assertEqual(R.replay(1, 250), R.replay(1, 250))
