@@ -131,24 +131,29 @@ class VoiceSecretaryTest(unittest.TestCase):
 
 
 class BrainFindNpmTest(unittest.TestCase):
-    def test_npm_cmd_resolves_to_package_exe_only(self):
-        import importlib.util, tempfile, os
+    def _bc(self):
+        import importlib.util
         from pathlib import Path
         spec = importlib.util.spec_from_file_location("bc", str(Path(__file__).resolve().parents[1] / "prototype/voice_secretary/local/brain_cc.py"))
-        bc = importlib.util.module_from_spec(spec); spec.loader.exec_module(bc)
-        with tempfile.TemporaryDirectory() as d:
-            d = Path(d)
-            (d / "claude.cmd").write_text("@echo off")
-            old = os.environ["PATH"]; os.environ["PATH"] = str(d) + os.pathsep + old
-            try:
-                bc.shutil.which = lambda n: str(d / "claude.cmd")
-                self.assertIsNone(bc.find_claude())  # exe 없으면 .cmd 는 안 쓴다
-                ex = d / "node_modules/@anthropic-ai/claude-code/bin/claude.exe"
-                ex.parent.mkdir(parents=True); ex.write_text("x")
-                self.assertEqual(bc.find_claude(), str(ex.resolve()))
-                self.assertNotIn(".cmd", bc.find_claude())
-            finally:
-                os.environ["PATH"] = old
+        bc = importlib.util.module_from_spec(spec); spec.loader.exec_module(bc); return bc
+
+    def test_windows_layouts(self):
+        import tempfile
+        from pathlib import Path
+        bc = self._bc()
+        with tempfile.TemporaryDirectory() as t1, tempfile.TemporaryDirectory() as t2:
+            a, b = Path(t1), Path(t2)  # 서로 다른 폴더(다른 드라이브처럼)
+            for n in ("claude.cmd", "claude.ps1", "claude"):
+                (a / n).write_text("x")
+            self.assertIsNone(bc.find_claude([a], nt=True))  # 스크립트만 있으면 실행 안 함
+            ex = b / "node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+            ex.parent.mkdir(parents=True); ex.write_text("x")
+            self.assertIsNone(bc.find_claude([a], nt=True))  # 패키지는 다른 폴더라 연결 없음
+            (b / "claude.cmd").write_text("x")
+            self.assertEqual(bc.find_claude([a, b], nt=True), str(ex))  # .ps1 이 먼저 잡혀도 건너뛰고 b 의 패키지 exe
+            (a / "claude.exe").write_text("x")
+            self.assertEqual(bc.find_claude([a, b], nt=True), str(a / "claude.exe"))  # 진짜 exe 우선
+            self.assertNotIn(".cmd", bc.find_claude([b], nt=True))
 
 
 if __name__ == "__main__":

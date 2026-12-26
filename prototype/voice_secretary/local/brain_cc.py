@@ -66,20 +66,33 @@ def child_env():
 NPM_EXE = ("node_modules/@anthropic-ai/claude-code/bin/claude.exe", "node_modules/@anthropic-ai/claude-code/claude.exe")
 
 
-def find_claude():
-    """.cmd/.bat/.ps1 은 인자가 명령으로 해석될 수 있어 실행하지 않는다. 실제 claude.exe 만 쓴다.
-    npm 으로 깔린 경우 claude.cmd 옆 node_modules 안의 공식 패키지 claude.exe 를 찾고, 공식 설치 위치도 본다."""
-    p = shutil.which("claude")
-    if not p:
-        return None
-    if Path(p).suffix.lower() in (".cmd", ".bat", ".ps1"):
-        base = Path(p).resolve().parent
-        cands = [base / "claude.exe"] + [base / c for c in NPM_EXE] + [Path.home() / ".local" / "bin" / "claude.exe"]
-        for c in cands:
-            if c.is_file() and c.suffix.lower() == ".exe":
-                return str(c)
-        return None
-    return p
+def _dirs():
+    ds = [Path(x) for x in os.environ.get("PATH", "").split(os.pathsep) if x]
+    for k in ("APPDATA", "LOCALAPPDATA"):
+        if os.environ.get(k):
+            ds.append(Path(os.environ[k]) / ("npm" if k == "APPDATA" else "Programs/claude"))
+    ds.append(Path.home() / ".local" / "bin")
+    return ds
+
+
+def find_claude(dirs=None, nt=None):
+    """.cmd/.bat/.ps1·확장자 없는 스크립트는 실행하지 않는다(인자가 명령으로 해석될 수 있음). 실제 claude.exe 만 쓴다.
+    PATH 의 모든 폴더(드라이브 무관)에서 claude.exe 를, 없으면 같은 폴더의 npm 공식 패키지 안 claude.exe 를 찾는다."""
+    nt = (os.name == "nt") if nt is None else nt
+    if not nt:
+        return shutil.which("claude")
+    dirs = list(dirs) if dirs is not None else _dirs()
+    for d in dirs:
+        c = d / "claude.exe"
+        if c.is_file():
+            return str(c)
+    for d in dirs:
+        if any((d / n).exists() for n in ("claude.cmd", "claude.ps1", "claude")):
+            for rel in NPM_EXE:
+                c = d / rel
+                if c.is_file():
+                    return str(c)
+    return None
 
 
 def login_ok(exe=None):
