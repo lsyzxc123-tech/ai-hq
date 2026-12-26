@@ -29,3 +29,81 @@ DrEngine 클래스 안으로 옮기고 @unittest.expectedFailure 줄을 지운�
         self.run_fail("media", "p1b", MEDIA)        # 다른 부서가 실패한 뒤 성공 없음 → 부서 탓 금지
         self.assertNotEqual(self.blames()[-1], "UNIT")
 
+
+    # ── (이전 초안 4종, 위 r2 시험과 함께 보류) — GPT 02:00 조건. 패치 없이도 지켜져야 하는 것은 일반 시험,
+    #    패치가 있어야 통과하는 시험은 docs/proposals/pending_tests_hub_resource_outage.py.txt 에 보류. 패치는 docs/proposals/hub_resource_outage.patch ──
+    def blames(self):
+        return [r[0] for r in self.q_all("SELECT blame FROM unit_outcomes WHERE ok=0 ORDER BY id")]
+
+    def streak(self, unit):
+        r = self.q_all("SELECT consecutive FROM unit_faults WHERE unit=?", unit)
+        return r[0][0] if r else 0
+
+    def test_p2_after_recovery_success_unit_failures_are_attributed_normally(self):
+        """자원이 실제로 회복(다른 부서 성공)된 뒤의 실패는 정상적으로 그 부서 탓 — 패치가 귀책을 영영 막지 않는다."""
+        self.prove_healthy()
+        self.run_ok("media", "p2ok", MEDIA)
+        self.run_fail("securities", "p2a", AI)
+        self.run_ok("media", "p2ok2", MEDIA)        # 회복 증거
+        self.run_fail("securities", "p2b", AI)
+        self.assertEqual(self.blames()[-1], "UNIT")
+
+    def test_p3_executor_history_insufficient_stays_unknown_and_not_unit(self):
+        """증거(자원·실행기 성공 이력)가 없는 첫 실패는 UNIT 으로 단정하지 않는다."""
+        self.run_fail("media", "p3a", MEDIA)
+        self.assertNotEqual(self.blames()[-1], "UNIT")
+        self.assertEqual(self.streak("media"), 0)
+
+    def test_p4_resource_outage_leaves_department_counter_unchanged(self):
+        """증거 없는 실패(UNKNOWN)·자원 장애 실패가 이어져도 부서 장애 카운터는 오르지 않고 격리되지 않는다."""
+        for i in range(FAULT_LIMIT + 1):
+            self.run_fail("media", f"p4{i}", MEDIA)
+        self.assertEqual(self.streak("media"), 0)
+        self.assertEqual(self.state("media"), "connected")
+
+
+    # ── GPT R2 HOLD 보완: 복구 성공 뒤 정상 분류 · 실행기 근거 부족 · 부서 카운터 실제 불변 ──
+    def blames(self):
+        return [r[0] for r in self.q_all("SELECT blame FROM unit_outcomes WHERE ok=0 ORDER BY id")]
+
+    def streak(self, unit):
+        r = self.q_all("SELECT consecutive FROM unit_faults WHERE unit=?", unit)
+        return r[0][0] if r else 0
+
+    def test_r2_recovery_success_then_failure_is_attributed_to_unit(self):
+        """자원 회복(다른 부서 성공) 뒤의 실패는 정상적으로 그 부서 탓 — 패치가 귀책을 영영 막지 않는다."""
+        self.prove_healthy()
+        self.run_ok("media", "r2ok", MEDIA)
+        self.run_fail("securities", "r2a", AI)
+        self.run_ok("media", "r2ok2", MEDIA)        # 회복 증거
+        self.run_fail("securities", "r2b", AI)
+        self.assertEqual(self.blames()[-1], "UNIT")
+
+    def test_r2_executor_without_success_history_is_unknown_not_unit(self):
+        """자원은 멀쩡해도, 성공 이력이 없는 실행기의 실패는 부서 탓(UNIT)으로 단정하지 않는다."""
+        self.prove_healthy()
+        self.run_ok("media", "r2e0", MEDIA)
+        self.w = self.worker(label="w2")             # 성공 이력 없는 새 실행기
+        self.run_fail("media", "r2e1", MEDIA)
+        self.assertEqual(self.blames()[-1], "UNKNOWN")
+        self.assertEqual(self.streak("media"), 0)
+
+    def test_r2_executor_failed_for_other_unit_after_its_last_success_is_not_unit(self):
+        """같은 실행기가 다른 부서 일에서 실패한 뒤 성공이 없으면, 이어지는 실패도 부서 탓이 아니다(기존 동작, 패치가 안 건드림)."""
+        self.prove_healthy()
+        self.w = self.worker(label="w2")
+        self.run_ok("media", "r2x0", MEDIA)          # w2 성공 이력
+        self.run_fail("securities", "r2x1", AI)      # w2 가 다른 부서 일에서 실패
+        self.run_fail("media", "r2x2", MEDIA)
+        self.assertNotEqual(self.blames()[-1], "UNIT")
+
+    def test_r2_streak_counter_stays_put_when_blame_is_unknown(self):
+        """부서 연속 실패 카운터는 UNIT 귀책에서만 오른다: 미리 1로 올려 둔 뒤 UNKNOWN 실패가 이어져도 1 그대로, 격리 없음."""
+        self.prove_healthy()
+        self.run_fail("media", "r2c0", MEDIA)        # 자원·실행기 건강 → UNIT, 카운터 1
+        self.assertEqual(self.streak("media"), 1)
+        for i in range(FAULT_LIMIT + 2):             # 이후 같은 자원에서 부서가 번갈아 실패 → UNKNOWN/RESOURCE
+            unit, who = ("securities", AI) if i % 2 == 0 else ("media", MEDIA)
+            self.run_fail(unit, f"r2c{i+1}", who)
+        self.assertEqual(self.streak("media"), 1, "UNIT 이 아닌 귀책은 카운터를 올리지 않는다")
+        self.assertEqual((self.state("media"), self.state("securities")), ("connected", "connected"))
