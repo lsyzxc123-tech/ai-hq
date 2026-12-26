@@ -39,6 +39,21 @@ class FinderTests(unittest.TestCase):
         for x in c:
             self.assertNotEqual(x["gate"], "auto-run")
 
+    def test_groups_scored_separately(self):
+        rm = [{"project": "P", "stage": "S", "text": "화면 자동 알림 만들기 {3}", "weight": 3, "here": True, "doing": False},
+              {"project": "P", "stage": "T", "text": "문서 고치기", "weight": 1, "here": False, "doing": False}]
+        c, _ = repo_rank.build({"repos": [], "prs": [], "runs": [], "merged": [], "checks": {}, "todos": [], "missing": []}, NOW, 5, {}, rm)
+        g = repo_rank.groups(c, NOW)
+        self.assertEqual(g["develop_total"], 2)
+        self.assertTrue(all("owner_todo" not in x["id"] for x in g["develop"]))
+        self.assertTrue(all(x["id"].startswith("owner_todo") or not x["id"].startswith("roadmap_dev") for x in g["cleanup"]))
+        self.assertGreater(g["develop"][0]["score"], g["develop"][1]["score"])
+
+    def test_dev_score_formula_fixed(self):
+        base = {"title": "x", "gate": "pr", "dev": {"here": True, "doing": False, "weight": 3, "flow": 5}}
+        self.assertEqual(repo_rank.dev_score(base), 3 + 3 + 0 + 2)
+        self.assertEqual(repo_rank.dev_score(dict(base, gate="approval")), 6)
+
     def test_collector_is_get_only(self):
         src = (HQ / "prototype" / "finder" / "repo_collect.py").read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"-X\s*(POST|PUT|PATCH|DELETE)|--method", src, re.I))
