@@ -83,6 +83,9 @@ def build(src_root, commit, root, now=None):
 def verify(set_dir):
     """묶음 폴더를 처음부터 다시 검증. 맞으면 (매니페스트, {경로: 바이트}), 아니면 CopyError."""
     mp = os.path.join(set_dir, "MANIFEST.json")
+    for dp, _, _ in os.walk(set_dir):   # 쓰기 권한이 그룹·기타에 열려 있으면 거부(소유 계정만 쓰는 전제)
+        if os.stat(dp).st_mode & 0o022:
+            raise CopyError("묶음 폴더가 그룹·기타에게 쓰기 가능")
     try:
         man = json.loads(_read_regular(mp))
     except (ValueError, OSError) as e:
@@ -116,53 +119,94 @@ def verify(set_dir):
 
 
 def _hist(root, rec):
-    with open(os.path.join(root, "history.jsonl"), "a") as f:
-        f.write(json.dumps(rec, sort_keys=True) + "\n")
+    """감사용 덧붙이기(되돌리기 판단에는 안 씀). 줄 단위 fsync."""
+    p = os.path.join(root, "history.jsonl")
+    line = json.dumps(rec, sort_keys=True) + "\n"
+    try:
+        with open(p, "rb") as g:
+            g.seek(0, 2)
+            torn = g.tell() > 0 and (g.seek(-1, 2), g.read(1))[1] != b"\n"
+    except FileNotFoundError:
+        torn = False
+    with open(p, "a") as f:
+        if torn:
+            f.write("\n")   # 앞선 반쪽 줄이 있으면 새 줄로 분리
+        f.write(line)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _state(root):
+    """(현재, 직전) — `current` 한 줄 `<현재12> <직전12|->` 에서만 읽는다. 깨졌으면 (None, None)."""
+    try:
+        with open(os.path.join(root, "current")) as f:
+            parts = f.read().split()
+    except FileNotFoundError:
+        return None, None
+    if len(parts) == 2 and DIG12.fullmatch(parts[0]) and (parts[1] == "-" or DIG12.fullmatch(parts[1])):
+        return parts[0], (None if parts[1] == "-" else parts[1])
+    return None, None
 
 
 def current(root):
-    try:
-        with open(os.path.join(root, "current")) as f:
-            d = f.read().strip()
-    except FileNotFoundError:
-        return None
-    return d if DIG12.fullmatch(d) else None
+    return _state(root)[0]
 
 
-def _point(root, dig12):
+def _point(root, cur, prev):
     tmp = os.path.join(root, f".current.{os.getpid()}")
     with open(tmp, "w") as f:
-        f.write(dig12 + "\n")
+        f.write(f"{cur} {prev or '-'}\n")
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, os.path.join(root, "current"))
+    os.replace(tmp, os.path.join(root, "current"))   # 현재·직전을 한 번에 원자적으로 바꿈
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
-def activate(root, dig12, now=None):
-    """검증을 통과한 묶음만 활성화. 바로 앞 활성 묶음은 그대로 남아 있어 되돌릴 수 있다."""
-    if not DIG12.fullmatch(dig12):
-        raise CopyError("지문 형식")
-    verify(os.path.join(root, "sets", dig12))
-    prev = current(root)
-    if prev == dig12:
-        return prev
-    _point(root, dig12)
-    _hist(root, {"op": "activate", "to": dig12, "from": prev, "at": int(time.time() if now is None else now)})
+class _Lock:
+    def __enter__(self_):
+        import fcntl
+        self_.fd = os.open(os.path.join(self_.root, ".lock"), os.O_CREAT | os.O_RDWR, 0o644)
+        fcntl.flock(self_.fd, fcntl.LOCK_EX)
+        return self_
+
+    def __exit__(self_, *a):
+        os.close(self_.fd)
+
+
+def _lock(root):
+    l = _Lock()
+    l.root = root
+    return l
+
+
+def activate(root, digest, now=None):
+    """검증을 통과한 묶음만 활성화. `digest` = 운영자가 build 때 적어 둔 전체 64자 지문(그것과 다르면 거부).
+    바로 앞 활성 묶음은 그대로 남고 `current` 에 직전으로 같이 기록된다."""
+    if not (isinstance(digest, str) and SHA.fullmatch(digest)):
+        raise CopyError("지문은 64자 16진 전체")
+    with _lock(root):
+        man, _ = verify(os.path.join(root, "sets", digest[:12]))
+        if man["digest"] != digest:
+            raise CopyError("고정해 둔 지문과 다름")
+        prev, _p = _state(root)
+        if prev == digest[:12]:
+            return prev
+        _hist(root, {"op": "activate", "to": digest[:12], "from": prev, "at": int(time.time() if now is None else now)})
+        _point(root, digest[:12], prev)
     return prev
 
 
 def rollback(root, now=None):
-    """가장 최근 activate 의 이전 묶음으로 되돌림(그 묶음이 아직 검증을 통과해야 함). 반복 호출은 한 칸씩 더 되돌리지 않음."""
-    try:
-        with open(os.path.join(root, "history.jsonl")) as f:
-            rows = [json.loads(x) for x in f if x.strip()]
-    except FileNotFoundError:
-        raise CopyError("내역 없음")
-    cur = current(root)
-    last = next((r for r in reversed(rows) if r.get("op") == "activate" and r.get("to") == cur), None)
-    if last is None or not last.get("from"):
-        raise CopyError("되돌릴 이전 묶음 없음")
-    verify(os.path.join(root, "sets", last["from"]))
-    _point(root, last["from"])
-    _hist(root, {"op": "rollback", "to": last["from"], "from": cur, "at": int(time.time() if now is None else now)})
-    return last["from"]
+    """직전 묶음으로 되돌림(그 묶음이 아직 검증을 통과할 때만). 되돌린 뒤엔 직전 칸이 비어 한 칸 더는 안 간다."""
+    with _lock(root):
+        cur, prev = _state(root)
+        if not cur or not prev:
+            raise CopyError("되돌릴 이전 묶음 없음")
+        verify(os.path.join(root, "sets", prev))
+        _hist(root, {"op": "rollback", "to": prev, "from": cur, "at": int(time.time() if now is None else now)})
+        _point(root, prev, None)
+    return prev

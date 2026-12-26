@@ -124,12 +124,14 @@ class TestBuildVerify(Base):
 
 class TestActivate(Base):
     def test_activate_rollback_chain(self):
-        a = self.build()[:12]
-        self.assertIsNone(copyset.activate(self.root, a, now=1))
+        A = self.build()
+        a = A[:12]
+        self.assertIsNone(copyset.activate(self.root, A, now=1))
         self.assertEqual(copyset.current(self.root), a)
         self.put("ledger/shadow_equity.csv", EQ + "2026-01-06,102\n")
-        b = copyset.build(self.src, "b" * 40, self.root, now=2)[:12]
-        self.assertEqual(copyset.activate(self.root, b, now=3), a)
+        B = copyset.build(self.src, "b" * 40, self.root, now=2)
+        b = B[:12]
+        self.assertEqual(copyset.activate(self.root, B, now=3), a)
         self.assertEqual(copyset.current(self.root), b)
         self.assertEqual(copyset.rollback(self.root, now=4), a)
         self.assertEqual(copyset.current(self.root), a)
@@ -138,23 +140,26 @@ class TestActivate(Base):
         self.assertTrue(os.path.isdir(os.path.join(self.root, "sets", b)))   # 교체된 묶음은 지워지지 않음
 
     def test_activate_refuses_tampered_or_bad_digest(self):
-        a = self.build()[:12]
+        A = self.build()
+        a = A[:12]
         f = os.path.join(self.root, "sets", a, "files/ledger/shadow_book.csv")
         os.chmod(f, 0o644)
         open(f, "a").write("x")
         with self.assertRaises(copyset.CopyError):
-            copyset.activate(self.root, a)
+            copyset.activate(self.root, A)
         self.assertIsNone(copyset.current(self.root))
-        for bad in ("../x", "A" * 12, "short", a + "\n"):
+        for bad in ("../x", "A" * 12, "short", a + "\n", a, "0" * 64, A + "\n"):
             with self.assertRaises(copyset.CopyError):
                 copyset.activate(self.root, bad)
 
     def test_rollback_refuses_if_previous_tampered(self):
-        a = self.build()[:12]
-        copyset.activate(self.root, a)
+        A = self.build()
+        a = A[:12]
+        copyset.activate(self.root, A)
         self.put("ledger/shadow_equity.csv", EQ + "2026-01-06,102\n")
-        b = copyset.build(self.src, "b" * 40, self.root)[:12]
-        copyset.activate(self.root, b)
+        B = copyset.build(self.src, "b" * 40, self.root)
+        b = B[:12]
+        copyset.activate(self.root, B)
         f = os.path.join(self.root, "sets", a, "files/ledger/shadow_book.csv")
         os.chmod(f, 0o644)
         open(f, "a").write("x")
@@ -164,15 +169,114 @@ class TestActivate(Base):
 
     def test_current_file_garbage_ignored(self):
         open(os.path.join(self.root, "current"), "w").write("../../etc\n")
+        self.assertEqual(copyset._state(self.root), (None, None))
         self.assertIsNone(copyset.current(self.root))
         with self.assertRaises(copyset.CopyError):
             replay.run(self.root)
 
 
+class TestFailures(Base):
+    """독립 검토 차단 B1~B5 재현을 시험으로 고정."""
+
+    def _h(self):
+        with open(os.path.join(self.root, "history.jsonl")) as f:
+            return f.read()
+
+    def _three(self):
+        out = []
+        for i, c in enumerate(("a", "b", "c")):
+            self.put("ledger/shadow_equity.csv", EQ + f"2026-01-0{6 + i},10{i}\n")
+            out.append(copyset.build(self.src, c * 40, self.root, now=i))
+        return out
+
+    def test_b1_history_failure_never_points_to_wrong_set(self):
+        A, B, C = self._three()
+        copyset.activate(self.root, A)
+        copyset.activate(self.root, B)
+        with mock.patch.object(copyset, "_hist", side_effect=OSError(28, "ENOSPC")):
+            with self.assertRaises(OSError):
+                copyset.activate(self.root, C)
+        self.assertEqual(copyset.current(self.root), B[:12])          # 기록 실패면 교체 안 함
+        self.assertEqual(copyset.rollback(self.root), A[:12])          # 직전은 current 에 같이 있어 틀리지 않음
+
+    def test_b1_rollback_does_not_need_history(self):
+        A, B, _ = self._three()
+        copyset.activate(self.root, A)
+        copyset.activate(self.root, B)
+        os.unlink(os.path.join(self.root, "history.jsonl"))
+        self.assertEqual(copyset.rollback(self.root), A[:12])
+
+    def test_b2_broken_history_line_does_not_block(self):
+        A, B, _ = self._three()
+        copyset.activate(self.root, A)
+        with open(os.path.join(self.root, "history.jsonl"), "a") as f:
+            f.write('{"op": "activ')   # 반쪽 줄(개행 없음)
+        copyset.activate(self.root, B)
+        self.assertEqual(copyset.rollback(self.root), A[:12])
+        lines = self._h().split("\n")
+        self.assertEqual(sum(1 for x in lines if x.startswith('{"at"') and "activate" in x), 2)   # 새 기록은 별도 줄
+        self.assertEqual(sum(1 for x in lines if x.startswith('{"at"') and "rollback" in x), 1)   # 되돌리기도 감사 기록
+
+    def test_b4_result_write_failure_leaves_no_blocking_file(self):
+        os.mkdir(os.path.join(self.root, "results"))
+        A = self.build()
+        copyset.activate(self.root, A)
+        with mock.patch("hq_c3copy.replay.json.dump", side_effect=OSError(28, "ENOSPC")):
+            with self.assertRaises(OSError):
+                replay.run(self.root)
+        self.assertEqual(os.listdir(os.path.join(self.root, "results")), [])
+        self.assertEqual(replay.run(self.root)["verdict"], "CONSISTENT")   # 다시 하면 된다
+
+    def test_b5_run_only_active_set(self):
+        os.mkdir(os.path.join(self.root, "results"))
+        A, B, _ = self._three()
+        copyset.activate(self.root, A)
+        for bad in (B[:12], "../sets/" + A[:12], "x" * 12, ""):
+            with self.assertRaises(copyset.CopyError):
+                replay.run(self.root, bad)
+        self.assertEqual(os.listdir(os.path.join(self.root, "results")), [])
+
+    def test_pinned_digest_mismatch_refused(self):
+        A, B, _ = self._three()
+        with self.assertRaises(copyset.CopyError):
+            copyset.activate(self.root, B[:12] + A[12:])
+
+    def test_world_writable_set_refused(self):
+        A = self.build()
+        os.chmod(os.path.join(self.root, "sets", A[:12], "files"), 0o777)
+        with self.assertRaises(copyset.CopyError):
+            copyset.activate(self.root, A)
+
+    def test_concurrent_activate_serialized(self):
+        import threading
+        A, B, C = self._three()
+        copyset.activate(self.root, A)
+        errs = []
+
+        def go(x):
+            try:
+                copyset.activate(self.root, x)
+            except BaseException as e:
+                errs.append(e)
+        ts = [threading.Thread(target=go, args=(x,)) for x in (B, C)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(errs, [])
+        cur, prev = copyset._state(self.root)
+        self.assertIn(cur, (B[:12], C[:12]))
+        self.assertIn(prev, (B[:12], C[:12], A[:12]))
+        self.assertNotEqual(cur, prev)
+        rows = [__import__("json").loads(x) for x in self._h().split("\n") if x.startswith('{"at"')]
+        self.assertEqual(rows[-1]["to"], cur)                 # 마지막 기록 = 실제 마지막 교체
+        self.assertEqual(rows[-1]["from"], prev)
+
+
 class TestReplay(Base):
     def test_consistent_and_labelled_and_separate(self):
-        a = self.build()[:12]
-        copyset.activate(self.root, a)
+        os.mkdir(os.path.join(self.root, "results"))
+        A = self.build()
+        a = A[:12]
+        copyset.activate(self.root, A)
         with mock.patch.object(socket, "socket", side_effect=AssertionError("network")), \
                 mock.patch.object(socket, "create_connection", side_effect=AssertionError("network")):
             r = replay.run(self.root)
@@ -187,12 +291,14 @@ class TestReplay(Base):
             replay.run(self.root)
 
     def test_deterministic_digest(self):
-        a = self.build()[:12]
-        copyset.activate(self.root, a)
+        os.mkdir(os.path.join(self.root, "results"))
+        A = self.build()
+        copyset.activate(self.root, A)
         r1 = replay.run(self.root)
         other = tempfile.mkdtemp(dir=self.tmp.name)
         copyset.build(self.src, COMMIT, other, now=77)
-        copyset.activate(other, a)
+        os.mkdir(os.path.join(other, "results"))
+        copyset.activate(other, A)
         self.assertEqual(replay.run(other)["result_digest"], r1["result_digest"])
 
     def test_detects_wrong_values(self):
@@ -205,6 +311,32 @@ class TestReplay(Base):
         self.assertIn("위험액", r["mismatches"][0]["why"])
         r = replay.replay(BOOK.replace("20.0,2.0", "20.0,3.0").encode(), EQ.encode())
         self.assertIn("R 배수", r["mismatches"][0]["why"])
+
+    def test_b3_nonfinite_and_empty_never_consistent(self):
+        for book in (BOOK.replace("-100.0,-1.0", "nan,-1.0"), BOOK.replace("-100.0,-1.0", "nan,nan"),
+                     BOOK.replace("10.0,9.0,12.0,100,100.0", "nan,nan,nan,nan,nan"),
+                     BOOK.replace("-100.0,-1.0", "inf,-1.0")):
+            r = replay.replay(book.encode(), EQ.encode())
+            self.assertEqual(r["verdict"], "MISMATCH", book)
+        for eq in (b"", b"date,equity\n", b"date,equity\n2026-01-02,nan\n", b"date,equity\n2026-01-02,-5\n",
+                   b"date,equity\n2026-01-02,inf\n"):
+            self.assertEqual(replay.replay(BOOK.encode(), eq)["verdict"], "MISMATCH", eq)
+
+    def test_r5_strict_cases(self):
+        dup = BOOK + "t1,AAA,S,2026-01-01,closed,2026-01-02,10.0,9.0,12.0,100,100.0,2026-01-05,9.0,x,-100.0,-1.0\n"
+        self.assertIn("중복", replay.replay(dup.encode(), EQ.encode())["mismatches"][-1]["why"])
+        self.assertEqual(replay.replay(BOOK.replace("closed", "Closed", 1).encode(), EQ.encode())["verdict"], "MISMATCH")
+        neg = BOOK.replace("10.0,9.0,12.0,100,100.0,2026-01-05,9.0,x,-100.0,-1.0", "10.0,11.0,12.0,-100,100.0,2026-01-05,9.0,x,100.0,1.0")
+        self.assertEqual(replay.replay(neg.encode(), EQ.encode())["verdict"], "MISMATCH")
+        big = BOOK.replace("10.0,9.0,12.0,100,100.0,2026-01-05,9.0,x,-100.0,-1.0", "10.0,9.0,12.0,1000000,1000000.0,2026-01-05,9.0,x,-1000000.0,-1.0")
+        self.assertEqual(replay.replay(big.encode(), EQ.encode())["verdict"], "CONSISTENT")   # 정확히 맞으면 큰 수량도 통과
+        off = big.replace("-1000000.0,-1.0", "-999990.0,-1.0")
+        self.assertEqual(replay.replay(off.encode(), EQ.encode())["verdict"], "MISMATCH")      # 오차는 수량에 비례해 커지지 않음
+
+    def test_pending_is_skipped_unknown_status_is_not(self):
+        pend = BOOK.replace("open,2026-01-02", "pending,2026-01-02")
+        self.assertEqual(replay.replay(pend.encode(), EQ.encode())["verdict"], "CONSISTENT")
+        self.assertEqual(replay.replay(BOOK.replace("open,2026-01-02", "weird,2026-01-02").encode(), EQ.encode())["verdict"], "MISMATCH")
 
     def test_bad_shapes_do_not_pass(self):
         self.assertEqual(replay.replay(BOOK.encode(), b"date,equity\n2026-01-05,1\n2026-01-02,2\n")["verdict"], "MISMATCH")
@@ -221,7 +353,10 @@ class TestReplay(Base):
         self.assertEqual(main([]), 2)
         self.assertEqual(main(["run", self.root]), 3)
         self.assertEqual(main(["build", self.src, COMMIT, self.root]), 0)
-        dig = os.listdir(os.path.join(self.root, "sets"))[0]
+        dig = copyset._digest([{"path": e["path"], "sha256": e["sha256"], "size": e["size"]} for e in
+                               copyset.verify(os.path.join(self.root, "sets", os.listdir(os.path.join(self.root, "sets"))[0]))[0]["files"]], COMMIT)
+        os.mkdir(os.path.join(self.root, "results"))
+        self.assertEqual(main(["activate", self.root, dig[:12]]), 3)   # 64자 전체가 아니면 거부
         self.assertEqual(main(["activate", self.root, dig]), 0)
         self.assertEqual(main(["run", self.root]), 0)
         self.assertEqual(main(["run", self.root]), 3)   # 같은 묶음 결과 덮어쓰기 거부
