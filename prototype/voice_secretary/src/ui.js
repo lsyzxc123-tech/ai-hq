@@ -59,7 +59,7 @@ globalThis.VS = globalThis.VS || {};
       const SG = P.stages || [];
       const stg = SG.length ? `<div class="stg">${SG.map(x => `<span class="${x.state}" title="${esc(x.note || "")}">${esc(x.plain ? x.plain + "(" + x.name + ")" : PL(x.name))}${x.state === "done" ? " ✓" : ""}</span>`).join("")}</div>` + (P.stagesPct != null && P.stagesPctBasis ? `<div class="row3"><small>진행 ${P.stagesPct}% · 근거: ${esc(P.stagesPctBasis)}</small></div>` : "") : "";
       hud.hidden = false; const st = $("tagSum"); st.textContent = ageStr(m) + " 기준"; st.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
-      $("sumBody").innerHTML = (P.headline ? `<div class="row3"><b>${esc(P.headline)}</b></div>` : "") + stg +
+      $("sumBody").innerHTML = (L.brainNote ? `<div class="row3"><small style="color:var(--warn)">${esc(L.brainNote)}</small></div>` : "") + (P.headline ? `<div class="row3"><b>${esc(P.headline)}</b></div>` : "") + stg +
         P.doing.slice(0, 5).map(x => `<div class="row3"><span>${esc(PL(x.name))}</span><span class="pc">${esc(x.owner || "")}</span><small>${esc(PL(x.where))}${x.next ? " → 다음: " + esc(PL(x.next)) : ""}</small></div>`).join("") +
         ((P.upcoming || []).length ? `<div class="row3"><small>앞으로: ${P.upcoming.slice(0, 5).map(u => esc(PL(u.what) + " " + u.when)).join(" · ")}</small></div>` : "");
     } else {

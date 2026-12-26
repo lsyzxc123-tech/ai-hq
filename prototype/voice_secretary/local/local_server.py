@@ -167,6 +167,7 @@ class H(BaseHTTPRequestHandler):
             st = dict(state())
             st["brain"] = bool(brain_cc and brain_cc.available())
             st["askToken"] = TOKEN
+            st["brainNote"] = brain_cc.expiry_note() if st["brain"] else ""
             return self._send(200, json.dumps(st, ensure_ascii=False))
         if path == "/api/ask":
             return self._ask()
@@ -214,6 +215,8 @@ def main(argv):
     port = int(argv[0]) if argv else 8765
     srv = ThreadingHTTPServer(("127.0.0.1", port), H)
     print(f"천축 음성 비서 (이 PC 전용, 읽기 전용): http://127.0.0.1:{port}/  — 끄려면 이 창을 닫거나 Ctrl+C")
+    if brain_cc:
+        print("머리(Claude Code):", brain_cc.why())
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

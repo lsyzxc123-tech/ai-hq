@@ -8,8 +8,14 @@
 - 넘기는 자료 = 진행 요약(비공개 보관함에서 서버가 이미 읽어 거른 값) + 최근 대화 몇 줄 + 질문. 그 밖의 파일·폴더는 안 넘김.
 - 도구 전부 끔(--tools "" + --disallowedTools "*"), 슬래시 명령 끔, MCP 끔, 세션 저장 끔, 1턴만(--max-turns 1),
   빈 임시 폴더에서 실행(프로젝트 CLAUDE.md·.mcp.json 없음).
-- 종량제 키로 안 빠지게: 자식 프로세스 환경에서 ANTHROPIC_API_KEY·ANTHROPIC_AUTH_TOKEN·CLAUDE_CODE_USE_* 를 지움.
-  (--bare 는 구독 로그인을 안 쓰므로 쓰지 않음.) 저장된 API 키·apiKeyHelper 가 있는지는 대표 PC 에서 확인(카드 안내).
+- 설정 안 읽기(공식 옵션): --setting-sources project(사용자 설정의 env·apiKeyHelper·hooks 제외, 빈 폴더라 프로젝트 설정도 없음),
+  --settings 파일 {"disableAllHooks":true}, CLAUDE_CODE_DISABLE_CLAUDE_MDS=1(전역 CLAUDE.md 안 읽음). 단 관리자(managed) hooks 는 못 끔.
+- 질문·요약은 표준 입력으로만 넘김. 인자는 고정 글자와 임시 폴더 경로뿐이라 &, |, %, 따옴표가 명령으로 해석될 길이 없음.
+  Windows 에서 claude 가 .cmd/.bat 이면 쓰지 않고 claude.exe 를 찾고, 못 찾으면 머리를 켜지 않음.
+- 종량제로 안 빠지게: 자식 환경에서 ANTHROPIC_*·CLAUDE_CODE_USE_*·CLAUDE_CODE_SKIP_*_AUTH·CLAUDE_CODE_OAUTH_*·AWS_BEARER_TOKEN_BEDROCK·
+  CLAUDE_CODE_CLIENT_* 를 모두 지움. (--bare 는 구독 로그인을 안 쓰므로 쓰지 않음.)
+  켤 때와 10분마다 `claude auth status`(JSON)의 authMethod 가 "claude.ai"(구독 로그인)인지 확인하고, 아니면 머리를 끔.
+- 폭주 방지: 동시 1건(서버), 하루 100회 상한, 호출당 45초 시간 초과.
 - 요약 파일 속 글은 '자료'일 뿐 지시가 아님. 모르면 모른다고 답하게 함. 승인·실행·삭제·결제는 못 함.
 - 답은 JSON {kind: answer|draft, text, draft?} 만 받고, 그 밖의 모양·'했어' 류 주장은 버린다.
 """
@@ -20,6 +26,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 SYSTEM = (
     "너는 천축 본사의 음성 비서야. 대표가 말로 묻는 질문에 한국어 반말로 한두 문장, 최대 90자로 답해. "
@@ -29,19 +36,89 @@ SYSTEM = (
     "대표가 일을 시키는 말이면 kind 를 draft 로 하고 draft 에 {title, tasks:[{text,grade}]} 를 적어(실행은 안 됨). "
     '출력은 JSON 한 줄만: {"kind":"answer|draft","text":"...","draft":{...}}'
 )
-STRIP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+STRIP_PREFIX = ("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_OAUTH_", "CLAUDE_CODE_CLIENT_")
+STRIP_EXACT = ("AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_CODE_SIMPLE")
 CLAIMS = re.compile(r"(승인|실행|삭제|결제|배포|머지|병합)\s*(했|됐|완료|처리했|해뒀|해 뒀)")
-TIMEOUT = 60
+TIMEOUT = 45
+DAILY_CAP = 100
+_state = {"day": "", "n": 0, "auth_t": 0.0, "auth_ok": False, "exp": None}
+
+
+def child_env():
+    env = {}
+    for k, v in os.environ.items():
+        if k.startswith(STRIP_PREFIX) or k in STRIP_EXACT or (k.startswith("CLAUDE_CODE_SKIP_") and k.endswith("_AUTH")):
+            continue
+        env[k] = v
+    env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"  # 전역·프로젝트 CLAUDE.md 안 읽음
+    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    return env
+
+
+def find_claude():
+    """.cmd/.bat 은 인자가 명령으로 해석될 수 있어 쓰지 않는다. claude.exe(또는 리눅스·맥의 실행 파일)만."""
+    p = shutil.which("claude")
+    if not p:
+        return None
+    if Path(p).suffix.lower() in (".cmd", ".bat", ".ps1"):
+        for c in (Path(p).with_name("claude.exe"), Path.home() / ".local" / "bin" / "claude.exe"):
+            if c.exists():
+                return str(c)
+        return None
+    return p
+
+
+def login_ok(exe=None):
+    """구독 로그인(authMethod == claude.ai)일 때만 True. 10분 캐시."""
+    if time.time() - _state["auth_t"] < 600:
+        return _state["auth_ok"]
+    ok = False
+    try:
+        exe = exe or find_claude()
+        with tempfile.TemporaryDirectory() as cwd:
+            r = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace", env=child_env(), cwd=cwd)
+        j = json.loads(r.stdout)  # 이메일·조직 이름은 읽지도 저장하지도 않는다(필드 두 개만 씀)
+        ok = r.returncode == 0 and j.get("authMethod") == "claude.ai"
+        _state["exp"] = j.get("loginExpiresAt") if isinstance(j.get("loginExpiresAt"), str) else None
+    except Exception:
+        ok = False
+    _state["auth_t"], _state["auth_ok"] = time.time(), ok
+    return ok
+
+
+def expiry_note():
+    """로그인 끝나는 날(가장 늦은 예상)이 3일 안이면 안내 글, 아니면 ''. 날짜 말고는 아무것도 안 담는다."""
+    try:
+        from datetime import datetime, timezone
+        e = _state["exp"]
+        if not e:
+            return ""
+        d = (datetime.fromisoformat(e.replace("Z", "+00:00")) - datetime.now(timezone.utc)).days
+        if d <= 3:
+            return "Claude 로그인이 %d일 안에 끝날 수 있어. claude 에서 /login 으로 다시 로그인해줘." % max(d, 0)
+    except Exception:
+        pass
+    return ""
 
 
 def available():
-    return os.environ.get("VS_BRAIN") == "claude" and shutil.which("claude") is not None
+    return os.environ.get("VS_BRAIN") == "claude" and find_claude() is not None and login_ok()
 
 
-def build_args():
-    return ["claude", "-p", "--output-format", "json", "--tools", "", "--disallowedTools", "*",
+def why():
+    if os.environ.get("VS_BRAIN") != "claude":
+        return "꺼짐 (start_brain.bat 으로 켜면 돼)"
+    if find_claude() is None:
+        return "꺼짐: claude.exe 를 못 찾았어 (.cmd 는 안전 때문에 안 써)"
+    if not login_ok():
+        return "꺼짐: 구독 로그인(claude.ai 계정)이 아니야"
+    return "켜짐 (구독 로그인 확인됨)" + ((" · " + expiry_note()) if expiry_note() else "")
+
+
+def build_args(exe, sysfile, setfile):
+    return [exe, "-p", "--output-format", "json", "--tools", "", "--disallowedTools", "*",
             "--disable-slash-commands", "--strict-mcp-config", "--no-session-persistence",
-            "--max-turns", "1", "--system-prompt", SYSTEM]
+            "--max-turns", "1", "--setting-sources", "project", "--settings", setfile, "--system-prompt-file", sysfile]
 
 
 def build_input(question, summary, history):
@@ -74,11 +151,22 @@ def parse(out):
 
 
 def ask(question, summary, history):
-    env = {k: v for k, v in os.environ.items() if k not in STRIP_ENV}
+    day = time.strftime("%Y-%m-%d")
+    if _state["day"] != day:
+        _state["day"], _state["n"] = day, 0
+    if _state["n"] >= DAILY_CAP:
+        raise RuntimeError("daily_cap")
+    exe = find_claude()
+    if not exe or not login_ok(exe):
+        raise RuntimeError("not_subscription")
+    _state["n"] += 1
     t0 = time.time()
     with tempfile.TemporaryDirectory() as cwd:
-        r = subprocess.run(build_args(), input=build_input(question, summary, history), capture_output=True, text=True,
-                           timeout=TIMEOUT, encoding="utf-8", errors="replace", env=env, cwd=cwd)
+        sysfile, setfile = os.path.join(cwd, "sys.txt"), os.path.join(cwd, "set.json")
+        Path(sysfile).write_text(SYSTEM, encoding="utf-8")
+        Path(setfile).write_text('{"disableAllHooks": true}', encoding="utf-8")
+        r = subprocess.run(build_args(exe, sysfile, setfile), input=build_input(question, summary, history), capture_output=True, text=True,
+                           timeout=TIMEOUT, encoding="utf-8", errors="replace", env=child_env(), cwd=cwd)
     if r.returncode != 0:
         raise RuntimeError("claude_failed")
     res = parse(r.stdout)
