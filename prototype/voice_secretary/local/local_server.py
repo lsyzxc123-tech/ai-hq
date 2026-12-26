@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""대표 PC 전용 로컬 서버 (읽기 전용). 이 PC 의 gh 로그인으로 열린 PR 상태를 읽어 화면에 준다.
+"""대표 PC 전용 로컬 서버 (읽기 전용). 비공개 보관함의 진행 요약 파일 하나를 읽어 화면에 준다.
 
-- 127.0.0.1 에서만 듣는다 (밖에서 못 들어옴). Host 가 127.0.0.1/localhost 가 아니면 거절 (DNS 재바인딩 방어).
-- GET 만 받는다. 파일·저장소·원장에 아무것도 쓰지 않는다. 새 토큰을 만들지 않는다 — 이미 로그인된 gh 만 쓴다.
-- 비공개 저장소 PR 제목이 섞일 수 있다: 이 서버의 응답은 이 PC 화면에만 가고, 저장·전송·커밋하지 않는다.
-- 상태는 60초 캐시. 응답의 generatedAt 으로 화면이 '몇 분 전 자료'를 항상 보여 준다.
+- 127.0.0.1 에서만 듣는다. Host 가 127.0.0.1/localhost 가 아니면 거절 (DNS 재바인딩 방어). GET 만 받는다.
+- 이 PC 에 이미 로그인된 gh 만 쓴다 (새 토큰·권한 없음). gh 가 없거나 로그인이 안 돼 있으면 그 사실을 화면에 알리고, 화면은 공개 자료만으로 뜬다.
+- 읽는 파일은 하나: ai-hq-inbox 의 status/progress.json (고정 경로, GET). 쓰기 0, 저장 0, 요청 기록 0.
+- 비공개 내용은 이 PC 화면에만 간다. 공개 저장소·공개 페이지에 올리지 않는다.
+- 120초 캐시(백그라운드 갱신). 응답의 generatedAt·progressAsOf 로 화면이 '몇 분 전 자료'를 항상 보여 준다.
 
-실행:  python prototype/voice_secretary/local/local_server.py [포트]   → 브라우저에서 http://127.0.0.1:8765/
+실행:  python local_server.py [포트]     → 브라우저에서 http://127.0.0.1:8765/
 """
 import json
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -16,30 +19,70 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
-sys.path.insert(0, str(ROOT / "dashboard"))
-TTL = 60
-KEEP = ("repo", "number", "title", "group", "wait", "wait_label", "url")
-_cache = {"t": 0.0, "v": None}
+INDEX = HERE / "index.html" if (HERE / "index.html").exists() else HERE.parent / "index.html"
+GH_PATH = "repos/lsyzxc123-tech/ai-hq-inbox/contents/status/progress.json"  # 고정 경로 하나
+TTL = 120
+_cache = {"v": None, "t": 0.0}
 _lock = threading.Lock()
 
 
-def slim(m):
-    rows = [{k: (str(r.get(k, ""))[:100] if k == "title" else r.get(k, "")) for k in KEEP} for r in m.get("rows", [])]
-    return {"ok": True, "source": "local", "generatedAt": int(time.time() * 1000), "queueAt": m.get("at"),
-            "complete": bool(m.get("complete")), "failed": m.get("failed", []), "summary": m.get("summary", {}),
-            "waits": m.get("waits", {}), "rows": rows, "effect": "none"}
+def _gh(args, timeout=25):
+    return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
+
+
+def _s(x, n):
+    return str(x)[:n]
+
+
+def clean(j):
+    """모양 검사: 모르는 칸은 버리고 글자 수를 자른다. 틀리면 None."""
+    if not isinstance(j, dict) or j.get("v") != 1 or not isinstance(j.get("asOf"), str):
+        return None
+    def items(k, fields):
+        out = []
+        for it in (j.get(k) or [])[:12]:
+            if isinstance(it, dict):
+                out.append({f: _s(it.get(f, ""), 120) for f in fields})
+        return out
+    return {"v": 1, "asOf": _s(j["asOf"], 40), "doing": items("doing", ("name", "where", "next", "owner")),
+            "todo_ceo": items("todo_ceo", ("what", "why", "where")), "cards": items("cards", ("title", "kind"))}
+
+
+def compute():
+    out = {"source": "local", "generatedAt": int(time.time() * 1000), "gh": "ok", "progress": None, "progressErr": None}
+    if not shutil.which("gh"):
+        out["gh"] = "missing"
+        return out
+    try:
+        if _gh(["auth", "status"], 15).returncode != 0:
+            out["gh"] = "no_login"
+            return out
+        r = _gh(["api", "-H", "Accept: application/vnd.github.raw", GH_PATH])
+        if r.returncode != 0:
+            err = (r.stderr or "") + (r.stdout or "")
+            out["progressErr"] = "not_found" if "404" in err or "Not Found" in err else "read_failed"
+            return out
+        p = clean(json.loads(r.stdout))
+        if p is None:
+            out["progressErr"] = "bad_shape"
+        else:
+            out["progress"] = p
+    except Exception:
+        out["progressErr"] = "read_failed"
+    return out
 
 
 def state():
     with _lock:
-        if _cache["v"] is None or time.time() - _cache["t"] > TTL:
-            try:
-                import approval_queue  # dashboard/approval_queue.py: 읽기 전용, gh 로 열린 PR 조회
-                _cache["v"] = slim(approval_queue.model())
-            except Exception as e:  # 못 읽으면 그대로 드러낸다 (빈 목록으로 위장하지 않음)
-                _cache["v"] = {"ok": False, "source": "local", "generatedAt": int(time.time() * 1000), "error": str(e)[:120]}
-            _cache["t"] = time.time()
+        if _cache["v"] is None:
+            _cache["v"], _cache["t"] = compute(), time.time()
+        elif time.time() - _cache["t"] > TTL and not _cache.get("busy"):
+            _cache["busy"] = True
+            def bg():
+                v = compute()
+                with _lock:
+                    _cache["v"], _cache["t"], _cache["busy"] = v, time.time(), False
+            threading.Thread(target=bg, daemon=True).start()
         return _cache["v"]
 
 
@@ -65,7 +108,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(403, '{"error":"host"}')
         path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
-            return self._send(200, (HERE.parent / "index.html").read_bytes(), "text/html; charset=utf-8")
+            return self._send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
         if path == "/api/state":
             return self._send(200, json.dumps(state(), ensure_ascii=False))
         self._send(404, '{"error":"not found"}')
@@ -82,7 +125,7 @@ class H(BaseHTTPRequestHandler):
 def main(argv):
     port = int(argv[0]) if argv else 8765
     srv = ThreadingHTTPServer(("127.0.0.1", port), H)
-    print(f"천축 음성 비서 (이 PC 전용, 읽기 전용): http://127.0.0.1:{port}/  — 끄려면 Ctrl+C")
+    print(f"천축 음성 비서 (이 PC 전용, 읽기 전용): http://127.0.0.1:{port}/  — 끄려면 이 창을 닫거나 Ctrl+C")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

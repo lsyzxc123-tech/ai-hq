@@ -11,12 +11,12 @@
 `src/`(data·brain·speech·ui)를 `python build.py` 로 합쳐 `index.html` 한 장을 만든다. 말을 알아듣고 부서로 나누는 부분(brain)은 비서실장 쪽이 같은 응답 모양으로 바꿔 끼운다.
 
 ## 두 번째 모니터에 늘 켜 두기 (이 PC 전용 · 읽기 전용)
-1. PC에서 `gh auth status` 가 로그인돼 있는지 확인(새 토큰 만들지 않음, 이미 로그인된 gh만 사용).
-2. `python prototype/voice_secretary/local/local_server.py` 실행.
-3. 브라우저에서 `http://127.0.0.1:8765/` 열고 한쪽 모니터에 둔다. "내가 할 거 있어", "지금 뭐 하고 있어"를 물으면 열린 PR 상태(`dashboard/approval_queue.py` 읽기 모델)로 답한다. 값은 60초마다 갱신되고 '몇 분 전 조회'가 화면에 항상 보인다. 10분 넘으면 빨강.
-- 127.0.0.1 에서만 듣고, GET 만 받고, 쓰기 0, Host 검사. 비공개 저장소 PR 제목이 섞일 수 있어 이 PC 화면에만 가고 저장·커밋하지 않는다.
-- 한계: 스페이스(누르고 말하기)는 이 창에 포커스가 있을 때만 된다. 창이 뒤에 있으면 못 듣는다(브라우저는 전역 단축키가 없음).
-- 승인 대기 숫자는 승인 근거가 아니다. 승인은 채팅 결정 카드뿐. 말로 승인에 가까워지는 방법: `VOICE_APPROVAL_PROPOSAL.md`.
+`python make_zip.py` 가 만드는 zip(`cheonchuk/`: index.html·local_server.py·start.bat)을 대표 PC에서 풀고 `start.bat` 두 번 클릭. 파이썬·gh·gh 로그인은 .bat 가 확인해 한국어로 알려 주고, gh 가 없어도 공개 자료만으로 화면은 뜬다.
+- 로컬 서버는 127.0.0.1 에서만 듣고 GET 만 받고 쓰기 0. 비공개 보관함의 진행 요약 파일 하나(`status/progress.json`)만 이 PC 의 gh 로 읽는다(`VOICE_PROGRESS_BRIDGE.md`). 파일이 없으면 '요약 없음'이라 말하고 지어내지 않는다.
+- '내가 할 거 있어'는 채팅 결정 카드를 못 읽는다고 항상 같이 말한다. 요약 파일이 있으면 거기 적힌 것만 말한다.
+- 값 옆에 '몇 분 전'이 항상 보이고, 요약이 6시간 넘으면 '낡았을 수 있어'를 붙인다.
+- 한계: 스페이스(누르고 말하기)는 이 창에 포커스가 있을 때만 된다(브라우저에는 전역 단축키가 없다).
+- 말로 승인에 가까워지는 방법: `VOICE_APPROVAL_PROPOSAL.md`.
 
 ## PC에서 마이크까지 해 보기 (3단계)
 1. 이 파일 `prototype/voice_secretary/index.html` 을 PC에 저장(PR 화면 Files 탭 → Raw → 다른 이름으로 저장).

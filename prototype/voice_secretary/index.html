@@ -196,7 +196,7 @@ globalThis.VS = globalThis.VS || {};
 (function () {
   const SRC = "https://raw.githubusercontent.com/lsyzxc123-tech/ai-hq/main/roadmap.md";
   const SAMPLE = { asOf: "예시", steps: [["예시 1단계", "done", 100], ["예시 2단계", "now", 0], ["예시 3단계", "todo", 0]], pct: 40,
-    rows: [["예시 사업 A", 40, "예시 2단계"], ["예시 사업 B", 70, "예시 4단계"]], read: "sample", ageH: 0 };
+    rows: [["예시 사업 A", 40, "예시 2단계", "예시 다음 일"], ["예시 사업 B", 70, "예시 4단계", "예시 다음 일"]], read: "sample", ageH: 0 };
   let D = { read: "loading", steps: [], rows: [], pct: null, asOf: null, ageH: null };
 
   function parseRoadmap(md) {
@@ -213,7 +213,7 @@ globalThis.VS = globalThis.VS || {};
     const rows = [];
     for (let j = i + 2; j < L.length && L[j].startsWith("|"); j++) {
       const c = L[j].split("|").map(x => x.trim()); const p = (c[2] || "").match(/(\d+)%/);
-      if (p) rows.push([c[1], +p[1], (c[3] || "").replace(/\s*\(\d+%\)\s*$/, "")]);
+      if (p) rows.push([c[1], +p[1], (c[3] || "").replace(/\s*\(\d+%\)\s*$/, ""), (c[5] || "").replace(/\s*\(너\)\s*$/, "")]);
     }
     const doneN = steps.filter(s => s[1] === "done").length;
     return { read: "ok", asOf, ageH, steps, rows, pct: Math.round(100 * doneN / steps.length) };
@@ -229,13 +229,14 @@ globalThis.VS = globalThis.VS || {};
     if (!/^https?:$/.test(location.protocol) || !/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return null;
     try {
       const r = await fetch("/api/state", { cache: "no-store" }); const j = await r.json();
-      L = j && j.ok ? j : { ok: false, error: (j && j.error) || "읽지 못함", generatedAt: Date.now() };
-    } catch (e) { L = { ok: false, error: "로컬 서버 응답 없음", generatedAt: Date.now() }; }
+      L = j && j.source === "local" ? j : { gh: "error", progress: null, progressErr: "read_failed", generatedAt: Date.now() };
+    } catch (e) { L = { gh: "error", progress: null, progressErr: "no_server", generatedAt: Date.now() }; }
     return L;
   }
+  const progressAgeMin = () => L && L.progress && Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T")) ? Math.max(0, Math.round((Date.now() - Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T"))) / 60000)) : null;
   const localAgeMin = () => L && L.generatedAt ? Math.max(0, Math.round((Date.now() - L.generatedAt) / 60000)) : null;
   VS.data = {
-    loadLocal, local: () => L, localAgeMin,
+    loadLocal, local: () => L, localAgeMin, progressAgeMin,
     SRC, SAMPLE, parseRoadmap, load,
     get: () => D, set: x => { D = x; },
     stale: () => D.ageH != null && D.ageH > 72,
@@ -283,23 +284,34 @@ globalThis.VS = globalThis.VS || {};
       "승인 필요": risky ? [{ task: "t1", "대상": text.slice(0, 30), "등급": "S" }] : [] }, true);
   }
 
-  // 로컬 모드 답: 이 PC 의 gh 로 읽은 열린 PR 상태. 읽기 전용이며 승인·실행의 근거가 아니다.
-  function localNote(L) { const m = VS.data.localAgeMin(); return ` (이 PC에서 ${m === 0 ? "방금" : m + "분 전"} 조회한 값이야)`; }
-  function localAnswer(kind) {
-    const L = VS.data.local(); if (!L) return null;
-    if (!L.ok) return R("error", "로컬 조회가 실패했어: " + L.error + ". 값을 지어내진 않을게.");
-    const S = L.summary || {}, rows = L.rows || [];
-    const top = g => rows.filter(r => r.group === g).slice(0, 3).map(r => `${r.repo} ${r.number}번 ${r.title}`);
-    const incomplete = L.complete ? "" : " 조회가 일부 실패해서 빠진 게 있을 수 있어.";
-    if (kind === "mine") {
-      const d = S.decide || 0, u = S.unclassified || 0;
-      return R("answer", `지금 대표 결정이 필요하다고 분류된 건 ${d}건이야.` + (d ? " " + top("decide").join(", ") + "." : "") +
-        ` 승인 필요 여부를 정해야 하는 분류 안 됨은 ${u}건이야.` + (u ? " 예를 들면 " + top("unclassified").join(", ") + "." : "") +
-        " 승인은 채팅 결정 카드에서만 눌러." + incomplete + localNote(L), { sources: [{ label: "이 PC 로컬 조회", asOf: new Date(L.generatedAt).toLocaleTimeString("ko-KR"), stale: VS.data.localAgeMin() > 10 }] });
-    }
-    const w = S.working || 0, h = S.hold || 0;
-    return R("answer", `열려 있는 PR 중 수정·검증 중이 ${w}건, 선행 조건이나 동결 대기가 ${h}건이야.` + (w ? " 최근 것은 " + top("working").join(", ") + "." : "") + incomplete + localNote(L),
-      { sources: [{ label: "이 PC 로컬 조회", asOf: new Date(L.generatedAt).toLocaleTimeString("ko-KR"), stale: VS.data.localAgeMin() > 10 }] });
+  // 로컬 모드 답: 이 PC 의 진행 요약 파일(비공개 보관함 status/progress.json)을 읽은 값. 읽기 전용, 승인·실행의 근거가 아님.
+  const CARDNOTE = "채팅 결정 카드는 이 화면이 아직 직접 못 읽어.";
+  const eun = w => { const c = String(w).trim().slice(-1).charCodeAt(0); return c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 === 0 ? "는" : "은"; };
+  const cut = (x, n) => { x = String(x || "").trim(); return x.length > n ? x.slice(0, n - 1) + "…" : x; };
+  function ageNote(m) { if (m == null) return ""; const t = m < 2 ? "방금" : m < 120 ? m + "분 전" : Math.round(m / 60) + "시간 전"; return ` (요약은 ${t} 기준${m > 360 ? ", 낡았을 수 있어" : ""})`; }
+  function whyNoProgress() {
+    const L = VS.data.local();
+    if (!L) return "이 파일은 로컬 서버 없이 열려서 비공개 요약을 못 읽어";
+    if (L.gh === "missing") return "이 PC에 gh가 없어서 비공개 요약을 못 읽어";
+    if (L.gh === "no_login") return "gh 로그인이 안 돼 있어서 비공개 요약을 못 읽어";
+    if (L.progressErr === "not_found") return "진행 요약 파일이 아직 안 만들어졌어";
+    if (L.progressErr === "no_server") return "로컬 서버가 응답이 없어";
+    return "진행 요약을 읽지 못했어";
+  }
+  const lsrc = () => { const L = VS.data.local(); return L && L.progress ? [{ label: "진행 요약(이 PC 조회)", asOf: L.progress.asOf, stale: (VS.data.progressAgeMin() || 0) > 360 }] : []; };
+  function mineAnswer() {
+    const L = VS.data.local(), P = L && L.progress;
+    if (!P) return R("answer", `${CARDNOTE} 대표가 할 일 요약도 ${whyNoProgress()}. 채팅에서 결정 카드를 직접 확인해줘.`);
+    const todo = P.todo_ceo.slice(0, 3).map(x => `${cut(x.what, 50)}${x.where ? "(" + cut(x.where, 20) + ")" : ""}`);
+    const cards = P.cards.slice(0, 3).map(x => cut(x.title, 40));
+    return R("answer", (todo.length ? "요약에 적힌 대표가 할 일은 " + todo.join(", ") + "이야." : "요약에는 대표가 할 일이 적혀 있지 않아.") +
+      (cards.length ? " 승인 카드로는 " + cards.join(", ") + "이 적혀 있어." : "") + " " + CARDNOTE + " 승인은 채팅 카드에서만 눌러." + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
+  }
+  function workingAnswer() {
+    const L = VS.data.local(), P = L && L.progress;
+    if (P && P.doing.length) return R("answer", "지금 하는 일은 " + P.doing.slice(0, 3).map(x => `${cut(x.name, 40)}: ${cut(x.where, 40)}${x.next ? ", 다음은 " + cut(x.next, 40) : ""}`).join(" / ") + "이야." + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
+    const D = VS.data.get(); if (D.read !== "ok" && D.read !== "sample") return null;
+    return R("answer", "공개 로드맵 기준으로 말할게. " + D.rows.slice(0, 3).map(r => `${r[0]}${eun(r[0])} 지금 ${cut(r[2], 40)}, 다음은 ${cut(r[3], 40) || "적힌 게 없어"}`).join(". ") + ". 자세한 진행 요약: " + whyNoProgress() + "." + note(), { sources: src() });
   }
 
   function ruleBrain(text) {
@@ -307,14 +319,14 @@ globalThis.VS = globalThis.VS || {};
     if (!t) return R("error", "못 알아들었어. 다시 말해줘.");
     if (DENY.test(t) && !(/(대기|있어|있나|몇|뭐|확인|조회)/.test(t) && /(승인)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)))
       return R("refuse", "그건 음성으로 못 해. 승인·삭제·결제·실행은 채팅 결정 카드에서만 받아.");
-    if (/(승인|결정|카드|대기|할거|할일)/.test(t)) return localAnswer("mine") || R("answer", "승인 대기는 비공개 자료라 이 화면이 못 봐. 채팅 결정 카드를 확인해줘. (대표 PC에서 로컬 서버로 열면 열린 PR 상태를 읽어 줘)");
-    if (/(뭐하|하고있|진행중|지금.*(작업|일))/.test(t) && !DRAFTISH.test(t)) { const a = localAnswer("working"); if (a) return a; }
+    if (/(승인|결정|카드|대기|할거|할일)/.test(t)) return mineAnswer();
+    if (/(뭐하|하고있|진행중|지금.*(작업|일))/.test(t) && !DRAFTISH.test(t)) { const a = workingAnswer(); if (a) return a; }
     const D = VS.data.get();
     const need = () => D.read === "fail" ? R("error", "공개 로드맵을 못 읽어서 답할 값이 없어. 지어내진 않을게.") : D.read === "loading" ? R("answer", "아직 읽는 중이야. 잠깐만.") : null;
     if (/(서버|이전|A1|에이원|C2|C3|C4|어디까지)/i.test(t)) {
       const n = need(); if (n) return n;
       const done = D.steps.filter(s => s[1] === "done").map(s => s[0]), now = D.steps.find(s => s[1] === "now");
-      return R("answer", `서버 이전은 ${done.length ? done.join(", ") + " 끝, " : ""}${now ? "지금 " + now[0] + " 단계야" : "진행 중인 단계가 없어"}. 단계 기준 ${D.pct}퍼센트.` + note(), { sources: src() });
+      return R("answer", `서버 이전은 ${done.length ? done.join(", ") + " 끝, " : ""}${now ? "지금 " + now[0] + " 단계야" : "진행 중인 단계가 없어"}. 단계 기준 ${D.pct}퍼센트.` + ((D.rows.find(r => /서버 이전/.test(r[0])) || [])[3] ? " 다음은 " + cut(D.rows.find(r => /서버 이전/.test(r[0]))[3], 50) + "." : "") + note(), { sources: src() });
     }
     if (/(신호등|색|안전|괜찮|문제|경고|상태)/.test(t)) {
       const n = need();
@@ -323,7 +335,7 @@ globalThis.VS = globalThis.VS || {};
     }
     if (/(작업|일|진행|사업|뭐하|하고있|위치)/.test(t) && !DRAFTISH.test(t)) {
       const n = need(); if (n) return n;
-      return R("answer", "사업별 지금 위치는 " + D.rows.slice(0, 4).map(r => `${r[0]} ${r[1]}퍼센트`).join(", ") + "이야." + note(), { sources: src() });
+      return R("answer", "사업별 지금 위치는 " + D.rows.slice(0, 4).map(r => `${r[0]} ${r[1]}퍼센트, 지금 ${cut(r[2], 30)}`).join(". ") + "." + note(), { sources: src() });
     }
     if (/(비용|돈|예산)/.test(t)) return R("answer", "추가 비용 0원 통제가 규칙이야. 실제 사용액은 이 화면에 안 붙였어.");
     if (/(도움|뭐할수|할수있|사용법|명령)/.test(t)) return R("answer", "서버 이전, 사업별 위치, 신호등, 승인 대기 위치, 비용 규칙을 물어볼 수 있어. '…만들어줘'처럼 말하면 지시 초안까지 만들어. 승인·삭제·실행은 못 해.");
@@ -424,12 +436,20 @@ globalThis.VS = globalThis.VS || {};
   function renderLocal() {
     const L = VS.data.local(), tag = $("tagAppr");
     if (!L) return;
-    const m = VS.data.localAgeMin();
-    if (!L.ok) { tag.textContent = "로컬 조회 실패"; tag.className = "tag bad"; $("apprBig").innerHTML = "?<small>건</small>"; $("apprNote").textContent = L.error; return; }
-    const S = L.summary || {};
-    tag.textContent = (m === 0 ? "방금" : m + "분 전") + " · 이 PC 조회"; tag.className = "tag" + (m > 10 ? " bad" : " ok");
-    $("apprBig").innerHTML = (S.decide || 0) + "<small>건 대표 결정 · 분류 안 됨 " + (S.unclassified || 0) + "건</small>";
-    $("apprNote").textContent = "열린 PR 기준(수정·검증 중 " + (S.working || 0) + "건). 이 숫자는 승인 근거가 아니야. 승인은 채팅 결정 카드에서만." + (L.complete ? "" : " 일부 조회 실패.");
+    const P = L.progress, m = VS.data.progressAgeMin();
+    if (P) {
+      const t = m == null ? "시각 모름" : m < 2 ? "방금" : m < 120 ? m + "분 전" : Math.round(m / 60) + "시간 전";
+      tag.textContent = t + " · 진행 요약"; tag.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
+      $("apprBig").innerHTML = P.todo_ceo.length + "<small>건 대표가 할 것 (요약에 적힌 것)</small>";
+      $("apprNote").textContent = "채팅 결정 카드는 이 화면이 아직 못 읽어. 승인은 채팅 카드에서만 눌러.";
+    } else {
+      tag.textContent = "요약 없음"; tag.className = "tag bad";
+      $("apprBig").innerHTML = "?<small>건</small>";
+      $("apprNote").textContent = L.gh === "missing" ? "이 PC에 gh가 없어 비공개 요약을 못 읽어. 공개 자료만 보여 줘. 채팅 결정 카드는 못 읽어."
+        : L.gh === "no_login" ? "gh 로그인이 안 돼 있어 비공개 요약을 못 읽어. 공개 자료만 보여 줘. 채팅 결정 카드는 못 읽어."
+        : L.progressErr === "not_found" ? "진행 요약 파일이 아직 없어. 채팅 결정 카드는 못 읽으니 채팅에서 확인해줘."
+        : "진행 요약을 읽지 못했어. 채팅 결정 카드는 못 읽으니 채팅에서 확인해줘.";
+    }
   }
   setInterval(renderLocal, 15000);
 

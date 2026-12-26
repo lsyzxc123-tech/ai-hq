@@ -39,12 +39,20 @@ globalThis.VS = globalThis.VS || {};
   function renderLocal() {
     const L = VS.data.local(), tag = $("tagAppr");
     if (!L) return;
-    const m = VS.data.localAgeMin();
-    if (!L.ok) { tag.textContent = "로컬 조회 실패"; tag.className = "tag bad"; $("apprBig").innerHTML = "?<small>건</small>"; $("apprNote").textContent = L.error; return; }
-    const S = L.summary || {};
-    tag.textContent = (m === 0 ? "방금" : m + "분 전") + " · 이 PC 조회"; tag.className = "tag" + (m > 10 ? " bad" : " ok");
-    $("apprBig").innerHTML = (S.decide || 0) + "<small>건 대표 결정 · 분류 안 됨 " + (S.unclassified || 0) + "건</small>";
-    $("apprNote").textContent = "열린 PR 기준(수정·검증 중 " + (S.working || 0) + "건). 이 숫자는 승인 근거가 아니야. 승인은 채팅 결정 카드에서만." + (L.complete ? "" : " 일부 조회 실패.");
+    const P = L.progress, m = VS.data.progressAgeMin();
+    if (P) {
+      const t = m == null ? "시각 모름" : m < 2 ? "방금" : m < 120 ? m + "분 전" : Math.round(m / 60) + "시간 전";
+      tag.textContent = t + " · 진행 요약"; tag.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
+      $("apprBig").innerHTML = P.todo_ceo.length + "<small>건 대표가 할 것 (요약에 적힌 것)</small>";
+      $("apprNote").textContent = "채팅 결정 카드는 이 화면이 아직 못 읽어. 승인은 채팅 카드에서만 눌러.";
+    } else {
+      tag.textContent = "요약 없음"; tag.className = "tag bad";
+      $("apprBig").innerHTML = "?<small>건</small>";
+      $("apprNote").textContent = L.gh === "missing" ? "이 PC에 gh가 없어 비공개 요약을 못 읽어. 공개 자료만 보여 줘. 채팅 결정 카드는 못 읽어."
+        : L.gh === "no_login" ? "gh 로그인이 안 돼 있어 비공개 요약을 못 읽어. 공개 자료만 보여 줘. 채팅 결정 카드는 못 읽어."
+        : L.progressErr === "not_found" ? "진행 요약 파일이 아직 없어. 채팅 결정 카드는 못 읽으니 채팅에서 확인해줘."
+        : "진행 요약을 읽지 못했어. 채팅 결정 카드는 못 읽으니 채팅에서 확인해줘.";
+    }
   }
   setInterval(renderLocal, 15000);
 

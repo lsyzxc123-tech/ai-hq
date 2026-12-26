@@ -4,7 +4,7 @@ globalThis.VS = globalThis.VS || {};
 (function () {
   const SRC = "https://raw.githubusercontent.com/lsyzxc123-tech/ai-hq/main/roadmap.md";
   const SAMPLE = { asOf: "예시", steps: [["예시 1단계", "done", 100], ["예시 2단계", "now", 0], ["예시 3단계", "todo", 0]], pct: 40,
-    rows: [["예시 사업 A", 40, "예시 2단계"], ["예시 사업 B", 70, "예시 4단계"]], read: "sample", ageH: 0 };
+    rows: [["예시 사업 A", 40, "예시 2단계", "예시 다음 일"], ["예시 사업 B", 70, "예시 4단계", "예시 다음 일"]], read: "sample", ageH: 0 };
   let D = { read: "loading", steps: [], rows: [], pct: null, asOf: null, ageH: null };
 
   function parseRoadmap(md) {
@@ -21,7 +21,7 @@ globalThis.VS = globalThis.VS || {};
     const rows = [];
     for (let j = i + 2; j < L.length && L[j].startsWith("|"); j++) {
       const c = L[j].split("|").map(x => x.trim()); const p = (c[2] || "").match(/(\d+)%/);
-      if (p) rows.push([c[1], +p[1], (c[3] || "").replace(/\s*\(\d+%\)\s*$/, "")]);
+      if (p) rows.push([c[1], +p[1], (c[3] || "").replace(/\s*\(\d+%\)\s*$/, ""), (c[5] || "").replace(/\s*\(너\)\s*$/, "")]);
     }
     const doneN = steps.filter(s => s[1] === "done").length;
     return { read: "ok", asOf, ageH, steps, rows, pct: Math.round(100 * doneN / steps.length) };
@@ -37,13 +37,14 @@ globalThis.VS = globalThis.VS || {};
     if (!/^https?:$/.test(location.protocol) || !/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return null;
     try {
       const r = await fetch("/api/state", { cache: "no-store" }); const j = await r.json();
-      L = j && j.ok ? j : { ok: false, error: (j && j.error) || "읽지 못함", generatedAt: Date.now() };
-    } catch (e) { L = { ok: false, error: "로컬 서버 응답 없음", generatedAt: Date.now() }; }
+      L = j && j.source === "local" ? j : { gh: "error", progress: null, progressErr: "read_failed", generatedAt: Date.now() };
+    } catch (e) { L = { gh: "error", progress: null, progressErr: "no_server", generatedAt: Date.now() }; }
     return L;
   }
+  const progressAgeMin = () => L && L.progress && Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T")) ? Math.max(0, Math.round((Date.now() - Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T"))) / 60000)) : null;
   const localAgeMin = () => L && L.generatedAt ? Math.max(0, Math.round((Date.now() - L.generatedAt) / 60000)) : null;
   VS.data = {
-    loadLocal, local: () => L, localAgeMin,
+    loadLocal, local: () => L, localAgeMin, progressAgeMin,
     SRC, SAMPLE, parseRoadmap, load,
     get: () => D, set: x => { D = x; },
     stale: () => D.ageH != null && D.ageH > 72,

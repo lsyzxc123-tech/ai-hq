@@ -55,9 +55,35 @@ class VoiceSecretaryTest(unittest.TestCase):
         srv = (D / "local" / "local_server.py").read_text(encoding="utf-8")
         self.assertIn('("127.0.0.1", port)', srv)
         self.assertIn("_host_ok", srv)
-        for bad in ("open(", "write_text(", "subprocess", "os.system", "Access-Control-Allow-Origin", "0.0.0.0"):
+        for bad in ("open(", "write_text(", "write_bytes(", "os.system", "shell=True", "Access-Control-Allow-Origin", "0.0.0.0", "dashboard", "approval_queue"):
             self.assertNotIn(bad, srv, bad)
         self.assertIn("do_POST = do_PUT = do_DELETE", srv)
+        # gh 는 고정 인자로만: 로그인 확인 + 파일 하나 GET
+        self.assertEqual(srv.count("_gh("), 3)  # 정의 1 + 호출 2
+        self.assertIn("ai-hq-inbox/contents/status/progress.json", srv)
+        self.assertNotIn("-X", srv)
+
+    def test_bat_checks_and_stays_local(self):
+        bat = (D / "local" / "start.bat").read_bytes().decode("utf-8")
+        for need in ("py -3", "python --version", "where gh", "gh auth status", "127.0.0.1", "local_server.py"):
+            self.assertIn(need, bat)
+        for bad in ("powershell", "curl", "reg add", "del ", "rmdir", "format", "schtasks", "netsh", "0.0.0.0"):
+            self.assertNotIn(bad, bat.lower(), bad)
+        self.assertIn("\r\n", bat)
+
+    def test_zip_contents(self):
+        import tempfile
+        import zipfile
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "t.zip"
+            subprocess.run(["python3", str(D / "make_zip.py"), str(out)], check=True, capture_output=True)
+            names = sorted(zipfile.ZipFile(out).namelist())
+        self.assertEqual(names, ["cheonchuk/READ_ME_읽어보기.txt", "cheonchuk/index.html", "cheonchuk/local_server.py", "cheonchuk/start.bat"])
+
+    def test_never_claims_zero_cards(self):
+        brain = (D / "src" / "brain.js").read_text(encoding="utf-8")
+        self.assertIn("채팅 결정 카드는 이 화면이 아직 직접 못 읽어", brain)
+        self.assertNotIn("0건", brain)
 
     @unittest.skipUnless(shutil.which("node"), "node 없음")
     def test_brain_contract_in_node(self):
