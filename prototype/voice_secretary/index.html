@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>천축 음성 비서 시제품 (예시 자료)</title>
-<meta name="claude:search" content="천축(CHEONCHUK) 음성 비서 화면 시제품. 가운데 캐릭터 축이가 대기·듣는 중·생각 중·답하는 중·경고 상태로 표정이 바뀌고, 양옆 HUD 상태판(서버 이전·진행 작업·승인 대기·신호등)이 있다. 글자나 음성으로 묻는 SF 계기판 스타일 AI 비서 대시보드. 모든 값은 예시 자료.">
+<title>천축 음성 비서 시제품</title>
+<meta name="claude:search" content="천축(CHEONCHUK) 음성 비서 화면 시제품. 가운데 캐릭터 축이가 대기·듣는 중·생각 중·답하는 중·경고 상태로 표정이 바뀌고, 양옆 HUD 상태판(서버 이전·진행 작업·승인 대기·신호등)이 있다. 글자나 음성으로 묻는 SF 계기판 스타일 AI 비서 대시보드. 값은 공개 로드맵에서 읽고, 못 읽으면 예시 자료로 표시한다.">
 <style>
 :root{--bg:#070b1a;--ink:#e8f1ff;--dim:#7f93b8;--line:#1f2d52;--cy:#4de2ff;--vi:#8d6bff;--ok:#3df5a0;--warn:#ffc83d;--bad:#ff4d6d;--accent:var(--cy)}
 *{box-sizing:border-box;margin:0}
@@ -36,7 +36,7 @@ main{height:100%;display:grid;grid-template-columns:minmax(250px,1fr) minmax(360
 .stage{display:flex;flex-direction:column;align-items:center;gap:6px;position:relative}
 .state-tag{font-size:13px;letter-spacing:.5em;color:var(--accent);padding-left:.5em;font-weight:700;text-shadow:0 0 14px var(--accent);transition:.3s}
 .state-sub{color:var(--dim);font-size:13px;min-height:20px}
-svg#bot{width:min(46vh,440px);height:auto;overflow:visible;filter:drop-shadow(0 0 40px color-mix(in srgb,var(--accent) 45%,transparent));transition:filter .4s}
+svg#bot{width:min(50vh,500px);height:auto;overflow:visible;filter:drop-shadow(0 0 40px color-mix(in srgb,var(--accent) 45%,transparent));transition:filter .4s}
 .reply{min-height:76px;max-width:470px;text-align:center;font-size:17px;padding:10px 18px;border-radius:14px;background:#ffffff0a;border:1px solid #ffffff14}
 .reply.empty{color:var(--dim);font-size:14px}
 .ask{display:flex;gap:8px;width:min(470px,100%)}
@@ -50,6 +50,9 @@ button{font:inherit;color:var(--ink);background:#0c1430;border:1px solid var(--l
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.chips button{padding:4px 10px;font-size:12px;border-radius:99px;color:var(--dim)}
 footer{position:fixed;left:0;right:0;bottom:6px;text-align:center;font-size:11px;color:#5d6f95}
 /* character */
+#bot .hudring{transform-origin:200px 230px;animation:spin 22s linear infinite}
+#bot .hudring .rev{transform-origin:200px 230px;animation:spin 14s linear infinite reverse}
+body[data-state=listening] #bot .hudring{animation-duration:6s}body[data-state=thinking] #bot .hudring{animation-duration:3s}body[data-state=alert] #bot .hudring{animation-duration:2s}
 #bot .ring{transform-origin:200px 220px;animation:spin 14s linear infinite}
 #bot .body{transform-origin:200px 230px;animation:breathe 4s ease-in-out infinite}
 #bot .eye{transform-box:fill-box;transform-origin:center;animation:eyeblink 5s infinite}
@@ -82,27 +85,48 @@ body[data-state=alert] #bot .eye{animation:none}
 body[data-state=alert] #mouth{d:path("M180 278 Q200 260 220 278")}
 @media (max-width:900px){main{grid-template-columns:1fr;overflow:auto;height:auto;padding-top:70px}body{overflow:auto}.stage{order:-1}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+
+.aura{position:absolute;left:50%;top:44%;width:min(62vh,560px);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--accent) 38%,transparent) 0%,transparent 66%);animation:aura 4s ease-in-out infinite;pointer-events:none;z-index:0;transition:background .4s}
+@keyframes aura{50%{transform:translate(-50%,-50%) scale(1.12);opacity:.75}}
+.stage>*{position:relative;z-index:1}.stage>.aura{position:absolute}
+.botwrap{perspective:900px;display:flex;justify-content:center}
+svg#bot{transform:rotateY(var(--ry,0deg)) rotateX(var(--rx,0deg));transition:transform .15s}
+.floor{width:min(50vh,470px);height:34px;margin-top:-26px;position:relative}
+.floor i{position:absolute;left:50%;top:50%;border:2px solid var(--accent);border-radius:50%;transform:translate(-50%,-50%);opacity:.55;box-shadow:0 0 14px var(--accent)}
+.floor i:nth-child(1){width:50%;height:44%}.floor i:nth-child(2){width:74%;height:66%;opacity:.35}.floor i:nth-child(3){width:98%;height:90%;opacity:.18}
+.eq{display:flex;gap:4px;align-items:flex-end;height:30px;margin-top:2px;opacity:0;transition:opacity .3s}
+body[data-state=listening] .eq,body[data-state=speaking] .eq{opacity:1}
+.eq b{width:5px;height:6px;border-radius:3px;background:var(--accent);box-shadow:0 0 8px var(--accent);animation:eq .7s ease-in-out infinite alternate}
+@keyframes eq{to{height:30px}}
+.spark{position:absolute;width:4px;height:4px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent);opacity:0;animation:rise 7s linear infinite;z-index:0}
+@keyframes rise{0%{transform:translateY(0);opacity:0}15%{opacity:.8}100%{transform:translateY(-300px);opacity:0}}
+.tag.bad{color:var(--bad);border-color:#ff4d6d66}.tag.ok{color:var(--ok);border-color:#3df5a055}
+.light.gray .dot{--c:#5d6f95;animation:none}
+.row3{display:grid;grid-template-columns:1fr auto;gap:2px 10px;font-size:13px;padding:5px 0;border-bottom:1px dashed #ffffff14}.row3 small{color:var(--dim);grid-column:1/-1}
+.pc{color:var(--cy);font-weight:700}
+.scan{fill:none;stroke:#4de2ff;stroke-opacity:.05}
+@media (max-width:900px){header{position:static;flex-direction:column;align-items:flex-start;gap:8px;padding:14px 18px 0}.brand{letter-spacing:.2em;font-size:12px}.banner{font-size:11px}footer{position:static;padding:14px 12px}.ask button{white-space:nowrap}main{padding-top:6px}svg#bot{width:min(70vw,340px)}.aura{width:90vw}.floor{width:min(70vw,320px)}}
 </style>
 </head>
 <body data-state="idle">
 <div class="grid-bg"></div>
 <header>
   <div class="brand"><b>天軸</b> CHEONCHUK · VOICE SECRETARY</div>
-  <div class="banner">시제품 · 예시 자료 · 실제 상태 연결 0 · 비용 $0</div>
+  <div class="banner" id="banner">시제품 · 공개 로드맵 읽기 전용 · 비용 $0</div>
 </header>
 <main>
   <section class="col" aria-label="왼쪽 상태판">
-    <div class="hud"><span class="tag">예시</span><h3>A1 서버 이전</h3>
+    <div class="hud"><span class="tag" id="tagSteps">읽는 중</span><h3>A1 서버 이전</h3>
       <ul class="steps" id="steps"></ul>
       <div class="bar"><span id="stepbar"></span></div>
     </div>
-    <div class="hud"><span class="tag">예시</span><h3>진행 중 작업</h3><div id="jobs"></div></div>
+    <div class="hud"><span class="tag" id="tagJobs">읽는 중</span><h3>사업별 지금 위치</h3><div id="jobs"></div></div>
   </section>
 
   <section class="stage">
     <div class="state-tag" id="stateTag">STANDBY</div>
     <div class="state-sub" id="stateSub">대기 중</div>
-    <svg id="bot" viewBox="0 0 400 440" role="img" aria-label="천축 비서 캐릭터 축이">
+    <div class="aura"></div><div class="botwrap"><svg id="bot" viewBox="0 0 400 440" role="img" aria-label="천축 비서 캐릭터 축이">
       <defs>
         <radialGradient id="gb" cx="38%" cy="30%" r="80%"><stop offset="0" stop-color="#9ff3ff"/><stop offset=".45" stop-color="#4f8bff"/><stop offset="1" stop-color="#5b2fd6"/></radialGradient>
         <radialGradient id="gf" cx="50%" cy="40%" r="70%"><stop offset="0" stop-color="#0b1431"/><stop offset="1" stop-color="#050a1e"/></radialGradient>
@@ -111,15 +135,19 @@ body[data-state=alert] #mouth{d:path("M180 278 Q200 260 220 278")}
       <ellipse cx="200" cy="415" rx="90" ry="12" fill="#000" opacity=".4"/>
       <circle class="glowring" cx="200" cy="230" r="120" fill="none" stroke="var(--accent)" stroke-width="3"/>
       <circle class="glowring b" cx="200" cy="230" r="120" fill="none" stroke="var(--accent)" stroke-width="3"/>
+      <g class="hudring"><circle cx="200" cy="230" r="176" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="90 30 14 30" opacity=".75"/><circle cx="200" cy="230" r="160" fill="none" stroke="var(--vi)" stroke-width="2" stroke-dasharray="4 10" opacity=".6" class="rev"/><circle cx="200" cy="230" r="190" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="2 22" opacity=".5"/></g>
       <g class="shakeg"><g class="body">
         <!-- 축: 위아래로 뚫린 막대 + 위 다이아 -->
         <line x1="200" y1="60" x2="200" y2="120" stroke="url(#gr)" stroke-width="5" stroke-linecap="round"/>
         <path d="M200 30 L214 52 L200 74 L186 52Z" fill="var(--accent)" stroke="#fff8" stroke-width="2"/>
         <!-- 몸 -->
         <ellipse cx="200" cy="235" rx="128" ry="118" fill="url(#gb)"/>
+        <ellipse cx="200" cy="235" rx="127" ry="117" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="3"/>
+        <path d="M92 270 Q120 345 200 352 Q290 350 318 270 Q300 330 200 336 Q120 332 92 270Z" fill="#1a0a5a" opacity=".45"/>
         <ellipse cx="150" cy="170" rx="46" ry="22" fill="#fff" opacity=".22" transform="rotate(-24 150 170)"/>
         <!-- 얼굴 화면 -->
         <rect x="108" y="170" width="184" height="116" rx="52" fill="url(#gf)" stroke="#ffffff30" stroke-width="2"/>
+        <g class="scan"><path d="M120 190H280M114 206H286M114 222H286M114 238H286M114 254H286M120 270H280"/></g>
         <!-- 눈 -->
         <g class="eye"><ellipse cx="160" cy="226" rx="21" ry="26" fill="#eaf8ff"/><g class="pupil"><ellipse cx="160" cy="228" rx="12" ry="16" fill="var(--accent)"/><circle class="eyeshine" cx="155" cy="220" r="4.5" fill="#fff"/></g></g>
         <g class="eye"><ellipse cx="240" cy="226" rx="21" ry="26" fill="#eaf8ff"/><g class="pupil"><ellipse cx="240" cy="228" rx="12" ry="16" fill="var(--accent)"/><circle class="eyeshine" cx="235" cy="220" r="4.5" fill="#fff"/></g></g>
@@ -134,73 +162,117 @@ body[data-state=alert] #mouth{d:path("M180 278 Q200 260 220 278")}
       <!-- 축 고리 -->
       <g class="ring"><ellipse cx="200" cy="230" rx="172" ry="46" fill="none" stroke="url(#gr)" stroke-width="3" opacity=".85" transform="rotate(-18 200 230)"/>
         <circle cx="30" cy="253" r="7" fill="var(--accent)"/></g>
-    </svg>
+    </svg></div><div class="floor"><i></i><i></i><i></i></div>
+    <div class="eq" id="eq"></div>
     <div class="reply empty" id="reply" aria-live="polite">버튼을 누르고 말하거나, 아래에 글자로 물어봐.</div>
     <div class="ask"><input id="q" placeholder="예: 서버 이전 어디까지 왔어?" autocomplete="off"><button id="send">묻기</button></div>
     <button class="ptt" id="ptt" disabled aria-label="누르고 말하기">TALK</button>
-    <div class="state-sub" id="pttHint">음성 인식이 꺼져 있어. 오른쪽에서 켜면 쓸 수 있어 (스페이스 누르고 있기도 같음)</div>
+    <div class="state-sub" id="pttHint">음성 인식이 꺼져 있어. 음성 인식 스위치를 켜면 쓸 수 있어 (스페이스 누르고 있기도 같음)</div>
   </section>
 
   <section class="col" aria-label="오른쪽 상태판">
-    <div class="hud"><span class="tag">예시</span><h3>승인 대기</h3>
-      <div class="big" id="apprCount">0<small>건</small></div><div id="apprList"></div>
-      <div style="font-size:12px;color:var(--dim);margin-top:8px">승인은 채팅 결정 카드에서만. 여기선 못 눌러.</div></div>
-    <div class="hud"><span class="tag">예시</span><h3>신호등</h3><div class="lights" id="lights"></div></div>
+    <div class="hud"><span class="tag">비공개 · 못 봄</span><h3>승인 대기</h3>
+      <div class="big">?<small>건</small></div>
+      <div style="font-size:12px;color:var(--dim);margin-top:8px">승인 대기는 비공개 자료라 이 화면이 못 읽어. 채팅 결정 카드에서 확인하고, 승인도 거기서만 눌러.</div></div>
+    <div class="hud"><span class="tag" id="tagLights">읽는 중</span><h3>신호등</h3><div class="lights" id="lights"></div></div>
     <div class="hud privacy"><h3>음성 · 개인정보</h3>
       <label><input type="checkbox" id="micSwitch"><span><b>음성 인식 켜기</b> (기본 꺼짐)<br>켜면 말소리가 <b>브라우저 회사 서버</b>(Chrome은 Google)로 전송될 수 있어. 이 페이지는 소리를 저장·전송하지 않아. 끄면 글자 입력만 써.</span></label>
       <div style="margin-top:8px" id="privNote">답 읽어주기(TTS)는 이 기기 목소리만 골라 써. 없으면 소리 없이 글자로만 답해.</div>
       <div class="chips" id="chips"></div></div>
   </section>
 </main>
-<footer>음성으로 승인·삭제·결제·실행은 못 해 · 네트워크 호출 0 · 데이터는 이 파일 안의 예시 스냅샷(2026-12-26 18:55 KST 기준, 손으로 옮김)</footer>
+<footer id="foot">음성으로 승인·삭제·결제·실행은 못 해 · 읽는 건 공개 로드맵 1개(GET만, 쓰기 0) · 소리는 이 페이지가 전송하지 않음</footer>
 
 <script>
 "use strict";
-// ── 예시 스냅샷: 실제 연결 아님. 손으로 옮긴 값이라 낡을 수 있음 ──
-const SNAP={asOf:"2026-12-26 18:55 KST",
- steps:[["C2 격리 시험","done"],["C3 제한 시범 · 진입 관문","now"],["C4 전면 운영","todo"]],
- pct:33,
- jobs:[["C3 진입 관문 E2CHK","대기"],["그림자 실행기 준비","진행"],["PTA 01-07 판정 집계","자동"]],
- approvals:["E3 실행 (대표 카드 승인 뒤)","E4 별도 승인 카드 (미승인)"],
- lights:[["보안",'#3df5a0'],["비용",'#3df5a0'],["서버",'#ffc83d'],["동결",'#ffc83d']]};
+// ── 자료: 공개 저장소 로드맵(읽기 전용 GET 1회). 못 읽거나 낡으면 화면에 그대로 표시 ──
+const SRC="https://raw.githubusercontent.com/lsyzxc123-tech/ai-hq/main/roadmap.md";
+const SAMPLE={asOf:"예시",steps:[["예시 1단계","done"],["예시 2단계","now"],["예시 3단계","todo"]],pct:40,rows:[["예시 사업 A",40,"예시 2단계"],["예시 사업 B",70,"예시 4단계"]],read:"sample",ageH:0};
+let D={read:"loading",steps:[],rows:[],pct:null,asOf:null,ageH:null};
 const $=id=>document.getElementById(id);
-$("steps").innerHTML=SNAP.steps.map(([n,s])=>`<li class="${s}"><i></i>${n}</li>`).join("");
-$("stepbar").style.width=SNAP.pct+"%";
-$("jobs").innerHTML=SNAP.jobs.map(([n,s])=>`<div class="job"><span>${n}</span><em>${s}</em></div>`).join("");
-$("apprCount").innerHTML=SNAP.approvals.length+"<small>건 대기</small>";
-$("apprList").innerHTML=SNAP.approvals.map(a=>`<div class="job"><span>${a}</span></div>`).join("");
-$("lights").innerHTML=SNAP.lights.map(([n,c])=>`<div class="light"><div class="dot" style="--c:${c}"></div>${n}</div>`).join("");
-
-// ── 상태 ──
-const LABEL={idle:["STANDBY","대기 중"],listening:["LISTENING","듣는 중"],thinking:["THINKING","생각 중"],speaking:["SPEAKING","답하는 중"],alert:["ALERT","경고"]};
-let state="idle",lockUntil=0;
-function setState(s){state=s;document.body.dataset.state=s;$("stateTag").textContent=LABEL[s][0];$("stateSub").textContent=LABEL[s][1]}
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function parseRoadmap(md){
+  const m=md.match(/마지막 갱신: \*\*(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d) KST\*\*/);
+  if(!m)throw new Error("갱신 시각을 못 찾음");
+  const asOf=`${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} KST`;
+  const ageH=(Date.now()-Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`))/36e5;
+  const line=md.split("\n").find(l=>l.startsWith("**A1 서버 이전**"));
+  if(!line)throw new Error("서버 이전 줄을 못 찾음");
+  const steps=line.split("·").slice(1).join("·").split("→").map(x=>x.match(/(✅|▶|⬜|🔄)\s*\d+\.\s*(.+?)\s+(\d+)%/)).filter(Boolean)
+    .map(x=>[x[2],x[1]==="✅"?"done":x[1]==="▶"?"now":"todo",+x[3]]);
+  if(!steps.length)throw new Error("단계를 못 읽음");
+  const L=md.split("\n"),i=L.findIndex(l=>l.startsWith("| 프로젝트 | 진행률"));
+  const rows=[];for(let j=i+2;j<L.length&&L[j].startsWith("|");j++){const c=L[j].split("|").map(x=>x.trim());const p=(c[2]||"").match(/(\d+)%/);if(p)rows.push([c[1],+p[1],(c[3]||"").replace(/\s*\(\d+%\)\s*$/,"")])}
+  const doneN=steps.filter(s=>s[1]==="done").length;
+  return {read:"ok",asOf,ageH,steps,rows,pct:Math.round(100*doneN/steps.length)};
+}
+const stale=()=>D.ageH!=null&&D.ageH>72, aging=()=>D.ageH!=null&&D.ageH>24;
+function ageText(){return D.ageH==null?"":D.ageH<1?"방금":D.ageH<48?Math.round(D.ageH)+"시간 전":Math.round(D.ageH/24)+"일 전"}
+function render(){
+  const ok=D.read==="ok"||D.read==="sample";
+  const tag=(el,txt,cls)=>{el.textContent=txt;el.className="tag"+(cls?" "+cls:"")};
+  if(D.read==="loading"){["tagSteps","tagJobs","tagLights"].forEach(i=>tag($(i),"읽는 중"));$("steps").innerHTML="";$("jobs").innerHTML="";return}
+  if(D.read==="fail"){
+    ["tagSteps","tagJobs"].forEach(i=>tag($(i),"읽지 못함","bad"));tag($("tagLights"),"읽지 못함","bad");
+    $("steps").innerHTML='<li><i></i>공개 로드맵을 못 읽었어 ('+esc(D.err||"")+')</li>';$("stepbar").style.width="0";
+    $("jobs").innerHTML='<div class="row3"><span>값을 지어내지 않고 비워 둬. 파일로 열어서 다시 시도하거나, 아래 예시로 화면만 볼 수 있어.</span></div><div class="row3"><button id="useSample">예시 자료로 보기</button></div>';
+    $("useSample").onclick=()=>{D=SAMPLE;render()};
+    $("lights").innerHTML=lightsHtml();return}
+  const t=D.read==="sample"?"예시 자료":(stale()?"낡음 · "+ageText():D.asOf+" · "+ageText());
+  const cls=D.read==="sample"?"":(stale()?"bad":aging()?"":"ok");
+  ["tagSteps","tagJobs"].forEach(i=>tag($(i),t,cls));tag($("tagLights"),D.read==="sample"?"예시 자료":"읽은 값 기준",D.read==="sample"?"":"");
+  $("steps").innerHTML=D.steps.map(([n,s])=>`<li class="${s}"><i></i>${esc(n)}</li>`).join("");
+  $("stepbar").style.width=D.pct+"%";
+  $("jobs").innerHTML=D.rows.slice(0,6).map(([n,p,w])=>`<div class="row3"><span>${esc(n)}</span><span class="pc">${p}%</span><small>지금: ${esc(w)}</small></div>`).join("");
+  $("lights").innerHTML=lightsHtml();
+}
+function lightsHtml(){
+  const L=[["자료 읽기",D.read==="ok"?"#3df5a0":D.read==="sample"?"#5d6f95":D.read==="fail"?"#ff4d6d":"#5d6f95"],
+    ["신선도",D.read!=="ok"?"#5d6f95":stale()?"#ff4d6d":aging()?"#ffc83d":"#3df5a0"],
+    ["승인 대기","#5d6f95"]];
+  return L.map(([n,c])=>`<div class="light${c==="#5d6f95"?" gray":""}"><div class="dot" style="--c:${c}"></div>${n}</div>`).join("");
+}
+async function load(){
+  D={read:"loading",steps:[],rows:[]};render();
+  try{const r=await fetch(SRC,{cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);D=parseRoadmap(await r.text())}
+  catch(e){D={read:"fail",steps:[],rows:[],err:String(e.message||e).slice(0,60)}}
+  render();
+}
+$("lights").style.gridTemplateColumns="repeat(3,1fr)";
+load();
 
 // ── 명령 해석 (코드로만, AI 호출 없음) ──
 const DENY=/(승인|허가|거절|보류|삭제|지워|폐기|결제|송금|주문|매수|매도|실행|머지|병합|배포|공개|전송|서명|켜줘|꺼줘|재시작)/;
-const ASKISH=/(어디|몇|뭐|있어|있나|알려|보여|상태|어때|괜찮|현황)/;
+function srcNote(){return D.read==="ok"?` (공개 로드맵 ${D.asOf} 기준${stale()?", 낡은 자료야":""})`:D.read==="sample"?" (예시 자료야)":""}
 function answer(text){
   const t=text.replace(/\s+/g,"");
   if(!t) return {r:"못 알아들었어. 다시 말해줘.",kind:"alert"};
   if(DENY.test(t)&&!(/(대기|있어|있나|몇|뭐|확인|조회)/.test(t)&&/(승인)/.test(t)&&!/(해줘|해라|할게|하자|눌러)/.test(t)))
     return {r:"그건 음성으로 못 해. 승인·삭제·결제·실행은 채팅 결정 카드에서만 받아.",kind:"alert"};
-  const asof=" (예시 스냅샷 "+SNAP.asOf+" 기준이야, 실시간 아님)";
-  if(/(서버|이전|A1|에이원|C2|C3|C4|어디까지)/i.test(t)){
-    const now=SNAP.steps.find(s=>s[1]==="now");
-    return {r:`서버 이전은 C2 격리 시험까지 끝났고, 지금은 ${now[0]} 단계야. 전체 ${SNAP.pct}퍼센트.`+asof};}
   if(/(승인|결정|카드|대기)/.test(t))
-    return {r:`승인 대기 ${SNAP.approvals.length}건이야. ${SNAP.approvals.join(", ")}. 승인은 채팅 카드에서 눌러줘.`+asof};
+    return {r:"승인 대기는 비공개 자료라 이 화면이 못 봐. 채팅 결정 카드를 확인해줘."};
+  const need=()=>D.read==="fail"?{r:"공개 로드맵을 못 읽어서 답할 값이 없어. 지어내진 않을게.",kind:"alert"}:D.read==="loading"?{r:"아직 읽는 중이야. 잠깐만."}:null;
+  if(/(서버|이전|A1|에이원|C2|C3|C4|어디까지)/i.test(t)){
+    const n=need();if(n)return n;
+    const done=D.steps.filter(s=>s[1]==="done").map(s=>s[0]),now=D.steps.find(s=>s[1]==="now");
+    return {r:`서버 이전은 ${done.length?done.join(", ")+" 끝, ":""}${now?"지금 "+now[0]+" 단계야":"진행 중인 단계가 없어"}. 단계 기준 ${D.pct}퍼센트.`+srcNote()};}
   if(/(신호등|색|안전|괜찮|문제|경고|상태)/.test(t)){
-    const names={"#3df5a0":"초록","#ffc83d":"노랑","#ff4d6d":"빨강"};
-    return {r:"신호등은 "+SNAP.lights.map(([n,c])=>`${n} ${names[c]}`).join(", ")+"이야."+asof};}
-  if(/(작업|일|진행|뭐하|하고있)/.test(t))
-    return {r:"진행 중 작업은 "+SNAP.jobs.map(j=>`${j[0]} ${j[1]}`).join(", ")+"이야."+asof};
+    const n=need();
+    return {r:D.read==="ok"?`자료 읽기는 성공했고, 신선도는 ${stale()?"빨강, 3일 넘게 낡았어":aging()?"노랑, 하루 넘었어":"초록"}이야. 승인 대기는 비공개라 회색이야.`:(n?n.r:"예시 자료라 신호등 값은 의미 없어.")};}
+  if(/(작업|일|진행|사업|뭐하|하고있|위치)/.test(t)){
+    const n=need();if(n)return n;
+    return {r:"사업별 지금 위치는 "+D.rows.slice(0,4).map(r=>`${r[0]} ${r[1]}퍼센트`).join(", ")+"이야."+srcNote()};}
   if(/(비용|돈|예산)/.test(t))
-    return {r:"추가 비용 0원 통제가 규칙이야. 실제 사용액은 아직 이 화면에 안 붙였어."};
+    return {r:"추가 비용 0원 통제가 규칙이야. 실제 사용액은 이 화면에 안 붙였어."};
   if(/(도움|뭐할수|할수있|사용법|명령)/.test(t))
-    return {r:"서버 이전, 승인 대기, 신호등, 진행 중 작업, 비용 규칙을 물어볼 수 있어. 승인·삭제·실행은 못 해."};
-  return {r:"그건 아직 몰라. 지금은 서버 이전, 승인 대기, 신호등, 진행 중 작업만 답해.",kind:"alert"};
+    return {r:"서버 이전, 사업별 위치, 신호등, 승인 대기 위치, 비용 규칙을 물어볼 수 있어. 승인·삭제·실행은 못 해."};
+  return {r:"그건 아직 몰라. 지금은 서버 이전, 사업별 위치, 신호등만 답해.",kind:"alert"};
 }
+
+// ── 상태 ──
+const LABEL={idle:["STANDBY","대기 중"],listening:["LISTENING","듣는 중"],thinking:["THINKING","생각 중"],speaking:["SPEAKING","답하는 중"],alert:["ALERT","경고"]};
+let state="idle";
+function setState(s){state=s;document.body.dataset.state=s;$("stateTag").textContent=LABEL[s][0];$("stateSub").textContent=LABEL[s][1]}
 
 // ── 말하기 (TTS: 이 기기 목소리만) ──
 let mouthTimer=null;
@@ -236,7 +308,7 @@ function ask(text){
 // ── 입력: 글자 ──
 $("send").onclick=()=>ask($("q").value);
 $("q").addEventListener("keydown",e=>{if(e.key==="Enter")ask($("q").value)});
-$("chips").innerHTML=["서버 이전 어디까지 왔어","승인할 거 있어","신호등 어때","진행 중 작업","이거 승인해줘"].map(s=>`<button type="button">${s}</button>`).join("");
+$("chips").innerHTML=["서버 이전 어디까지 왔어","승인할 거 있어","신호등 어때","사업별 위치","이거 승인해줘"].map(s=>`<button type="button">${s}</button>`).join("");
 $("chips").onclick=e=>{if(e.target.tagName==="BUTTON")ask(e.target.textContent)};
 
 // ── 입력: 음성 (기본 꺼짐) ──
@@ -246,7 +318,7 @@ $("micSwitch").addEventListener("change",e=>{
   micOn=e.target.checked&&!!SR;
   if(e.target.checked&&!SR){e.target.checked=false;$("pttHint").textContent="이 브라우저는 음성 인식을 지원 안 해. 글자로 물어봐.";return}
   $("ptt").disabled=!micOn;
-  $("pttHint").textContent=micOn?"버튼(또는 스페이스)을 누르고 있는 동안 들어. 소리는 브라우저 회사 서버로 갈 수 있어.":"음성 인식이 꺼져 있어. 오른쪽에서 켜면 쓸 수 있어 (스페이스 누르고 있기도 같음)";
+  $("pttHint").textContent=micOn?"버튼(또는 스페이스)을 누르고 있는 동안 들어. 소리는 브라우저 회사 서버로 갈 수 있어.":"음성 인식이 꺼져 있어. 음성 인식 스위치를 켜면 쓸 수 있어 (스페이스 누르고 있기도 같음)";
 });
 function startListen(){
   if(!micOn||holding)return;holding=true;$("ptt").classList.add("down");
@@ -271,7 +343,15 @@ window.addEventListener("keyup",e=>{if(e.code==="Space")stopListen()});
 
 // 시험·시연용: ?demo=listening 처럼 상태를 강제로 보기 (읽기 전용 화면 확인)
 const demo=new URLSearchParams(location.search).get("demo");if(demo&&LABEL[demo])setState(demo);
-window.__vs={answer,setState};
+// 눈동자·몸이 마우스를 따라감, 장식 입자·막대
+const bot=$("bot"),pups=[...bot.querySelectorAll(".pupil")];
+window.addEventListener("pointermove",e=>{const x=(e.clientX/innerWidth-.5),y=(e.clientY/innerHeight-.5);
+ bot.style.setProperty("--ry",(x*16)+"deg");bot.style.setProperty("--rx",(-y*10)+"deg");
+ if(state==="idle"||state==="listening"||state==="speaking")pups.forEach(p=>p.style.transform=`translate(${x*16}px,${y*12}px)`)});
+new MutationObserver(()=>pups.forEach(p=>p.style.transform="")).observe(document.body,{attributes:true,attributeFilter:["data-state"]});
+$("eq").innerHTML=Array.from({length:23},(_,i)=>`<b style="animation-delay:${(i*97%600)/1000}s;animation-duration:${.45+(i*53%40)/100}s"></b>`).join("");
+document.querySelector(".stage").insertAdjacentHTML("beforeend",Array.from({length:14},(_,i)=>`<span class="spark" style="left:${8+(i*37%84)}%;top:${45+(i*29%45)}%;animation-delay:${(i*1.3)%7}s"></span>`).join(""));
+window.__vs={answer,setState,load,getD:()=>D,parseRoadmap};
 </script>
 </body>
 </html>

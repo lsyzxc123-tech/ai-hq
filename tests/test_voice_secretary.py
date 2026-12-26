@@ -7,10 +7,17 @@ HTML = (Path(__file__).resolve().parent.parent / "prototype" / "voice_secretary"
 
 
 class VoiceSecretaryTest(unittest.TestCase):
-    def test_no_network_or_external_url(self):
-        self.assertIsNone(re.search(r"https?://", HTML))
-        for bad in ("fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon", "<script src", "<link", "@import", "localStorage"):
+    def test_only_one_public_read_url(self):
+        urls = set(re.findall(r"https?://[^\s\"'<>)]+", HTML))
+        self.assertEqual(urls, {"https://raw.githubusercontent.com/lsyzxc123-tech/ai-hq/main/roadmap.md"})
+        self.assertEqual(HTML.count("fetch("), 1)
+        for bad in ("method:", "POST", "XMLHttpRequest", "WebSocket", "sendBeacon", "<script src", "<link", "@import", "localStorage", "document.cookie"):
             self.assertNotIn(bad, HTML, bad)
+
+    def test_no_invented_values_on_failure(self):
+        self.assertNotIn("SNAP.", HTML)
+        self.assertIn("읽지 못함", HTML)
+        self.assertIn("비공개 · 못 봄", HTML)
 
     def test_voice_is_off_by_default_and_disclosed(self):
         self.assertIsNone(re.search(r'id="micSwitch"[^>]*checked', HTML))
@@ -21,7 +28,7 @@ class VoiceSecretaryTest(unittest.TestCase):
         for w in ("승인", "삭제", "결제", "실행", "머지", "배포"):
             self.assertIn(w, re.search(r"const DENY=/\((.*?)\)/", HTML).group(1))
 
-    def test_marked_as_example(self):
+    def test_sample_is_labeled(self):
         self.assertIn("예시 자료", HTML)
 
 
