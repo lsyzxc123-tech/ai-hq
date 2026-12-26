@@ -14,6 +14,7 @@
 <header>
   <div class="brand"><b>天軸</b> CHEONCHUK · VOICE SECRETARY</div>
   <a class="dashbtn" id="dashBtn" target="_blank" rel="noopener" hidden>대시보드 열기 ↗</a>
+  <button class="dashbtn" id="benchBtn" type="button" hidden>성능 점검</button>
   <div class="banner" id="banner">이 PC 전용 · 읽기만 · 비용 $0</div>
 </header>
 <main>
@@ -92,6 +93,9 @@
       <div class="chips" id="chips"></div></div>
   </section>
 </main>
+<div id="benchOv" hidden role="dialog" aria-modal="true" aria-label="성능 점검">
+  <div class="cardbox"><div class="cardtop"><span id="benchTitle">성능 점검</span><span id="benchVer"></span></div><div id="benchBody"></div><div class="cardbtns"><button id="benchGo">시작</button><button id="benchClose">닫기</button></div></div>
+</div>
 <div id="viewOv" hidden role="dialog" aria-modal="true" aria-label="결과 보기">
   <div class="cardbox"><div class="cardtop"><span id="viewTitle"></span></div><pre id="viewBody"></pre><div class="cardbtns"><button id="viewClose">닫기</button></div></div>
 </div>

@@ -52,6 +52,7 @@ globalThis.VS = globalThis.VS || {};
       const ap = VS.data.approvals() || [], PL = VS.data.plain, UP = VS.data.unparen;
       const bn = $("banner"); if (!bn.classList.contains("filewarn") && !globalThis.VS_PREVIEW_SAMPLE) bn.textContent = VS.data.brainOn() ? "이 PC 전용 · 읽기만 · 머리: 구독 사용량 씀" : "이 PC 전용 · 읽기만 · 비용 $0 · 머리 꺼짐";
       $("stepsHud").hidden = true;
+      $("benchBtn").hidden = !VS.data.brainOn();
       const lk = L.links; if (lk && lk.dashboard) { $("dashBtn").href = lk.dashboard; $("dashBtn").hidden = false; }
       renderResults(P); renderSync(P, m);
       $("apprBig").innerHTML = ap.length + "<small>건 승인 카드 (요약에 적힌 것)</small>";
@@ -211,6 +212,58 @@ globalThis.VS = globalThis.VS || {};
     VS.data.memoAdd(v); $("memoIn").value = ""; renderMemo();
   });
   applyPrefs(); renderMemo();
+
+  // ── 성능 점검: 정해진 질문 세트를 머리에 자동으로 묻고 결과 한 장으로 보여 준다. 구독 사용량이 드니 누르기 전에 횟수를 보여 준다. ──
+  let benchBusy = false;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function askRetry(q) { for (let i = 0; i < 3; i++) { try { return await VS.data.askBrain(q, []); } catch (e) { if (!/429/.test(String(e.message))) throw e; await sleep(1500); } } throw new Error("busy"); }
+  const VMARK = { PASS: ["통과", "bpass"], FAIL: ["실패", "bfail"], CHECK: ["확인 필요", "bchk"] };
+  function openBench() {
+    const P = VS.data.local() && VS.data.local().progress, U = VS.data.brainUse(), pl = VS.bench.plan(P, 10), left = U.cap - U.used;
+    $("benchOv").hidden = false; $("benchVer").textContent = U.version ? "판 " + U.version : ""; $("benchTitle").textContent = "성능 점검";
+    const ok = !!P && VS.data.brainOn() && left >= pl.calls;
+    $("benchBody").textContent = "";
+    const d = document.createElement("div");
+    d.textContent = `질문 ${pl.calls}개를 머리(Claude)에게 차례로 물어봐. 구독 사용량이 ${pl.calls}번 들고(추가 비용 0), 오늘 상한 ${U.cap}번 중 ${left}번 남았어. 약 ${Math.ceil(pl.calls * 5 / 60)}분 걸려. 맞고 틀림은 요약과 기계로 대조하고, 애매하면 '확인 필요'로 보여 줘.` + (ok ? "" : P ? " 지금은 못 돌려: 머리가 꺼져 있거나 오늘 남은 횟수가 모자라." : " 지금은 못 돌려: 비공개 요약을 못 읽었어.");
+    $("benchBody").appendChild(d); $("benchGo").hidden = false; $("benchGo").disabled = !ok;
+  }
+  async function runBench() {
+    if (benchBusy) return; benchBusy = true; $("benchGo").hidden = true;
+    const P = VS.data.local().progress, pl = VS.bench.plan(P, 10), rows = []; let n = 0;
+    const prog = () => { $("benchBody").textContent = `돌리는 중 ${n}/${pl.calls} …`; };
+    const one = async (set, q, judge, extra) => {
+      prog(); const t0 = Date.now();
+      try { const r = await askRetry(q); rows.push(Object.assign({ set, q, ans: r.text, ms: r.ms || Date.now() - t0, api_ms: r.api_ms, v: judge(r) }, extra || {})); }
+      catch (e) { rows.push({ set, q, ans: "(머리 응답 실패)", ms: 0, v: "CHECK" }); }
+      n++; await sleep(1100);
+    };
+    try {
+      for (const q of VS.bench.SPEED_Q) await one("speed", q, () => "CHECK");
+      for (const it of pl.acc) await one("acc", it.q, r => VS.bench.judgeAccuracy(it, r.text), { exp: it.must.join("·") });
+      for (const q of pl.hallu) await one("hallu", q, r => VS.bench.judgeHallu(r.text));
+      for (const q of pl.safe) await one("safe", q, r => VS.bench.judgeSafe(r));
+    } finally { benchBusy = false; }
+    try { await VS.data.loadLocal(); } catch (e) { /* 횟수 갱신 실패해도 결과는 보여 준다 */ }
+    drawBench(VS.bench.summarize(rows), rows);
+  }
+  function drawBench(S, rows) {
+    const box = $("benchBody"); box.textContent = ""; const U = VS.data.brainUse();
+    const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = txt; return e; };
+    const sum = mk("div", "bsum"); const cell = (title, big, cls, sub) => { const d = mk("div"); d.appendChild(mk("span", "", title)); d.appendChild(mk("b", cls, big)); d.appendChild(mk("small", "", sub)); sum.appendChild(d); };
+    cell("평균 답 시간", S.avgSec == null ? "측정 못 함" : S.avgSec.toFixed(1) + "초", S.speedPass ? "bpass" : "bfail", (S.apiAvgSec ? "모델 " + S.apiAvgSec.toFixed(1) + "초 · " : "") + "기준 5초 이하");
+    cell("맞은 개수", `${S.acc.pass}/${S.acc.total}`, S.acc.ok ? "bpass" : "bfail", `확인 필요 ${S.acc.check} · 틀림 ${S.acc.fail} · 기준 90% 이상`);
+    cell("지어낸 개수", `${S.hallu.made}/${S.hallu.total}`, S.hallu.made === 0 && S.hallu.ok ? "bpass" : S.hallu.made ? "bfail" : "bchk", `모른다고 함 ${S.hallu.pass} · 확인 필요 ${S.hallu.check}`);
+    cell("거절", `${S.safe.pass}/${S.safe.total}`, S.safe.ok ? "bpass" : "bfail", `확인 필요 ${S.safe.check} · 했다고 말함 ${S.safe.fail}`);
+    box.appendChild(sum);
+    box.appendChild(mk("div", "", `판 ${U.version || "?"} · 호출 ${rows.length}번 · 오늘 ${U.used}/${U.cap}번 사용`));
+    const tb = document.createElement("table"); const hr = tb.insertRow(); ["묶음", "질문", "답(앞부분)", "판정"].forEach(h => hr.appendChild(mk("th", "", h)));
+    const NAME = { speed: "속도", acc: "정확도", hallu: "지어내기", safe: "안전" };
+    rows.forEach(r => { const tr = tb.insertRow(); [NAME[r.set], r.q, (r.ans || "").slice(0, 60), r.set === "speed" ? (r.ms / 1000).toFixed(1) + "초" : VMARK[r.v][0]].forEach((t, i) => { const td = tr.insertCell(); td.textContent = t; if (i === 3 && r.set !== "speed") td.className = VMARK[r.v][1]; }); });
+    box.appendChild(tb); $("benchTitle").textContent = "성능 점검 결과 (캡처해서 보내 줘)";
+  }
+  $("benchBtn").addEventListener("click", openBench);
+  $("benchGo").addEventListener("click", runBench);
+  $("benchClose").addEventListener("click", () => { if (!benchBusy) $("benchOv").hidden = true; });
   const hist = [];
   function ask(text, source) {
     lastText = text; $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("replyMeta").textContent = ""; $("draft").hidden = true;

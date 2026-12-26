@@ -111,6 +111,13 @@ def clean(j):
             "decisions": items("decisions", ("when", "what")), "limits": _s(j.get("limits", ""), 160)}
 
 
+def _version():
+    try:
+        return (HERE / "VERSION.txt").read_text(encoding="utf-8").strip()[:12]
+    except Exception:
+        return ""
+
+
 def _local_file():
     """gh 로 못 읽을 때의 길: 서버 옆에 둔 progress.json (대표가 GitHub 화면에서 받아 놓은 것). 읽기만 한다."""
     f = HERE / "progress.json"
@@ -204,6 +211,8 @@ class H(BaseHTTPRequestHandler):
             st["brain"] = bool(brain_cc and brain_cc.available())
             st["askToken"] = TOKEN
             st["links"] = LINKS
+            st["brainUsed"], st["brainCap"] = (brain_cc.usage() if brain_cc else (0, 0))
+            st["version"] = _version()
             st["brainWhy"] = brain_cc.why() if brain_cc else "꺼짐: brain_cc.py 가 폴더에 없어 (새 zip 을 통째로 덮어써)"
             st["brainNote"] = brain_cc.expiry_note() if st["brain"] else ""
             return self._send(200, json.dumps(st, ensure_ascii=False))
@@ -276,10 +285,7 @@ def main(argv):
     srv = ThreadingHTTPServer(("127.0.0.1", port), H)
     print(f"천축 음성 비서 (이 PC 전용, 읽기 전용): http://127.0.0.1:{port}/  — 끄려면 이 창을 닫거나 Ctrl+C")
     if brain_cc:
-        try:
-            print("판(VERSION):", (Path(__file__).with_name("VERSION.txt")).read_text(encoding="utf-8").strip())
-        except Exception:
-            print("판(VERSION): 알 수 없음")
+        print("판(VERSION):", _version() or "알 수 없음")
         print("머리(Claude Code):", brain_cc.why())
     try:
         srv.serve_forever()

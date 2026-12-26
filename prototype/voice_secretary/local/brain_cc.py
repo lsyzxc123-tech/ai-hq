@@ -130,6 +130,12 @@ def expiry_note():
     return ""
 
 
+def usage():
+    """오늘 머리 호출 횟수와 하루 상한(성능 점검이 상한 안에서만 돌게)."""
+    day = time.strftime("%Y-%m-%d")
+    return (0 if _state["day"] != day else _state["n"]), DAILY_CAP
+
+
 def available():
     return os.environ.get("VS_BRAIN") == "claude" and find_claude() is not None and login_ok()
 

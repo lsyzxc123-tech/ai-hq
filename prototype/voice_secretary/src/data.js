@@ -71,6 +71,7 @@ globalThis.VS = globalThis.VS || {};
     return r.text();
   }
   const brainOn = () => !!(L && L.brain && L.askToken);
+  const brainUse = () => ({ used: (L && L.brainUsed) || 0, cap: (L && L.brainCap) || 0, version: (L && L.version) || "" });
   const brainWhy = () => (L && L.brainWhy) || "";
   async function askBrain(text, hist) {
     const r = await fetch("/api/ask?q=" + encodeURIComponent(text) + "&h=" + encodeURIComponent(JSON.stringify((hist || []).slice(-4))), { headers: { "X-Ask-Token": L.askToken } });
@@ -94,7 +95,7 @@ globalThis.VS = globalThis.VS || {};
   const prefSet = p => wr("vs_prefs_v1", p);
   VS.data = {
     memoList, memoAdd, memoDone, memoDel, looksSecret: t => SECRETISH.test(String(t)), prefs, prefSet, PANELS, sig: () => Lsig,
-    brainOn, brainWhy, askBrain, links, fetchFile,
+    brainOn, brainWhy, brainUse, askBrain, links, fetchFile,
     plain, unparen, ya,
     kst, approvals,
     loadLocal, local: () => L, localAgeMin, progressAgeMin,

@@ -4,7 +4,7 @@ from pathlib import Path
 
 H = Path(__file__).resolve().parent
 SRC = H / "src"
-ORDER = ["data.js", "brain.js", "speech.js", "ui.js"]
+ORDER = ["data.js", "brain.js", "bench.js", "speech.js", "ui.js"]
 
 
 def build():
