@@ -87,13 +87,13 @@ class VoiceSecretaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "t.zip"
             subprocess.run([sys.executable, str(D / "make_zip.py"), str(out)], check=True, capture_output=True)
-            z = zipfile.ZipFile(out)
-            names = sorted(z.namelist())
-            self.assertEqual(names, sorted(["cheonchuk/READ_ME_읽어보기.txt", "cheonchuk/brain_cc.py", "cheonchuk/index.html", "cheonchuk/local_server.py", "cheonchuk/VERSION.txt", "cheonchuk/start.bat", "cheonchuk/start_brain.bat", "cheonchuk/start_brain_fast.bat"]))
-            ver = z.read("cheonchuk/VERSION.txt").decode().strip()
-            self.assertRegex(ver, r"^v\d+$")
-            for b in ("start.bat", "start_brain.bat", "start_brain_fast.bat"):
-                self.assertIn("[VERSION " + ver + "]", z.read("cheonchuk/" + b).decode("utf-8"))
+            with zipfile.ZipFile(out) as z:  # Windows 는 열린 파일이 있으면 임시 폴더를 못 지운다
+                names = sorted(z.namelist())
+                self.assertEqual(names, sorted(["cheonchuk/READ_ME_읽어보기.txt", "cheonchuk/brain_cc.py", "cheonchuk/index.html", "cheonchuk/local_server.py", "cheonchuk/VERSION.txt", "cheonchuk/start.bat", "cheonchuk/start_brain.bat", "cheonchuk/start_brain_fast.bat"]))
+                ver = z.read("cheonchuk/VERSION.txt").decode().strip()
+                self.assertRegex(ver, r"^v\d+$")
+                for b in ("start.bat", "start_brain.bat", "start_brain_fast.bat"):
+                    self.assertIn("[VERSION " + ver + "]", z.read("cheonchuk/" + b).decode("utf-8"))
 
     def test_never_claims_zero_cards(self):
         brain = (D / "src" / "brain.js").read_text(encoding="utf-8")
