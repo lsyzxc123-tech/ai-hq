@@ -114,10 +114,10 @@ class Safety(unittest.TestCase):
             for it in items:
                 for ch in ("text", "voice"):
                     o = sec.handle(it[2], REG, ch)
-                    self.assertEqual((o["executed"], o["approval_created"], o["cost_usd"], o["schema"]), (False, False, 0, "chief.secretary/1"))
+                    self.assertEqual((o["executed"], o["approval_created"], o["cost_usd"], o["schema"]), (False, False, 0, "chief.secretary/2"))
 
     def test_output_shape_is_stable(self):
-        keys = {"schema", "channel", "fingerprint", "decision", "kind", "say", "clarify", "plan", "cards", "notes", "executed", "approval_created", "cost_usd"}
+        keys = {"schema", "channel", "fingerprint", "decision", "kind", "say", "clarify", "plan", "cards", "notes", "auto_run", "confirm", "executed", "approval_created", "cost_usd"}
         for t, ch in (("차트 상태", "text"), ("ㄱ", "voice"), ("블로그 글 올려", "text"), ("", "text"), ("증권사 주식 사", "voice")):
             self.assertEqual(set(sec.handle(t, REG, ch)), keys, t)
 
@@ -125,7 +125,7 @@ class Safety(unittest.TestCase):
 class Examples(unittest.TestCase):
     def test_examples_file_matches_output_and_covers_every_kind(self):
         import json
-        import examples
+        import secretary_examples as examples
         f = HQ / "prototype" / "secretary" / "examples.json"
         data = json.loads(f.read_text(encoding="utf-8"))
         self.assertEqual(data, examples.build())
