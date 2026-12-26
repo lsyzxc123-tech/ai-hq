@@ -26,6 +26,7 @@ SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
 _ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 NEED = {"c3_evidence": "n_evidence", "c3_blame": "n_blame", "c3_time": "n_time", "c3_backoff": None}
 LIMITS = ("이 도구는 사실 파일의 내용만 판정한다. 사실 파일이 실제 실행기·청구서에서 나왔다는 것은 사람이 attest 서명으로 확인한다.",
+          "재개방 사이 시간 간격(쿨다운 경과)은 검사하지 않는다: 사실 파일의 실물 여부는 대표 attest 서명이 보증한다.",
           "건수 기준과 params.decided_at 은 자기 신고다: 이 도구는 시각 순서만 확인하고, 실제로 결과 전에 정했는지는 대표 서명·결정 기록이 보증한다.")
 
 
@@ -69,7 +70,7 @@ def _unique_ids(rows):
     return all(type(i) is str and i for i in ids) and len(set(ids)) == len(ids)
 
 
-def _backoff_one(ev, base):
+def _backoff_one(ev, base, res=""):
     """One resource's reopen list (sorted by number). Window edge as hq_core/connect.py: a reopen counts only if strictly inside the window."""
     if [e["reopen"] for e in ev] != list(range(1, len(ev) + 1)):
         return "FAIL", "재개방 번호가 1부터 이어지지 않음"
@@ -87,7 +88,7 @@ def _backoff_one(ev, base):
         return "NOT_RUN", "재개방이 6시간 창 밖에 퍼져 있음(창 안에서 연속 1~n 번만 인정)"
     if len(ev) < k:
         return "NOT_RUN", "%d번째 재개방까지 안 감(%d회)" % (k, len(ev))
-    return "PASS", "쿨다운 규칙대로 %d회, %d번째부터 escalate" % (len(ev), k)
+    return "PASS", "자원 %s: 쿨다운 규칙대로 %d회, %d번째부터 escalate" % (res, len(ev), k)
 
 
 def _rule(kind, rows, p, base):
@@ -136,7 +137,7 @@ def _rule(kind, rows, p, base):
             return "NOT_RUN", "재개방 사건 0건"
         verdicts = []
         for res in sorted({e["resource"] for e in rows}):        # 재개방 횟수·쿨다운은 자원별로 센다(hq_core/connect.py)
-            verdicts.append(_backoff_one(sorted((e for e in rows if e["resource"] == res), key=lambda e: e["reopen"]), base))
+            verdicts.append(_backoff_one(sorted((e for e in rows if e["resource"] == res), key=lambda e: e["reopen"]), base, res))
         for v, note in verdicts:
             if v == "FAIL":
                 return v, note
