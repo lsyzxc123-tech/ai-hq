@@ -75,14 +75,121 @@ RESULT_SCOPE = {
     "sign": ("sign", "store_host_probe", "store_in_operation", "protect"),
     "store": ("store", "store_host_probe", "store_in_operation", "protect"),
 }
+# tools/alert_proof.py (human receipt = the user's attest signature only); kept apart: RESULT_SCOPE mirrors c2_host.SCOPE
+ALERT_SCOPE = {"alert": ("baseline_window", "schedule_recent", "schedule_fresh", "schedule_owner", "drill_failed")}
+ALL_SCOPE = {**RESULT_SCOPE, **ALERT_SCOPE}
+# result generator: tool name -> its file; every kind other than "alert" comes from c2_host
+TOOL_FILE = {"c2_host": "tools/c2_host.py", "alert_proof": "tools/alert_proof.py"}
+ALERT_KIND = "alert"
 
 
-def tool_sha_at(commit):
-    """sha256 of tools/c2_host.py as committed at `commit` (the generator of a result must be that exact tool)."""
+def tool_of(kind):
+    return "alert_proof" if kind == ALERT_KIND else "c2_host"
+
+
+_ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
+
+
+def _utc_now():
+    import datetime
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+ALERT_NOW = _utc_now   # replaceable in tests
+
+
+def _iso(s):
+    import datetime
+    if not isinstance(s, str) or not _ISO.fullmatch(s):
+        raise ValueError("time")
+    return datetime.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+
+
+def _sibling(f, name):
+    """Bytes of a file stored beside the result: plain name only, resolved parent must be the result's folder (no symlink escape)."""
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        raise ValueError("name")
+    g = f.parent / name
+    if g.resolve().parent != f.parent.resolve():
+        raise ValueError("escape")
+    return g.read_bytes()
+
+
+def alert_provenance(f, res, commit):
+    """kind alert only: the collector's own claim is not trusted. The preserved raw runs/jobs files (beside the result,
+    same sha256), the baseline at the verified commit and the observation time must reproduce the checks and the
+    selected runs exactly. The evidence also expires (baseline evidence_ttl_hours after observation; a future or broken
+    time is refused) and needs the online comparison receipt: a fresh public-API fetch of the selected runs and the drill
+    jobs that matches the preserved raw data field by field. Any missing or different piece -> False."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("alert_proof", ROOT / "tools" / "alert_proof.py")
+        ap = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ap)
+        p = res.get("provenance")
+        if not isinstance(p, dict) or any(not isinstance(p.get(k), str) for k in
+                                          ("runs_file", "jobs_file", "runs_sha256", "jobs_sha256", "baseline_sha256", "observed_at")):
+            return False
+        base, base_sha = ALERT_BASELINE_AT(commit)
+        if base_sha != p["baseline_sha256"] or (p.get("repo"), p.get("workflow_path")) != (base["repo"], base["workflow_path"]):
+            return False
+        now, obs = ALERT_NOW(), _iso(p["observed_at"])
+        ttl = base.get("evidence_ttl_hours")
+        if not isinstance(ttl, int) or isinstance(ttl, bool) or ttl <= 0 or obs > now or (now - obs).total_seconds() > ttl * 3600:
+            return False                      # future/broken time, or expired: freshness is not the 90-day signature lifetime
+        raws = []
+        for name, want in ((p["runs_file"], p["runs_sha256"]), (p["jobs_file"], p["jobs_sha256"])):
+            raw = _sibling(f, name)
+            if hashlib.sha256(raw).hexdigest() != want:
+                return False
+            raws.append(raw)
+        checks, sel = ap.evaluate(json.loads(raws[0]), json.loads(raws[1]), res.get("drill_run"), base, p["observed_at"])
+        if checks != res.get("checks") or sel != p.get("selected_runs"):
+            return False
+        on = p.get("online")                  # online comparison done at collect time, re-verified here from the stored copies
+        if not isinstance(on, dict) or not all(isinstance(on.get(k), str) for k in ("file", "sha256", "compared_at")):
+            return False
+        rraw = _sibling(f, on["file"])
+        if hashlib.sha256(rraw).hexdigest() != on["sha256"]:
+            return False
+        rc = json.loads(rraw)
+        stem = on["file"][:-len(ap.ON_RECEIPT)] if on["file"].endswith(ap.ON_RECEIPT) else None
+        if not stem or not isinstance(rc, dict) or rc.get("kind") != "alert_online" or rc.get("status") != "PASS" or rc.get("mismatches") \
+                or rc.get("compared_at") != on["compared_at"] or (rc.get("repo"), rc.get("workflow_path")) != (base["repo"], base["workflow_path"]) \
+                or rc.get("runs_sha256") != p["runs_sha256"] or rc.get("jobs_sha256") != p["jobs_sha256"]:
+            return False
+        cmp_at = _iso(rc["compared_at"])
+        if cmp_at > obs or (obs - cmp_at).total_seconds() > 3600:      # compared just before the result was made, never after
+            return False
+        fr, fj = _sibling(f, stem + ap.ON_RUNS), _sibling(f, stem + ap.ON_JOBS)
+        if hashlib.sha256(fr).hexdigest() != rc.get("fetched_runs_sha256") or hashlib.sha256(fj).hexdigest() != rc.get("fetched_jobs_sha256"):
+            return False
+        ids = [x.get("id") for x in sel]
+        if not ids or sorted(map(str, rc.get("checked_run_ids", []))) != sorted(map(str, ids)):
+            return False
+        return ap.compare_online(raws[0], raws[1], fr, fj, ids, res.get("drill_run"), base) == []   # recomputed, not trusted
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, RecursionError):
+        return False
+
+
+def _alert_baseline_at(commit):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("alert_proof", ROOT / "tools" / "alert_proof.py")
+    ap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ap)
+    return ap.load_baseline(commit)
+
+
+ALERT_BASELINE_AT = _alert_baseline_at   # replaceable in tests
+
+
+def tool_sha_at(commit, tool="c2_host"):
+    """sha256 of the generator tool file as committed at `commit` (a result must come from that exact tool)."""
     if not isinstance(commit, str) or not SHA.fullmatch(commit):
         return None
     try:
-        out = subprocess.run(["git", "-C", str(ROOT), "show", commit + ":tools/c2_host.py"], capture_output=True,
+        out = subprocess.run(["git", "-C", str(ROOT), "show", commit + ":" + TOOL_FILE[tool]], capture_output=True,
                              timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -116,13 +223,17 @@ def verify_artifact(path, digest, record=None, accepts=None):
             return True
         kind = res.get("kind")
         # generator: the exact tool of the verified commit; kind: one this gate accepts, for the checks it may prove
-        if res.get("tool") != "c2_host" or kind not in RESULT_SCOPE or kind not in accepts \
-                or not set(record["covers"]) <= set(accepts[kind]) or res.get("tool_sha") != TOOL_SHA_AT(record["commit"]):
+        if kind not in ALL_SCOPE or res.get("tool") != tool_of(kind) or kind not in accepts \
+                or not set(record["covers"]) <= set(accepts[kind]) \
+                or res.get("tool_sha") != (TOOL_SHA_AT(record["commit"]) if kind != ALERT_KIND
+                                           else TOOL_SHA_AT(record["commit"], "alert_proof")):
             return False
         if record["result"] == "PASS":   # scope: everything this kind must check was checked and passed
             got = {c.get("id"): c.get("result") for c in res.get("checks", []) if isinstance(c, dict)}
-            if any(got.get(c) != "PASS" for c in RESULT_SCOPE[kind]):
+            if any(got.get(c) != "PASS" for c in ALL_SCOPE[kind]):
                 return False
+        if kind == ALERT_KIND and not alert_provenance(f, res, record["commit"]):
+            return False
         # anyone who can write to the inbox can write such a file: it counts only when the user signed this exact
         # file (approval ledger line what = "evidence:<sha256>") after running the tool on the host
         if ATTEST_CHECK is None or ATTEST_CHECK(digest, ENV.fullmatch(record["env"]).group(1),
@@ -588,7 +699,7 @@ def structure_errors(d):
             out.append("gate %r accepts must map result kinds to check lists" % g.get("id"))
         req = g.get("require", [])
         if not isinstance(req, list) or not all(isinstance(k, str) for k in req) or \
-                (isinstance(acc, dict) and set(req) - set(acc)) or set(acc if isinstance(acc, dict) else {}) - set(RESULT_SCOPE):
+                (isinstance(acc, dict) and set(req) - set(acc)) or set(acc if isinstance(acc, dict) else {}) - set(ALL_SCOPE):
             out.append("gate %r require must list result kinds it accepts (known kinds only)" % g.get("id"))
     return out
 

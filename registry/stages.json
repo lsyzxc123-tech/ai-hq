@@ -1366,7 +1366,7 @@
    "stage": "P8",
    "kind": "verify",
    "status": "open",
-   "title": "감시 장애 탐지 예약 연결·중요 알림 실제 전달 확인",
+   "title": "감시 장애 탐지 예약 연결·중요 알림 실제 전달 확인 (GitHub 작업 경로만)",
    "doc": "docs/PHASE_8_VERIFY.md",
    "checks": [
     "V7"
@@ -1390,6 +1390,29 @@
      "replaces": null
     }
    ],
+   "required_for": [
+    "C3.entry/real"
+   ],
+   "accepts": {
+    "alert": [
+     "V7"
+    ]
+   },
+   "require": [
+    "alert"
+   ]
+  },
+  {
+   "id": "G-P8-ALERT-A1",
+   "stage": "P8",
+   "kind": "verify",
+   "status": "open",
+   "title": "A1 서버 경보 전달 훈련 (무인 시범 전 필요, 방법 미정)",
+   "doc": "docs/ALERT_DELIVERY_PLAN.md",
+   "checks": [
+    "V7"
+   ],
+   "evidence": [],
    "required_for": [
     "C3.entry/real"
    ]
