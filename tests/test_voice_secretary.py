@@ -2,7 +2,9 @@
 import json
 import re
 import shutil
+import os
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -13,7 +15,7 @@ SRC = "".join((D / "src" / n).read_text(encoding="utf-8") for n in ("data.js", "
 
 class VoiceSecretaryTest(unittest.TestCase):
     def test_index_matches_src(self):
-        r = subprocess.run(["python3", str(D / "build.py"), "--check"])
+        r = subprocess.run([sys.executable, str(D / "build.py"), "--check"])
         self.assertEqual(r.returncode, 0, "src 를 고쳤으면 python build.py 로 index.html 을 다시 만든다")
 
     def test_only_one_public_read_url(self):
@@ -84,7 +86,7 @@ class VoiceSecretaryTest(unittest.TestCase):
         import zipfile
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "t.zip"
-            subprocess.run(["python3", str(D / "make_zip.py"), str(out)], check=True, capture_output=True)
+            subprocess.run([sys.executable, str(D / "make_zip.py"), str(out)], check=True, capture_output=True)
             z = zipfile.ZipFile(out)
             names = sorted(z.namelist())
             self.assertEqual(names, sorted(["cheonchuk/READ_ME_읽어보기.txt", "cheonchuk/brain_cc.py", "cheonchuk/index.html", "cheonchuk/local_server.py", "cheonchuk/VERSION.txt", "cheonchuk/start.bat", "cheonchuk/start_brain.bat", "cheonchuk/start_brain_fast.bat"]))
@@ -106,7 +108,7 @@ class VoiceSecretaryTest(unittest.TestCase):
             "const P={asOf:'2026-12-26 23:21 KST',headline:'헤드',doing:[{name:'E4 서버',where:'요약 위치',next:'요약 다음'}],todo_ceo:[{what:'요약 할 일',where:'PC'}],cards:[],upcoming:[],suggest:[{what:'추천 하나'}]};"
             "VS.data.local=()=>({gh:'ok',progress:P});VS.data.progressAgeMin=()=>20;(async()=>{const o={};"
             "for(const t of ['내가 해야할거','할거 있나','뭐 하면 돼','지금 뭐 돌고 있어','더 할만한거 뭐야?/','서버 이전 어디까지 왔어']){o[t]=(await VS.brain.handle({v:1,text:t})).text}"
-            "console.log(JSON.stringify(o))})()" % (D, D)
+            "console.log(JSON.stringify(o))})()" % (D.as_posix(), D.as_posix())
         )
         o = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         for t in ("내가 해야할거", "할거 있나", "뭐 하면 돼"):
@@ -126,7 +128,7 @@ class VoiceSecretaryTest(unittest.TestCase):
             "for(const t of ['서버 이전 어디까지 왔어','이거 승인해줘','알림 묶음 시스템 만들어줘','보관 키 정리해줘','날씨','결제해줘']){const r=await VS.brain.handle({v:1,text:t});o[t]=[r.kind,r.mock,!!r.executed]}"
             "o.badKind=VS.brain.validate({v:1,kind:'run',text:'x',sources:[],mock:false});"
             "o.executed=VS.brain.validate({v:1,kind:'draft',text:'x',sources:[],mock:true,executed:true,draft:{tasks:[]}});"
-            "console.log(JSON.stringify(o))})()" % (D, D)
+            "console.log(JSON.stringify(o))})()" % (D.as_posix(), D.as_posix())
         )
         out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
         self.assertEqual(out["서버 이전 어디까지 왔어"][0], "answer")
@@ -198,6 +200,7 @@ class ApprovalCardScreen(unittest.TestCase):
         self.assertIn('startswith("https://claude.ai/")', srv)
 
 
+@unittest.skipIf(os.name == "nt", "가짜 claude 가 셔뱅 스크립트라 POSIX 전용(Windows 실물 확인은 대표 PC 에서)")
 class LocalBrainTest(unittest.TestCase):
     """머리(Claude Code) 어댑터: 가짜 claude 로 호출 방식·거름만 시험한다. 실제 연결은 대표 승인 카드 뒤."""
 
@@ -317,7 +320,7 @@ class LocalBrainTest(unittest.TestCase):
         import zipfile
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "t.zip"
-            subprocess.run(["python3", str(D / "make_zip.py"), str(out)], check=True, capture_output=True)
+            subprocess.run([sys.executable, str(D / "make_zip.py"), str(out)], check=True, capture_output=True)
             self.assertTrue(any("brain_cc" in n for n in zipfile.ZipFile(out).namelist()))  # 전체 zip 은 항상 전부 담는다
         srv = (D / "local" / "local_server.py").read_text(encoding="utf-8")
         self.assertIn("compare_digest", srv)
