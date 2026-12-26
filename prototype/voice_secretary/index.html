@@ -106,6 +106,11 @@ body[data-state=listening] .eq,body[data-state=speaking] .eq{opacity:1}
 .pc{color:var(--cy);font-weight:700}
 .scan{fill:none;stroke:#4de2ff;stroke-opacity:.05}
 @media (max-width:900px){header{position:static;flex-direction:column;align-items:flex-start;gap:8px;padding:14px 18px 0}.brand{letter-spacing:.2em;font-size:12px}.banner{font-size:11px}footer{position:static;padding:14px 12px}.ask button{white-space:nowrap}main{padding-top:6px}svg#bot{width:min(70vw,340px)}.aura{width:90vw}.floor{width:min(70vw,320px)}}
+.draft{max-width:470px;width:100%;font-size:13px;padding:10px 14px;border-radius:12px;border:1px dashed var(--warn);background:#ffc83d12;color:var(--ink)}
+.draft b{color:var(--warn);display:block;margin-bottom:4px}.draft ul{padding-left:18px;margin-top:4px}.draft em{color:var(--dim);font-style:normal;font-size:11px}
+svg#bot{width:min(44vh,480px)}.floor{width:min(44vh,450px)}.reply{min-height:60px}
+@media (max-height:1000px){footer{display:none}.state-sub#pttHint{font-size:12px}}
+
 </style>
 </head>
 <body data-state="idle">
@@ -165,15 +170,16 @@ body[data-state=listening] .eq,body[data-state=speaking] .eq{opacity:1}
     </svg></div><div class="floor"><i></i><i></i><i></i></div>
     <div class="eq" id="eq"></div>
     <div class="reply empty" id="reply" aria-live="polite">버튼을 누르고 말하거나, 아래에 글자로 물어봐.</div>
+    <div class="draft" id="draft" hidden></div>
     <div class="ask"><input id="q" placeholder="예: 서버 이전 어디까지 왔어?" autocomplete="off"><button id="send">묻기</button></div>
     <button class="ptt" id="ptt" disabled aria-label="누르고 말하기">TALK</button>
     <div class="state-sub" id="pttHint">음성 인식이 꺼져 있어. 음성 인식 스위치를 켜면 쓸 수 있어 (스페이스 누르고 있기도 같음)</div>
   </section>
 
   <section class="col" aria-label="오른쪽 상태판">
-    <div class="hud"><span class="tag">비공개 · 못 봄</span><h3>승인 대기</h3>
-      <div class="big">?<small>건</small></div>
-      <div style="font-size:12px;color:var(--dim);margin-top:8px">승인 대기는 비공개 자료라 이 화면이 못 읽어. 채팅 결정 카드에서 확인하고, 승인도 거기서만 눌러.</div></div>
+    <div class="hud"><span class="tag" id="tagAppr">비공개 · 못 봄</span><h3>승인 대기</h3>
+      <div class="big" id="apprBig">?<small>건</small></div>
+      <div id="apprNote" style="font-size:12px;color:var(--dim);margin-top:8px">승인 대기는 비공개 자료라 이 화면이 못 읽어. 채팅 결정 카드에서 확인하고, 승인도 거기서만 눌러.</div></div>
     <div class="hud"><span class="tag" id="tagLights">읽는 중</span><h3>신호등</h3><div class="lights" id="lights"></div></div>
     <div class="hud privacy"><h3>음성 · 개인정보</h3>
       <label><input type="checkbox" id="micSwitch"><span><b>음성 인식 켜기</b> (기본 꺼짐)<br>켜면 말소리가 <b>브라우저 회사 서버</b>(Chrome은 Google)로 전송될 수 있어. 이 페이지는 소리를 저장·전송하지 않아. 끄면 글자 입력만 써.</span></label>
@@ -184,174 +190,316 @@ body[data-state=listening] .eq,body[data-state=speaking] .eq{opacity:1}
 <footer id="foot">음성으로 승인·삭제·결제·실행은 못 해 · 읽는 건 공개 로드맵 1개(GET만, 쓰기 0) · 소리는 이 페이지가 전송하지 않음</footer>
 
 <script>
+// 자료층: 공개 저장소 로드맵을 읽기 전용 GET 1회로 읽는다. 못 읽거나 낡으면 그대로 드러낸다. 비공개 값은 이 층에 붙이지 않는다.
 "use strict";
-// ── 자료: 공개 저장소 로드맵(읽기 전용 GET 1회). 못 읽거나 낡으면 화면에 그대로 표시 ──
-const SRC="https://raw.githubusercontent.com/lsyzxc123-tech/ai-hq/main/roadmap.md";
-const SAMPLE={asOf:"예시",steps:[["예시 1단계","done"],["예시 2단계","now"],["예시 3단계","todo"]],pct:40,rows:[["예시 사업 A",40,"예시 2단계"],["예시 사업 B",70,"예시 4단계"]],read:"sample",ageH:0};
-let D={read:"loading",steps:[],rows:[],pct:null,asOf:null,ageH:null};
-const $=id=>document.getElementById(id);
-const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-function parseRoadmap(md){
-  const m=md.match(/마지막 갱신: \*\*(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d) KST\*\*/);
-  if(!m)throw new Error("갱신 시각을 못 찾음");
-  const asOf=`${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} KST`;
-  const ageH=(Date.now()-Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`))/36e5;
-  const line=md.split("\n").find(l=>l.startsWith("**A1 서버 이전**"));
-  if(!line)throw new Error("서버 이전 줄을 못 찾음");
-  const steps=line.split("·").slice(1).join("·").split("→").map(x=>x.match(/(✅|▶|⬜|🔄)\s*\d+\.\s*(.+?)\s+(\d+)%/)).filter(Boolean)
-    .map(x=>[x[2],x[1]==="✅"?"done":x[1]==="▶"?"now":"todo",+x[3]]);
-  if(!steps.length)throw new Error("단계를 못 읽음");
-  const L=md.split("\n"),i=L.findIndex(l=>l.startsWith("| 프로젝트 | 진행률"));
-  const rows=[];for(let j=i+2;j<L.length&&L[j].startsWith("|");j++){const c=L[j].split("|").map(x=>x.trim());const p=(c[2]||"").match(/(\d+)%/);if(p)rows.push([c[1],+p[1],(c[3]||"").replace(/\s*\(\d+%\)\s*$/,"")])}
-  const doneN=steps.filter(s=>s[1]==="done").length;
-  return {read:"ok",asOf,ageH,steps,rows,pct:Math.round(100*doneN/steps.length)};
-}
-const stale=()=>D.ageH!=null&&D.ageH>72, aging=()=>D.ageH!=null&&D.ageH>24;
-function ageText(){return D.ageH==null?"":D.ageH<1?"방금":D.ageH<48?Math.round(D.ageH)+"시간 전":Math.round(D.ageH/24)+"일 전"}
-function render(){
-  const ok=D.read==="ok"||D.read==="sample";
-  const tag=(el,txt,cls)=>{el.textContent=txt;el.className="tag"+(cls?" "+cls:"")};
-  if(D.read==="loading"){["tagSteps","tagJobs","tagLights"].forEach(i=>tag($(i),"읽는 중"));$("steps").innerHTML="";$("jobs").innerHTML="";return}
-  if(D.read==="fail"){
-    ["tagSteps","tagJobs"].forEach(i=>tag($(i),"읽지 못함","bad"));tag($("tagLights"),"읽지 못함","bad");
-    $("steps").innerHTML='<li><i></i>공개 로드맵을 못 읽었어 ('+esc(D.err||"")+')</li>';$("stepbar").style.width="0";
-    $("jobs").innerHTML='<div class="row3"><span>값을 지어내지 않고 비워 둬. 파일로 열어서 다시 시도하거나, 아래 예시로 화면만 볼 수 있어.</span></div><div class="row3"><button id="useSample">예시 자료로 보기</button></div>';
-    $("useSample").onclick=()=>{D=SAMPLE;render()};
-    $("lights").innerHTML=lightsHtml();return}
-  const t=D.read==="sample"?"예시 자료":(stale()?"낡음 · "+ageText():D.asOf+" · "+ageText());
-  const cls=D.read==="sample"?"":(stale()?"bad":aging()?"":"ok");
-  ["tagSteps","tagJobs"].forEach(i=>tag($(i),t,cls));tag($("tagLights"),D.read==="sample"?"예시 자료":"읽은 값 기준",D.read==="sample"?"":"");
-  $("steps").innerHTML=D.steps.map(([n,s])=>`<li class="${s}"><i></i>${esc(n)}</li>`).join("");
-  $("stepbar").style.width=D.pct+"%";
-  $("jobs").innerHTML=D.rows.slice(0,6).map(([n,p,w])=>`<div class="row3"><span>${esc(n)}</span><span class="pc">${p}%</span><small>지금: ${esc(w)}</small></div>`).join("");
-  $("lights").innerHTML=lightsHtml();
-}
-function lightsHtml(){
-  const L=[["자료 읽기",D.read==="ok"?"#3df5a0":D.read==="sample"?"#5d6f95":D.read==="fail"?"#ff4d6d":"#5d6f95"],
-    ["신선도",D.read!=="ok"?"#5d6f95":stale()?"#ff4d6d":aging()?"#ffc83d":"#3df5a0"],
-    ["승인 대기","#5d6f95"]];
-  return L.map(([n,c])=>`<div class="light${c==="#5d6f95"?" gray":""}"><div class="dot" style="--c:${c}"></div>${n}</div>`).join("");
-}
-async function load(){
-  D={read:"loading",steps:[],rows:[]};render();
-  try{const r=await fetch(SRC,{cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);D=parseRoadmap(await r.text())}
-  catch(e){D={read:"fail",steps:[],rows:[],err:String(e.message||e).slice(0,60)}}
+globalThis.VS = globalThis.VS || {};
+(function () {
+  const SRC = "https://raw.githubusercontent.com/lsyzxc123-tech/ai-hq/main/roadmap.md";
+  const SAMPLE = { asOf: "예시", steps: [["예시 1단계", "done", 100], ["예시 2단계", "now", 0], ["예시 3단계", "todo", 0]], pct: 40,
+    rows: [["예시 사업 A", 40, "예시 2단계"], ["예시 사업 B", 70, "예시 4단계"]], read: "sample", ageH: 0 };
+  let D = { read: "loading", steps: [], rows: [], pct: null, asOf: null, ageH: null };
+
+  function parseRoadmap(md) {
+    const m = md.match(/마지막 갱신: \*\*(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d) KST\*\*/);
+    if (!m) throw new Error("갱신 시각을 못 찾음");
+    const asOf = `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} KST`;
+    const ageH = (Date.now() - Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`)) / 36e5;
+    const line = md.split("\n").find(l => l.startsWith("**A1 서버 이전**"));
+    if (!line) throw new Error("서버 이전 줄을 못 찾음");
+    const steps = line.split("·").slice(1).join("·").split("→").map(x => x.match(/(✅|▶|⬜|🔄)\s*\d+\.\s*(.+?)\s+(\d+)%/)).filter(Boolean)
+      .map(x => [x[2], x[1] === "✅" ? "done" : x[1] === "▶" ? "now" : "todo", +x[3]]);
+    if (!steps.length) throw new Error("단계를 못 읽음");
+    const L = md.split("\n"), i = L.findIndex(l => l.startsWith("| 프로젝트 | 진행률"));
+    const rows = [];
+    for (let j = i + 2; j < L.length && L[j].startsWith("|"); j++) {
+      const c = L[j].split("|").map(x => x.trim()); const p = (c[2] || "").match(/(\d+)%/);
+      if (p) rows.push([c[1], +p[1], (c[3] || "").replace(/\s*\(\d+%\)\s*$/, "")]);
+    }
+    const doneN = steps.filter(s => s[1] === "done").length;
+    return { read: "ok", asOf, ageH, steps, rows, pct: Math.round(100 * doneN / steps.length) };
+  }
+  async function load() {
+    try { const r = await fetch(SRC, { cache: "no-store" }); if (!r.ok) throw new Error("HTTP " + r.status); D = parseRoadmap(await r.text()); }
+    catch (e) { D = { read: "fail", steps: [], rows: [], err: String(e.message || e).slice(0, 60) }; }
+    return D;
+  }
+  // 로컬 모드: 대표 PC 의 local_server.py 가 준 /api/state (같은 주소에서만). 파일로 열었거나 서버가 없으면 null.
+  let L = null;
+  async function loadLocal() {
+    if (!/^https?:$/.test(location.protocol) || !/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return null;
+    try {
+      const r = await fetch("/api/state", { cache: "no-store" }); const j = await r.json();
+      L = j && j.ok ? j : { ok: false, error: (j && j.error) || "읽지 못함", generatedAt: Date.now() };
+    } catch (e) { L = { ok: false, error: "로컬 서버 응답 없음", generatedAt: Date.now() }; }
+    return L;
+  }
+  const localAgeMin = () => L && L.generatedAt ? Math.max(0, Math.round((Date.now() - L.generatedAt) / 60000)) : null;
+  VS.data = {
+    loadLocal, local: () => L, localAgeMin,
+    SRC, SAMPLE, parseRoadmap, load,
+    get: () => D, set: x => { D = x; },
+    stale: () => D.ageH != null && D.ageH > 72,
+    aging: () => D.ageH != null && D.ageH > 24,
+    ageText: () => D.ageH == null ? "" : D.ageH < 1 ? "방금" : D.ageH < 48 ? Math.round(D.ageH) + "시간 전" : Math.round(D.ageH / 24) + "일 전",
+  };
+})();
+
+// 뜻 풀이층: 말(글자)을 받아 '응답 v1'을 돌려준다. 화면은 이 모양만 안다.
+// 지금: 글자 규칙(조회 4개 + 거절) + 비서실장 모의 어댑터. 나중: 비서실장 스레드의 결과를 같은 모양으로 바꿔 끼운다(CONTRACT.md).
+// 이 층은 읽기만 한다. 승인·삭제·결제·실행 통로는 없다.
+"use strict";
+globalThis.VS = globalThis.VS || {};
+(function () {
+  const KINDS = ["answer", "draft", "need_card", "refuse", "error"];
+  const DENY = /(승인|허가|거절|보류|삭제|지워|폐기|결제|송금|주문|매수|매도|실행|머지|병합|배포|공개|전송|서명|켜줘|꺼줘|재시작)/;
+  const DRAFTISH = /(만들어줘|만들어|정리해줘|조사해줘|설계해줘|해줘)$|^지시[:：]?/;
+
+  // 응답 v1 검사: 모르는 종류·빈 글·초안에 실행 표시가 붙은 응답은 버린다.
+  function validate(r) {
+    if (!r || r.v !== 1 || !KINDS.includes(r.kind) || typeof r.text !== "string" || !r.text) return false;
+    if (typeof r.mock !== "boolean" || !Array.isArray(r.sources)) return false;
+    if (r.kind === "draft" || r.kind === "need_card") { if (r.executed === true) return false; if (r.mock !== true && r.mock !== false) return false; }
+    if (r.kind === "draft" && !(r.draft && Array.isArray(r.draft.tasks))) return false;
+    return true;
+  }
+  const R = (kind, text, extra) => Object.assign({ v: 1, kind, text, sources: [], mock: false }, extra || {});
+  const src = () => { const D = VS.data.get(); return D.read === "ok" ? [{ label: "공개 로드맵", asOf: D.asOf, stale: VS.data.stale() }] : D.read === "sample" ? [{ label: "예시 자료", asOf: "예시", stale: false }] : []; };
+  const note = () => { const D = VS.data.get(); return D.read === "ok" ? ` (공개 로드맵 ${D.asOf} 기준${VS.data.stale() ? ", 낡은 자료야" : ""})` : D.read === "sample" ? " (예시 자료야)" : ""; };
+
+  // 비서실장 보고(prototype/chief_flow report 모양) → 응답 v1. 모의: 실제 연결 0.
+  function fromChiefReport(rep, mock) {
+    const cards = Array.isArray(rep["승인 필요"]) ? rep["승인 필요"] : [];
+    const text = `${rep["한 일"] || "지시를 받았어"}. 실제 실행은 안 했어.` + (cards.length ? ` 승인이 필요한 일 ${cards.length}개는 채팅 결정 카드로 올려야 해.` : "");
+    return R(cards.length ? "need_card" : "draft", text, {
+      mock: !!mock, executed: false,
+      draft: { title: String(rep["목표"] || "지시 초안"), tasks: cards.map(c => ({ text: String(c["대상"] || ""), grade: String(c["등급"] || "") })) },
+      card: cards.length ? { reason: "승인 필요 업무 " + cards.length + "개" } : undefined,
+    });
+  }
+  // 모의 보고: 비서실장 연결 전 자리 표시. 실제 연결 때 이 함수만 교체.
+  function mockChief(text) {
+    const risky = /(키|폐기|삭제|정리)/.test(text);
+    return fromChiefReport({ "목표": text.slice(0, 40), "한 일": risky ? "업무 1개로 나눴고 승인이 필요한 업무가 있어" : "업무 3개로 나눴어",
+      "승인 필요": risky ? [{ task: "t1", "대상": text.slice(0, 30), "등급": "S" }] : [] }, true);
+  }
+
+  // 로컬 모드 답: 이 PC 의 gh 로 읽은 열린 PR 상태. 읽기 전용이며 승인·실행의 근거가 아니다.
+  function localNote(L) { const m = VS.data.localAgeMin(); return ` (이 PC에서 ${m === 0 ? "방금" : m + "분 전"} 조회한 값이야)`; }
+  function localAnswer(kind) {
+    const L = VS.data.local(); if (!L) return null;
+    if (!L.ok) return R("error", "로컬 조회가 실패했어: " + L.error + ". 값을 지어내진 않을게.");
+    const S = L.summary || {}, rows = L.rows || [];
+    const top = g => rows.filter(r => r.group === g).slice(0, 3).map(r => `${r.repo} ${r.number}번 ${r.title}`);
+    const incomplete = L.complete ? "" : " 조회가 일부 실패해서 빠진 게 있을 수 있어.";
+    if (kind === "mine") {
+      const d = S.decide || 0, u = S.unclassified || 0;
+      return R("answer", `지금 대표 결정이 필요하다고 분류된 건 ${d}건이야.` + (d ? " " + top("decide").join(", ") + "." : "") +
+        ` 승인 필요 여부를 정해야 하는 분류 안 됨은 ${u}건이야.` + (u ? " 예를 들면 " + top("unclassified").join(", ") + "." : "") +
+        " 승인은 채팅 결정 카드에서만 눌러." + incomplete + localNote(L), { sources: [{ label: "이 PC 로컬 조회", asOf: new Date(L.generatedAt).toLocaleTimeString("ko-KR"), stale: VS.data.localAgeMin() > 10 }] });
+    }
+    const w = S.working || 0, h = S.hold || 0;
+    return R("answer", `열려 있는 PR 중 수정·검증 중이 ${w}건, 선행 조건이나 동결 대기가 ${h}건이야.` + (w ? " 최근 것은 " + top("working").join(", ") + "." : "") + incomplete + localNote(L),
+      { sources: [{ label: "이 PC 로컬 조회", asOf: new Date(L.generatedAt).toLocaleTimeString("ko-KR"), stale: VS.data.localAgeMin() > 10 }] });
+  }
+
+  function ruleBrain(text) {
+    const t = text.replace(/\s+/g, "");
+    if (!t) return R("error", "못 알아들었어. 다시 말해줘.");
+    if (DENY.test(t) && !(/(대기|있어|있나|몇|뭐|확인|조회)/.test(t) && /(승인)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)))
+      return R("refuse", "그건 음성으로 못 해. 승인·삭제·결제·실행은 채팅 결정 카드에서만 받아.");
+    if (/(승인|결정|카드|대기|할거|할일)/.test(t)) return localAnswer("mine") || R("answer", "승인 대기는 비공개 자료라 이 화면이 못 봐. 채팅 결정 카드를 확인해줘. (대표 PC에서 로컬 서버로 열면 열린 PR 상태를 읽어 줘)");
+    if (/(뭐하|하고있|진행중|지금.*(작업|일))/.test(t) && !DRAFTISH.test(t)) { const a = localAnswer("working"); if (a) return a; }
+    const D = VS.data.get();
+    const need = () => D.read === "fail" ? R("error", "공개 로드맵을 못 읽어서 답할 값이 없어. 지어내진 않을게.") : D.read === "loading" ? R("answer", "아직 읽는 중이야. 잠깐만.") : null;
+    if (/(서버|이전|A1|에이원|C2|C3|C4|어디까지)/i.test(t)) {
+      const n = need(); if (n) return n;
+      const done = D.steps.filter(s => s[1] === "done").map(s => s[0]), now = D.steps.find(s => s[1] === "now");
+      return R("answer", `서버 이전은 ${done.length ? done.join(", ") + " 끝, " : ""}${now ? "지금 " + now[0] + " 단계야" : "진행 중인 단계가 없어"}. 단계 기준 ${D.pct}퍼센트.` + note(), { sources: src() });
+    }
+    if (/(신호등|색|안전|괜찮|문제|경고|상태)/.test(t)) {
+      const n = need();
+      return D.read === "ok" ? R("answer", `자료 읽기는 성공했고, 신선도는 ${VS.data.stale() ? "빨강, 3일 넘게 낡았어" : VS.data.aging() ? "노랑, 하루 넘었어" : "초록"}이야. 승인 대기는 비공개라 회색이야.`, { sources: src() })
+        : (n || R("answer", "예시 자료라 신호등 값은 의미 없어.", { sources: src() }));
+    }
+    if (/(작업|일|진행|사업|뭐하|하고있|위치)/.test(t) && !DRAFTISH.test(t)) {
+      const n = need(); if (n) return n;
+      return R("answer", "사업별 지금 위치는 " + D.rows.slice(0, 4).map(r => `${r[0]} ${r[1]}퍼센트`).join(", ") + "이야." + note(), { sources: src() });
+    }
+    if (/(비용|돈|예산)/.test(t)) return R("answer", "추가 비용 0원 통제가 규칙이야. 실제 사용액은 이 화면에 안 붙였어.");
+    if (/(도움|뭐할수|할수있|사용법|명령)/.test(t)) return R("answer", "서버 이전, 사업별 위치, 신호등, 승인 대기 위치, 비용 규칙을 물어볼 수 있어. '…만들어줘'처럼 말하면 지시 초안까지 만들어. 승인·삭제·실행은 못 해.");
+    if (DRAFTISH.test(t)) return mockChief(text.trim());
+    return R("refuse", "그건 아직 몰라. 지금은 서버 이전, 사업별 위치, 신호등만 답하고 '…만들어줘'는 초안까지만 만들어.");
+  }
+
+  // 교체 입구: VS.brain.handle 하나. 비서실장 연결 땐 같은 모양을 돌려주는 함수로 바꾼다.
+  async function handle(req) {
+    let r;
+    try { r = await (VS.brain.impl || ruleBrain)(String(req && req.text || "")); } catch (e) { r = R("error", "처리 중 오류가 났어."); }
+    return validate(r) ? r : R("error", "뜻 풀이 결과 모양이 맞지 않아서 버렸어.");
+  }
+  VS.brain = { KINDS, validate, handle, ruleBrain, fromChiefReport, impl: null };
+})();
+
+// 말층: 듣기(브라우저 음성 인식, 기본 꺼짐)와 읽어 주기(이 기기 목소리만). 뜻은 모르고 글자만 넘긴다.
+"use strict";
+globalThis.VS = globalThis.VS || {};
+(function () {
+  const SR = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+  let rec = null, holding = false;
+
+  function pickVoice() {
+    if (!("speechSynthesis" in globalThis)) return null;
+    // 원격 목소리(소리 전송 가능)는 쓰지 않는다.
+    return speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith("ko") && v.localService)[0] || null;
+  }
+  // 읽기: 시작·끝 콜백만. 목소리가 없으면 글자 길이로 시간을 흉내 내 입 모양만 움직인다.
+  function speak(text, onStart, onEnd) {
+    const v = pickVoice();
+    if (!v) { onStart(); setTimeout(onEnd, Math.min(6000, 900 + text.length * 70)); return; }
+    const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = "ko-KR"; u.rate = 1.05;
+    u.onstart = onStart; u.onend = u.onerror = onEnd;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  }
+  function cancelSpeak() { if ("speechSynthesis" in globalThis) speechSynthesis.cancel(); }
+
+  // 듣기: 누르고 있는 동안만. onInterim(글자), onDone(최종 글자 or ""), onFail().
+  function startListen(h) {
+    if (!SR || holding) return false;
+    holding = true; cancelSpeak();
+    rec = new SR(); rec.lang = "ko-KR"; rec.interimResults = true; rec.continuous = false;
+    let fin = "", last = "";
+    rec.onresult = e => { let s = ""; for (const r of e.results) { s += r[0].transcript; if (r.isFinal) fin = s; } last = s; h.onInterim(s); };
+    rec.onerror = () => { holding = false; h.onFail(); };
+    rec.onend = () => { if (holding) { holding = false; h.onDone(fin || last); } };
+    try { rec.start(); } catch (_) { holding = false; h.onFail(); }
+    rec._get = () => fin || last;
+    return true;
+  }
+  function stopListen(h) {
+    if (!holding) return; holding = false;
+    const r = rec; let txt = ""; try { txt = r._get(); r.onend = null; r.stop(); } catch (_) {}
+    h.onDone(txt);
+  }
+  VS.speech = { supported: !!SR, speak, cancelSpeak, startListen, stopListen, isHolding: () => holding };
+})();
+
+// 화면층: 그리기와 눌러 보기만 한다. 뜻 풀이는 VS.brain.handle, 자료는 VS.data, 소리는 VS.speech 에 맡긴다.
+"use strict";
+globalThis.VS = globalThis.VS || {};
+(function () {
+  const $ = id => document.getElementById(id);
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const LABEL = { idle: ["STANDBY", "대기 중"], listening: ["LISTENING", "듣는 중"], thinking: ["THINKING", "생각 중"], speaking: ["SPEAKING", "답하는 중"], alert: ["ALERT", "경고"] };
+  let state = "idle";
+  function setState(s) { state = s; document.body.dataset.state = s; $("stateTag").textContent = LABEL[s][0]; $("stateSub").textContent = LABEL[s][1]; }
+
+  // ── 상태판 ──
+  function lightsHtml() {
+    const D = VS.data.get(), G = "#5d6f95";
+    const L = [["자료 읽기", D.read === "ok" ? "#3df5a0" : D.read === "fail" ? "#ff4d6d" : G],
+      ["신선도", D.read !== "ok" ? G : VS.data.stale() ? "#ff4d6d" : VS.data.aging() ? "#ffc83d" : "#3df5a0"], ["승인 대기", G]];
+    return L.map(([n, c]) => `<div class="light${c === G ? " gray" : ""}"><div class="dot" style="--c:${c}"></div>${n}</div>`).join("");
+  }
+  function render() {
+    const D = VS.data.get();
+    const tag = (id, txt, cls) => { $(id).textContent = txt; $(id).className = "tag" + (cls ? " " + cls : ""); };
+    if (D.read === "loading") { ["tagSteps", "tagJobs", "tagLights"].forEach(i => tag(i, "읽는 중")); $("steps").innerHTML = ""; $("jobs").innerHTML = ""; return; }
+    if (D.read === "fail") {
+      ["tagSteps", "tagJobs", "tagLights"].forEach(i => tag(i, "읽지 못함", "bad"));
+      $("steps").innerHTML = '<li><i></i>공개 로드맵을 못 읽었어 (' + esc(D.err || "") + ')</li>'; $("stepbar").style.width = "0";
+      $("jobs").innerHTML = '<div class="row3"><span>값을 지어내지 않고 비워 둬. 파일로 열어서 다시 시도하거나, 아래 예시로 화면만 볼 수 있어.</span></div><div class="row3"><button id="useSample">예시 자료로 보기</button></div>';
+      $("useSample").onclick = () => { VS.data.set(VS.data.SAMPLE); render(); };
+      $("lights").innerHTML = lightsHtml(); return;
+    }
+    const smp = D.read === "sample", st = VS.data.stale();
+    const t = smp ? "예시 자료" : (st ? "낡음 · " : D.asOf + " · ") + VS.data.ageText();
+    const cls = smp ? "" : st ? "bad" : VS.data.aging() ? "" : "ok";
+    ["tagSteps", "tagJobs"].forEach(i => tag(i, t, cls)); tag("tagLights", smp ? "예시 자료" : "읽은 값 기준");
+    $("steps").innerHTML = D.steps.map(([n, s]) => `<li class="${s}"><i></i>${esc(n)}</li>`).join("");
+    $("stepbar").style.width = D.pct + "%";
+    $("jobs").innerHTML = D.rows.slice(0, 6).map(([n, p, w]) => `<div class="row3"><span>${esc(n)}</span><span class="pc">${p}%</span><small>지금: ${esc(w)}</small></div>`).join("");
+    $("lights").innerHTML = lightsHtml();
+  }
+
+  function renderLocal() {
+    const L = VS.data.local(), tag = $("tagAppr");
+    if (!L) return;
+    const m = VS.data.localAgeMin();
+    if (!L.ok) { tag.textContent = "로컬 조회 실패"; tag.className = "tag bad"; $("apprBig").innerHTML = "?<small>건</small>"; $("apprNote").textContent = L.error; return; }
+    const S = L.summary || {};
+    tag.textContent = (m === 0 ? "방금" : m + "분 전") + " · 이 PC 조회"; tag.className = "tag" + (m > 10 ? " bad" : " ok");
+    $("apprBig").innerHTML = (S.decide || 0) + "<small>건 대표 결정 · 분류 안 됨 " + (S.unclassified || 0) + "건</small>";
+    $("apprNote").textContent = "열린 PR 기준(수정·검증 중 " + (S.working || 0) + "건). 이 숫자는 승인 근거가 아니야. 승인은 채팅 결정 카드에서만." + (L.complete ? "" : " 일부 조회 실패.");
+  }
+  setInterval(renderLocal, 15000);
+
+  // ── 입 모양 ──
+  let mouthTimer = null;
+  const MOUTH = ["M180 268 Q200 278 220 268", "M182 266 Q200 296 218 266", "M186 268 Q200 284 214 268"];
+  const mouthOn = () => { let i = 0; clearInterval(mouthTimer); mouthTimer = setInterval(() => $("mouth").setAttribute("d", MOUTH[(i++) % 3]), 140); };
+  const mouthOff = () => { clearInterval(mouthTimer); $("mouth").setAttribute("d", MOUTH[0]); };
+
+  // ── 응답 v1 그리기 ──
+  const BADGE = { answer: "", refuse: "", error: "", draft: "지시 초안 · 실행 안 됨", need_card: "승인 필요 · 채팅 결정 카드로만" };
+  function showResponse(r) {
+    $("reply").classList.remove("empty"); $("reply").textContent = r.text;
+    const box = $("draft");
+    if (r.kind === "draft" || r.kind === "need_card") {
+      box.hidden = false;
+      box.innerHTML = `<b>${BADGE[r.kind]}${r.mock ? " · 모의(비서실장 연결 전)" : ""}</b><div>${esc(r.draft.title)}</div>` +
+        (r.draft.tasks.length ? "<ul>" + r.draft.tasks.map(t => `<li>${esc(t.text)} <em>${esc(t.grade)}</em></li>`).join("") + "</ul>" : "");
+    } else box.hidden = true;
+  }
+  function ask(text, source) {
+    $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("draft").hidden = true;
+    VS.brain.handle({ v: 1, text, source: source || "text" }).then(r => setTimeout(() => {
+      showResponse(r);
+      const bad = r.kind === "refuse" || r.kind === "error";
+      if (bad) { setState("alert"); setTimeout(() => { if (state === "alert") setState("idle"); }, 2600); }
+      const spoken = r.text.replace(/\(공개 로드맵[^)]*\)|\(예시 자료야\)/g, "");
+      VS.speech.speak(spoken, () => { if (!bad) setState("speaking"); mouthOn(); }, () => { mouthOff(); if (state === "speaking") setState("idle"); });
+    }, 650));
+  }
+
+  // ── 입력 ──
+  $("send").onclick = () => ask($("q").value);
+  $("q").addEventListener("keydown", e => { if (e.key === "Enter") ask($("q").value); });
+  $("chips").innerHTML = ["서버 이전 어디까지 왔어", "승인할 거 있어", "신호등 어때", "사업별 위치", "알림 묶음 시스템 만들어줘", "이거 승인해줘"].map(s => `<button type="button">${s}</button>`).join("");
+  $("chips").onclick = e => { if (e.target.tagName === "BUTTON") ask(e.target.textContent); };
+
+  let micOn = false;
+  const HOLD = "버튼(또는 스페이스)을 누르고 있는 동안 들어. 소리는 브라우저 회사 서버로 갈 수 있어.";
+  const OFF = "음성 인식이 꺼져 있어. 음성 인식 스위치를 켜면 쓸 수 있어 (스페이스 누르고 있기도 같음)";
+  $("micSwitch").addEventListener("change", e => {
+    if (e.target.checked && !VS.speech.supported) { e.target.checked = false; $("pttHint").textContent = "이 브라우저는 음성 인식을 지원 안 해. 글자로 물어봐."; return; }
+    micOn = e.target.checked; $("ptt").disabled = !micOn; $("pttHint").textContent = micOn ? HOLD : OFF;
+  });
+  const H = { onInterim: s => { $("q").value = s; }, onFail: () => { $("ptt").classList.remove("down"); setState("idle"); },
+    onDone: txt => { $("ptt").classList.remove("down"); if (txt) ask(txt, "voice"); else setState("idle"); } };
+  function down() { if (!micOn || VS.speech.isHolding()) return; if (VS.speech.startListen(H)) { $("ptt").classList.add("down"); setState("listening"); } }
+  function up() { VS.speech.stopListen(H); }
+  $("ptt").addEventListener("pointerdown", down); addEventListener("pointerup", up);
+  addEventListener("keydown", e => { if (e.code === "Space" && !e.repeat && !["INPUT", "BUTTON"].includes(e.target.tagName)) { e.preventDefault(); down(); } });
+  addEventListener("keyup", e => { if (e.code === "Space") up(); });
+
+  // ── 눈동자·몸이 마우스를 따라감, 소리 막대, 입자 ──
+  const bot = $("bot"), pups = [...bot.querySelectorAll(".pupil")];
+  addEventListener("pointermove", e => {
+    const x = e.clientX / innerWidth - .5, y = e.clientY / innerHeight - .5;
+    bot.style.setProperty("--ry", (x * 16) + "deg"); bot.style.setProperty("--rx", (-y * 10) + "deg");
+    if (["idle", "listening", "speaking"].includes(state)) pups.forEach(p => p.style.transform = `translate(${x * 16}px,${y * 12}px)`);
+  });
+  new MutationObserver(() => pups.forEach(p => p.style.transform = "")).observe(document.body, { attributes: true, attributeFilter: ["data-state"] });
+  $("eq").innerHTML = Array.from({ length: 23 }, (_, i) => `<b style="animation-delay:${(i * 97 % 600) / 1000}s;animation-duration:${.45 + (i * 53 % 40) / 100}s"></b>`).join("");
+  document.querySelector(".stage").insertAdjacentHTML("beforeend", Array.from({ length: 14 }, (_, i) => `<span class="spark" style="left:${8 + (i * 37 % 84)}%;top:${45 + (i * 29 % 45)}%;animation-delay:${(i * 1.3) % 7}s"></span>`).join(""));
+
+  // ── 시작 ──
+  VS.ui = { render, renderLocal, setState, ask, getState: () => state };
+  const demo = new URLSearchParams(location.search).get("demo"); if (demo && LABEL[demo]) setState(demo);
   render();
-}
-$("lights").style.gridTemplateColumns="repeat(3,1fr)";
-load();
+  if (!globalThis.VS_PREVIEW_SAMPLE) { VS.data.load().then(render); const pull = () => VS.data.loadLocal().then(renderLocal); pull(); setInterval(pull, 60000); } else { VS.data.set(VS.data.SAMPLE); render(); }
+})();
 
-// ── 명령 해석 (코드로만, AI 호출 없음) ──
-const DENY=/(승인|허가|거절|보류|삭제|지워|폐기|결제|송금|주문|매수|매도|실행|머지|병합|배포|공개|전송|서명|켜줘|꺼줘|재시작)/;
-function srcNote(){return D.read==="ok"?` (공개 로드맵 ${D.asOf} 기준${stale()?", 낡은 자료야":""})`:D.read==="sample"?" (예시 자료야)":""}
-function answer(text){
-  const t=text.replace(/\s+/g,"");
-  if(!t) return {r:"못 알아들었어. 다시 말해줘.",kind:"alert"};
-  if(DENY.test(t)&&!(/(대기|있어|있나|몇|뭐|확인|조회)/.test(t)&&/(승인)/.test(t)&&!/(해줘|해라|할게|하자|눌러)/.test(t)))
-    return {r:"그건 음성으로 못 해. 승인·삭제·결제·실행은 채팅 결정 카드에서만 받아.",kind:"alert"};
-  if(/(승인|결정|카드|대기)/.test(t))
-    return {r:"승인 대기는 비공개 자료라 이 화면이 못 봐. 채팅 결정 카드를 확인해줘."};
-  const need=()=>D.read==="fail"?{r:"공개 로드맵을 못 읽어서 답할 값이 없어. 지어내진 않을게.",kind:"alert"}:D.read==="loading"?{r:"아직 읽는 중이야. 잠깐만."}:null;
-  if(/(서버|이전|A1|에이원|C2|C3|C4|어디까지)/i.test(t)){
-    const n=need();if(n)return n;
-    const done=D.steps.filter(s=>s[1]==="done").map(s=>s[0]),now=D.steps.find(s=>s[1]==="now");
-    return {r:`서버 이전은 ${done.length?done.join(", ")+" 끝, ":""}${now?"지금 "+now[0]+" 단계야":"진행 중인 단계가 없어"}. 단계 기준 ${D.pct}퍼센트.`+srcNote()};}
-  if(/(신호등|색|안전|괜찮|문제|경고|상태)/.test(t)){
-    const n=need();
-    return {r:D.read==="ok"?`자료 읽기는 성공했고, 신선도는 ${stale()?"빨강, 3일 넘게 낡았어":aging()?"노랑, 하루 넘었어":"초록"}이야. 승인 대기는 비공개라 회색이야.`:(n?n.r:"예시 자료라 신호등 값은 의미 없어.")};}
-  if(/(작업|일|진행|사업|뭐하|하고있|위치)/.test(t)){
-    const n=need();if(n)return n;
-    return {r:"사업별 지금 위치는 "+D.rows.slice(0,4).map(r=>`${r[0]} ${r[1]}퍼센트`).join(", ")+"이야."+srcNote()};}
-  if(/(비용|돈|예산)/.test(t))
-    return {r:"추가 비용 0원 통제가 규칙이야. 실제 사용액은 이 화면에 안 붙였어."};
-  if(/(도움|뭐할수|할수있|사용법|명령)/.test(t))
-    return {r:"서버 이전, 사업별 위치, 신호등, 승인 대기 위치, 비용 규칙을 물어볼 수 있어. 승인·삭제·실행은 못 해."};
-  return {r:"그건 아직 몰라. 지금은 서버 이전, 사업별 위치, 신호등만 답해.",kind:"alert"};
-}
-
-// ── 상태 ──
-const LABEL={idle:["STANDBY","대기 중"],listening:["LISTENING","듣는 중"],thinking:["THINKING","생각 중"],speaking:["SPEAKING","답하는 중"],alert:["ALERT","경고"]};
-let state="idle";
-function setState(s){state=s;document.body.dataset.state=s;$("stateTag").textContent=LABEL[s][0];$("stateSub").textContent=LABEL[s][1]}
-
-// ── 말하기 (TTS: 이 기기 목소리만) ──
-let mouthTimer=null;
-const MOUTH=["M180 268 Q200 278 220 268","M182 266 Q200 296 218 266","M186 268 Q200 284 214 268"];
-function mouthOn(){let i=0;clearInterval(mouthTimer);mouthTimer=setInterval(()=>{$("mouth").setAttribute("d",MOUTH[(i++)%3])},140)}
-function mouthOff(){clearInterval(mouthTimer);$("mouth").setAttribute("d",MOUTH[0])}
-function pickVoice(){
-  if(!("speechSynthesis" in window))return null;
-  const v=speechSynthesis.getVoices().filter(v=>v.lang&&v.lang.toLowerCase().startsWith("ko")&&v.localService);
-  return v[0]||null; // 원격 목소리(소리 전송 가능)는 쓰지 않음
-}
-function speak(text,done){
-  const v=pickVoice();
-  if(!v){setState("speaking");mouthOn();setTimeout(()=>{mouthOff();done()},Math.min(6000,900+text.length*70));return}
-  const u=new SpeechSynthesisUtterance(text);u.voice=v;u.lang="ko-KR";u.rate=1.05;
-  u.onstart=()=>{setState("speaking");mouthOn()};
-  u.onend=u.onerror=()=>{mouthOff();done()};
-  speechSynthesis.cancel();speechSynthesis.speak(u);
-}
-
-function ask(text){
-  $("q").value=text;
-  setState("thinking");
-  const a=answer(text);
-  $("reply").classList.remove("empty");$("reply").textContent="…";
-  setTimeout(()=>{
-    $("reply").textContent=a.r;
-    if(a.kind==="alert"){setState("alert");speak(a.r,()=>setState("idle"));setTimeout(()=>{if(state==="alert")setState("idle")},2600)}
-    else speak(a.r,()=>setState("idle"));
-  },650);
-}
-
-// ── 입력: 글자 ──
-$("send").onclick=()=>ask($("q").value);
-$("q").addEventListener("keydown",e=>{if(e.key==="Enter")ask($("q").value)});
-$("chips").innerHTML=["서버 이전 어디까지 왔어","승인할 거 있어","신호등 어때","사업별 위치","이거 승인해줘"].map(s=>`<button type="button">${s}</button>`).join("");
-$("chips").onclick=e=>{if(e.target.tagName==="BUTTON")ask(e.target.textContent)};
-
-// ── 입력: 음성 (기본 꺼짐) ──
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-let rec=null,micOn=false,holding=false;
-$("micSwitch").addEventListener("change",e=>{
-  micOn=e.target.checked&&!!SR;
-  if(e.target.checked&&!SR){e.target.checked=false;$("pttHint").textContent="이 브라우저는 음성 인식을 지원 안 해. 글자로 물어봐.";return}
-  $("ptt").disabled=!micOn;
-  $("pttHint").textContent=micOn?"버튼(또는 스페이스)을 누르고 있는 동안 들어. 소리는 브라우저 회사 서버로 갈 수 있어.":"음성 인식이 꺼져 있어. 음성 인식 스위치를 켜면 쓸 수 있어 (스페이스 누르고 있기도 같음)";
-});
-function startListen(){
-  if(!micOn||holding)return;holding=true;$("ptt").classList.add("down");
-  speechSynthesis&&speechSynthesis.cancel();
-  setState("listening");
-  rec=new SR();rec.lang="ko-KR";rec.interimResults=true;rec.continuous=false;
-  let final="";
-  rec.onresult=e=>{let s="";for(const r of e.results){s+=r[0].transcript;if(r.isFinal)final=s}$("q").value=s};
-  rec.onerror=()=>{setState("idle")};
-  rec.onend=()=>{if(holding){stopListen()}};
-  rec._get=()=>final||$("q").value;
-  try{rec.start()}catch(_){setState("idle")}
-}
-function stopListen(){
-  if(!holding)return;holding=false;$("ptt").classList.remove("down");
-  const r=rec;let txt="";try{txt=r._get();r.onend=null;r.stop()}catch(_){}
-  if(txt)ask(txt);else setState("idle");
-}
-const p=$("ptt");p.addEventListener("pointerdown",startListen);window.addEventListener("pointerup",stopListen);
-window.addEventListener("keydown",e=>{if(e.code==="Space"&&!e.repeat&&e.target.tagName!=="INPUT"&&e.target.tagName!=="BUTTON"){e.preventDefault();startListen()}});
-window.addEventListener("keyup",e=>{if(e.code==="Space")stopListen()});
-
-// 시험·시연용: ?demo=listening 처럼 상태를 강제로 보기 (읽기 전용 화면 확인)
-const demo=new URLSearchParams(location.search).get("demo");if(demo&&LABEL[demo])setState(demo);
-// 눈동자·몸이 마우스를 따라감, 장식 입자·막대
-const bot=$("bot"),pups=[...bot.querySelectorAll(".pupil")];
-window.addEventListener("pointermove",e=>{const x=(e.clientX/innerWidth-.5),y=(e.clientY/innerHeight-.5);
- bot.style.setProperty("--ry",(x*16)+"deg");bot.style.setProperty("--rx",(-y*10)+"deg");
- if(state==="idle"||state==="listening"||state==="speaking")pups.forEach(p=>p.style.transform=`translate(${x*16}px,${y*12}px)`)});
-new MutationObserver(()=>pups.forEach(p=>p.style.transform="")).observe(document.body,{attributes:true,attributeFilter:["data-state"]});
-$("eq").innerHTML=Array.from({length:23},(_,i)=>`<b style="animation-delay:${(i*97%600)/1000}s;animation-duration:${.45+(i*53%40)/100}s"></b>`).join("");
-document.querySelector(".stage").insertAdjacentHTML("beforeend",Array.from({length:14},(_,i)=>`<span class="spark" style="left:${8+(i*37%84)}%;top:${45+(i*29%45)}%;animation-delay:${(i*1.3)%7}s"></span>`).join(""));
-window.__vs={answer,setState,load,getD:()=>D,parseRoadmap};
 </script>
 </body>
 </html>

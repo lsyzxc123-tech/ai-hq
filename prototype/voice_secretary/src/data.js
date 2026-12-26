@@ -1,0 +1,53 @@
+// 자료층: 공개 저장소 로드맵을 읽기 전용 GET 1회로 읽는다. 못 읽거나 낡으면 그대로 드러낸다. 비공개 값은 이 층에 붙이지 않는다.
+"use strict";
+globalThis.VS = globalThis.VS || {};
+(function () {
+  const SRC = "https://raw.githubusercontent.com/lsyzxc123-tech/ai-hq/main/roadmap.md";
+  const SAMPLE = { asOf: "예시", steps: [["예시 1단계", "done", 100], ["예시 2단계", "now", 0], ["예시 3단계", "todo", 0]], pct: 40,
+    rows: [["예시 사업 A", 40, "예시 2단계"], ["예시 사업 B", 70, "예시 4단계"]], read: "sample", ageH: 0 };
+  let D = { read: "loading", steps: [], rows: [], pct: null, asOf: null, ageH: null };
+
+  function parseRoadmap(md) {
+    const m = md.match(/마지막 갱신: \*\*(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d) KST\*\*/);
+    if (!m) throw new Error("갱신 시각을 못 찾음");
+    const asOf = `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} KST`;
+    const ageH = (Date.now() - Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`)) / 36e5;
+    const line = md.split("\n").find(l => l.startsWith("**A1 서버 이전**"));
+    if (!line) throw new Error("서버 이전 줄을 못 찾음");
+    const steps = line.split("·").slice(1).join("·").split("→").map(x => x.match(/(✅|▶|⬜|🔄)\s*\d+\.\s*(.+?)\s+(\d+)%/)).filter(Boolean)
+      .map(x => [x[2], x[1] === "✅" ? "done" : x[1] === "▶" ? "now" : "todo", +x[3]]);
+    if (!steps.length) throw new Error("단계를 못 읽음");
+    const L = md.split("\n"), i = L.findIndex(l => l.startsWith("| 프로젝트 | 진행률"));
+    const rows = [];
+    for (let j = i + 2; j < L.length && L[j].startsWith("|"); j++) {
+      const c = L[j].split("|").map(x => x.trim()); const p = (c[2] || "").match(/(\d+)%/);
+      if (p) rows.push([c[1], +p[1], (c[3] || "").replace(/\s*\(\d+%\)\s*$/, "")]);
+    }
+    const doneN = steps.filter(s => s[1] === "done").length;
+    return { read: "ok", asOf, ageH, steps, rows, pct: Math.round(100 * doneN / steps.length) };
+  }
+  async function load() {
+    try { const r = await fetch(SRC, { cache: "no-store" }); if (!r.ok) throw new Error("HTTP " + r.status); D = parseRoadmap(await r.text()); }
+    catch (e) { D = { read: "fail", steps: [], rows: [], err: String(e.message || e).slice(0, 60) }; }
+    return D;
+  }
+  // 로컬 모드: 대표 PC 의 local_server.py 가 준 /api/state (같은 주소에서만). 파일로 열었거나 서버가 없으면 null.
+  let L = null;
+  async function loadLocal() {
+    if (!/^https?:$/.test(location.protocol) || !/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return null;
+    try {
+      const r = await fetch("/api/state", { cache: "no-store" }); const j = await r.json();
+      L = j && j.ok ? j : { ok: false, error: (j && j.error) || "읽지 못함", generatedAt: Date.now() };
+    } catch (e) { L = { ok: false, error: "로컬 서버 응답 없음", generatedAt: Date.now() }; }
+    return L;
+  }
+  const localAgeMin = () => L && L.generatedAt ? Math.max(0, Math.round((Date.now() - L.generatedAt) / 60000)) : null;
+  VS.data = {
+    loadLocal, local: () => L, localAgeMin,
+    SRC, SAMPLE, parseRoadmap, load,
+    get: () => D, set: x => { D = x; },
+    stale: () => D.ageH != null && D.ageH > 72,
+    aging: () => D.ageH != null && D.ageH > 24,
+    ageText: () => D.ageH == null ? "" : D.ageH < 1 ? "방금" : D.ageH < 48 ? Math.round(D.ageH) + "시간 전" : Math.round(D.ageH / 24) + "일 전",
+  };
+})();

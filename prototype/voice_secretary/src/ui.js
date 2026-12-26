@@ -1,0 +1,116 @@
+// 화면층: 그리기와 눌러 보기만 한다. 뜻 풀이는 VS.brain.handle, 자료는 VS.data, 소리는 VS.speech 에 맡긴다.
+"use strict";
+globalThis.VS = globalThis.VS || {};
+(function () {
+  const $ = id => document.getElementById(id);
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const LABEL = { idle: ["STANDBY", "대기 중"], listening: ["LISTENING", "듣는 중"], thinking: ["THINKING", "생각 중"], speaking: ["SPEAKING", "답하는 중"], alert: ["ALERT", "경고"] };
+  let state = "idle";
+  function setState(s) { state = s; document.body.dataset.state = s; $("stateTag").textContent = LABEL[s][0]; $("stateSub").textContent = LABEL[s][1]; }
+
+  // ── 상태판 ──
+  function lightsHtml() {
+    const D = VS.data.get(), G = "#5d6f95";
+    const L = [["자료 읽기", D.read === "ok" ? "#3df5a0" : D.read === "fail" ? "#ff4d6d" : G],
+      ["신선도", D.read !== "ok" ? G : VS.data.stale() ? "#ff4d6d" : VS.data.aging() ? "#ffc83d" : "#3df5a0"], ["승인 대기", G]];
+    return L.map(([n, c]) => `<div class="light${c === G ? " gray" : ""}"><div class="dot" style="--c:${c}"></div>${n}</div>`).join("");
+  }
+  function render() {
+    const D = VS.data.get();
+    const tag = (id, txt, cls) => { $(id).textContent = txt; $(id).className = "tag" + (cls ? " " + cls : ""); };
+    if (D.read === "loading") { ["tagSteps", "tagJobs", "tagLights"].forEach(i => tag(i, "읽는 중")); $("steps").innerHTML = ""; $("jobs").innerHTML = ""; return; }
+    if (D.read === "fail") {
+      ["tagSteps", "tagJobs", "tagLights"].forEach(i => tag(i, "읽지 못함", "bad"));
+      $("steps").innerHTML = '<li><i></i>공개 로드맵을 못 읽었어 (' + esc(D.err || "") + ')</li>'; $("stepbar").style.width = "0";
+      $("jobs").innerHTML = '<div class="row3"><span>값을 지어내지 않고 비워 둬. 파일로 열어서 다시 시도하거나, 아래 예시로 화면만 볼 수 있어.</span></div><div class="row3"><button id="useSample">예시 자료로 보기</button></div>';
+      $("useSample").onclick = () => { VS.data.set(VS.data.SAMPLE); render(); };
+      $("lights").innerHTML = lightsHtml(); return;
+    }
+    const smp = D.read === "sample", st = VS.data.stale();
+    const t = smp ? "예시 자료" : (st ? "낡음 · " : D.asOf + " · ") + VS.data.ageText();
+    const cls = smp ? "" : st ? "bad" : VS.data.aging() ? "" : "ok";
+    ["tagSteps", "tagJobs"].forEach(i => tag(i, t, cls)); tag("tagLights", smp ? "예시 자료" : "읽은 값 기준");
+    $("steps").innerHTML = D.steps.map(([n, s]) => `<li class="${s}"><i></i>${esc(n)}</li>`).join("");
+    $("stepbar").style.width = D.pct + "%";
+    $("jobs").innerHTML = D.rows.slice(0, 6).map(([n, p, w]) => `<div class="row3"><span>${esc(n)}</span><span class="pc">${p}%</span><small>지금: ${esc(w)}</small></div>`).join("");
+    $("lights").innerHTML = lightsHtml();
+  }
+
+  function renderLocal() {
+    const L = VS.data.local(), tag = $("tagAppr");
+    if (!L) return;
+    const m = VS.data.localAgeMin();
+    if (!L.ok) { tag.textContent = "로컬 조회 실패"; tag.className = "tag bad"; $("apprBig").innerHTML = "?<small>건</small>"; $("apprNote").textContent = L.error; return; }
+    const S = L.summary || {};
+    tag.textContent = (m === 0 ? "방금" : m + "분 전") + " · 이 PC 조회"; tag.className = "tag" + (m > 10 ? " bad" : " ok");
+    $("apprBig").innerHTML = (S.decide || 0) + "<small>건 대표 결정 · 분류 안 됨 " + (S.unclassified || 0) + "건</small>";
+    $("apprNote").textContent = "열린 PR 기준(수정·검증 중 " + (S.working || 0) + "건). 이 숫자는 승인 근거가 아니야. 승인은 채팅 결정 카드에서만." + (L.complete ? "" : " 일부 조회 실패.");
+  }
+  setInterval(renderLocal, 15000);
+
+  // ── 입 모양 ──
+  let mouthTimer = null;
+  const MOUTH = ["M180 268 Q200 278 220 268", "M182 266 Q200 296 218 266", "M186 268 Q200 284 214 268"];
+  const mouthOn = () => { let i = 0; clearInterval(mouthTimer); mouthTimer = setInterval(() => $("mouth").setAttribute("d", MOUTH[(i++) % 3]), 140); };
+  const mouthOff = () => { clearInterval(mouthTimer); $("mouth").setAttribute("d", MOUTH[0]); };
+
+  // ── 응답 v1 그리기 ──
+  const BADGE = { answer: "", refuse: "", error: "", draft: "지시 초안 · 실행 안 됨", need_card: "승인 필요 · 채팅 결정 카드로만" };
+  function showResponse(r) {
+    $("reply").classList.remove("empty"); $("reply").textContent = r.text;
+    const box = $("draft");
+    if (r.kind === "draft" || r.kind === "need_card") {
+      box.hidden = false;
+      box.innerHTML = `<b>${BADGE[r.kind]}${r.mock ? " · 모의(비서실장 연결 전)" : ""}</b><div>${esc(r.draft.title)}</div>` +
+        (r.draft.tasks.length ? "<ul>" + r.draft.tasks.map(t => `<li>${esc(t.text)} <em>${esc(t.grade)}</em></li>`).join("") + "</ul>" : "");
+    } else box.hidden = true;
+  }
+  function ask(text, source) {
+    $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("draft").hidden = true;
+    VS.brain.handle({ v: 1, text, source: source || "text" }).then(r => setTimeout(() => {
+      showResponse(r);
+      const bad = r.kind === "refuse" || r.kind === "error";
+      if (bad) { setState("alert"); setTimeout(() => { if (state === "alert") setState("idle"); }, 2600); }
+      const spoken = r.text.replace(/\(공개 로드맵[^)]*\)|\(예시 자료야\)/g, "");
+      VS.speech.speak(spoken, () => { if (!bad) setState("speaking"); mouthOn(); }, () => { mouthOff(); if (state === "speaking") setState("idle"); });
+    }, 650));
+  }
+
+  // ── 입력 ──
+  $("send").onclick = () => ask($("q").value);
+  $("q").addEventListener("keydown", e => { if (e.key === "Enter") ask($("q").value); });
+  $("chips").innerHTML = ["서버 이전 어디까지 왔어", "승인할 거 있어", "신호등 어때", "사업별 위치", "알림 묶음 시스템 만들어줘", "이거 승인해줘"].map(s => `<button type="button">${s}</button>`).join("");
+  $("chips").onclick = e => { if (e.target.tagName === "BUTTON") ask(e.target.textContent); };
+
+  let micOn = false;
+  const HOLD = "버튼(또는 스페이스)을 누르고 있는 동안 들어. 소리는 브라우저 회사 서버로 갈 수 있어.";
+  const OFF = "음성 인식이 꺼져 있어. 음성 인식 스위치를 켜면 쓸 수 있어 (스페이스 누르고 있기도 같음)";
+  $("micSwitch").addEventListener("change", e => {
+    if (e.target.checked && !VS.speech.supported) { e.target.checked = false; $("pttHint").textContent = "이 브라우저는 음성 인식을 지원 안 해. 글자로 물어봐."; return; }
+    micOn = e.target.checked; $("ptt").disabled = !micOn; $("pttHint").textContent = micOn ? HOLD : OFF;
+  });
+  const H = { onInterim: s => { $("q").value = s; }, onFail: () => { $("ptt").classList.remove("down"); setState("idle"); },
+    onDone: txt => { $("ptt").classList.remove("down"); if (txt) ask(txt, "voice"); else setState("idle"); } };
+  function down() { if (!micOn || VS.speech.isHolding()) return; if (VS.speech.startListen(H)) { $("ptt").classList.add("down"); setState("listening"); } }
+  function up() { VS.speech.stopListen(H); }
+  $("ptt").addEventListener("pointerdown", down); addEventListener("pointerup", up);
+  addEventListener("keydown", e => { if (e.code === "Space" && !e.repeat && !["INPUT", "BUTTON"].includes(e.target.tagName)) { e.preventDefault(); down(); } });
+  addEventListener("keyup", e => { if (e.code === "Space") up(); });
+
+  // ── 눈동자·몸이 마우스를 따라감, 소리 막대, 입자 ──
+  const bot = $("bot"), pups = [...bot.querySelectorAll(".pupil")];
+  addEventListener("pointermove", e => {
+    const x = e.clientX / innerWidth - .5, y = e.clientY / innerHeight - .5;
+    bot.style.setProperty("--ry", (x * 16) + "deg"); bot.style.setProperty("--rx", (-y * 10) + "deg");
+    if (["idle", "listening", "speaking"].includes(state)) pups.forEach(p => p.style.transform = `translate(${x * 16}px,${y * 12}px)`);
+  });
+  new MutationObserver(() => pups.forEach(p => p.style.transform = "")).observe(document.body, { attributes: true, attributeFilter: ["data-state"] });
+  $("eq").innerHTML = Array.from({ length: 23 }, (_, i) => `<b style="animation-delay:${(i * 97 % 600) / 1000}s;animation-duration:${.45 + (i * 53 % 40) / 100}s"></b>`).join("");
+  document.querySelector(".stage").insertAdjacentHTML("beforeend", Array.from({ length: 14 }, (_, i) => `<span class="spark" style="left:${8 + (i * 37 % 84)}%;top:${45 + (i * 29 % 45)}%;animation-delay:${(i * 1.3) % 7}s"></span>`).join(""));
+
+  // ── 시작 ──
+  VS.ui = { render, renderLocal, setState, ask, getState: () => state };
+  const demo = new URLSearchParams(location.search).get("demo"); if (demo && LABEL[demo]) setState(demo);
+  render();
+  if (!globalThis.VS_PREVIEW_SAMPLE) { VS.data.load().then(render); const pull = () => VS.data.loadLocal().then(renderLocal); pull(); setInterval(pull, 60000); } else { VS.data.set(VS.data.SAMPLE); render(); }
+})();
