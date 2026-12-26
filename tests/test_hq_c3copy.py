@@ -275,13 +275,17 @@ class TestFailures(Base):
         fcntl.flock(fd, fcntl.LOCK_EX)
         orig = copyset.time.monotonic
         t = [0.0]
+        calls = []
+
         def fake():
+            calls.append(1)
             t[0] += 20
             return t[0]
         try:
             with mock.patch.object(copyset.time, "monotonic", fake), mock.patch.object(copyset.time, "sleep", lambda s: None):
                 with self.assertRaises(copyset.CopyError):
                     copyset.rollback(self.root)
+            self.assertLessEqual(len(calls), 4)   # 30초 제한이 실제로 걸림(수천 번 돌지 않음)
         finally:
             os.close(fd)
 
@@ -388,6 +392,11 @@ class TestReplay(Base):
             self.assertEqual(r["verdict"], "MISMATCH", bad)
         self.assertEqual(replay.replay(BOOK.replace("12.0,100,100.0,2026-01-05,9.0", "12.0,100,100.0,2026-01-05,-5.0").encode(), EQ.encode())["verdict"], "MISMATCH")
         self.assertEqual(replay.replay(BOOK.encode(), EQ.replace("2026-01-02", "٢٠٢٦-٠١-٠٢").encode())["verdict"], "MISMATCH")
+
+    def test_a8_nonpositive_exit_or_stop(self):
+        base = "10.0,9.0,12.0,100,100.0,2026-01-05,9.0,x,-100.0,-1.0"
+        self.assertEqual(replay.replay(BOOK.replace(base, "10.0,9.0,12.0,100,100.0,2026-01-05,-5.0,x,-1500.0,-15.0").encode(), EQ.encode())["verdict"], "MISMATCH")
+        self.assertEqual(replay.replay(BOOK.replace(base, "10.0,-5.0,12.0,100,1500.0,2026-01-05,9.0,x,-100.0,-0.07").encode(), EQ.encode())["verdict"], "MISMATCH")
 
     def test_a9_any_error_is_exit_4_not_1(self):
         from hq_c3copy.__main__ import main
