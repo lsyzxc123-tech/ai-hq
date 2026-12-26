@@ -1,6 +1,6 @@
 [
  {
-  "checked_kst": "2026-12-05 05:00",
+  "checked_kst": "2026-12-26 09:15",
   "public": [
    "ai-hq",
    "ai-hq-dashboard",
@@ -26,20 +26,22 @@
    "swing-lab-engine"
   ],
   "missed": [
-   "bid-brief"
+   "digital-living-notes"
   ],
   "private_compared": [
    "ai-hq-inbox",
    "ai-securities",
+   "ai-venture-studio",
    "chart-ai",
    "earnings-ai",
+   "momentum-bot",
    "price-tag-atlas",
    "swing-lab"
   ],
   "history": false,
   "red": 0,
-  "yellow": 4,
-  "allowed": 37,
+  "yellow": 15,
+  "allowed": 38,
   "findings": [
    {
     "repo": "price-tag-atlas-pipeline",
@@ -65,7 +67,7 @@
     "level": "빨강",
     "path": "rights/ledger.json",
     "line": 2,
-    "note": "비공개 저장소와 같은 줄 38개 (예: price-tag-atlas/rights/ledger.json)",
+    "note": "비공개 저장소와 같은 줄 43개 (예: price-tag-atlas/rights/ledger.json)",
     "allowed": "공개 실행 저장소에 견본(ops.sample)·권리 장부로 일부러 둔 것 — 2026-12-02 점검에서 Claude 가 판단, 사용자 확인 전"
    },
    {
@@ -76,6 +78,87 @@
     "line": 65,
     "note": "AI 지시문 원본으로 보임",
     "allowed": "점검 스크립트 자신 (찾는 글자 모양이 들어 있음)"
+   },
+   {
+    "repo": "ai-hq",
+    "kind": "전략 수치",
+    "level": "노랑",
+    "path": "hq_core/queue.py",
+    "line": 262,
+    "note": "규칙 숫자로 보이는 줄 9개",
+    "allowed": ""
+   },
+   {
+    "repo": "ai-hq",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "hq_cost/adapter.py",
+    "line": 48,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "ai-hq",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "hq_cost/costgate.py",
+    "line": 354,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "ai-hq",
+    "kind": "전략 수치",
+    "level": "노랑",
+    "path": "registry/maturity.json",
+    "line": 2,
+    "note": "규칙 숫자로 보이는 줄 68개",
+    "allowed": ""
+   },
+   {
+    "repo": "ai-hq",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "tests/test_costgate_c09_c15.py",
+    "line": 106,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "ai-hq",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "tests/test_costgate_c16_c20.py",
+    "line": 73,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "ai-hq",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "tests/test_costgate_effort.py",
+    "line": 51,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "ai-hq",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "tests/test_costgate_review.py",
+    "line": 285,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": ""
+   },
+   {
+    "repo": "ai-hq",
+    "kind": "프롬프트",
+    "level": "노랑",
+    "path": "tools/regress/jail.py",
+    "line": 7,
+    "note": "AI 지시문 원본으로 보임",
+    "allowed": ""
    },
    {
     "repo": "ai-securities-engine",
@@ -94,6 +177,15 @@
     "line": 109,
     "note": "AI 지시문 원본으로 보임",
     "allowed": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 prompts/) — 2026-12-02 Claude 가 직접 읽어 확인"
+   },
+   {
+    "repo": "ai-securities-engine",
+    "kind": "전략 수치",
+    "level": "노랑",
+    "path": "tests/ledger_edge_test.py",
+    "line": 22,
+    "note": "규칙 숫자로 보이는 줄 11개",
+    "allowed": "시험용 가짜 자료의 숫자 (실제 규칙은 비공개 firm/*.yaml) — 2026-12-02 Claude 가 직접 읽어 확인"
    },
    {
     "repo": "ai-securities-engine",
@@ -145,7 +237,7 @@
     "kind": "프롬프트",
     "level": "노랑",
     "path": "chart_ai.py",
-    "line": 277,
+    "line": 278,
     "note": "AI 지시문 원본으로 보임",
     "allowed": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
    },
@@ -195,11 +287,29 @@
     "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
    },
    {
+    "repo": "chart-ai-engine",
+    "kind": "전략 수치",
+    "level": "노랑",
+    "path": "tests/test_analysis_accuracy.py",
+    "line": 23,
+    "note": "규칙 숫자로 보이는 줄 8개",
+    "allowed": ""
+   },
+   {
+    "repo": "chart-ai-engine",
+    "kind": "전략 수치",
+    "level": "노랑",
+    "path": "tests/test_datacheck.py",
+    "line": 143,
+    "note": "규칙 숫자로 보이는 줄 6개",
+    "allowed": ""
+   },
+   {
     "repo": "earnings-ai-engine",
     "kind": "프롬프트",
     "level": "노랑",
     "path": "backfill.py",
-    "line": 144,
+    "line": 145,
     "note": "AI 지시문 원본으로 보임",
     "allowed": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
    },
@@ -271,7 +381,7 @@
     "kind": "프롬프트",
     "level": "노랑",
     "path": "earnings_ai.py",
-    "line": 205,
+    "line": 214,
     "note": "AI 지시문 원본으로 보임",
     "allowed": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
    },
@@ -280,7 +390,7 @@
     "kind": "프롬프트",
     "level": "노랑",
     "path": "midcap.py",
-    "line": 151,
+    "line": 152,
     "note": "AI 지시문 원본으로 보임",
     "allowed": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
    },
@@ -294,21 +404,12 @@
     "allowed": "AI 호출 코드만 있고 지시문 본문은 없음 (본문은 비공개 core/prompts/) — 2026-12-03 Claude 가 직접 읽어 확인"
    },
    {
-    "repo": "momentum-bot",
-    "kind": "명부",
+    "repo": "earnings-ai-engine",
+    "kind": "전략 수치",
     "level": "노랑",
-    "path": "",
-    "line": 0,
-    "note": "명부에는 공개인데 실제로는 비공개 — 명부 visibility 고치기",
-    "allowed": ""
-   },
-   {
-    "repo": "oci-auto-retry",
-    "kind": "개인 정보",
-    "level": "노랑",
-    "path": "(커밋 기록)",
-    "line": 0,
-    "note": "최근 14일 커밋 4개에 개인 메일 주소가 보임",
+    "path": "tests/test_datacheck.py",
+    "line": 138,
+    "note": "규칙 숫자로 보이는 줄 5개",
     "allowed": ""
    },
    {
@@ -376,6 +477,15 @@
    },
    {
     "repo": "price-tag-atlas-pipeline",
+    "kind": "전략 수치",
+    "level": "노랑",
+    "path": "src/pta/agents/analysis.py",
+    "line": 38,
+    "note": "규칙 숫자로 보이는 줄 7개",
+    "allowed": ""
+   },
+   {
+    "repo": "price-tag-atlas-pipeline",
     "kind": "프롬프트",
     "level": "노랑",
     "path": "src/pta/agents/packscore.py",
@@ -388,18 +498,9 @@
     "kind": "프롬프트",
     "level": "노랑",
     "path": "src/pta/agents/planner.py",
-    "line": 114,
+    "line": 115,
     "note": "AI 지시문 원본으로 보임",
     "allowed": "틀만 있고 규칙 본문은 실행 때 비공개에서 읽음 — 2026-12-02 Claude 가 직접 읽어 확인"
-   },
-   {
-    "repo": "price-tag-atlas-site",
-    "kind": "개인 정보",
-    "level": "노랑",
-    "path": "(커밋 기록)",
-    "line": 0,
-    "note": "최근 14일 커밋 1개에 개인 메일 주소가 보임",
-    "allowed": ""
    },
    {
     "repo": "swing-lab-engine",
@@ -409,6 +510,15 @@
     "line": 8,
     "note": "규칙 숫자로 보이는 줄 7개",
     "allowed": "자리 표시 견본 (실제 값·프롬프트는 비공개 저장소 core/ 에 있고 견본과 다름) — 2026-12-03 Claude 가 직접 비교해 확인"
+   },
+   {
+    "repo": "swing-lab-engine",
+    "kind": "전략 수치",
+    "level": "노랑",
+    "path": "tests/test_strategy_logic.py",
+    "line": 23,
+    "note": "규칙 숫자로 보이는 줄 19개",
+    "allowed": ""
    }
   ]
  }
