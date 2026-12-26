@@ -359,7 +359,15 @@ class GateEvidence(unittest.TestCase):
         하나만 그 이유로 나온다 — 보관함·승인 키 지문(HQ_APPROVER_FP)이 없을 때만 그 한 줄을 빼고, 있는 환경(대시보드·로컬)에선 그대로 다 본다."""
         if gates.INBOX.is_dir() and gates.ATTEST_CHECK is not None and os.environ.get("HQ_APPROVER_FP"):
             return list(items)
+        print("NOT_RUN: C2 실제 증거 서명 검증 (보관함 또는 HQ_APPROVER_FP 없음) — 'C2 is done with gaps' 한 줄만 제외", file=sys.stderr)
         return [e for e in items if not str(e).startswith("C2 is done with gaps")]
+
+    @unittest.skipUnless(gates.INBOX.is_dir() and os.environ.get("HQ_APPROVER_FP") and gates.ATTEST_CHECK is not None,
+                         "NOT_RUN: 보관함·HQ_APPROVER_FP 없음 — C2 실제 증거·서명 전체 검증은 이 환경에서 안 함")
+    def test_c2_real_evidence_and_signatures_fully_verified(self):
+        """보관함·승인 키 지문이 있는 환경(대시보드·로컬)에서만 도는 전체 검증: 빠짐없이 통과해야 한다."""
+        self.assertEqual(gates.errors(), [])
+        self.assertEqual(gates.readiness()["broken"], [])
 
     def test_stages_evidence_consistent(self):
         self.assertEqual(self._verifiable_only(gates.errors()), [])
