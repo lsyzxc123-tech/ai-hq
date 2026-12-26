@@ -15,12 +15,12 @@ sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT))
 import c3_exit_proof as ep  # noqa: E402
 import gates  # noqa: E402
-from hq_core import connect  # noqa: E402
+from hq_core import connect, router  # noqa: E402
 from test_hq_c2_gates import FP, NEVER, REAL, gate  # noqa: E402
 
 ENVS = {"c3-exit": {"fingerprint": FP}}
-BASE = {"criteria_version": "v1", "effective_at": "2026-12-28T00:00:00Z", "blames": list(connect.BLAMES), "backoff_window_s": 21600,
-        "backoff_cap_s": 3600, "escalate_after": 4, "evidence_ttl_hours": 720}
+BASE = {"criteria_version": "v1", "effective_at": "2026-12-26T00:00:00Z", "blames": list(connect.BLAMES), "backoff_window_s": 21600,
+        "backoff_base_s": 60, "backoff_cap_s": 3600, "escalate_after": 4, "evidence_ttl_hours": 720}
 P = {"n_evidence": 2, "n_blame": 2, "n_time": 1, "decided_at": "2026-12-27T12:00:00Z"}   # 시험 값(실제 값 아님)
 D = "2026-12-29T01:%02d:00Z"
 
@@ -45,22 +45,28 @@ class Rules(unittest.TestCase):
         self.assertEqual(BASE["backoff_cap_s"] * 1000, connect.BACKOFF_MAX_MS)
         self.assertEqual(BASE["escalate_after"], connect.ESCALATE_AFTER)
         b = json.loads((ROOT / "registry" / "c3_exit_baseline.json").read_text(encoding="utf-8"))
-        for k in ("backoff_window_s", "backoff_cap_s", "escalate_after"):
+        self.assertEqual(BASE["backoff_base_s"] * 1000, router.COOLDOWN_MS)
+        for k in ("backoff_window_s", "backoff_cap_s", "backoff_base_s", "escalate_after"):
             self.assertEqual(b[k], BASE[k])
         self.assertEqual(b["blames"], list(connect.BLAMES))
 
     def test_evidence(self):
-        a, b = run("a"), run("b", 1, runner="gh")
+        a, a2, b = run("a"), run("a2", 1), run("b", 1, runner="gh")
         self.assertEqual(st("c3_evidence", [a]), "NOT_RUN")
         self.assertEqual(st("c3_evidence", [a, b, run("c", 2, evidence_from="a")]), "NOT_RUN")      # 1 < 2
-        self.assertEqual(st("c3_evidence", [a, b, run("c", 2, evidence_from="a"), run("d", 3, evidence_from="a")]), "PASS")
+        self.assertEqual(st("c3_evidence", [a, a2, b, run("c", 2, evidence_from="a"), run("d", 3, evidence_from="a2")]), "PASS")
+        self.assertEqual(st("c3_evidence", [a, b, run("c", 2, evidence_from="a"), run("d", 3, evidence_from="a")]), "FAIL")   # 한 원본 두 번
         self.assertEqual(st("c3_evidence", [a, b, run("c", 2, runner="gh", evidence_from="a")]), "FAIL")    # 묶음 다름
         self.assertEqual(st("c3_evidence", [a, b, run("c", 2, evidence_from="zz")]), "FAIL")
         self.assertEqual(st("c3_evidence", [a, b, run("a", 2)]), "FAIL")                                    # id 중복
         self.assertEqual(st("c3_evidence", [a, run("x", 1, ok=False, runner="gh"), run("c", 2, runner="gh", evidence_from="x")]), "FAIL")
-
+        self.assertEqual(st("c3_evidence", [run("A", 0, evidence_from="A"), b]), "FAIL")                    # 자기 자신
+        self.assertEqual(st("c3_evidence", [run("a", 5), b, run("c", 2, evidence_from="a")]), "FAIL")       # 원본이 더 늦음
+        self.assertEqual(st("c3_evidence", [a, b, run("c", 2, ok=0)]), "FAIL")                              # ok 가 참거짓 아님
+        none_b = dict(kind=None, model=None, runner=None, size=None, limit=None)
+        self.assertEqual(st("c3_evidence", [run("a", **none_b), run("b", 1, **none_b), run("c", 2, evidence_from="a", **none_b)]), "FAIL")
     def test_blame(self):
-        f = lambda i, **kw: run(i, ok=False, **kw)
+        f = lambda i, m=0, **kw: run(i, m, ok=False, **kw)
         self.assertEqual(st("c3_blame", [run("a")]), "NOT_RUN")
         self.assertEqual(st("c3_blame", [f("a", blame="UNKNOWN", isolated_dept=False)]), "NOT_RUN")     # 1 < 2
         self.assertEqual(st("c3_blame", [f("a", blame="UNKNOWN", isolated_dept=False), f("b", blame="TASK", isolated_dept=False)]), "PASS")
@@ -68,43 +74,54 @@ class Rules(unittest.TestCase):
         self.assertEqual(st("c3_blame", [f("a", blame="UNKNOWN"), f("b", blame="TASK")]), "FAIL")      # 격리 여부 미기록 = 통과 아님
         self.assertEqual(st("c3_blame", [f("a", blame="DEPT", isolated_dept=False), f("b", blame="TASK")]), "FAIL")
         self.assertEqual(st("c3_blame", [f("a"), f("b", blame="TASK")]), "FAIL")
-
+        dup = f("a", blame="UNKNOWN", isolated_dept=False)
+        self.assertEqual(st("c3_blame", [dup, dict(dup), dict(dup)]), "FAIL")                           # 같은 행 복제로 건수 못 채움
+        self.assertEqual(st("c3_blame", [f("a", blame="TASK", isolated_dept=False), f("b", blame="TASK", isolated_dept=False), run("c", ok=0)]), "FAIL")
+        self.assertEqual(st("c3_blame", [f("a", blame="TASK", isolated_dept=False), None, f("b", blame="TASK", isolated_dept=False)]), "FAIL")   # 이상한 행을 버리지 않음
     def test_backoff(self):
-        e = lambda n, c, m, a=(): dict(reopen=n, cooldown_s=c, at=D % m, audit=list(a))
-        ok = [e(1, 60, 0), e(2, 120, 1), e(3, 240, 2), e(4, 480, 3, ["circuit_escalate"])]
+        e = lambda n, c, m, a=None: dict(reopen=n, cooldown_s=c, at=D % m, audit=["circuit_escalate"] if (a if a is not None else n >= 4) else [])
+        ok = [e(1, 60, 0), e(2, 120, 1), e(3, 240, 2), e(4, 480, 3)]
         self.assertEqual(st("c3_backoff", ok), "PASS")
         self.assertEqual(st("c3_backoff", []), "NOT_RUN")
         self.assertEqual(st("c3_backoff", ok[:3]), "NOT_RUN")
+        self.assertEqual(st("c3_backoff", [e(1, 1, 0), e(2, 2, 1), e(3, 3, 2), e(4, 4, 3)]), "FAIL")      # 쿨다운이 60×2^k 가 아님
+        self.assertEqual(st("c3_backoff", [e(1, 60, 0), e(2, 120, 1), e(3, 999999, 2), e(4, 3600, 3)]), "FAIL")
         self.assertEqual(st("c3_backoff", [e(1, 60, 0), e(2, 60, 1)]), "FAIL")
-        self.assertEqual(st("c3_backoff", ok[:3] + [e(4, 480, 3)]), "FAIL")                                  # 4번째 감사 없음
-        self.assertEqual(st("c3_backoff", [e(1, 60, 0, ["circuit_escalate"])] + ok[1:]), "FAIL")           # 일찍 발생
-        capped = [e(1, 60, 0), e(2, 3600, 1), e(3, 3600, 2), e(4, 3600, 3, ["circuit_escalate"])]
-        self.assertEqual(st("c3_backoff", capped), "PASS")                                                   # 상한에서는 같아도 됨
-        self.assertEqual(st("c3_backoff", [e(1, 60, 0), e(2, 3600, 1), e(3, 120, 2), e(4, 480, 3, ["circuit_escalate"])]), "FAIL")
-        far = ok[:3] + [dict(e(4, 480, 3, ["circuit_escalate"]), at="2026-12-29T09:00:00Z")]
+        self.assertEqual(st("c3_backoff", ok[:3] + [e(4, 480, 3, False)]), "FAIL")                          # 4번째 감사 없음
+        self.assertEqual(st("c3_backoff", [e(1, 60, 0, True)] + ok[1:]), "FAIL")                            # 일찍 발생
+        seven = [e(1, 60, 0), e(2, 120, 1), e(3, 240, 2), e(4, 480, 3), e(5, 960, 4), e(6, 1920, 5), e(7, 3600, 6), e(8, 3600, 7)]
+        self.assertEqual(st("c3_backoff", seven), "PASS")                                                   # 상한 도달·유지
+        self.assertEqual(st("c3_backoff", seven[:4] + [e(5, 960, 4, False)]), "FAIL")                      # 5번째 이후에도 감사 필요
+        far = ok[:3] + [dict(e(4, 480, 3), at="2026-12-29T09:00:00Z")]
         self.assertEqual(st("c3_backoff", far), "NOT_RUN")                                                   # 6시간 창 밖
         self.assertEqual(st("c3_backoff", [e(1, 60, 0), e(3, 240, 1)]), "FAIL")                              # 번호 건너뜀
-
+        self.assertEqual(st("c3_backoff", [dict(ok[0], reopen=True)] + ok[1:]), "FAIL")                     # True 는 1 이 아님
+        self.assertEqual(st("c3_backoff", ok[:3] + [dict(ok[3], audit="circuit_escalate")]), "FAIL")       # 문자열 audit
+        self.assertEqual(st("c3_backoff", [e(1, 60, 3), e(2, 120, 2), e(3, 240, 1), e(4, 480, 0)]), "FAIL")   # 시각이 거꾸로
     def test_time(self):
-        b = dict(billing_period="2027-01", cash_at="2027-02-01", reserved_at="2027-01-30", used_at="2027-01-31", settled_at="2027-02-01")
+        b = dict(id="i1", billing_period="2027-01", cash_at="2027-02-01T00:00:00Z", reserved_at="2027-01-30T00:00:00Z", used_at="2027-01-31T00:00:00Z", settled_at="2027-02-01T00:00:00Z")
+        ok = dict(b, reconciled=True, reconciled_note="월말 사용분이 다음 달에 정산됨")
         self.assertEqual(st("c3_time", []), "NOT_RUN")
         self.assertEqual(st("c3_time", [b]), "FAIL")
-        self.assertEqual(st("c3_time", [dict(b, reconciled=True)]), "PASS")
-        self.assertEqual(st("c3_time", [dict(b, reconciled=True), dict(b, reconciled="yes")]), "FAIL")      # True 만 인정
-        self.assertEqual(st("c3_time", [dict(b, cash_at="2027-01-31", settled_at="2027-01-31")]), "NOT_RUN")
-        self.assertEqual(st("c3_time", [dict(b, cash_at="")]), "FAIL")
-        self.assertEqual(st("c3_time", [dict(b, reconciled=True)], p=dict(P, n_time=2)), "NOT_RUN")
-
+        self.assertEqual(st("c3_time", [dict(b, reconciled=True)]), "FAIL")                                  # 대조 내용 없음
+        self.assertEqual(st("c3_time", [ok]), "PASS")
+        self.assertEqual(st("c3_time", [ok, dict(ok, id="i2", reconciled="yes")]), "FAIL")                 # True 만 인정
+        self.assertEqual(st("c3_time", [dict(b, id="s", cash_at="2027-01-31T00:00:00Z", settled_at="2027-01-31T00:00:00Z")]), "NOT_RUN")
+        self.assertEqual(st("c3_time", [dict(ok, cash_at="")]), "FAIL")
+        self.assertEqual(st("c3_time", [dict(ok, reserved_at="aaaaaaa", used_at="bbbbbbb", settled_at="ccccccc", cash_at="ddddddd")]), "FAIL")   # 시각 형식 강제
+        self.assertEqual(st("c3_time", [dict(ok, billing_period="x")]), "FAIL")
+        self.assertEqual(st("c3_time", [ok, dict(ok)]), "FAIL")                                              # 같은 청구서 복제
+        self.assertEqual(st("c3_time", [ok], p=dict(P, n_time=2)), "NOT_RUN")
     def test_no_params_never_passes(self):
-        rows = [run("a"), run("b", 1, runner="gh"), run("c", 2, evidence_from="a"), run("d", 3, evidence_from="a")]
-        for bad in (None, {}, dict(P, n_evidence=0), dict(P, n_evidence=True), dict(P, decided_at="2026-12-29T02:00:00Z"), {k: v for k, v in P.items() if k != "decided_at"}):
+        rows = [run("a"), run("a2", 1), run("b", 1, runner="gh"), run("c", 2, evidence_from="a"), run("d", 3, evidence_from="a2")]
+        for bad in (None, {}, dict(P, n_evidence=0), dict(P, n_evidence=True), dict(P, decided_at="2026-12-29T02:00:00Z"), dict(P, decided_at="1999-01-01T00:00:00Z"), {k: v for k, v in P.items() if k != "decided_at"}):
             checks, s = ep.evaluate("c3_evidence", facts("c3_evidence", rows), bad, BASE)
             self.assertEqual(s, "FAIL")
             self.assertEqual(checks[1]["result"], "FAIL")
 
     def test_rows_before_effective_date_not_counted(self):
-        rows = [run("a"), run("b", 1, runner="gh"), run("c", 2, evidence_from="a", at="2026-12-27T01:00:00Z"), run("d", 3, evidence_from="a")]
-        checks, _ = ep.evaluate("c3_evidence", facts("c3_evidence", rows), dict(P, decided_at="2026-12-26T00:00:00Z"), BASE)
+        rows = [run("a"), run("a2", 1), run("b", 1, runner="gh"), run("c", 2, evidence_from="a", at="2026-12-25T01:00:00Z"), run("d", 3, evidence_from="a2")]
+        checks, _ = ep.evaluate("c3_evidence", facts("c3_evidence", rows), dict(P, decided_at="2026-12-26T01:00:00Z"), BASE)
         self.assertEqual(checks[0]["result"], "FAIL")
 
     def test_bad_shapes_are_fail_not_exceptions(self):
@@ -147,9 +164,10 @@ class Gate(unittest.TestCase):
         self.assertTrue(self.met(self.made()))
 
     def test_every_kind_end_to_end(self):
-        b = dict(billing_period="2027-01", cash_at="2027-02-01", reserved_at="2027-01-30", used_at="2027-01-31", settled_at="2027-02-01", reconciled=True)
+        b = dict(id="i1", billing_period="2027-01", cash_at="2027-02-01T00:00:00Z", reserved_at="2027-01-30T00:00:00Z", used_at="2027-01-31T00:00:00Z",
+                 settled_at="2027-02-01T00:00:00Z", reconciled=True, reconciled_note="대조함")
         e = lambda n, c, m, a=(): dict(reopen=n, cooldown_s=c, at=D % m, audit=list(a))
-        cases = {"c3_evidence": [run("a"), run("b", 1, runner="gh"), run("c", 2, evidence_from="a"), run("d", 3, evidence_from="a")],
+        cases = {"c3_evidence": [run("a"), run("a2", 1), run("b", 1, runner="gh"), run("c", 2, evidence_from="a"), run("d", 3, evidence_from="a2")],
                  "c3_backoff": [e(1, 60, 0), e(2, 120, 1), e(3, 240, 2), e(4, 480, 3, ["circuit_escalate"])], "c3_time": [b]}
         for k, rows in cases.items():
             self.assertTrue(self.met(self.made(kind=k, rows=rows)), k)
