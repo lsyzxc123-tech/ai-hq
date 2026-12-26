@@ -336,6 +336,52 @@ class Runs(Base):
         R._serve(r, 0, lambda: next(calls))
         self.assertEqual(r.jobs_done(), 2)
 
+    def test_serve_beats_at_most_a_third_of_the_worker_ttl(self):
+        from hq_core import queue as Q
+        self.assertLessEqual(R.HEARTBEAT_S * 3 * 1000, Q.WORKER_TTL)
+        clock = [0.0]
+        sleeps = []
+        beats = []
+        stops = iter([False] * 4 + [True] * 3)   # one tick, then the wait, then stop
+
+        class Fake:
+            worker = "w"
+            policy = {"interval_s": 900}
+            class hub:
+                @staticmethod
+                def heartbeat(w):
+                    beats.append(clock[0])
+                    return True
+            def tick(self):
+                return None
+
+        def sleep(t):
+            sleeps.append(t)
+            clock[0] += t
+        with mock.patch.object(R.time, "sleep", sleep), mock.patch.object(R.time, "monotonic", lambda: clock[0]):
+            R._serve(Fake(), 900, lambda: clock[0] >= 900)
+        self.assertTrue(sleeps and max(sleeps) <= R.HEARTBEAT_S)
+        gaps = [b - a for a, b in zip([0.0] + beats, beats)]
+        self.assertLessEqual(max(gaps), R.HEARTBEAT_S)
+
+    def test_serve_halts_when_the_worker_signal_is_refused(self):
+        clock = [0.0]
+
+        class Fake:
+            worker = "w"
+            class hub:
+                @staticmethod
+                def heartbeat(w):
+                    return False
+            def tick(self):
+                return None
+
+        def sleep(t):
+            clock[0] += t
+        with mock.patch.object(R.time, "sleep", sleep), mock.patch.object(R.time, "monotonic", lambda: clock[0]):
+            with self.assertRaises(R.Halt):
+                R._serve(Fake(), 900, lambda: clock[0] > 5000)   # finite even if the guard is missing
+
     def test_reformatting_the_same_approval_does_not_reset_its_count(self):
         self.write_policy(max_jobs=1)
         self.approve()
