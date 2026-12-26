@@ -2,7 +2,7 @@
 import hashlib, subprocess, sys, zipfile
 from pathlib import Path
 R = Path(__file__).resolve().parents[2]
-FILES = ["tools/approve.py", "dashboard/gates.py", "registry/stages.json", "registry/approver.pub", "docs/C2_HOST_RUNBOOK.md",
+FILES = ["tools/approve.py", "dashboard/gates.py", "registry/stages.json", "registry/approver.pub", "docs/C2_HOST_RUNBOOK.md", "docs/PHASE_4_CONSOLE.md",
          "prototype/c2_close/c2_sign.py"]
 dest = {"prototype/c2_close/c2_sign.py": "c2_sign.py"}
 head = subprocess.check_output(["git", "-C", str(R), "rev-parse", "HEAD"], text=True).strip()
