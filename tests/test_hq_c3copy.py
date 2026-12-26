@@ -16,6 +16,7 @@ BOOK = ("id,ticker,sector,signal_date,status,entry_date,entry,stop,target,shares
 EQ = "date,equity\n2026-01-02,100\n2026-01-05,101\n"
 
 
+@unittest.skipUnless(os.name == "posix", "POSIX only (A1 리눅스 전용: fcntl 잠금·파일 권한)")
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
