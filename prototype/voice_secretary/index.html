@@ -177,7 +177,7 @@ svg#bot{width:min(44vh,480px)}.floor{width:min(44vh,450px)}.reply{min-height:60p
   </section>
 
   <section class="col" aria-label="오른쪽 상태판">
-    <div class="hud"><span class="tag" id="tagAppr">비공개 · 못 봄</span><h3>승인 대기</h3>
+    <div class="hud"><span class="tag" id="tagAppr">비공개 · 못 봄</span><h3>대표가 할 것 · 승인 대기</h3>
       <div class="big" id="apprBig">?<small>건</small></div>
       <div id="apprNote" style="font-size:12px;color:var(--dim);margin-top:8px">승인 대기는 비공개 자료라 이 화면이 못 읽어. 채팅 결정 카드에서 확인하고, 승인도 거기서만 눌러.</div></div>
     <div class="hud"><span class="tag" id="tagLights">읽는 중</span><h3>신호등</h3><div class="lights" id="lights"></div></div>
@@ -187,7 +187,7 @@ svg#bot{width:min(44vh,480px)}.floor{width:min(44vh,450px)}.reply{min-height:60p
       <div class="chips" id="chips"></div></div>
   </section>
 </main>
-<footer id="foot">음성으로 승인·삭제·결제·실행은 못 해 · 읽는 건 공개 로드맵 1개(GET만, 쓰기 0) · 소리는 이 페이지가 전송하지 않음</footer>
+<footer id="foot">음성으로 승인·삭제·결제·실행은 못 해 · 읽는 건 공개 로드맵 1개 + (이 PC 로컬 서버로 열 때만) 비공개 진행 요약 1개, 쓰기 0 · 소리는 이 페이지가 전송하지 않음</footer>
 
 <script>
 // 자료층: 공개 저장소 로드맵을 읽기 전용 GET 1회로 읽는다. 못 읽거나 낡으면 그대로 드러낸다. 비공개 값은 이 층에 붙이지 않는다.
