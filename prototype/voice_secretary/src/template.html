@@ -81,9 +81,20 @@
     <div class="hud privacy"><h3>음성 · 개인정보</h3>
       <label><input type="checkbox" id="micSwitch"><span><b>음성 인식 켜기</b> (기본 꺼짐)<br>켜면 말소리가 <b>브라우저 회사 서버</b>(Chrome은 Google)로 전송될 수 있어. 이 페이지는 소리를 저장·전송하지 않아. 끄면 글자 입력만 써.</span></label>
       <div style="margin-top:8px" id="privNote">답 읽어주기(TTS)는 이 기기 목소리만 골라 써. 없으면 소리 없이 글자로만 답해.</div>
+      <label style="margin-top:8px"><input type="checkbox" id="soundSw" checked><span>알림 소리 (승인 대기가 새로 오면 짧은 소리, 끌 수 있어)</span></label>
       <div class="chips" id="chips"></div></div>
   </section>
 </main>
+<div id="cardOv" hidden role="dialog" aria-modal="true" aria-label="승인 대기 카드 안내">
+  <div class="cardbox">
+    <div class="cardtop"><span id="cardIdx"></span><span class="grade" id="cardGrade"></span></div>
+    <h2 id="cardTitle"></h2>
+    <dl id="cardRows"></dl>
+    <div class="cardmeta" id="cardMeta"></div>
+    <div class="cardwarn">이 화면에서는 승인이 안 돼. 아래 버튼은 채팅의 진짜 카드를 여는 것뿐이야.</div>
+    <div class="cardbtns"><button id="cardPrev">← 이전</button><button id="cardNext">다음 →</button><button id="cardRead">읽어 줘</button><a id="cardOpen" target="_blank" rel="noopener">채팅에서 열기</a><button id="cardClose">닫기</button></div>
+  </div>
+</div>
 <footer id="foot">음성으로 승인·삭제·결제·실행은 못 해 · 읽는 건 공개 로드맵 1개 + (이 PC 로컬 서버로 열 때만) 비공개 진행 요약 1개, 쓰기 0 · 소리는 이 페이지가 전송하지 않음</footer>
 
 <script>

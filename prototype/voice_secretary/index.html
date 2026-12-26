@@ -125,6 +125,22 @@ main{height:100vh;grid-template-rows:minmax(0,1fr);align-items:stretch}
 #sumBody .row3{font-size:12.5px;padding:3px 0}#sumBody .row3 small{font-size:11.5px}
 @media (max-width:900px){main{height:auto;grid-template-rows:auto}.col{max-height:none;overflow:visible}}
 @media (max-height:640px){main{height:auto}}
+#cardOv{position:fixed;inset:0;z-index:50;background:#030612d8;display:flex;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(4px)}
+#cardOv[hidden]{display:none}
+.cardbox{width:min(860px,100%);max-height:94vh;overflow:auto;border:2px solid var(--warn);border-radius:18px;background:linear-gradient(160deg,#101a3a,#070b1a);padding:26px 32px;box-shadow:0 0 60px #ffc83d33}
+.cardtop{display:flex;justify-content:space-between;color:var(--dim);font-size:14px;letter-spacing:.2em}
+.grade{color:var(--warn);border:1px solid var(--warn);border-radius:6px;padding:0 10px}
+.cardbox h2{font-size:30px;line-height:1.3;margin:10px 0 14px}
+.cardbox dl{display:grid;grid-template-columns:110px 1fr;gap:8px 16px;font-size:20px}
+.cardbox dt{color:var(--cy);font-weight:700}.cardbox dd{margin:0}
+.cardbox dd.rec{color:var(--ok);font-weight:700}
+.cardmeta{margin-top:14px;font-size:14px;color:var(--dim)}
+.cardwarn{margin-top:14px;padding:10px 14px;border-radius:10px;background:#ff4d6d1f;border:1px solid #ff4d6d77;color:#ffb3c0;font-size:16px;font-weight:700}
+.cardbtns{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.cardbtns a{font:inherit;color:#04101f;background:var(--warn);border-radius:10px;padding:9px 18px;font-weight:800;text-decoration:none;cursor:pointer}
+.cardbtns a.off{opacity:.4;pointer-events:none}
+.newcard{animation:blink 1s infinite}
+@media (max-width:600px){.cardbox{padding:16px}.cardbox h2{font-size:22px}.cardbox dl{grid-template-columns:1fr;font-size:17px}}
 
 </style>
 </head>
@@ -200,9 +216,20 @@ main{height:100vh;grid-template-rows:minmax(0,1fr);align-items:stretch}
     <div class="hud privacy"><h3>음성 · 개인정보</h3>
       <label><input type="checkbox" id="micSwitch"><span><b>음성 인식 켜기</b> (기본 꺼짐)<br>켜면 말소리가 <b>브라우저 회사 서버</b>(Chrome은 Google)로 전송될 수 있어. 이 페이지는 소리를 저장·전송하지 않아. 끄면 글자 입력만 써.</span></label>
       <div style="margin-top:8px" id="privNote">답 읽어주기(TTS)는 이 기기 목소리만 골라 써. 없으면 소리 없이 글자로만 답해.</div>
+      <label style="margin-top:8px"><input type="checkbox" id="soundSw" checked><span>알림 소리 (승인 대기가 새로 오면 짧은 소리, 끌 수 있어)</span></label>
       <div class="chips" id="chips"></div></div>
   </section>
 </main>
+<div id="cardOv" hidden role="dialog" aria-modal="true" aria-label="승인 대기 카드 안내">
+  <div class="cardbox">
+    <div class="cardtop"><span id="cardIdx"></span><span class="grade" id="cardGrade"></span></div>
+    <h2 id="cardTitle"></h2>
+    <dl id="cardRows"></dl>
+    <div class="cardmeta" id="cardMeta"></div>
+    <div class="cardwarn">이 화면에서는 승인이 안 돼. 아래 버튼은 채팅의 진짜 카드를 여는 것뿐이야.</div>
+    <div class="cardbtns"><button id="cardPrev">← 이전</button><button id="cardNext">다음 →</button><button id="cardRead">읽어 줘</button><a id="cardOpen" target="_blank" rel="noopener">채팅에서 열기</a><button id="cardClose">닫기</button></div>
+  </div>
+</div>
 <footer id="foot">음성으로 승인·삭제·결제·실행은 못 해 · 읽는 건 공개 로드맵 1개 + (이 PC 로컬 서버로 열 때만) 비공개 진행 요약 1개, 쓰기 0 · 소리는 이 페이지가 전송하지 않음</footer>
 
 <script>
@@ -251,7 +278,16 @@ globalThis.VS = globalThis.VS || {};
   }
   const progressAgeMin = () => L && L.progress && Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T")) ? Math.max(0, Math.round((Date.now() - Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T"))) / 60000)) : null;
   const localAgeMin = () => L && L.generatedAt ? Math.max(0, Math.round((Date.now() - L.generatedAt) / 60000)) : null;
+  function kst(s) { const m = String(s || "").match(/(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/); return m ? Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`) : null; }
+  // 승인 대기 카드 요약: 만료된 것은 빼고 급한 순. 요약 파일이 없으면 null(모름). 안내용이며 승인의 근거가 아니다.
+  function approvals() {
+    if (!L || !L.progress) return null;
+    const now = Date.now();
+    return (L.progress.approvals || []).filter(a => { const e = kst(a.expires); return !(e && e < now); })
+      .sort((a, b) => (+a.urgency || 9) - (+b.urgency || 9) || (kst(a.expires) || 9e15) - (kst(b.expires) || 9e15));
+  }
   VS.data = {
+    kst, approvals,
     loadLocal, local: () => L, localAgeMin, progressAgeMin,
     SRC, SAMPLE, parseRoadmap, load,
     get: () => D, set: x => { D = x; },
@@ -267,7 +303,7 @@ globalThis.VS = globalThis.VS || {};
 "use strict";
 globalThis.VS = globalThis.VS || {};
 (function () {
-  const KINDS = ["answer", "draft", "need_card", "refuse", "error"];
+  const KINDS = ["answer", "draft", "need_card", "show_cards", "refuse", "error"];
   const DENY = /(승인|허가|거절|보류|삭제|지워|폐기|결제|송금|주문|매수|매도|실행|머지|병합|배포|공개|전송|서명|켜줘|꺼줘|재시작)/;
   const DRAFTISH = /(만들어줘|만들어|정리해줘|조사해줘|설계해줘|해줘)$|^지시[:：]?/;
 
@@ -276,6 +312,7 @@ globalThis.VS = globalThis.VS || {};
     if (!r || r.v !== 1 || !KINDS.includes(r.kind) || typeof r.text !== "string" || !r.text) return false;
     if (typeof r.mock !== "boolean" || !Array.isArray(r.sources)) return false;
     if (r.kind === "draft" || r.kind === "need_card") { if (r.executed === true) return false; if (r.mock !== true && r.mock !== false) return false; }
+    if (r.kind === "show_cards" && !(Array.isArray(r.cards) && r.cards.length)) return false;
     if (r.kind === "draft" && !(r.draft && Array.isArray(r.draft.tasks))) return false;
     return true;
   }
@@ -327,6 +364,13 @@ globalThis.VS = globalThis.VS || {};
     return R("answer", (P.headline ? P.headline + " " : "") + (todo.length ? "요약에 적힌 대표가 할 일은 " + todo.join(", ") + "이야." : "요약에는 대표가 할 일이 적혀 있지 않아.") +
       (cards.length ? " 승인 카드로는 " + cards.join(", ") + "이 적혀 있어." : "") + " " + CARDNOTE + " 승인은 채팅 카드에서만 눌러." + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
   }
+  // 승인 대기 카드 보여 주기: 화면이 카드를 크게 띄운다(안내만). 승인은 채팅의 진짜 카드에서만.
+  function cardsAnswer() {
+    const list = VS.data.approvals();
+    if (list === null) return R("answer", `${CARDNOTE} 승인 카드 요약도 ${whyNoProgress()}. 채팅에서 결정 카드를 직접 확인해줘.`);
+    if (!list.length) return R("answer", `요약에 적힌 승인 대기 카드는 없어. ${CARDNOTE} 채팅에서도 한 번 확인해줘.` + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
+    return R("show_cards", `승인 대기 카드가 ${list.length}건 요약에 있어. 급한 것부터 한 장씩 보여 줄게. 첫 번째는 ${cut(list[0].title, 40)}야. 승인은 이 화면에서 안 되고, 채팅의 진짜 카드에서만 눌러.` + ageNote(VS.data.progressAgeMin()), { cards: list, sources: lsrc() });
+  }
   function suggestAnswer() {
     const P = VS.data.local() && VS.data.local().progress;
     if (!P || !(P.suggest || []).length) return R("answer", "추천 목록이 아직 없어. 지금 할 수 있는 건 서버 이전 상황, 대표가 할 일, 사업별 위치를 묻는 거야. " + (P ? "" : whyNoProgress() + "."));
@@ -349,8 +393,9 @@ globalThis.VS = globalThis.VS || {};
   function ruleBrain(text) {
     const t = text.replace(/\s+/g, "");
     if (!t) return R("error", "못 알아들었어. 다시 말해줘.");
-    if (DENY.test(t) && !(/(대기|있어|있나|몇|뭐|확인|조회)/.test(t) && /(승인)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)))
+    if (DENY.test(t) && !(/(대기|있어|있나|몇|뭐|확인|조회|알려|보여|읽어|띄워)/.test(t) && /(승인)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)))
       return R("refuse", "그건 음성으로 못 해. 승인·삭제·결제·실행은 채팅 결정 카드에서만 받아.");
+    if (/(승인|카드)/.test(t) && /(알려|보여|읽어|띄워|있어|있나|몇|뭐|할거|할것)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)) return cardsAnswer();
     if (/(더할만|할만한|추천|심심|할게없|할거없|할일없|뭐하면좋|다음에뭐|더할거)/.test(t)) return suggestAnswer();
     if (/(승인|결정|카드|대기|할거|할일|할것|해야|뭐하면|뭘하면|내몫|숙제|할게있|내가뭐)/.test(t)) return mineAnswer();
     if (/(뭐하|하고있|진행중|지금.*(작업|일)|돌고|돌아가|돌려|진행돼|어떻게돼|어떻게되|뭐해)/.test(t) && !DRAFTISH.test(t)) { const a = workingAnswer(); if (a) return a; }
@@ -483,8 +528,10 @@ globalThis.VS = globalThis.VS || {};
     const P = L.progress, m = VS.data.progressAgeMin(), hud = $("sumHud");
     if (P) {
       tag.textContent = ageStr(m) + " · " + (L.progressFrom === "file" ? "파일 요약" : "진행 요약"); tag.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
-      $("apprBig").innerHTML = P.todo_ceo.length + "<small>건 대표가 할 것 (요약에 적힌 것)</small>";
+      const ap = VS.data.approvals() || [];
+      $("apprBig").innerHTML = ap.length + "<small>건 승인 카드 (요약에 적힌 것)</small>";
       $("apprNote").innerHTML = P.todo_ceo.slice(0, 3).map(x => `<div class="row3"><span>${esc(x.what)}</span><small>${esc(x.where || "")}</small></div>`).join("") +
+        (ap.length ? `<div style="margin-top:8px"><button id="openCards">승인 카드 ${ap.length}건 보기</button></div>` : "") +
         "<div style='margin-top:6px'>채팅 결정 카드는 이 화면이 아직 못 읽어. 승인은 채팅 카드에서만 눌러.</div>";
       hud.hidden = false; const st = $("tagSum"); st.textContent = ageStr(m) + " 기준"; st.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
       $("sumBody").innerHTML = (P.headline ? `<div class="row3"><b>${esc(P.headline)}</b></div>` : "") +
@@ -505,6 +552,49 @@ globalThis.VS = globalThis.VS || {};
   const mouthOn = () => { let i = 0; clearInterval(mouthTimer); mouthTimer = setInterval(() => $("mouth").setAttribute("d", MOUTH[(i++) % 3]), 140); };
   const mouthOff = () => { clearInterval(mouthTimer); $("mouth").setAttribute("d", MOUTH[0]); };
 
+  // ── 승인 대기 카드 안내 (안내만: 승인은 채팅의 진짜 카드에서) ──
+  let cards = [], ci = 0;
+  const ROWS = [["무엇을", "what"], ["왜", "why"], ["비용", "cost"], ["영향", "impact"], ["되돌리기", "undo"], ["추천", "recommend"]];
+  function cardAge(a) { const t = VS.data.kst(a.asOf); if (!t) return "기준 시각 모름"; const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return (m < 2 ? "방금" : m < 120 ? m + "분 전" : Math.round(m / 60) + "시간 전") + " 기준" + (m > 180 ? " · 이미 답했을 수 있어, 채팅에서 확인" : ""); }
+  function drawCard() {
+    const a = cards[ci]; if (!a) return;
+    $("cardIdx").textContent = `승인 대기 ${ci + 1} / ${cards.length}`; $("cardGrade").textContent = a.grade ? a.grade + "등급" : ""; $("cardGrade").style.display = a.grade ? "" : "none";
+    $("cardTitle").textContent = a.title || "(제목 없음)";
+    $("cardRows").innerHTML = ROWS.map(([k, f]) => `<dt>${k}</dt><dd class="${f === "recommend" ? "rec" : ""}">${esc(a[f] || "적혀 있지 않아")}</dd>`).join("");
+    $("cardMeta").textContent = cardAge(a) + (a.expires ? " · 만료 " + a.expires : " · 만료 시각 없음");
+    const o = $("cardOpen"); if (a.link) { o.href = a.link; o.className = ""; o.textContent = "채팅에서 열기"; } else { o.removeAttribute("href"); o.className = "off"; o.textContent = "채팅에서 열기 (링크 없음 · 채팅에서 찾아줘)"; }
+    $("cardPrev").disabled = ci === 0; $("cardNext").disabled = ci >= cards.length - 1;
+  }
+  function openCards(list) { cards = list || VS.data.approvals() || []; if (!cards.length) return; ci = 0; $("cardOv").hidden = false; drawCard(); }
+  function readCard() {
+    const a = cards[ci]; if (!a) return;
+    const t = `${a.title}. ` + ROWS.map(([k, f]) => a[f] ? `${k}, ${a[f]}.` : "").join(" ") + ` ${cardAge(a)}. 승인은 이 화면에서 안 되고 채팅 카드에서만 눌러.`;
+    VS.speech.speak(t, () => { setState("speaking"); mouthOn(); }, () => { mouthOff(); if (state === "speaking") setState("idle"); });
+  }
+  $("cardPrev").onclick = () => { if (ci > 0) { ci--; drawCard(); } };
+  $("cardNext").onclick = () => { if (ci < cards.length - 1) { ci++; drawCard(); } };
+  $("cardRead").onclick = readCard;
+  $("cardClose").onclick = () => { $("cardOv").hidden = true; VS.speech.cancelSpeak(); mouthOff(); if (state === "speaking") setState("idle"); };
+  addEventListener("keydown", e => { if (e.key === "Escape" && !$("cardOv").hidden) $("cardClose").click(); });
+  document.addEventListener("click", e => { if (e.target.id === "openCards") openCards(); });
+
+  // ── 새 승인 대기 알림: 묻기 전에 표정과 소리로 먼저 ──
+  const seen = new Set(); let actx = null;
+  const wake = () => { if (!actx) { try { actx = new (globalThis.AudioContext || globalThis.webkitAudioContext)(); } catch (_) {} } if (actx && actx.state === "suspended") actx.resume(); };
+  addEventListener("pointerdown", wake); addEventListener("keydown", wake);
+  function chime() {
+    if (!$("soundSw").checked || !actx || actx.state !== "running") return;
+    [[880, 0], [1175, .22]].forEach(([f, d]) => { const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = f; g.gain.setValueAtTime(.0001, actx.currentTime + d); g.gain.exponentialRampToValueAtTime(.12, actx.currentTime + d + .03); g.gain.exponentialRampToValueAtTime(.0001, actx.currentTime + d + .3); o.connect(g); g.connect(actx.destination); o.start(actx.currentTime + d); o.stop(actx.currentTime + d + .32); });
+  }
+  function checkNew() {
+    const list = VS.data.approvals(); if (!list) return;
+    const fresh = list.filter(a => !seen.has(a.id || a.title)); list.forEach(a => seen.add(a.id || a.title));
+    if (!fresh.length) return;
+    $("apprBig").classList.add("newcard"); setTimeout(() => $("apprBig").classList.remove("newcard"), 12000);
+    if (state === "idle") { setState("alert"); $("stateSub").textContent = `승인 대기 ${fresh.length}건 새로 왔어`; setTimeout(() => { if (state === "alert") setState("idle"); }, 7000); }
+    chime();
+  }
+
   // ── 응답 v1 그리기 ──
   const BADGE = { answer: "", refuse: "", error: "", draft: "지시 초안 · 실행 안 됨", need_card: "승인 필요 · 채팅 결정 카드로만" };
   function showResponse(r) {
@@ -515,6 +605,7 @@ globalThis.VS = globalThis.VS || {};
       box.innerHTML = `<b>${BADGE[r.kind]}${r.mock ? " · 모의(비서실장 연결 전)" : ""}</b><div>${esc(r.draft.title)}</div>` +
         (r.draft.tasks.length ? "<ul>" + r.draft.tasks.map(t => `<li>${esc(t.text)} <em>${esc(t.grade)}</em></li>`).join("") + "</ul>" : "");
     } else box.hidden = true;
+    if (r.kind === "show_cards") openCards(r.cards);
   }
   function ask(text, source) {
     $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("draft").hidden = true;
@@ -566,10 +657,10 @@ globalThis.VS = globalThis.VS || {};
     $("tagAppr").textContent = "start.bat 필요"; $("tagAppr").className = "tag bad";
   }
   // ── 시작 ──
-  VS.ui = { render, renderLocal, setState, ask, getState: () => state };
+  VS.ui = { render, renderLocal, openCards, setState, ask, getState: () => state };
   const demo = new URLSearchParams(location.search).get("demo"); if (demo && LABEL[demo]) setState(demo);
   render();
-  if (!globalThis.VS_PREVIEW_SAMPLE) { VS.data.load().then(render); const pull = () => VS.data.loadLocal().then(renderLocal); pull(); setInterval(pull, 60000); } else { VS.data.set(VS.data.SAMPLE); render(); }
+  if (!globalThis.VS_PREVIEW_SAMPLE) { VS.data.load().then(render); const pull = () => VS.data.loadLocal().then(() => { renderLocal(); checkNew(); }); pull(); setInterval(pull, 60000); } else { VS.data.set(VS.data.SAMPLE); render(); }
 })();
 
 </script>

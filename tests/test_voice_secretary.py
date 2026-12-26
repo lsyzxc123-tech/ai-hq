@@ -130,3 +130,13 @@ class VoiceSecretaryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ApprovalCardScreen(unittest.TestCase):
+    def test_card_screen_is_guide_only(self):
+        html = HTML
+        self.assertIn("이 화면에서는 승인이 안 돼", html)
+        self.assertIn("채팅에서 열기", html)
+        self.assertNotIn("승인하기", html)
+        srv = (D / "local" / "local_server.py").read_text(encoding="utf-8")
+        self.assertIn('startswith("https://claude.ai/")', srv)

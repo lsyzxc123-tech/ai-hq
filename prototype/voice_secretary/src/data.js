@@ -43,7 +43,16 @@ globalThis.VS = globalThis.VS || {};
   }
   const progressAgeMin = () => L && L.progress && Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T")) ? Math.max(0, Math.round((Date.now() - Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T"))) / 60000)) : null;
   const localAgeMin = () => L && L.generatedAt ? Math.max(0, Math.round((Date.now() - L.generatedAt) / 60000)) : null;
+  function kst(s) { const m = String(s || "").match(/(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/); return m ? Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`) : null; }
+  // 승인 대기 카드 요약: 만료된 것은 빼고 급한 순. 요약 파일이 없으면 null(모름). 안내용이며 승인의 근거가 아니다.
+  function approvals() {
+    if (!L || !L.progress) return null;
+    const now = Date.now();
+    return (L.progress.approvals || []).filter(a => { const e = kst(a.expires); return !(e && e < now); })
+      .sort((a, b) => (+a.urgency || 9) - (+b.urgency || 9) || (kst(a.expires) || 9e15) - (kst(b.expires) || 9e15));
+  }
   VS.data = {
+    kst, approvals,
     loadLocal, local: () => L, localAgeMin, progressAgeMin,
     SRC, SAMPLE, parseRoadmap, load,
     get: () => D, set: x => { D = x; },

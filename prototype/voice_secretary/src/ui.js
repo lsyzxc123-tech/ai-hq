@@ -49,8 +49,10 @@ globalThis.VS = globalThis.VS || {};
     const P = L.progress, m = VS.data.progressAgeMin(), hud = $("sumHud");
     if (P) {
       tag.textContent = ageStr(m) + " · " + (L.progressFrom === "file" ? "파일 요약" : "진행 요약"); tag.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
-      $("apprBig").innerHTML = P.todo_ceo.length + "<small>건 대표가 할 것 (요약에 적힌 것)</small>";
+      const ap = VS.data.approvals() || [];
+      $("apprBig").innerHTML = ap.length + "<small>건 승인 카드 (요약에 적힌 것)</small>";
       $("apprNote").innerHTML = P.todo_ceo.slice(0, 3).map(x => `<div class="row3"><span>${esc(x.what)}</span><small>${esc(x.where || "")}</small></div>`).join("") +
+        (ap.length ? `<div style="margin-top:8px"><button id="openCards">승인 카드 ${ap.length}건 보기</button></div>` : "") +
         "<div style='margin-top:6px'>채팅 결정 카드는 이 화면이 아직 못 읽어. 승인은 채팅 카드에서만 눌러.</div>";
       hud.hidden = false; const st = $("tagSum"); st.textContent = ageStr(m) + " 기준"; st.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
       $("sumBody").innerHTML = (P.headline ? `<div class="row3"><b>${esc(P.headline)}</b></div>` : "") +
@@ -71,6 +73,49 @@ globalThis.VS = globalThis.VS || {};
   const mouthOn = () => { let i = 0; clearInterval(mouthTimer); mouthTimer = setInterval(() => $("mouth").setAttribute("d", MOUTH[(i++) % 3]), 140); };
   const mouthOff = () => { clearInterval(mouthTimer); $("mouth").setAttribute("d", MOUTH[0]); };
 
+  // ── 승인 대기 카드 안내 (안내만: 승인은 채팅의 진짜 카드에서) ──
+  let cards = [], ci = 0;
+  const ROWS = [["무엇을", "what"], ["왜", "why"], ["비용", "cost"], ["영향", "impact"], ["되돌리기", "undo"], ["추천", "recommend"]];
+  function cardAge(a) { const t = VS.data.kst(a.asOf); if (!t) return "기준 시각 모름"; const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return (m < 2 ? "방금" : m < 120 ? m + "분 전" : Math.round(m / 60) + "시간 전") + " 기준" + (m > 180 ? " · 이미 답했을 수 있어, 채팅에서 확인" : ""); }
+  function drawCard() {
+    const a = cards[ci]; if (!a) return;
+    $("cardIdx").textContent = `승인 대기 ${ci + 1} / ${cards.length}`; $("cardGrade").textContent = a.grade ? a.grade + "등급" : ""; $("cardGrade").style.display = a.grade ? "" : "none";
+    $("cardTitle").textContent = a.title || "(제목 없음)";
+    $("cardRows").innerHTML = ROWS.map(([k, f]) => `<dt>${k}</dt><dd class="${f === "recommend" ? "rec" : ""}">${esc(a[f] || "적혀 있지 않아")}</dd>`).join("");
+    $("cardMeta").textContent = cardAge(a) + (a.expires ? " · 만료 " + a.expires : " · 만료 시각 없음");
+    const o = $("cardOpen"); if (a.link) { o.href = a.link; o.className = ""; o.textContent = "채팅에서 열기"; } else { o.removeAttribute("href"); o.className = "off"; o.textContent = "채팅에서 열기 (링크 없음 · 채팅에서 찾아줘)"; }
+    $("cardPrev").disabled = ci === 0; $("cardNext").disabled = ci >= cards.length - 1;
+  }
+  function openCards(list) { cards = list || VS.data.approvals() || []; if (!cards.length) return; ci = 0; $("cardOv").hidden = false; drawCard(); }
+  function readCard() {
+    const a = cards[ci]; if (!a) return;
+    const t = `${a.title}. ` + ROWS.map(([k, f]) => a[f] ? `${k}, ${a[f]}.` : "").join(" ") + ` ${cardAge(a)}. 승인은 이 화면에서 안 되고 채팅 카드에서만 눌러.`;
+    VS.speech.speak(t, () => { setState("speaking"); mouthOn(); }, () => { mouthOff(); if (state === "speaking") setState("idle"); });
+  }
+  $("cardPrev").onclick = () => { if (ci > 0) { ci--; drawCard(); } };
+  $("cardNext").onclick = () => { if (ci < cards.length - 1) { ci++; drawCard(); } };
+  $("cardRead").onclick = readCard;
+  $("cardClose").onclick = () => { $("cardOv").hidden = true; VS.speech.cancelSpeak(); mouthOff(); if (state === "speaking") setState("idle"); };
+  addEventListener("keydown", e => { if (e.key === "Escape" && !$("cardOv").hidden) $("cardClose").click(); });
+  document.addEventListener("click", e => { if (e.target.id === "openCards") openCards(); });
+
+  // ── 새 승인 대기 알림: 묻기 전에 표정과 소리로 먼저 ──
+  const seen = new Set(); let actx = null;
+  const wake = () => { if (!actx) { try { actx = new (globalThis.AudioContext || globalThis.webkitAudioContext)(); } catch (_) {} } if (actx && actx.state === "suspended") actx.resume(); };
+  addEventListener("pointerdown", wake); addEventListener("keydown", wake);
+  function chime() {
+    if (!$("soundSw").checked || !actx || actx.state !== "running") return;
+    [[880, 0], [1175, .22]].forEach(([f, d]) => { const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = f; g.gain.setValueAtTime(.0001, actx.currentTime + d); g.gain.exponentialRampToValueAtTime(.12, actx.currentTime + d + .03); g.gain.exponentialRampToValueAtTime(.0001, actx.currentTime + d + .3); o.connect(g); g.connect(actx.destination); o.start(actx.currentTime + d); o.stop(actx.currentTime + d + .32); });
+  }
+  function checkNew() {
+    const list = VS.data.approvals(); if (!list) return;
+    const fresh = list.filter(a => !seen.has(a.id || a.title)); list.forEach(a => seen.add(a.id || a.title));
+    if (!fresh.length) return;
+    $("apprBig").classList.add("newcard"); setTimeout(() => $("apprBig").classList.remove("newcard"), 12000);
+    if (state === "idle") { setState("alert"); $("stateSub").textContent = `승인 대기 ${fresh.length}건 새로 왔어`; setTimeout(() => { if (state === "alert") setState("idle"); }, 7000); }
+    chime();
+  }
+
   // ── 응답 v1 그리기 ──
   const BADGE = { answer: "", refuse: "", error: "", draft: "지시 초안 · 실행 안 됨", need_card: "승인 필요 · 채팅 결정 카드로만" };
   function showResponse(r) {
@@ -81,6 +126,7 @@ globalThis.VS = globalThis.VS || {};
       box.innerHTML = `<b>${BADGE[r.kind]}${r.mock ? " · 모의(비서실장 연결 전)" : ""}</b><div>${esc(r.draft.title)}</div>` +
         (r.draft.tasks.length ? "<ul>" + r.draft.tasks.map(t => `<li>${esc(t.text)} <em>${esc(t.grade)}</em></li>`).join("") + "</ul>" : "");
     } else box.hidden = true;
+    if (r.kind === "show_cards") openCards(r.cards);
   }
   function ask(text, source) {
     $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("draft").hidden = true;
@@ -132,8 +178,8 @@ globalThis.VS = globalThis.VS || {};
     $("tagAppr").textContent = "start.bat 필요"; $("tagAppr").className = "tag bad";
   }
   // ── 시작 ──
-  VS.ui = { render, renderLocal, setState, ask, getState: () => state };
+  VS.ui = { render, renderLocal, openCards, setState, ask, getState: () => state };
   const demo = new URLSearchParams(location.search).get("demo"); if (demo && LABEL[demo]) setState(demo);
   render();
-  if (!globalThis.VS_PREVIEW_SAMPLE) { VS.data.load().then(render); const pull = () => VS.data.loadLocal().then(renderLocal); pull(); setInterval(pull, 60000); } else { VS.data.set(VS.data.SAMPLE); render(); }
+  if (!globalThis.VS_PREVIEW_SAMPLE) { VS.data.load().then(render); const pull = () => VS.data.loadLocal().then(() => { renderLocal(); checkNew(); }); pull(); setInterval(pull, 60000); } else { VS.data.set(VS.data.SAMPLE); render(); }
 })();

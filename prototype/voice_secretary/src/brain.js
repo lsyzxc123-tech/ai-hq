@@ -4,7 +4,7 @@
 "use strict";
 globalThis.VS = globalThis.VS || {};
 (function () {
-  const KINDS = ["answer", "draft", "need_card", "refuse", "error"];
+  const KINDS = ["answer", "draft", "need_card", "show_cards", "refuse", "error"];
   const DENY = /(승인|허가|거절|보류|삭제|지워|폐기|결제|송금|주문|매수|매도|실행|머지|병합|배포|공개|전송|서명|켜줘|꺼줘|재시작)/;
   const DRAFTISH = /(만들어줘|만들어|정리해줘|조사해줘|설계해줘|해줘)$|^지시[:：]?/;
 
@@ -13,6 +13,7 @@ globalThis.VS = globalThis.VS || {};
     if (!r || r.v !== 1 || !KINDS.includes(r.kind) || typeof r.text !== "string" || !r.text) return false;
     if (typeof r.mock !== "boolean" || !Array.isArray(r.sources)) return false;
     if (r.kind === "draft" || r.kind === "need_card") { if (r.executed === true) return false; if (r.mock !== true && r.mock !== false) return false; }
+    if (r.kind === "show_cards" && !(Array.isArray(r.cards) && r.cards.length)) return false;
     if (r.kind === "draft" && !(r.draft && Array.isArray(r.draft.tasks))) return false;
     return true;
   }
@@ -64,6 +65,13 @@ globalThis.VS = globalThis.VS || {};
     return R("answer", (P.headline ? P.headline + " " : "") + (todo.length ? "요약에 적힌 대표가 할 일은 " + todo.join(", ") + "이야." : "요약에는 대표가 할 일이 적혀 있지 않아.") +
       (cards.length ? " 승인 카드로는 " + cards.join(", ") + "이 적혀 있어." : "") + " " + CARDNOTE + " 승인은 채팅 카드에서만 눌러." + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
   }
+  // 승인 대기 카드 보여 주기: 화면이 카드를 크게 띄운다(안내만). 승인은 채팅의 진짜 카드에서만.
+  function cardsAnswer() {
+    const list = VS.data.approvals();
+    if (list === null) return R("answer", `${CARDNOTE} 승인 카드 요약도 ${whyNoProgress()}. 채팅에서 결정 카드를 직접 확인해줘.`);
+    if (!list.length) return R("answer", `요약에 적힌 승인 대기 카드는 없어. ${CARDNOTE} 채팅에서도 한 번 확인해줘.` + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
+    return R("show_cards", `승인 대기 카드가 ${list.length}건 요약에 있어. 급한 것부터 한 장씩 보여 줄게. 첫 번째는 ${cut(list[0].title, 40)}야. 승인은 이 화면에서 안 되고, 채팅의 진짜 카드에서만 눌러.` + ageNote(VS.data.progressAgeMin()), { cards: list, sources: lsrc() });
+  }
   function suggestAnswer() {
     const P = VS.data.local() && VS.data.local().progress;
     if (!P || !(P.suggest || []).length) return R("answer", "추천 목록이 아직 없어. 지금 할 수 있는 건 서버 이전 상황, 대표가 할 일, 사업별 위치를 묻는 거야. " + (P ? "" : whyNoProgress() + "."));
@@ -86,8 +94,9 @@ globalThis.VS = globalThis.VS || {};
   function ruleBrain(text) {
     const t = text.replace(/\s+/g, "");
     if (!t) return R("error", "못 알아들었어. 다시 말해줘.");
-    if (DENY.test(t) && !(/(대기|있어|있나|몇|뭐|확인|조회)/.test(t) && /(승인)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)))
+    if (DENY.test(t) && !(/(대기|있어|있나|몇|뭐|확인|조회|알려|보여|읽어|띄워)/.test(t) && /(승인)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)))
       return R("refuse", "그건 음성으로 못 해. 승인·삭제·결제·실행은 채팅 결정 카드에서만 받아.");
+    if (/(승인|카드)/.test(t) && /(알려|보여|읽어|띄워|있어|있나|몇|뭐|할거|할것)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)) return cardsAnswer();
     if (/(더할만|할만한|추천|심심|할게없|할거없|할일없|뭐하면좋|다음에뭐|더할거)/.test(t)) return suggestAnswer();
     if (/(승인|결정|카드|대기|할거|할일|할것|해야|뭐하면|뭘하면|내몫|숙제|할게있|내가뭐)/.test(t)) return mineAnswer();
     if (/(뭐하|하고있|진행중|지금.*(작업|일)|돌고|돌아가|돌려|진행돼|어떻게돼|어떻게되|뭐해)/.test(t) && !DRAFTISH.test(t)) { const a = workingAnswer(); if (a) return a; }

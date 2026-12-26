@@ -35,6 +35,19 @@ def _s(x, n):
     return str(x)[:n]
 
 
+def approvals(j):
+    """승인 대기 카드 요약(안내용). 링크는 claude.ai 주소만 받는다. 이 값은 승인·실행의 근거가 아니다."""
+    out = []
+    for it in (j.get("approvals") or [])[:8]:
+        if not isinstance(it, dict):
+            continue
+        d = {f: _s(it.get(f, ""), 200) for f in ("id", "title", "grade", "what", "why", "cost", "impact", "undo", "recommend", "asOf", "expires", "urgency")}
+        link = str(it.get("link", ""))
+        d["link"] = link[:300] if link.startswith("https://claude.ai/") else ""
+        out.append(d)
+    return out
+
+
 def clean(j):
     """모양 검사: 모르는 칸은 버리고 글자 수를 자른다. 틀리면 None."""
     if not isinstance(j, dict) or j.get("v") != 1 or not isinstance(j.get("asOf"), str):
@@ -47,7 +60,8 @@ def clean(j):
         return out
     return {"v": 1, "asOf": _s(j["asOf"], 40), "doing": items("doing", ("name", "where", "next", "owner")),
             "todo_ceo": items("todo_ceo", ("what", "why", "where")), "cards": items("cards", ("title", "kind")),
-            "upcoming": items("upcoming", ("what", "when")), "suggest": items("suggest", ("what", "why", "where")), "headline": _s(j.get("headline", ""), 120)}
+            "upcoming": items("upcoming", ("what", "when")), "suggest": items("suggest", ("what", "why", "where")), "headline": _s(j.get("headline", ""), 120),
+            "approvals": approvals(j)}
 
 
 def _local_file():
