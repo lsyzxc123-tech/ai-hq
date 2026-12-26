@@ -69,6 +69,27 @@ def _unique_ids(rows):
     return all(type(i) is str and i for i in ids) and len(set(ids)) == len(ids)
 
 
+def _backoff_one(ev, base):
+    """One resource's reopen list (sorted by number). Window edge as hq_core/connect.py: a reopen counts only if strictly inside the window."""
+    if [e["reopen"] for e in ev] != list(range(1, len(ev) + 1)):
+        return "FAIL", "재개방 번호가 1부터 이어지지 않음"
+    k = base["escalate_after"]
+    for e in ev:
+        want = min(base["backoff_base_s"] * 2 ** (e["reopen"] - 1), base["backoff_cap_s"])
+        if type(e.get("cooldown_s")) is not int or e["cooldown_s"] != want:
+            return "FAIL", "쿨다운이 규칙(첫 쿨다운×2^k, 상한)과 다름 reopen=%d" % e["reopen"]
+        if ("circuit_escalate" in e["audit"]) != (e["reopen"] >= k):
+            return "FAIL", "circuit_escalate 감사가 %d번째부터 매번 있어야 하고 그 전엔 없어야 함 reopen=%d" % (k, e["reopen"])
+    ts = [_t(e["at"]) for e in ev]
+    if any(b <= a for a, b in zip(ts, ts[1:])):
+        return "FAIL", "재개방 시각이 번호 순서대로 늘지 않음"
+    if (ts[-1] - ts[0]).total_seconds() >= base["backoff_window_s"]:
+        return "NOT_RUN", "재개방이 6시간 창 밖에 퍼져 있음(창 안에서 연속 1~n 번만 인정)"
+    if len(ev) < k:
+        return "NOT_RUN", "%d번째 재개방까지 안 감(%d회)" % (k, len(ev))
+    return "PASS", "쿨다운 규칙대로 %d회, %d번째부터 escalate" % (len(ev), k)
+
+
 def _rule(kind, rows, p, base):
     """-> (PASS|FAIL|NOT_RUN, note). Rows are already known to be dicts. Anything malformed is FAIL, never skipped."""
     n = p.get(NEED[kind]) if NEED[kind] else 0
@@ -76,7 +97,9 @@ def _rule(kind, rows, p, base):
         if not _unique_ids(rows) or not all(type(r.get("ok")) is bool and _bundle_ok(r) for r in rows):
             return "FAIL", "기록 id 없음/중복, ok 가 참거짓이 아님, 묶음 칸 형식 오류"
         by = {r["id"]: r for r in rows}
-        used = [r for r in rows if r.get("evidence_from")]
+        if any("evidence_from" in r and r["evidence_from"] is not None and not (isinstance(r["evidence_from"], str) and r["evidence_from"]) for r in rows):
+            return "FAIL", "evidence_from 은 기록 id 문자열이어야 함"
+        used = [r for r in rows if r.get("evidence_from") is not None]
         if len({_bundle(r) for r in rows}) < 2:
             return "NOT_RUN", "묶음이 1개뿐 = 비교 불가"
         for r in used:
@@ -94,38 +117,31 @@ def _rule(kind, rows, p, base):
     if kind == "c3_blame":
         if not _unique_ids(rows) or not all(type(r.get("ok")) is bool for r in rows):
             return "FAIL", "기록 id 없음/중복, ok 가 참거짓이 아님"
+        if any(r["ok"] is True and r.get("blame") is not None for r in rows):
+            return "FAIL", "성공 기록에 귀책이 붙어 있음"
         fails = [r for r in rows if r["ok"] is False]
         if not fails:
             return "NOT_RUN", "실패 사건 0건"
         for r in fails:
             if r.get("blame") not in base["blames"]:
                 return "FAIL", "분류 없음/모르는 유형: %s" % r["id"]
-            if r["blame"] in ("RESOURCE", "UNKNOWN") and r.get("isolated_dept") is not False:
-                return "FAIL", "RESOURCE/UNKNOWN 이 부서 격리로 이어졌거나 격리 여부 미기록: %s" % r["id"]
+            if r["blame"] in ("RESOURCE", "UNKNOWN", "EXECUTOR") and r.get("isolated_dept") is not False:
+                return "FAIL", "RESOURCE/UNKNOWN/EXECUTOR 이 부서 격리로 이어졌거나 격리 여부 미기록: %s" % r["id"]
         return ("PASS", "실패 %d건(기준 %d) 전부 분류, 잘못된 격리 0" % (len(fails), n)) if len(fails) >= n else ("NOT_RUN", "실패 %d < %d" % (len(fails), n))
     if kind == "c3_backoff":
-        if not all(_is_int(e.get("reopen")) and isinstance(e.get("audit"), list) and all(isinstance(a, str) for a in e["audit"]) for e in rows):
-            return "FAIL", "재개방 번호가 정수가 아니거나 감사 칸이 목록이 아님"
-        ev = sorted(rows, key=lambda e: e["reopen"])
-        if not ev:
+        if not all(_is_int(e.get("reopen")) and isinstance(e.get("audit"), list) and all(isinstance(a, str) for a in e["audit"])
+                   and isinstance(e.get("resource"), str) and e["resource"] for e in rows):
+            return "FAIL", "재개방 번호가 정수가 아니거나 감사 칸이 목록이 아니거나 자원 이름이 없음"
+        if not rows:
             return "NOT_RUN", "재개방 사건 0건"
-        if [e["reopen"] for e in ev] != list(range(1, len(ev) + 1)):
-            return "FAIL", "재개방 번호가 1부터 이어지지 않음"
-        k = base["escalate_after"]
-        for e in ev:
-            want = min(base["backoff_base_s"] * 2 ** (e["reopen"] - 1), base["backoff_cap_s"])
-            if e.get("cooldown_s") != want or type(e.get("cooldown_s")) is not int:
-                return "FAIL", "쿨다운이 규칙(첫 쿨다운×2^k, 상한)과 다름 reopen=%d" % e["reopen"]
-            if ("circuit_escalate" in e["audit"]) != (e["reopen"] >= k):
-                return "FAIL", "circuit_escalate 감사가 %d번째부터 매번 있어야 하고 그 전엔 없어야 함 reopen=%d" % (k, e["reopen"])
-        ts = [_t(e["at"]) for e in ev]
-        if any(b <= a for a, b in zip(ts, ts[1:])):
-            return "FAIL", "재개방 시각이 번호 순서대로 늘지 않음"
-        if (ts[-1] - ts[0]).total_seconds() > base["backoff_window_s"]:
-            return "NOT_RUN", "재개방이 6시간 창 밖에 퍼져 있음"
-        if len(ev) < k:
-            return "NOT_RUN", "%d번째 재개방까지 안 감(%d회)" % (k, len(ev))
-        return "PASS", "쿨다운 규칙대로 %d회, %d번째부터 escalate" % (len(ev), k)
+        verdicts = []
+        for res in sorted({e["resource"] for e in rows}):        # 재개방 횟수·쿨다운은 자원별로 센다(hq_core/connect.py)
+            verdicts.append(_backoff_one(sorted((e for e in rows if e["resource"] == res), key=lambda e: e["reopen"]), base))
+        for v, note in verdicts:
+            if v == "FAIL":
+                return v, note
+        passed = [n for v, n in verdicts if v == "PASS"]
+        return ("PASS", passed[0]) if passed else verdicts[0]
     if kind == "c3_time":
         if not rows:
             return "NOT_RUN", "청구서 0건"
@@ -136,9 +152,11 @@ def _rule(kind, rows, p, base):
             if not isinstance(b.get("billing_period"), str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}", b["billing_period"]):
                 return "FAIL", "billing_period 형식 오류/누락"
             ts = [_t(b.get(k)) for k in ("reserved_at", "used_at", "settled_at", "cash_at")]       # 형식 오류는 ValueError → 호출부에서 FAIL
+            if any(y < x for x, y in zip(ts, ts[1:])):
+                return "FAIL", "예약·사용·정산·결제 시각이 순서대로가 아님: %s" % b["billing_period"]
             if len({t.strftime("%Y-%m") for t in ts}) > 1:
                 diverged += 1
-                if b.get("reconciled") is not True or not isinstance(b.get("reconciled_note"), str) or not b["reconciled_note"]:
+                if b.get("reconciled") is not True or not isinstance(b.get("reconciled_note"), str) or not b["reconciled_note"].strip():
                     return "FAIL", "달이 갈렸는데 대조 결과(reconciled·reconciled_note)가 없음: %s" % b["billing_period"]
         if len(rows) < n:
             return "NOT_RUN", "청구서 %d < %d" % (len(rows), n)

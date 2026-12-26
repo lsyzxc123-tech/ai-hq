@@ -63,6 +63,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(st("c3_evidence", [run("A", 0, evidence_from="A"), b]), "FAIL")                    # 자기 자신
         self.assertEqual(st("c3_evidence", [run("a", 5), b, run("c", 2, evidence_from="a")]), "FAIL")       # 원본이 더 늦음
         self.assertEqual(st("c3_evidence", [a, b, run("c", 2, ok=0)]), "FAIL")                              # ok 가 참거짓 아님
+        self.assertEqual(st("c3_evidence", [a, a2, b, run("c", 2, evidence_from="a"), run("d", 3, evidence_from=0)]), "FAIL")   # 0/빈 값을 '미사용'으로 넘기지 않음
         none_b = dict(kind=None, model=None, runner=None, size=None, limit=None)
         self.assertEqual(st("c3_evidence", [run("a", **none_b), run("b", 1, **none_b), run("c", 2, evidence_from="a", **none_b)]), "FAIL")
     def test_blame(self):
@@ -78,8 +79,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(st("c3_blame", [dup, dict(dup), dict(dup)]), "FAIL")                           # 같은 행 복제로 건수 못 채움
         self.assertEqual(st("c3_blame", [f("a", blame="TASK", isolated_dept=False), f("b", blame="TASK", isolated_dept=False), run("c", ok=0)]), "FAIL")
         self.assertEqual(st("c3_blame", [f("a", blame="TASK", isolated_dept=False), None, f("b", blame="TASK", isolated_dept=False)]), "FAIL")   # 이상한 행을 버리지 않음
+        self.assertEqual(st("c3_blame", [f("a", blame="EXECUTOR"), f("b", blame="TASK", isolated_dept=False)]), "FAIL")                   # EXECUTOR 도 격리 여부 기록 필요
+        self.assertEqual(st("c3_blame", [f("a", blame="TASK", isolated_dept=False), f("b", blame="TASK", isolated_dept=False), run("c", 2, blame="RESOURCE")]), "FAIL")   # 성공 기록에 귀책
     def test_backoff(self):
-        e = lambda n, c, m, a=None: dict(reopen=n, cooldown_s=c, at=D % m, audit=["circuit_escalate"] if (a if a is not None else n >= 4) else [])
+        e = lambda n, c, m, a=None: dict(reopen=n, cooldown_s=c, at=D % m, resource="inject-det", audit=["circuit_escalate"] if (a if a is not None else n >= 4) else [])
         ok = [e(1, 60, 0), e(2, 120, 1), e(3, 240, 2), e(4, 480, 3)]
         self.assertEqual(st("c3_backoff", ok), "PASS")
         self.assertEqual(st("c3_backoff", []), "NOT_RUN")
@@ -98,6 +101,13 @@ class Rules(unittest.TestCase):
         self.assertEqual(st("c3_backoff", [dict(ok[0], reopen=True)] + ok[1:]), "FAIL")                     # True 는 1 이 아님
         self.assertEqual(st("c3_backoff", ok[:3] + [dict(ok[3], audit="circuit_escalate")]), "FAIL")       # 문자열 audit
         self.assertEqual(st("c3_backoff", [e(1, 60, 3), e(2, 120, 2), e(3, 240, 1), e(4, 480, 0)]), "FAIL")   # 시각이 거꾸로
+        edge = [dict(e(1, 60, 0), at="2026-12-29T01:00:00Z"), dict(e(2, 120, 1), at="2026-12-29T01:10:00Z"), dict(e(3, 240, 2), at="2026-12-29T01:20:00Z"),
+                dict(e(4, 480, 3), at="2026-12-29T07:00:00Z")]
+        self.assertEqual(st("c3_backoff", edge), "NOT_RUN")                                                  # 정확히 6시간 = 창 밖(connect 는 엄격 부등호)
+        other = dict(e(1, 60, 50), resource="inject-other")
+        self.assertEqual(st("c3_backoff", ok + [other]), "PASS")                                             # 다른 자원은 따로 센다
+        self.assertEqual(st("c3_backoff", ok + [dict(other, cooldown_s=120)]), "FAIL")
+        self.assertEqual(st("c3_backoff", [{k: v for k, v in x.items() if k != "resource"} for x in ok]), "FAIL")   # 자원 이름 필수
     def test_time(self):
         b = dict(id="i1", billing_period="2027-01", cash_at="2027-02-01T00:00:00Z", reserved_at="2027-01-30T00:00:00Z", used_at="2027-01-31T00:00:00Z", settled_at="2027-02-01T00:00:00Z")
         ok = dict(b, reconciled=True, reconciled_note="월말 사용분이 다음 달에 정산됨")
@@ -112,6 +122,8 @@ class Rules(unittest.TestCase):
         self.assertEqual(st("c3_time", [dict(ok, billing_period="x")]), "FAIL")
         self.assertEqual(st("c3_time", [ok, dict(ok)]), "FAIL")                                              # 같은 청구서 복제
         self.assertEqual(st("c3_time", [ok], p=dict(P, n_time=2)), "NOT_RUN")
+        self.assertEqual(st("c3_time", [dict(ok, reconciled_note="  ")]), "FAIL")
+        self.assertEqual(st("c3_time", [dict(ok, reserved_at="2027-02-01T00:00:00Z", cash_at="2027-01-30T00:00:00Z")]), "FAIL")   # 시각 순서
     def test_no_params_never_passes(self):
         rows = [run("a"), run("a2", 1), run("b", 1, runner="gh"), run("c", 2, evidence_from="a"), run("d", 3, evidence_from="a2")]
         for bad in (None, {}, dict(P, n_evidence=0), dict(P, n_evidence=True), dict(P, decided_at="2026-12-29T02:00:00Z"), dict(P, decided_at="1999-01-01T00:00:00Z"), {k: v for k, v in P.items() if k != "decided_at"}):
@@ -166,7 +178,7 @@ class Gate(unittest.TestCase):
     def test_every_kind_end_to_end(self):
         b = dict(id="i1", billing_period="2027-01", cash_at="2027-02-01T00:00:00Z", reserved_at="2027-01-30T00:00:00Z", used_at="2027-01-31T00:00:00Z",
                  settled_at="2027-02-01T00:00:00Z", reconciled=True, reconciled_note="대조함")
-        e = lambda n, c, m, a=(): dict(reopen=n, cooldown_s=c, at=D % m, audit=list(a))
+        e = lambda n, c, m, a=(): dict(reopen=n, cooldown_s=c, at=D % m, resource="inject-det", audit=list(a))
         cases = {"c3_evidence": [run("a"), run("a2", 1), run("b", 1, runner="gh"), run("c", 2, evidence_from="a"), run("d", 3, evidence_from="a2")],
                  "c3_backoff": [e(1, 60, 0), e(2, 120, 1), e(3, 240, 2), e(4, 480, 3, ["circuit_escalate"])], "c3_time": [b]}
         for k, rows in cases.items():
@@ -207,6 +219,45 @@ class Gate(unittest.TestCase):
                 self.assertEqual(g["accepts"], {want[g["id"]]: []})
                 self.assertEqual(g["require"], [want[g["id"]]])
         self.assertEqual(ep.KINDS, {v: k for k, v in want.items()})
+
+
+import datetime as _dt  # noqa: E402
+import test_hq_blame as tb  # noqa: E402
+import test_hq_connect as tc  # noqa: E402
+from test_hq_connect import HubBase, MEDIA  # noqa: E402
+from test_hq_router import AI  # noqa: E402
+
+
+class RealHub(HubBase):
+    """실제 hq_core Hub 가 만든 재개방·쿨다운·감사 기록에서 사실 행을 뽑아 이 도구의 규칙이 정상 데이터를 통과시키는지 대조한다(합성 Hub, 외부 접속 0)."""
+    run_job = tb.Blame.run_job
+    strikes = tb.Blame.strikes
+    view = tc.FailureIsolation.view
+
+    def open_until(self):
+        return self.q.db.execute("SELECT open_until FROM resource_health WHERE resource='sub'").fetchone()[0]
+
+    def iso(self, ms):
+        return (_dt.datetime(2026, 12, 29, tzinfo=_dt.timezone.utc) + _dt.timedelta(milliseconds=ms - self.base)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def test_real_hub_reopens_pass_the_backoff_rule(self):
+        self.base = self.c.wall
+        rows = []
+        for i in range(connect.FAULT_LIMIT):
+            self.run_job("media", "m%d" % i, MEDIA, "fail")
+        rows.append((self.c.wall, self.open_until() - self.c.wall))
+        for i in range(6):
+            self.wait(self.open_until() - self.c.wall + 1_000)
+            who, unit = (AI, "securities") if i % 2 else (MEDIA, "media")
+            self.run_job(unit, "p%d" % i, who, "fail")
+            rows.append((self.c.wall, self.open_until() - self.c.wall))
+        esc_at = {a for (a,) in self.q.db.execute("SELECT at FROM audit WHERE op='circuit_escalate'")}
+        circ = [a for (a,) in self.q.db.execute("SELECT at FROM audit WHERE op='circuit' ORDER BY id")]
+        self.assertEqual(len(circ), len(rows))
+        out = [dict(reopen=n, at=self.iso(at), cooldown_s=cd // 1000, resource="sub",
+                    audit=["circuit_escalate"] if circ[n - 1] in esc_at else []) for n, ((at, cd), _) in enumerate(zip(rows, circ), 1)]
+        checks, status = ep.evaluate("c3_backoff", facts("c3_backoff", out), P, dict(BASE, effective_at="2026-12-26T00:00:00Z"))
+        self.assertEqual(status, "PASS", (checks, out))
 
 
 class Cli(unittest.TestCase):
