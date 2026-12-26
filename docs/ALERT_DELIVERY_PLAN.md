@@ -37,6 +37,7 @@
 ## 12-26 추가: 관문 증거 방법 = 결과 종류 `alert` (`tools/alert_proof.py`, 초안)
 - 기계가 확인(`checks`): `schedule_recent`(예약 실행 최근 6회 전부 성공·간격 14시간 이하 (기준선 `registry/alert_baseline.json`, 기준선 고정 `effective_at` 뒤 실행만)) · `schedule_owner`(예약 실행 계정 = 소유자, GitHub 는 예약 실패 메일을 이 계정에 보낸다) · `drill_failed`(수동 훈련이 앞 단계 성공·훈련 단계만 실패로 끝남).
 - 기계가 모르는 것 = 메일 수신. 결과 파일은 `human_receipt: attest_signature` 로만 적고, 대표가 이 파일에 attest 서명할 때만 증거(서명 없으면 `gates.py` 가 UNVERIFIED). 서명이 곧 "받았다"는 확인이다.
+- **attest 절차(GPT 4회차 운영 전제, 하나로 통일)**: 대표가 신뢰하는 PC 에서 `collect` 를 직접 실행(공개 API 온라인 대조 PASS 가 그 자리에서 이뤄짐) → 실행 직후 출력된 결과 파일의 정확한 sha256 을 확인 → 그 digest 에 attest. 즉 서명은 "메일을 받았다"만이 아니라 "이 PC 에서 온라인 대조 PASS 로 만든 바로 이 파일을 확인했다"는 뜻이다. 이미 보관함에 놓인 파일만 보고 서명하지 않는다. 증거 기한은 관측 뒤 24시간(`evidence_ttl_hours`): 모은 뒤 24시간 안에 서명·C3 진입 서명까지 마친다.
 - 환경 `github-actions-hq`, 지문 = 그 커밋의 `hq-watcher.yml` 해시 → 워크플로가 바뀌면 RECHECK. `tools/c2_host.py`·`hq_core` 는 안 건드림(C2 증거 영향 0).
 - **한계(결과 파일 `limits` 에 항상 기록)**: GitHub 작업 알림만 다룬다. A1 서버 경보는 별도 관문 `G-P8-ALERT-A1`(상세 설계는 비공개 보관함). 이 관문 PASS ≠ A1 경보 전달 완료.
 - 머지 시점: 서명 묶음(`prototype/c2_close`)이 `gates.py`·`stages.json` 을 담으므로 **C2 서명 끝난 뒤** 머지.
