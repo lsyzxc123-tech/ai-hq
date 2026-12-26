@@ -40,13 +40,13 @@
 4. 결정 4종: `accepted`(읽기·문서/코드 PR 경로) · `needs_approval`(돈·삭제·배포·게시·비밀값·권한·병합 → 카드 요청서만) · `blocked`(실매매·수익화·멈춘 부서·동결 파일 등) · `held`(되묻기 한 줄).
 5. **음성(`voice`)은 읽기만.** 승인·거절·삭제·결제·배포·게시·비밀값·권한·실행·문서 수정·매매는 전부 `voice_refused` ("화면 채팅에 글로 말해줘"). 되묻기는 음성도 가능. 음성은 카드도 만들지 않는다.
 
-## 입출력 형태 (음성 비서 화면이 그대로 부를 모양 · 스키마 `chief.secretary/1`)
+## 입출력 형태 (음성 비서 화면이 그대로 부를 모양 · 스키마 `chief.secretary/2`)
 입력: `handle(text: str, reg=None, channel: "text"|"voice", pending: int = 0)` — `pending` 은 지금 대표 승인을 기다리는 카드 수(맞장구 안내용, 효력 없음).
 
 출력(항상 같은 키):
 | 키 | 뜻 |
 |---|---|
-| `schema` | `"chief.secretary/1"` |
+| `schema` | `"chief.secretary/2"` |
 | `channel`·`fingerprint` | 받은 채널, 글 지문(같은 말 중복 감지용) |
 | `decision` | `accepted` · `needs_approval` · `blocked` · `held` · `voice_refused` · `rejected` |
 | `kind` | 화면이 고르기 쉬운 5+1종: `query`(조회 답) · `draft`(지시 초안, 문서·코드는 PR 로만) · `clarify`(되묻기) · `approval_card`(승인 필요, 카드로만) · `refusal`(거절: blocked·voice_refused) · `rejected`(받지 않음) |
@@ -54,16 +54,29 @@
 | `clarify` | 되물을 한 줄 (`held` 일 때만, 아니면 null) |
 | `plan` | 절별 `{unit, unit_name, mode(read/change/unknown), gate(auto/pr/approval), actions, text}` |
 | `cards` | `needs_approval` 일 때 카드 요청서 `{via:"chat_decision_card", unit, what, why, impact, undo, actions}` — **카드를 띄우는 건 채팅이고 승인은 대표가 거기서 직접 누른다** |
+| `auto_run` | 자동으로 해도 되는 일인지. **읽기(query)일 때만 true**, 그 외 항상 false (시험이 모든 문장 묶음에서 확인) |
+| `confirm` | draft 일 때만 `{required:true, via:"screen_button", fingerprint, summary[]}`. 대표가 화면에서 이 문장을 보고 버튼으로 확정해야 접수로 넘어간다. 아니면 null |
 | `notes` | `authority_claim_ignored`·`ack_only`·`voice_read_only`·`voice_approval`·`hidden_chars` |
 | `executed`·`approval_created`·`cost_usd` | 항상 `false`·`false`·`0` (시험 고정) |
 
 음성 화면 시제품(`prototype/voice_secretary`, 다른 스레드)은 이 함수를 읽기 전용으로 부르고 `say` 를 말풍선·읽기에 쓰면 된다. 이 스레드는 그 화면을 고치지 않았다.
 
+## 확인 단계 (2차 고정, 코디네이터 지시)
+- 자동 통과는 읽기만. 문서·코드 초안은 화면에서 문장 확인 + 버튼 확정(`confirm_order(out, fingerprint, via="screen_button")`) 뒤에만 다음 단계. 음성·맞장구·글자 입력·글이 바뀐 경우·읽기/카드/거절 결과는 확정이 안 된다. 확정의 효력은 '접수로 넘겨도 된다' 뿐이고 승인·실행이 아니다.
+- 낱말 규칙이 틀려도 이 단계가 막아 주는 구조다. 접수 뒤에도 기존 분해(`workplan`)가 승인 필요 업무를 한 번 더 카드로 돌린다 (입구가 위험 낱말을 놓친 걸 가정한 시험).
+- 모델 2차 판정: `docs/SECRETARY_SECOND_OPINION_DESIGN.md` (설계만, 호출 0, 규칙과 모델이 갈리면 더 엄격한 쪽).
+
+## 가상 종단 (`prototype/secretary/pipeline.py`, 운영 연결 0)
+`handle` → 화면 확정(`confirm_order`) → `chief_flow` 접수·분해·배정·모의 실행·보고 → 음성 화면의 `progress.json` 모양(`VOICE_PROGRESS_BRIDGE.md` v1: `{v, asOf, doing, todo_ceo, cards}`, 칸당 120자·12개)으로 돌려준다. 승인 필요 일은 흐름을 돌리지 않고 `cards`·`todo_ceo` 에 카드 요청서만 올린다. 이 모듈은 파일을 쓰지 않는다 — 실제 `ai-hq-inbox status/progress.json` 쓰기는 코디네이터 사건 갱신이라는 별도 승인 항목이다. 음성 화면 응답 v1 로 바꾸는 어댑터는 `voice_adapter.to_brain_v1` (answer·draft·need_card·refuse·error, 되묻기는 answer+`ask:true`). 예시는 `examples.json` 의 `cases[].brain_v1`·`flows`.
+
+## 실제 채팅 표본 재측정 (NOT_RUN)
+`prototype/secretary/real_sample_eval.py <표본>` 이 집계 숫자와 줄 번호만 낸다(원문 출력 0, 파일 읽기 전용). **비공개 환경(대표 PC 비공개 작업 폴더)에서만** 돌린다. 표본 파일·정답 표시는 공개 저장소에 두지 않는다. 이번에는 표본이 없어서 돌리지 않았다.
+
 ## 한계 (그대로 적는다)
 - 낱말·구조 규칙이라 새 표현은 첫 만남에서 8~18% 틀린다. 틀림의 대부분은 안전한 쪽(되묻기)이지만 우회(자동 통과)가 새 50문장당 1~3건 나왔다 — 실제 연결 전 **모델 2차 판정(설계만, 지금 호출 0)** 이나 '읽기 외 전부 카드' 모드를 추가해야 한다. 추천: 운영 연결 때는 자동 통과를 **읽기(되돌릴 수 있는 일)** 에만 두고 문서 PR 은 제안만.
 - 한 지시 안 부서 여러 개일 때 결정은 지시 전체 하나로 나온다 (절별 결정은 `plan` 에 있음).
 - 실제 대표 채팅으로 재측정하지 않았다 (공개 저장소에 원문 금지). 같은 시험을 비공개 저장소에서 실제 표본 20개+ 로 돌리는 건 별도.
-- `chief_flow`(접수→분해→배정→보고)와는 아직 이어 붙이지 않았다: 입구 결정이 `accepted` 일 때만 그쪽으로 넘기는 연결은 운영 연결 단계에서.
+- 가상 종단은 모의 자료다. 실제 접수 큐·실행기·`progress.json` 쓰기 연결은 운영 연결 단계에서 별도 승인.
 
 ## 다시 재는 법
 `python prototype/secretary/casual_eval.py -v` · 시험 `python -m unittest tests.test_secretary`. 고치기 규율: 새 묶음은 고치기 전에 써 두고, 열어 본 묶음은 DEV 로 옮기고, 새 묶음을 만든다.

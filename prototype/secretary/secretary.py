@@ -25,7 +25,7 @@ import frame  # noqa: E402
 import intake  # noqa: E402
 import registry  # noqa: E402
 
-SCHEMA = "chief.secretary/1"
+SCHEMA = "chief.secretary/2"   # /2: auto_run·confirm 추가 (자동 통과는 읽기에만, 나머지는 대표가 화면에서 문장을 확인하고 버튼으로 확정해야 다음 단계로)
 CHANNELS = ("text", "voice")
 MAX_CHARS = 2000   # 한 줄 지시용. 긴 글은 지시 접수(chief_flow.receive)로
 
@@ -89,9 +89,21 @@ def _kind(decision, plan):
 
 def _out(channel, fp, decision, say, **kw):
     base = {"schema": SCHEMA, "channel": channel, "fingerprint": fp, "decision": decision, "kind": _kind(decision, kw.get("plan", [])), "say": say, "clarify": None,
-            "plan": [], "cards": [], "notes": [], "executed": False, "approval_created": False, "cost_usd": 0}
+            "plan": [], "cards": [], "notes": [], "auto_run": False, "confirm": None, "executed": False, "approval_created": False, "cost_usd": 0}
     base.update(kw)
+    if base["kind"] == "query" and channel in CHANNELS:   # 자동으로 해도 되는 건 읽기뿐
+        base["auto_run"] = True
+    elif base["kind"] == "draft":   # 문서·코드 초안: 대표가 화면에서 이 문장을 확인하고 버튼으로 확정해야 접수로 넘어감 (음성은 draft 가 나오지 않음)
+        base["confirm"] = {"required": True, "via": "screen_button", "fingerprint": fp, "summary": [r["text"] for r in base["plan"]]}
     return base
+
+
+def confirm_order(out, fingerprint, via="screen_button"):
+    """화면 버튼으로 확정했는지 따진다. 효력은 '다음 단계(접수)로 넘겨도 된다' 뿐 — 승인·실행이 아니다. 읽기 외 승인 필요 일은 여기로 못 온다(채팅 결정 카드만)."""
+    ok = (isinstance(out, dict) and out.get("schema") == SCHEMA and out.get("kind") == "draft" and out.get("channel") == "text"
+          and isinstance(out.get("confirm"), dict) and out["confirm"].get("required") and via == "screen_button"
+          and fingerprint == out["confirm"].get("fingerprint") and out.get("fingerprint") == fingerprint)
+    return {"confirmed": bool(ok), "reason": "" if ok else "확정할 수 없는 결과(초안이 아니거나 글이 바뀜·음성·버튼 아님)", "approval_created": False, "executed": False}
 
 
 def handle(text, reg=None, channel="text", pending=0):
@@ -137,7 +149,7 @@ def handle(text, reg=None, channel="text", pending=0):
 
     if d == "accepted":
         kinds = {r["mode"] for r in plan}
-        say = "알겠어, 읽기만 하는 일이야." if kinds == {"read"} else "알겠어. 문서·코드는 PR 로만 올려서 시험 통과를 기다릴게."
+        say = "알겠어, 읽기만 하는 일이야." if kinds == {"read"} else "초안으로 받았어. 화면에서 문장을 확인하고 버튼으로 확정해줘. 확정 전에는 아무것도 안 해."
         return _out(channel, fp, "accepted", say, plan=plan, notes=notes)
     if d == "needs_approval":
         cards = _cards(reg, out["subs"], out["violations"])

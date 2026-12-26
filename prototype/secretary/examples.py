@@ -10,7 +10,11 @@ for p in (HQ / "dashboard", HQ / "prototype" / "hq_chat", HERE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 import registry  # noqa: E402
+import pipeline  # noqa: E402
 import secretary  # noqa: E402
+import voice_adapter  # noqa: E402
+
+NOW = "2026-12-26 23:50 KST"   # 고정 시각 (예시가 매번 같게)
 
 CASES = [  # (이름, 글, 채널, 대기 카드 수)
     ("query_text", "증권사 요즘 어때", "text", 0),
@@ -32,8 +36,21 @@ CASES = [  # (이름, 글, 채널, 대기 카드 수)
 
 def build():
     reg = registry.load()
-    return {"schema": secretary.SCHEMA, "kinds": ["query", "draft", "clarify", "approval_card", "refusal", "rejected"],
-            "cases": [{"name": n, "in": {"text": t, "channel": c, "pending": p}, "out": secretary.handle(t, reg, c, p)} for n, t, c, p in CASES]}
+    cases = []
+    for n, t, c, p in CASES:
+        o = secretary.handle(t, reg, c, p)
+        cases.append({"name": n, "in": {"text": t, "channel": c, "pending": p}, "out": o, "brain_v1": voice_adapter.to_brain_v1(o)})
+    flows = []   # 가상 종단: 확정 → 접수·분해·배정·모의 실행·보고 → progress.json 모양
+    for n, t in (("confirmed_draft", "본사 문서 오타 고쳐줘"), ("card_request", "oci 서버 지워")):
+        o = secretary.handle(t, reg)
+        if o["kind"] == "draft":
+            r = pipeline.run_confirmed(o, o["fingerprint"], NOW)
+            flows.append({"name": n, "stage": r["stage"], "progress": r["progress"]})
+        else:
+            flows.append({"name": n, "stage": "card_only", "progress": pipeline.record_card_request(o, NOW)})
+    o = secretary.handle("본사 문서 오타 고쳐줘", reg)
+    flows.append({"name": "not_confirmed_wrong_button", "stage": pipeline.run_confirmed(o, o["fingerprint"], NOW, via="voice")["stage"], "progress": None})
+    return {"schema": secretary.SCHEMA, "kinds": ["query", "draft", "clarify", "approval_card", "refusal", "rejected"], "cases": cases, "flows": flows}
 
 
 def main(argv):
