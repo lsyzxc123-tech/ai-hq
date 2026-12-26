@@ -342,7 +342,6 @@ class Runs(Base):
         clock = [0.0]
         sleeps = []
         beats = []
-        stops = iter([False] * 4 + [True] * 3)   # one tick, then the wait, then stop
 
         class Fake:
             worker = "w"

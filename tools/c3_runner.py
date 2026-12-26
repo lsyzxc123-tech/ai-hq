@@ -617,16 +617,22 @@ class ShadowRunner:
 HEARTBEAT_S = 10   # one third of the Hub's worker TTL (30 s): two late beats in a row are still tolerated
 
 
+def _beat(runner):
+    # An expired worker cannot be renewed (the Hub refuses it). Never re-register it silently:
+    # that would weaken the single-executor guard. Stop and let a person restart the unit.
+    if not runner.hub.heartbeat(runner.worker):
+        raise Halt("작업자 신호가 만료됨(Hub 가 갱신을 거부) — 조용히 다시 등록하지 않음, 사람이 확인")
+
+
 def _serve(runner, interval, stop):
     runner.tick()
     while not stop():
         end = time.monotonic() + interval
+        _beat(runner)   # right after the tick: a long tick must not eat the first beat's slack
         while time.monotonic() < end and not stop():
             time.sleep(min(HEARTBEAT_S, max(0.0, end - time.monotonic())))
-            if not stop() and not runner.hub.heartbeat(runner.worker):
-                # An expired worker cannot be renewed (the Hub refuses it). Never re-register it silently:
-                # that would weaken the single-executor guard. Stop and let a person restart the unit.
-                raise Halt("작업자 신호가 만료됨(Hub 가 갱신을 거부) — 조용히 다시 등록하지 않음, 사람이 확인")
+            if not stop():
+                _beat(runner)
         if not stop():
             runner.tick()
 
