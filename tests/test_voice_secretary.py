@@ -81,8 +81,13 @@ class VoiceSecretaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "t.zip"
             subprocess.run(["python3", str(D / "make_zip.py"), str(out)], check=True, capture_output=True)
-            names = sorted(zipfile.ZipFile(out).namelist())
-        self.assertEqual(names, ["cheonchuk/READ_ME_읽어보기.txt", "cheonchuk/brain_cc.py", "cheonchuk/index.html", "cheonchuk/local_server.py", "cheonchuk/start.bat", "cheonchuk/start_brain.bat"])
+            z = zipfile.ZipFile(out)
+            names = sorted(z.namelist())
+            self.assertEqual(names, sorted(["cheonchuk/READ_ME_읽어보기.txt", "cheonchuk/brain_cc.py", "cheonchuk/index.html", "cheonchuk/local_server.py", "cheonchuk/VERSION.txt", "cheonchuk/start.bat", "cheonchuk/start_brain.bat"]))
+            ver = z.read("cheonchuk/VERSION.txt").decode().strip()
+            self.assertRegex(ver, r"^v\d+$")
+            for b in ("start.bat", "start_brain.bat"):
+                self.assertIn("[VERSION " + ver + "]", z.read("cheonchuk/" + b).decode("utf-8"))
 
     def test_never_claims_zero_cards(self):
         brain = (D / "src" / "brain.js").read_text(encoding="utf-8")

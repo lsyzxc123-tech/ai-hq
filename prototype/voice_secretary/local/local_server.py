@@ -265,6 +265,10 @@ def main(argv):
     srv = ThreadingHTTPServer(("127.0.0.1", port), H)
     print(f"천축 음성 비서 (이 PC 전용, 읽기 전용): http://127.0.0.1:{port}/  — 끄려면 이 창을 닫거나 Ctrl+C")
     if brain_cc:
+        try:
+            print("판(VERSION):", (Path(__file__).with_name("VERSION.txt")).read_text(encoding="utf-8").strip())
+        except Exception:
+            print("판(VERSION): 알 수 없음")
         print("머리(Claude Code):", brain_cc.why())
     try:
         srv.serve_forever()

@@ -30,10 +30,17 @@ BRAIN_README = """머리(Claude Code) 추가분 — 승인된 뒤에만 쓰는 �
 """
 
 
+VERSION = "v5"  # zip 을 새로 만들 때마다 올린다. zip 이름·검은 창 첫 줄·서버 출력에 같은 번호가 나온다.
+
+
+def stamp(bat):
+    return bat.replace(b"@echo off", b"@echo off\r\necho [VERSION " + VERSION.encode() + b"]", 1)
+
+
 def brain_zip(out):
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("cheonchuk/start_brain.bat", (H / "local" / "start_brain.bat").read_bytes())
+        z.writestr("cheonchuk/start_brain.bat", stamp((H / "local" / "start_brain.bat").read_bytes()))
         z.write(H / "local" / "brain_cc.py", "cheonchuk/brain_cc.py")
         z.writestr("cheonchuk/READ_ME_머리추가.txt", BRAIN_README.replace("\n", "\r\n"))
     print(out)
@@ -48,12 +55,13 @@ def main(argv):
     subprocess.run([sys.executable, str(H / "build.py")], check=True)
     bat = (H / "local" / "start.bat").read_bytes()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("cheonchuk/start.bat", bat)
+        z.writestr("cheonchuk/start.bat", stamp(bat))
+        z.writestr("cheonchuk/VERSION.txt", VERSION + "\r\n")
         z.write(H / "index.html", "cheonchuk/index.html")
         z.write(H / "local" / "local_server.py", "cheonchuk/local_server.py")
         z.writestr("cheonchuk/READ_ME_읽어보기.txt", README.replace("\n", "\r\n"))
         # 머리(Claude Code): 대표 승인 뒤 전체 zip 에 함께 넣는다. 켜는 건 start_brain.bat 으로만(start.bat 은 머리 꺼짐).
-        z.writestr("cheonchuk/start_brain.bat", (H / "local" / "start_brain.bat").read_bytes())
+        z.writestr("cheonchuk/start_brain.bat", stamp((H / "local" / "start_brain.bat").read_bytes()))
         z.write(H / "local" / "brain_cc.py", "cheonchuk/brain_cc.py")
     print(out)
     return 0
