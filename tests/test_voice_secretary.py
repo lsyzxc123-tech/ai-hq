@@ -196,3 +196,13 @@ class LocalBrainTest(unittest.TestCase):
         srv = (D / "local" / "local_server.py").read_text(encoding="utf-8")
         self.assertIn("compare_digest", srv)
         self.assertEqual(srv.count("subprocess.run("), 1)  # 서버 자체는 gh 한 곳만
+
+
+class BrainAddonTest(unittest.TestCase):
+    def test_bat_refuses_api_key_and_is_crlf(self):
+        b = (D / "local" / "start_brain.bat").read_bytes()
+        self.assertIn(b"\r\n", b)
+        t = b.decode("utf-8")
+        self.assertIn("ANTHROPIC_API_KEY", t)
+        self.assertIn("claude auth status --text", t)
+        self.assertLess(t.index("goto haskey"), t.index("set VS_BRAIN=claude"))

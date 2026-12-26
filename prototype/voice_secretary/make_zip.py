@@ -18,7 +18,31 @@ README = """천축 음성 비서 (이 PC 전용 · 읽기 전용)
 """
 
 
+BRAIN_README = """머리(Claude Code) 추가분 — 승인된 뒤에만 쓰는 파일 2개
+
+1. 이 zip 의 두 파일(start_brain.bat, brain_cc.py)을 기존 cheonchuk 폴더에 넣어 (start.bat 옆).
+2. 먼저 PowerShell 에서 아래 두 줄을 돌려서 결과를 알려줘 (키 값은 안 나와):
+   claude auth status --text
+   if ($env:ANTHROPIC_API_KEY) {"환경 키 있음"} else {"환경 키 없음"}
+3. 구독 로그인이고 '환경 키 없음'이면 start_brain.bat 을 두 번 클릭해. 평소엔 start.bat 으로 켜면 머리는 꺼져 있어.
+- 보내는 것: 진행 요약, 최근 대화 4줄, 질문 1개 (이미 쓰는 구독 서버로). 도구·파일 접근은 전부 꺼져 있어.
+- 끄기: 창을 닫아.
+"""
+
+
+def brain_zip(out):
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("cheonchuk/start_brain.bat", (H / "local" / "start_brain.bat").read_bytes())
+        z.write(H / "local" / "brain_cc.py", "cheonchuk/brain_cc.py")
+        z.writestr("cheonchuk/READ_ME_머리추가.txt", BRAIN_README.replace("\n", "\r\n"))
+    print(out)
+
+
 def main(argv):
+    if argv and argv[0] == "--brain":
+        brain_zip(Path(argv[1]))
+        return 0
     out = Path(argv[0]) if argv else H / "dist" / "천축비서_PC용.zip"
     out.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run([sys.executable, str(H / "build.py")], check=True)
