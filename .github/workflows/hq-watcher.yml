@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: "31 2,8,14 * * *"   # 예약 작업 회차 기한(+2시간) 뒤
   workflow_dispatch:
+    inputs:
+      drill:
+        description: "알림 전달 훈련: 일부러 실패로 끝내 GitHub 실패 알림이 대표에게 닿는지 본다 (G-P8-ALERT)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,3 +35,8 @@ jobs:
           [ -n "$GH_TOKEN" ] || { echo "읽기 토큰 없음"; exit 1; }
           python ai-hq/dashboard/schedwatch.py watcher-check >/dev/null 2>&1 || { echo "예약 작업 회차 기록 2회 연속 없음 또는 확인 못 함"; exit 1; }
           echo "정상"
+      - name: 알림 전달 훈련 (수동 실행·drill 켠 때만, 일부러 실패)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.drill }}
+        run: |
+          echo "알림 전달 훈련: 이 실패는 의도된 것"
+          exit 1
