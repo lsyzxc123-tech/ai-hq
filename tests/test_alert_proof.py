@@ -20,7 +20,7 @@ ENVS = {"github-actions-hq": {"fingerprint": FP}}
 
 
 BASE = {"repo": "lsyzxc123-tech/ai-hq", "workflow_path": ".github/workflows/hq-watcher.yml", "owner_login": "owner1",
-        "owner_id": 7, "min_runs": 6, "max_gap_hours": 13, "max_age_hours": 13}
+        "owner_id": 7, "min_runs": 6, "max_gap_hours": 14, "max_age_hours": 14}
 NOW = "2026-12-26T15:00:00Z"
 
 

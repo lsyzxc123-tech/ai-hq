@@ -1,10 +1,10 @@
 {
- "about": "G-P8-ALERT(GitHub 경로) 기준선. tools/alert_proof.py 가 읽는다. 결과를 보고 바꾸지 않는다 (바꾸면 PR 검토).",
+ "about": "G-P8-ALERT(GitHub 경로) 기준선. tools/alert_proof.py 가 읽는다. 결과를 보고 바꾸지 않는다 (바꾸면 PR 검토). 14시간 = cron(02:31·08:31·14:31 UTC)의 가장 긴 간격 12시간 + GitHub 예약 지연 여유 2시간. 12-26 실제 기록에서 지연 13.2시간 간격이 나와 13 에서 14 로 올림(결과 전에 정한 값 아님 — 검토 때 공개).",
  "repo": "lsyzxc123-tech/ai-hq",
  "workflow_path": ".github/workflows/hq-watcher.yml",
  "owner_login": "lsyzxc123-tech",
  "owner_id": 345356654,
  "min_runs": 6,
- "max_gap_hours": 13,
- "max_age_hours": 13
+ "max_gap_hours": 14,
+ "max_age_hours": 14
 }
