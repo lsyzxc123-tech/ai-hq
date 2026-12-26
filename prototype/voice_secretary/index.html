@@ -477,6 +477,19 @@ globalThis.VS = globalThis.VS || {};
     if (!P || !(P.suggest || []).length) return R("answer", "추천 목록이 아직 없어." + (P ? "" : " " + whyNoProgress() + "."));
     return R("answer", "할 게 없으면 " + P.suggest.slice(0, 2).map(x => PL(cut(x.what, 40))).join(", ") + " 정도가 있어.", { sources: lsrc() });
   }
+  // 날짜를 묻는 말은 요약의 '앞으로' 목록에서 바로 답한다. 항목 하나가 분명히 맞을 때만 답하고, 애매하면(여러 개가 비슷하거나 하나도 안 맞으면) null → 머리로 넘긴다.
+  function dateAnswer(text) {
+    const P = VS.data.local() && VS.data.local().progress;
+    if (!P || !(P.upcoming || []).length || !/(언제|며칠|몇일|날짜|예정|일정)/.test(text)) return null;
+    const q = text.replace(/[^가-힣A-Za-z0-9]+/g, "").toLowerCase();
+    const toks = w => (String(w).match(/[가-힣A-Za-z0-9]{2,}/g) || []).map(x => x.toLowerCase());
+    const scored = P.upcoming.map(u => { const t = toks(u.what), hit = t.filter(x => q.includes(x)).length; return { u, n: hit, need: Math.min(2, t.length) }; }).filter(x => x.n >= x.need && x.n > 0);
+    if (scored.length !== 1) return null;  // 0개 또는 2개 이상이면 확신 못 함
+    const best = scored[0].u, others = P.upcoming.filter(u => u !== best);
+    if (others.some(o => { const t = toks(o.what); return t.length && t.every(x => q.includes(x)); })) return null;  // 다른 항목도 통째로 들어 있으면 애매
+    if (!/\d/.test(best.when || "")) return null;
+    return R("answer", `${cut(PL(best.what), 30)}${eun(best.what)} ${VS.data.ya(VS.data.unparen(best.when))}.`, { sources: lsrc() });
+  }
   // 자주 묻는 '뭘 하면 좋을까' 는 머리 없이 정리된 자료로 바로 답한다(0초, 비용 0).
   function nextAnswer() {
     const P = VS.data.local() && VS.data.local().progress, c = P && (P.next_candidates || []).find(x => x.recommend === "true" || x.recommend === true);
@@ -570,6 +583,7 @@ globalThis.VS = globalThis.VS || {};
     if (/^(하이|안녕|헬로|여보세요|ㅎㅇ|반가워|야|저기|비서)[!?.~]*$/.test(t)) return R("answer", "응, 대표. 뭐 알려 줄까?");
     if (/(고마워|고맙|감사|땡큐|ㄱㅅ)/.test(t) && t.length < 14) return R("answer", "응, 언제든 불러.");
     if (/(승인|카드)/.test(t) && /(알려|보여|읽어|띄워|있어|있나|몇|뭐|할거|할것)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)) return cardsAnswer();
+    { const d = dateAnswer(text); if (d) return d; }
     if (/(개발|발전|만들면|뭘.*하면좋|다음.*(개발|단계)|더.*개선)/.test(t) && !DRAFTISH.test(t)) { const n = nextAnswer(); if (n) return n; }
     if (/(더할만|할만한|추천|심심|할게없|할거없|할일없|뭐하면좋|다음에뭐|더할거)/.test(t)) return suggestAnswer();
     if (/(승인|결정|카드|대기|할거|할일|할것|해야|뭐하면|뭘하면|내몫|숙제|할게있|내가뭐)/.test(t)) return mineAnswer(t);

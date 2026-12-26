@@ -200,6 +200,29 @@ class ApprovalCardScreen(unittest.TestCase):
         self.assertIn('startswith("https://claude.ai/")', srv)
 
 
+class DateAnswerTest(unittest.TestCase):
+    """날짜 질문 즉답: 분명히 한 항목일 때만 답하고 애매하면 머리로 넘긴다(unknown)."""
+
+    @unittest.skipUnless(shutil.which("node"), "node 없음")
+    def test_instant_date_or_hand_over(self):
+        js = (
+            "globalThis.window=globalThis;require('@D/src/data.js');require('@D/src/brain.js');"
+            "VS.data.set(VS.data.SAMPLE);"
+            "const P={asOf:'2026-12-26 23:55 KST',headline:'',doing:[],todo_ceo:[],cards:[],suggest:[],"
+            "upcoming:[{what:'C3(제한 시범) 시작',when:'빨라도 12-29 (추정)'},{what:'C3 종료',when:'빨라도 01-05쯤 (추정)'},{what:'증권사 판정',when:'01-06'},{what:'유튜브 판정',when:'01-07'},{what:'모멘텀 봇 판정',when:'01-09'},{what:'서버 이전',when:'곧'}]};"
+            "const L=VS.data.local;VS.data.local=()=>({progress:P,links:{},brain:false});"
+            "(async()=>{const o={};for(const t of ['유튜브 판정이 언제야','증권사 판정 언제야','모멘텀 봇 판정 언제야','C3 시작 언제야','C3 종료 언제야','판정 언제야','블로그 글 언제야','서버 이전 언제야','유튜브 언제야']){const r=await VS.brain.handle({v:1,text:t});o[t]=[r.text,/머리\(Claude\)가 꺼져/.test(r.text)]}console.log(JSON.stringify(o))})()"
+        ).replace("@D", D.as_posix())
+        o = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertIn("01-07", o["유튜브 판정이 언제야"][0]); self.assertFalse(o["유튜브 판정이 언제야"][1])
+        self.assertIn("01-06", o["증권사 판정 언제야"][0])
+        self.assertIn("01-09", o["모멘텀 봇 판정 언제야"][0])
+        self.assertIn("12-29", o["C3 시작 언제야"][0])
+        self.assertIn("01-05", o["C3 종료 언제야"][0])
+        for q in ("판정 언제야", "블로그 글 언제야", "유튜브 언제야"):  # 애매하거나 날짜가 없으면 머리로
+            self.assertTrue(o[q][1], q)
+
+
 class BenchJudgeTest(unittest.TestCase):
     """성능 점검 판정: 애매하면 PASS 가 아니라 CHECK, 없는 숫자를 말하면 FAIL."""
 
