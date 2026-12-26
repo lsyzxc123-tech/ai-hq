@@ -1,0 +1,11 @@
+{
+ "about": "C3 종료 4관문(G-P5-EVIDENCE·G-P5-BLAME·G-P5-BACKOFF·G-P6-TIME) 증거 기준 v1. tools/c3_exit_proof.py 가 커밋에서 읽는다. effective_at 전 자료는 증거로 안 쓴다. 결과를 보고 바꾸지 않는다(바꾸면 criteria_version 을 올리고 새 날짜로 새 파일, 옛 자료는 옛 버전으로 판정). 건수 기준(증거·실패·청구서 몇 건)은 여기에 없다: 대표가 결과를 보기 전에 정해 비공개 결과 파일의 params 에 적고, params.decided_at 이 자료보다 이르지 않으면 PASS 가 안 된다. 상수는 hq_core/connect.py·router.py 의 같은 값(첫 쿨다운 60초×2^k, 상한 1시간, 4번째 escalate, 6시간 창)과 대조해야 한다(시험이 확인).",
+ "criteria_version": "v1",
+ "effective_at": "2026-12-26T00:00:00Z",
+ "blames": ["RESOURCE", "EXECUTOR", "UNIT", "TASK", "QUOTA", "CONTROL", "UNKNOWN"],
+ "backoff_window_s": 21600,
+ "backoff_base_s": 60,
+ "backoff_cap_s": 3600,
+ "escalate_after": 4,
+ "evidence_ttl_hours": 720
+}

@@ -77,14 +77,16 @@ RESULT_SCOPE = {
 }
 # tools/alert_proof.py (human receipt = the user's attest signature only); kept apart: RESULT_SCOPE mirrors c2_host.SCOPE
 ALERT_SCOPE = {"alert": ("baseline_window", "schedule_recent", "schedule_fresh", "schedule_owner", "drill_failed")}
-ALL_SCOPE = {**RESULT_SCOPE, **ALERT_SCOPE}
+# tools/c3_exit_proof.py: the four C3-exit gates; every result carries baseline_window·params·rule, recomputed from the raw facts file kept beside it
+EXIT_SCOPE = {k: ("baseline_window", "params", "rule") for k in ("c3_evidence", "c3_blame", "c3_backoff", "c3_time")}
+ALL_SCOPE = {**RESULT_SCOPE, **ALERT_SCOPE, **EXIT_SCOPE}
 # result generator: tool name -> its file; every kind other than "alert" comes from c2_host
-TOOL_FILE = {"c2_host": "tools/c2_host.py", "alert_proof": "tools/alert_proof.py"}
+TOOL_FILE = {"c2_host": "tools/c2_host.py", "alert_proof": "tools/alert_proof.py", "c3_exit_proof": "tools/c3_exit_proof.py"}
 ALERT_KIND = "alert"
 
 
 def tool_of(kind):
-    return "alert_proof" if kind == ALERT_KIND else "c2_host"
+    return "alert_proof" if kind == ALERT_KIND else "c3_exit_proof" if kind in EXIT_SCOPE else "c2_host"
 
 
 _ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
@@ -173,6 +175,44 @@ def alert_provenance(f, res, commit):
         return False
 
 
+def exit_provenance(f, res, commit):
+    """kinds c3_*: the collector's claim is not trusted. The preserved raw facts file (beside the result, same sha256), the
+    baseline at the verified commit and the params written in the result must reproduce the checks and the result exactly."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("c3_exit_proof", ROOT / "tools" / "c3_exit_proof.py")
+        ep = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ep)
+        p = res.get("provenance")
+        if not isinstance(p, dict) or any(not isinstance(p.get(k), str) for k in ("baseline_sha256", "facts_file", "facts_sha256")):
+            return False
+        base, base_sha = EXIT_BASELINE_AT(commit)
+        if base_sha != p["baseline_sha256"] or res.get("criteria_version") != base["criteria_version"]:
+            return False
+        raw = _sibling(f, p["facts_file"])
+        if hashlib.sha256(raw).hexdigest() != p["facts_sha256"]:
+            return False
+        facts = json.loads(raw)
+        if not isinstance(facts, dict) or facts.get("kind") != res.get("kind") or facts.get("env_fingerprint") != res.get("fingerprint"):
+            return False
+        checks, status = ep.evaluate(res["kind"], facts, res.get("params"), base)
+        return status in ("PASS", "FAIL") and checks == res.get("checks") \
+            and res.get("result") == ("PASS" if all(c["result"] == "PASS" for c in checks) else "FAIL")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, RecursionError):
+        return False
+
+
+def _exit_baseline_at(commit):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("c3_exit_proof", ROOT / "tools" / "c3_exit_proof.py")
+    ep = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ep)
+    return ep.load_baseline(commit)
+
+
+EXIT_BASELINE_AT = _exit_baseline_at   # replaceable in tests
+
+
 def _alert_baseline_at(commit):
     import importlib.util
     spec = importlib.util.spec_from_file_location("alert_proof", ROOT / "tools" / "alert_proof.py")
@@ -225,14 +265,16 @@ def verify_artifact(path, digest, record=None, accepts=None):
         # generator: the exact tool of the verified commit; kind: one this gate accepts, for the checks it may prove
         if kind not in ALL_SCOPE or res.get("tool") != tool_of(kind) or kind not in accepts \
                 or not set(record["covers"]) <= set(accepts[kind]) \
-                or res.get("tool_sha") != (TOOL_SHA_AT(record["commit"]) if kind != ALERT_KIND
-                                           else TOOL_SHA_AT(record["commit"], "alert_proof")):
+                or res.get("tool_sha") != (TOOL_SHA_AT(record["commit"]) if tool_of(kind) == "c2_host"
+                                           else TOOL_SHA_AT(record["commit"], tool_of(kind))):
             return False
         if record["result"] == "PASS":   # scope: everything this kind must check was checked and passed
             got = {c.get("id"): c.get("result") for c in res.get("checks", []) if isinstance(c, dict)}
             if any(got.get(c) != "PASS" for c in ALL_SCOPE[kind]):
                 return False
         if kind == ALERT_KIND and not alert_provenance(f, res, record["commit"]):
+            return False
+        if kind in EXIT_SCOPE and not exit_provenance(f, res, record["commit"]):
             return False
         # anyone who can write to the inbox can write such a file: it counts only when the user signed this exact
         # file (approval ledger line what = "evidence:<sha256>") after running the tool on the host
