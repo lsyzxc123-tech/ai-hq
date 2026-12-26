@@ -444,6 +444,20 @@ class Runs(Base):
         self.assertEqual(r.tick().status, "REPORTED")
         self.assertEqual(F._trace(self.root)["violations"], [])
 
+    def test_settle_after_a_crash_without_reboot_expires_the_dead_lease_first(self):
+        r = self.started()
+        with mock.patch.object(R.ShadowRunner, "selfcheck", side_effect=RuntimeError("crash")):
+            with self.assertRaisesRegex(R.Halt, "UNKNOWN_OUTCOME"):
+                r.tick()
+        att = [x for x in R.ledger.read(self.root / F.LEDGER) if x["state"] == "RUNNING"][0]["attempt"]
+        # 프로세스가 아예 죽었으면 작업은 running 으로 남고 리스만 지나감(가상 서버 실험): 그 상태로 되돌림
+        r.hub.db.execute("UPDATE jobs SET state='running', worker=?, expires=1 WHERE state='blocked'", (r.worker,))
+        r.hub.db.commit()
+        with mock.patch.object(r.hub, "recover", wraps=r.hub.recover) as rec:
+            self.assertEqual(r.settle(att, "프로세스 죽음 확인, 외부 효과 없음"), "c3s-q-1")
+        self.assertTrue(rec.called)
+        self.assertEqual(r.tick().status, "REPORTED")
+
     def test_replay_is_deterministic_and_fixed(self):
         self.assertEqual(R.replay(1, 250), R.replay(1, 250))
         self.assertEqual([R.replay(s, 250) for s in (1, 2, 3)], GOLDEN)

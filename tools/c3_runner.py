@@ -408,6 +408,10 @@ class ShadowRunner:
         hub = self.hub or self._open_hub()
         try:
             job = int(num)
+            # After a crash without a reboot nobody has expired the dead worker's lease yet, so the job still reads
+            # 'running'. Expire it here (only leases already past their time or whose worker is lost; the service
+            # is stopped first), which blocks the job on the unknown cost, the state settle needs.
+            hub.recover()
             st = hub.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()
             if unit != self.policy["unit"] or st is None or st[0] not in ("blocked", "failed"):
                 raise Halt("시도 %s 의 작업이 멈춘 상태가 아님(서비스를 먼저 멈춤)" % attempt)
