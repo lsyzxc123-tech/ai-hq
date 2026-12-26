@@ -175,12 +175,36 @@ def build(raw, now, owner_todos=0, freezes=None, roadmap_items=()):
                       "action": "범위·시험을 한 줄로 정하고 격리 시제품 PR (운영 연결 없이)", "gate": "approval" if risky else "pr",
                       "why_gate": "돈·배포·권한·서버·실행 낱말이 있어 승인 쪽(애매하면 승인)" if risky else "문서·시제품 PR 까지, 머지는 저장소 규칙",
                       "fix_gate": "approval" if risky else "pr",
-                      "scores": {"strength": 2, "time": 1, "money": 0, "urgency": 0, "risk": 2 if risky else 1, "effort": 2}})
+                      "scores": {"strength": 2, "time": 1, "money": 0, "urgency": 0, "risk": 2 if risky else 1, "effort": 2},
+                      "dev": {"here": bool(it.get("here")), "doing": bool(it.get("doing")), "weight": int(it.get("weight") or 1),
+                              "flow": sum(1 for m in merged if len(_words(f"{project} {it.get('stage', '')}") & _words(m["title"])) >= 2)}})
     for c in cands:
         s = c["scores"]
         c["score"] = 2 * s["strength"] + 2 * s["time"] + 2 * s["money"] + s["urgency"] - s["risk"] - s["effort"]
     cands.sort(key=lambda c: (-c["score"], c["id"]))
     return cands, skipped
+
+
+PAIN = re.compile(r"한 화면|화면|손으로|손일|자동|알림|종단|비서|승인 대기|한 번에|묻|보고")
+
+
+def dev_score(c):
+    """개발 후보 점수(결과 보기 전에 고정한 식): 지금 여기 단계 3(진행 중 [~] 있으면 2) + 단계 최근 머지 흐름 0~3 + 대표 불편 낱말 2 + 무게({n})-1 − 승인 낱말 2.
+    PR 정리류와 섞지 않는다. 손으로 고른 후보에 맞춰 바꾸지 않는다."""
+    d = c.get("dev") or {}
+    here = 3 if d.get("here") else 2 if d.get("doing") else 0
+    pain = 2 if PAIN.search(c["title"]) else 0
+    return here + min(3, d.get("flow", 0)) + pain + max(0, d.get("weight", 1) - 1) - (2 if c["gate"] == "approval" else 0)
+
+
+def groups(cands, now=None, top=3):
+    """정리할 것(PR·실패·손일)과 새로 만들거나 좋게 만들 것(로드맵 개발)을 따로 점수 낸다."""
+    dev = [dict(c, dev_score=dev_score(c)) for c in cands if c["kind"] == "roadmap_dev"]
+    dev.sort(key=lambda c: (-c["dev_score"], c["id"]))
+    cleanup = [c for c in cands if c["kind"] != "roadmap_dev"]
+    cleanup.sort(key=lambda c: (-c["score"], c["id"]))
+    slim = lambda xs: [{"id": c["id"], "title": c["title"], "gate": c["gate"], "score": c.get("dev_score", c["score"]), "evidence": c["evidence"][:2]} for c in xs[:top]]  # noqa: E731
+    return {"develop": slim(dev), "cleanup": slim(cleanup), "develop_total": len(dev)}
 
 
 def to_progress(cands, now_text, top=5):
