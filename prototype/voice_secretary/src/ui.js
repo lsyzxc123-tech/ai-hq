@@ -153,6 +153,7 @@ globalThis.VS = globalThis.VS || {};
   const BADGE = { answer: "", refuse: "", error: "", draft: "지시 초안 · 실행 안 됨", need_card: "승인 필요 · 채팅 결정 카드로만" };
   function showResponse(r) {
     $("reply").classList.remove("empty"); $("reply").textContent = r.text;
+    $("replyMeta").textContent = (r.sources && r.sources[0] && r.sources[0].label ? r.sources[0].label : "");
     const box = $("draft");
     if (r.kind === "draft" || r.kind === "need_card") {
       box.hidden = false;
@@ -175,7 +176,7 @@ globalThis.VS = globalThis.VS || {};
   }
   const hist = [];
   function ask(text, source) {
-    lastText = text; $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("draft").hidden = true;
+    lastText = text; $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("replyMeta").textContent = ""; $("draft").hidden = true;
     VS.brain.handle({ v: 1, text, source: source || "text", history: hist }).then(r => setTimeout(() => {
       hist.push({ role: "user", text }, { role: "bot", text: r.text }); if (hist.length > 8) hist.splice(0, hist.length - 8);
       showResponse(r);

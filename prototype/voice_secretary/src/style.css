@@ -153,3 +153,12 @@ main{padding:62px 26px 10px}
 .sendbox textarea{min-height:58px}
 .stage{min-height:0;max-height:100%;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#2a3a6a transparent}
 #resBody a{color:var(--cy)}
+.replymeta{font-size:12px;color:var(--dim);min-height:16px;text-align:center}
+/* 좁은 창(반쪽 화면 등): 가운데 줄이고 가로 스크롤 없이 */
+html,body{overflow-x:hidden}
+@media (max-width:1300px) and (min-width:901px){
+  main{grid-template-columns:minmax(210px,1fr) minmax(300px,1.1fr) minmax(210px,1fr);gap:12px;padding-left:14px;padding-right:14px}
+  .reply,.draft,.ask,.sendbox{max-width:100%}.chips{max-width:100%}
+  .col{font-size:13px}.stage{min-width:0}svg#bot{width:min(34vh,300px)}.floor{width:min(34vh,280px)}
+  header .banner{font-size:11px;padding:4px 10px}.dashbtn{margin-right:4px}
+}

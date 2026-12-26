@@ -30,7 +30,7 @@ BRAIN_README = """머리(Claude Code) 추가분 — 승인된 뒤에만 쓰는 �
 """
 
 
-VERSION = "v5"  # zip 을 새로 만들 때마다 올린다. zip 이름·검은 창 첫 줄·서버 출력에 같은 번호가 나온다.
+VERSION = "v6"  # zip 을 새로 만들 때마다 올린다. zip 이름·검은 창 첫 줄·서버 출력에 같은 번호가 나온다.
 
 
 def stamp(bat):

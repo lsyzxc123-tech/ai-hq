@@ -105,7 +105,9 @@ def clean(j):
             "upcoming": items("upcoming", ("what", "when")), "suggest": items("suggest", ("what", "why", "where")), "headline": _s(j.get("headline", ""), 120),
             "approvals": approvals(j), "stages": stages(j), "results": results(j),
             "stagesPct": (j.get("stagesPct") if isinstance(j.get("stagesPct"), (int, float)) and 0 <= j.get("stagesPct") <= 100 else None),
-            "stagesPctBasis": _s(j.get("stagesPctBasis", ""), 120)}
+            "stagesPctBasis": _s(j.get("stagesPctBasis", ""), 120),
+            "roadmap": items("roadmap", ("name", "state", "note")), "next_candidates": items("next_candidates", ("what", "why", "who", "recommend")),
+            "decisions": items("decisions", ("when", "what")), "limits": _s(j.get("limits", ""), 160)}
 
 
 def _local_file():
