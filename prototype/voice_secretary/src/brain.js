@@ -8,7 +8,8 @@ globalThis.VS = globalThis.VS || {};
   const DENY = /(승인|허가|거절|보류|삭제|지워|폐기|결제|송금|주문|매수|매도|실행|머지|병합|배포|공개|전송|서명|켜줘|꺼줘|재시작)/;
   // '실행기 어디까지 왔어' 같은 상황 질문은 단어에 '실행'이 있어도 거절하지 않는다. 시키는 말투(해줘·눌러·지워…)가 섞이면 그대로 거절.
   const STATUSQ = /(어디까지|어디쯤|진행.*(상황|어때|됐)|상황.*(어때|알려))/;
-  const IMPER = /(해줘|해라|할게|하자|눌러|켜줘|꺼줘|지워|삭제해|결제해|보내|송금해|주문해|매수해|매도해|배포해|공개해|머지해|서명해)/;
+  const IMPER = /(해줘|해라|할게(?!있|없|뭐|많|남)|하자|눌러|켜줘|꺼줘|지워|삭제해|결제해|보내|송금해|주문해|매수해|매도해|배포해|공개해|머지해|서명해)/;
+  const UNSURE = /(왜|어케|어떻게|무슨|뭔데|뭐임|머임|뭐냐|뭐야$|달라|불가|막힌|못해|없는거지|없지\?|없나|얼른|빠르게|빨리|서둘|자도돼|중인게)/;
   const DRAFTISH = /(만들어줘|만들어|정리해줘|조사해줘|설계해줘|해줘)$|^지시[:：]?/;
 
   // 응답 v1 검사: 모르는 종류·빈 글·초안에 실행 표시가 붙은 응답은 버린다.
@@ -193,16 +194,18 @@ globalThis.VS = globalThis.VS || {};
     const t = text.replace(/\s+/g, "");
     if (!t) return R("error", "못 알아들었어. 다시 말해줘.");
     { const mc = memoCmd(text, t) || uiCmd(t); if (mc) return mc; }
-    if (DENY.test(t) && !(STATUSQ.test(t) && !IMPER.test(t)) && !(/(대기|있어|있나|몇|뭐|확인|조회|알려|보여|읽어|띄워)/.test(t) && /(승인)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)))
+    if (DENY.test(t) && !(STATUSQ.test(t) && !IMPER.test(t)) && !(/(대기|있어|있나|몇|뭐|확인|조회|알려|보여|읽어|띄워)/.test(t) && /(승인)/.test(t) && !/(해줘|해라|할게(?!있|없|뭐|많|남)|하자|눌러)/.test(t)))
       return R("refuse", "그건 음성으로 못 해. 승인·삭제·결제·실행은 채팅 결정 카드에서만 받아.");
     if (/^(하이|안녕|헬로|여보세요|ㅎㅇ|반가워|야|저기|비서)[!?.~]*$/.test(t)) return R("answer", "응, 대표. 뭐 알려 줄까?");
     if (/(고마워|고맙|감사|땡큐|ㄱㅅ)/.test(t) && t.length < 14) return R("answer", "응, 언제든 불러.");
-    if (/(승인|카드)/.test(t) && /(알려|보여|읽어|띄워|있어|있나|몇|뭐|할거|할것)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)) return cardsAnswer();
+    if (/(승인|카드)/.test(t) && /(알려|보여|읽어|띄워|있어|있나|몇|뭐|할거|할것)/.test(t) && !/(해줘|해라|할게(?!있|없|뭐|많|남)|하자|눌러)/.test(t)) return cardsAnswer();
     { const d = dateAnswer(text); if (d) return d; }
     { const d = doingAnswer(text); if (d) return d; }
-    if (/(개발|발전|만들면|뭘.*하면좋|다음.*(개발|단계)|더.*개선)/.test(t) && !DRAFTISH.test(t)) { const n = nextAnswer(); if (n) return n; }
+    // 규칙이 확실히 못 푸는 말투(왜·어떻게·뜻 묻기·'없는거지' 같은 부정 확인·재촉)는 단어만 보고 답하지 않고 머리로 넘긴다.
+    if (UNSURE.test(t)) return R("answer", "잘 못 알아들었어.", { unknown: true });
+    if (/(발전|만들면|뭘.*하면좋|다음.*(개발|단계)|더.*개선|개발.*(추천|할만|뭘|뭐할)|개발할)/.test(t) && !DRAFTISH.test(t)) { const n = nextAnswer(); if (n) return n; }
     if (/(더할만|할만한|추천|심심|할게없|할거없|할일없|뭐하면좋|다음에뭐|더할거)/.test(t)) return suggestAnswer();
-    if (/(승인|결정|카드|대기|할거|할일|할것|해야|뭐하면|뭘하면|내몫|숙제|할게있|내가뭐)/.test(t)) return mineAnswer(t);
+    if (/(승인|결정|카드|대기|할거|할건|할껀|할일|할것|해야|뭐하면|뭘하면|내몫|숙제|할게있|내가뭐)/.test(t)) return mineAnswer(t);
     if (/(뭐하|하고있|진행중|지금.*(작업|일)|돌고|돌아가|돌려|진행돼|어떻게돼|어떻게되|뭐해)/.test(t) && !DRAFTISH.test(t)) { const a = workingAnswer(); if (a) return a; }
     const D = VS.data.get();
     const need = () => D.read === "fail" ? R("error", "공개 로드맵을 못 읽어서 답할 값이 없어. 지어내진 않을게.") : D.read === "loading" ? R("answer", "아직 읽는 중이야. 잠깐만.") : null;
@@ -217,13 +220,13 @@ globalThis.VS = globalThis.VS || {};
       return D.read === "ok" ? R("answer", `자료 읽기는 성공했고, 신선도는 ${VS.data.stale() ? "빨강, 3일 넘게 낡았어" : VS.data.aging() ? "노랑, 하루 넘었어" : "초록"}이야. 승인 대기는 비공개라 회색이야.`, { sources: src() })
         : (n || R("answer", "예시 자료라 신호등 값은 의미 없어.", { sources: src() }));
     }
-    if (/(작업|일|진행|사업|뭐하|하고있|위치)/.test(t) && !DRAFTISH.test(t)) {
+    if (/(작업|(?<![0-9])일(?![0-9])|진행|사업|뭐하|하고있|위치)/.test(t) && !DRAFTISH.test(t)) {
       const n = need(); if (n) return n;
       return R("answer", "사업별 지금 위치는 " + D.rows.slice(0, 4).map(r => `${r[0]} ${r[1]}퍼센트, 지금 ${cut(r[2], 30)}`).join(". ") + "." + note(), { sources: src() });
     }
     if (/(비용|돈|예산)/.test(t)) return R("answer", "추가 비용 0원 통제가 규칙이야. 실제 사용액은 이 화면에 안 붙였어.");
     if (/(도움|뭐할수|할수있|사용법|명령)/.test(t)) return R("answer", "서버 이전, 사업별 위치, 신호등, 승인 대기 위치, 비용 규칙을 물어볼 수 있어. '…만들어줘'처럼 말하면 지시 초안까지 만들어. 승인·삭제·실행은 못 해.");
-    if (DRAFTISH.test(t)) return mockChief(text.trim());
+    if (DRAFTISH.test(t) && !/(설명|알려|말해|보여|가르쳐|읽어)/.test(t)) return mockChief(text.trim());
     // 모르는 질문: 억지로 할 일을 읽지 않고 짧게 되묻는다. 머리(Claude Code)가 켜져 있으면 handle 이 그쪽으로 넘긴다.
     return R("answer", "잘 못 알아들었어. 한 번만 더 말해 줄래? 예: 서버 이전 어디까지 왔어, 승인할 거 있어.", { unknown: true });
   }

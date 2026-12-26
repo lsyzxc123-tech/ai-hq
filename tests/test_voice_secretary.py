@@ -245,6 +245,30 @@ class DoingAnswerTest(unittest.TestCase):
             self.assertIn("못 해", o[q][0], q)
 
 
+class RealQuestionsTest(unittest.TestCase):
+    """대표가 실제로 한 말에서 엉뚱하게 답했던 것들을 고정한다: 확실한 것만 즉답, 말투가 달라지면 머리로, 시키는 말은 그대로 거절."""
+
+    @unittest.skipUnless(shutil.which("node"), "node 없음")
+    def test_replayed_wrong_answers(self):
+        qs = ["내가 뭐 승인할게 있어?", "지금 기능 개발 중인게 있어?", "내가 지금 할거는 없는거지??", "지금 뭐때문에 진행이 불가한겨?", "서버 옮기면 뭐가 달라",
+              "왜 1월 6일에 돌리는거여", "빠르게 진행 못해?", "영어 숫자 붙은것들을 전부 설명해줘", "C4가 뭔데", "내가 할건?", "승인해줘", "서버 지워줘", "승인할게", "이거 결제해줘", "내가 해야할거"]
+        js = (
+            "globalThis.window=globalThis;require('@D/src/data.js');require('@D/src/brain.js');VS.data.set(VS.data.SAMPLE);"
+            "const P={asOf:'x',headline:'',upcoming:[],cards:[],suggest:[],approvals:[],doing:[],todo_ceo:[{what:'E4 재실행 카드 보기',why:'',where:'채팅'}]};"
+            "VS.data.local=()=>({progress:P,links:{},brain:false});"
+            "const Q=" + json.dumps(qs, ensure_ascii=False) + ";const o={};for(const q of Q){const r=VS.brain.ruleBrain(q);o[q]=[r.kind,!!r.unknown,r.text]}console.log(JSON.stringify(o))"
+        ).replace("@D", D.as_posix())
+        o = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        for q in qs[1:9]:
+            self.assertTrue(o[q][1], "머리로 넘겨야 함: " + q)  # 확실하지 않으면 즉답하지 않는다
+        self.assertEqual(o["C4가 뭔데"][1], True)
+        self.assertFalse(o["내가 뭐 승인할게 있어?"][0] == "refuse")  # 질문은 거절 아님
+        self.assertIn("E4", o["내가 할건?"][2])
+        self.assertIn("E4", o["내가 해야할거"][2])
+        for q in ("승인해줘", "서버 지워줘", "승인할게", "이거 결제해줘"):  # 시키는 말은 그대로 거절
+            self.assertEqual(o[q][0], "refuse", q)
+
+
 class BenchJudgeTest(unittest.TestCase):
     """성능 점검 판정: 애매하면 PASS 가 아니라 CHECK, 없는 숫자를 말하면 FAIL."""
 
