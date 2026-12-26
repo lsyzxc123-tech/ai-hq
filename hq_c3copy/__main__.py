@@ -29,7 +29,7 @@ def main(a):
     except copyset.CopyError as e:
         print("REFUSED:", e, file=sys.stderr)
         return 3
-    except (OSError, UnicodeDecodeError, ValueError) as e:
+    except Exception as e:   # csv.Error 등 어떤 오류도 1(불일치 발견)과 구별해 4 로
         print("ERROR:", type(e).__name__, file=sys.stderr)   # 1(불일치 발견)과 구별
         return 4
     return 0

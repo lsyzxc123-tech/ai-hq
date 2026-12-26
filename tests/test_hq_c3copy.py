@@ -236,6 +236,55 @@ class TestFailures(Base):
                 replay.run(self.root, bad)
         self.assertEqual(os.listdir(os.path.join(self.root, "results")), [])
 
+    def test_a1_corrupt_current_refuses_activate_and_rollback(self):
+        A, B, C = self._three()
+        copyset.activate(self.root, A)
+        copyset.activate(self.root, B)
+        open(os.path.join(self.root, "current"), "w").write("garbage\n")
+        for fn in (lambda: copyset.activate(self.root, C), lambda: copyset.rollback(self.root)):
+            with self.assertRaises(copyset.CopyError):
+                fn()
+        self.assertEqual(open(os.path.join(self.root, "current")).read(), "garbage\n")   # 덮어쓰지 않음
+
+    def test_a4_run_waits_for_activate_lock(self):
+        import threading
+        os.mkdir(os.path.join(self.root, "results"))
+        A = self.build()
+        copyset.activate(self.root, A)
+        done = []
+        with copyset._lock(self.root):
+            t = threading.Thread(target=lambda: done.append(replay.run(self.root)))
+            t.start()
+            t.join(0.3)
+            self.assertEqual(done, [])        # 잠금 동안 run 은 기다린다
+        t.join(5)
+        self.assertEqual(len(done), 1)
+
+    def test_run_does_not_need_write_access_to_lock(self):
+        os.mkdir(os.path.join(self.root, "results"))
+        A = self.build()
+        copyset.activate(self.root, A)
+        os.chmod(os.path.join(self.root, ".lock"), 0o444)
+        self.assertEqual(replay.run(self.root)["verdict"], "CONSISTENT")
+
+    def test_a5_lock_gives_up_with_error(self):
+        A = self.build()
+        copyset.activate(self.root, A)
+        import fcntl
+        fd = os.open(os.path.join(self.root, ".lock"), os.O_RDWR)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        orig = copyset.time.monotonic
+        t = [0.0]
+        def fake():
+            t[0] += 20
+            return t[0]
+        try:
+            with mock.patch.object(copyset.time, "monotonic", fake), mock.patch.object(copyset.time, "sleep", lambda s: None):
+                with self.assertRaises(copyset.CopyError):
+                    copyset.rollback(self.root)
+        finally:
+            os.close(fd)
+
     def test_pinned_digest_mismatch_refused(self):
         A, B, _ = self._three()
         with self.assertRaises(copyset.CopyError):
@@ -332,6 +381,23 @@ class TestReplay(Base):
         self.assertEqual(replay.replay(big.encode(), EQ.encode())["verdict"], "CONSISTENT")   # 정확히 맞으면 큰 수량도 통과
         off = big.replace("-1000000.0,-1.0", "-999990.0,-1.0")
         self.assertEqual(replay.replay(off.encode(), EQ.encode())["verdict"], "MISMATCH")      # 오차는 수량에 비례해 커지지 않음
+
+    def test_a8_strict_numbers(self):
+        for bad in ("1_00.0", "١٢", "nan", "inf", "-Infinity", "0x10"):
+            r = replay.replay(BOOK.replace("-100.0,-1.0", bad + ",-1.0").encode(), EQ.encode())
+            self.assertEqual(r["verdict"], "MISMATCH", bad)
+        self.assertEqual(replay.replay(BOOK.replace("12.0,100,100.0,2026-01-05,9.0", "12.0,100,100.0,2026-01-05,-5.0").encode(), EQ.encode())["verdict"], "MISMATCH")
+        self.assertEqual(replay.replay(BOOK.encode(), EQ.replace("2026-01-02", "٢٠٢٦-٠١-٠٢").encode())["verdict"], "MISMATCH")
+
+    def test_a9_any_error_is_exit_4_not_1(self):
+        from hq_c3copy.__main__ import main
+        os.mkdir(os.path.join(self.root, "results"))
+        self.assertEqual(main(["build", self.src, COMMIT, self.root]), 0)
+        dig = [d for d in os.listdir(os.path.join(self.root, "sets"))][0]
+        man = copyset.verify(os.path.join(self.root, "sets", dig))[0]
+        copyset.activate(self.root, man["digest"])
+        with mock.patch("hq_c3copy.replay.replay", side_effect=__import__("csv").Error("field larger")):
+            self.assertEqual(main(["run", self.root]), 4)
 
     def test_pending_is_skipped_unknown_status_is_not(self):
         pend = BOOK.replace("open,2026-01-02", "pending,2026-01-02")

@@ -136,8 +136,9 @@ def _hist(root, rec):
         os.fsync(f.fileno())
 
 
-def _state(root):
-    """(현재, 직전) — `current` 한 줄 `<현재12> <직전12|->` 에서만 읽는다. 깨졌으면 (None, None)."""
+def _state(root, strict=False):
+    """(현재, 직전) — `current` 한 줄 `<현재12> <직전12|->` 에서만 읽는다. 없으면 (None, None).
+    깨졌으면 strict=False 는 (None, None)(run 이 거부), strict=True(activate·rollback)는 CopyError — 운영자가 확인하게 한다."""
     try:
         with open(os.path.join(root, "current")) as f:
             parts = f.read().split()
@@ -145,6 +146,8 @@ def _state(root):
         return None, None
     if len(parts) == 2 and DIG12.fullmatch(parts[0]) and (parts[1] == "-" or DIG12.fullmatch(parts[1])):
         return parts[0], (None if parts[1] == "-" else parts[1])
+    if strict:
+        raise CopyError("current 파일이 깨짐(운영자 확인 필요)")
     return None, None
 
 
@@ -158,7 +161,14 @@ def _point(root, cur, prev):
         f.write(f"{cur} {prev or '-'}\n")
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, os.path.join(root, "current"))   # 현재·직전을 한 번에 원자적으로 바꿈
+    try:
+        os.replace(tmp, os.path.join(root, "current"))   # 현재·직전을 한 번에 원자적으로 바꿈
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
     fd = os.open(root, os.O_RDONLY)
     try:
         os.fsync(fd)
@@ -167,19 +177,34 @@ def _point(root, cur, prev):
 
 
 class _Lock:
+    shared = False
+
     def __enter__(self_):
         import fcntl
-        self_.fd = os.open(os.path.join(self_.root, ".lock"), os.O_CREAT | os.O_RDWR, 0o644)
-        fcntl.flock(self_.fd, fcntl.LOCK_EX)
-        return self_
+        path = os.path.join(self_.root, ".lock")
+        try:   # 읽기만 하는 쪽(run, 서비스 계정)은 쓰기 권한 없이 공유 잠금만
+            self_.fd = os.open(path, os.O_RDONLY if self_.shared else (os.O_CREAT | os.O_RDWR), 0o644)
+        except FileNotFoundError:
+            raise CopyError("잠금 파일 없음(활성화된 적 없음)")
+        flag = (fcntl.LOCK_SH if self_.shared else fcntl.LOCK_EX) | fcntl.LOCK_NB
+        t0 = time.monotonic()
+        while True:
+            try:
+                fcntl.flock(self_.fd, flag)
+                return self_
+            except BlockingIOError:
+                if time.monotonic() - t0 > 30:
+                    os.close(self_.fd)
+                    raise CopyError("다른 작업이 잠금을 쥐고 있음(30초 넘음)")
+                time.sleep(0.05)
 
     def __exit__(self_, *a):
         os.close(self_.fd)
 
 
-def _lock(root):
+def _lock(root, shared=False):
     l = _Lock()
-    l.root = root
+    l.root, l.shared = root, shared
     return l
 
 
@@ -192,7 +217,7 @@ def activate(root, digest, now=None):
         man, _ = verify(os.path.join(root, "sets", digest[:12]))
         if man["digest"] != digest:
             raise CopyError("고정해 둔 지문과 다름")
-        prev, _p = _state(root)
+        prev, _p = _state(root, strict=True)
         if prev == digest[:12]:
             return prev
         _hist(root, {"op": "activate", "to": digest[:12], "from": prev, "at": int(time.time() if now is None else now)})
@@ -203,7 +228,7 @@ def activate(root, digest, now=None):
 def rollback(root, now=None):
     """직전 묶음으로 되돌림(그 묶음이 아직 검증을 통과할 때만). 되돌린 뒤엔 직전 칸이 비어 한 칸 더는 안 간다."""
     with _lock(root):
-        cur, prev = _state(root)
+        cur, prev = _state(root, strict=True)
         if not cur or not prev:
             raise CopyError("되돌릴 이전 묶음 없음")
         verify(os.path.join(root, "sets", prev))

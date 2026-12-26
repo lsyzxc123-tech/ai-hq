@@ -10,12 +10,17 @@ import re
 from . import copyset
 
 TOL = 0.05   # 센트 반올림·4자리 가격 곱 오차만 허용(수량에 비례해 키우지 않음)
-DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+NUM = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?")
 
 
 def _num(s):
     s = (s or "").strip()
-    return None if s == "" else float(s)
+    if s == "":
+        return None
+    if not NUM.fullmatch(s):
+        raise ValueError("숫자 형식 아님")   # 밑줄·유니코드 숫자·nan·inf 거부
+    return float(s)
 
 
 def replay(book_csv, equity_csv):
@@ -50,7 +55,7 @@ def replay(book_csv, equity_csv):
         why = []
         if None in (en, ex, sh, risk, pnl, rm, stop):
             why.append("빈 칸")
-        elif not all(math.isfinite(x) for x in (en, ex, sh, risk, pnl, rm, stop)) or sh <= 0 or risk <= 0 or en <= 0:
+        elif not all(math.isfinite(x) for x in (en, ex, sh, risk, pnl, rm, stop)) or sh <= 0 or risk <= 0 or en <= 0 or ex <= 0 or stop <= 0:
             why.append("유한하지 않거나 범위 밖 값")
         else:
             if not abs((ex - en) * sh - pnl) <= TOL:
@@ -66,7 +71,9 @@ def replay(book_csv, equity_csv):
     dates = [e.get("date", "") for e in eq]
     date_ok = bool(dates) and all(DATE.fullmatch(d) for d in dates) and dates == sorted(dates) and len(set(dates)) == len(dates)
     try:
-        vals = [float(e["equity"]) for e in eq]
+        vals = [_num(e["equity"]) for e in eq]
+        if None in vals:
+            raise ValueError("빈 값")
     except (ValueError, KeyError, TypeError):
         vals, date_ok = [], False
     if not vals or not all(math.isfinite(v) and v > 0 for v in vals):
@@ -78,6 +85,11 @@ def replay(book_csv, equity_csv):
 
 def run(root, dig12=None):
     """활성 묶음만 다시 검증하고 리플레이, 결과를 `<root>/results/copy-<지문12>.json` 에 원자적으로 한 번만 쓴다(덮어쓰기 거부)."""
+    with copyset._lock(root, shared=True):   # 활성 묶음이 바뀌는 중에 결과를 쓰지 않도록 activate·rollback 과 같은 잠금
+        return _run_locked(root, dig12)
+
+
+def _run_locked(root, dig12):
     cur = copyset.current(root)
     if not cur:
         raise copyset.CopyError("활성 묶음 없음")
