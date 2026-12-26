@@ -69,13 +69,14 @@ globalThis.VS = globalThis.VS || {};
     return r.text();
   }
   const brainOn = () => !!(L && L.brain && L.askToken);
+  const brainWhy = () => (L && L.brainWhy) || "";
   async function askBrain(text, hist) {
     const r = await fetch("/api/ask?q=" + encodeURIComponent(text) + "&h=" + encodeURIComponent(JSON.stringify((hist || []).slice(-4))), { headers: { "X-Ask-Token": L.askToken } });
     if (!r.ok) throw new Error("brain " + r.status);
     return r.json();
   }
   VS.data = {
-    brainOn, askBrain, links, fetchFile,
+    brainOn, brainWhy, askBrain, links, fetchFile,
     plain, unparen, ya,
     kst, approvals,
     loadLocal, local: () => L, localAgeMin, progressAgeMin,

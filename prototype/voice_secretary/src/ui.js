@@ -50,7 +50,7 @@ globalThis.VS = globalThis.VS || {};
     if (P) {
       tag.textContent = ageStr(m) + " · " + (L.progressFrom === "file" ? "파일 요약" : "진행 요약"); tag.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
       const ap = VS.data.approvals() || [], PL = VS.data.plain, UP = VS.data.unparen;
-      const bn = $("banner"); if (!bn.classList.contains("filewarn") && !globalThis.VS_PREVIEW_SAMPLE) bn.textContent = "이 PC 전용 · 읽기만 · 비용 $0";
+      const bn = $("banner"); if (!bn.classList.contains("filewarn") && !globalThis.VS_PREVIEW_SAMPLE) bn.textContent = VS.data.brainOn() ? "이 PC 전용 · 읽기만 · 머리: 구독 사용량 씀" : "이 PC 전용 · 읽기만 · 비용 $0 · 머리 꺼짐";
       $("stepsHud").hidden = true;
       const lk = L.links; if (lk && lk.dashboard) { $("dashBtn").href = lk.dashboard; $("dashBtn").hidden = false; }
       renderResults(P); renderSync(P, m);

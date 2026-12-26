@@ -130,6 +130,27 @@ class VoiceSecretaryTest(unittest.TestCase):
         self.assertFalse(out["executed"])
 
 
+class BrainFindNpmTest(unittest.TestCase):
+    def test_npm_cmd_resolves_to_package_exe_only(self):
+        import importlib.util, tempfile, os
+        from pathlib import Path
+        spec = importlib.util.spec_from_file_location("bc", str(Path(__file__).resolve().parents[1] / "prototype/voice_secretary/local/brain_cc.py"))
+        bc = importlib.util.module_from_spec(spec); spec.loader.exec_module(bc)
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "claude.cmd").write_text("@echo off")
+            old = os.environ["PATH"]; os.environ["PATH"] = str(d) + os.pathsep + old
+            try:
+                bc.shutil.which = lambda n: str(d / "claude.cmd")
+                self.assertIsNone(bc.find_claude())  # exe 없으면 .cmd 는 안 쓴다
+                ex = d / "node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+                ex.parent.mkdir(parents=True); ex.write_text("x")
+                self.assertEqual(bc.find_claude(), str(ex.resolve()))
+                self.assertNotIn(".cmd", bc.find_claude())
+            finally:
+                os.environ["PATH"] = old
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -148,6 +148,10 @@ globalThis.VS = globalThis.VS || {};
       r = await (VS.brain.impl || ruleBrain)(text);
       if (r && r.unknown && VS.data.brainOn()) {
         try { const m = fromModel(await VS.data.askBrain(text, req.history)); if (m) r = m; } catch (e) { /* 머리 실패 → 짧은 되묻기 유지 */ }
+      } else if (r && r.unknown && VS.data.local()) {
+        // 머리가 꺼져 있으면 되묻지 않고 사실대로: 못 답하는 이유와 켜는 법
+        const why = VS.data.brainWhy();
+        r = R("answer", "이건 규칙으로 못 풀어. 머리(Claude)가 꺼져 있어서 답을 못 해. " + (why ? why.replace(/^꺼짐:?\s*/, "이유: ") + ". " : "") + "켜는 법: 폴더의 start_brain.bat 을 두 번 클릭.", { sources: [{ label: "머리 꺼짐", asOf: "", stale: false }] });
       }
     } catch (e) { r = R("error", "처리 중 오류가 났어."); }
     return validate(r) ? r : R("error", "뜻 풀이 결과 모양이 맞지 않아서 버렸어.");

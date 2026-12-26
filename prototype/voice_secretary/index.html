@@ -148,9 +148,9 @@ main{height:100vh;grid-template-rows:minmax(0,1fr);align-items:stretch}
 .stg{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px}.stg span{padding:3px 10px;border-radius:99px;font-size:13px;border:1px solid #2a3a6a;color:var(--dim)}
 .stg span.done{color:var(--ok);border-color:#3df5a066}.stg span.doing{color:#04101f;background:var(--cy);border-color:var(--cy);font-weight:800}
 
-.col{justify-content:flex-start;padding-top:56px}
-@media (max-height:700px){.col{padding-top:40px}}
-@media (max-width:900px){.col{padding-top:0}}
+.col{justify-content:flex-start;padding-top:0}
+main{padding:62px 26px 10px}
+.col{gap:12px}
 .dashbtn{font-size:12px;color:var(--cy);border:1px solid #2a3a6a;border-radius:99px;padding:5px 14px;text-decoration:none;margin-right:10px;white-space:nowrap}
 .dashbtn:hover{border-color:var(--cy)}
 #viewOv{position:fixed;inset:0;z-index:60;background:#030612e6;display:flex;align-items:center;justify-content:center;padding:20px}
@@ -330,13 +330,14 @@ globalThis.VS = globalThis.VS || {};
     return r.text();
   }
   const brainOn = () => !!(L && L.brain && L.askToken);
+  const brainWhy = () => (L && L.brainWhy) || "";
   async function askBrain(text, hist) {
     const r = await fetch("/api/ask?q=" + encodeURIComponent(text) + "&h=" + encodeURIComponent(JSON.stringify((hist || []).slice(-4))), { headers: { "X-Ask-Token": L.askToken } });
     if (!r.ok) throw new Error("brain " + r.status);
     return r.json();
   }
   VS.data = {
-    brainOn, askBrain, links, fetchFile,
+    brainOn, brainWhy, askBrain, links, fetchFile,
     plain, unparen, ya,
     kst, approvals,
     loadLocal, local: () => L, localAgeMin, progressAgeMin,
@@ -498,6 +499,10 @@ globalThis.VS = globalThis.VS || {};
       r = await (VS.brain.impl || ruleBrain)(text);
       if (r && r.unknown && VS.data.brainOn()) {
         try { const m = fromModel(await VS.data.askBrain(text, req.history)); if (m) r = m; } catch (e) { /* 머리 실패 → 짧은 되묻기 유지 */ }
+      } else if (r && r.unknown && VS.data.local()) {
+        // 머리가 꺼져 있으면 되묻지 않고 사실대로: 못 답하는 이유와 켜는 법
+        const why = VS.data.brainWhy();
+        r = R("answer", "이건 규칙으로 못 풀어. 머리(Claude)가 꺼져 있어서 답을 못 해. " + (why ? why.replace(/^꺼짐:?\s*/, "이유: ") + ". " : "") + "켜는 법: 폴더의 start_brain.bat 을 두 번 클릭.", { sources: [{ label: "머리 꺼짐", asOf: "", stale: false }] });
       }
     } catch (e) { r = R("error", "처리 중 오류가 났어."); }
     return validate(r) ? r : R("error", "뜻 풀이 결과 모양이 맞지 않아서 버렸어.");
@@ -600,7 +605,7 @@ globalThis.VS = globalThis.VS || {};
     if (P) {
       tag.textContent = ageStr(m) + " · " + (L.progressFrom === "file" ? "파일 요약" : "진행 요약"); tag.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
       const ap = VS.data.approvals() || [], PL = VS.data.plain, UP = VS.data.unparen;
-      const bn = $("banner"); if (!bn.classList.contains("filewarn") && !globalThis.VS_PREVIEW_SAMPLE) bn.textContent = "이 PC 전용 · 읽기만 · 비용 $0";
+      const bn = $("banner"); if (!bn.classList.contains("filewarn") && !globalThis.VS_PREVIEW_SAMPLE) bn.textContent = VS.data.brainOn() ? "이 PC 전용 · 읽기만 · 머리: 구독 사용량 씀" : "이 PC 전용 · 읽기만 · 비용 $0 · 머리 꺼짐";
       $("stepsHud").hidden = true;
       const lk = L.links; if (lk && lk.dashboard) { $("dashBtn").href = lk.dashboard; $("dashBtn").hidden = false; }
       renderResults(P); renderSync(P, m);

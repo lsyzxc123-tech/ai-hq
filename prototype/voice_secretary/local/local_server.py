@@ -193,6 +193,7 @@ class H(BaseHTTPRequestHandler):
             st["brain"] = bool(brain_cc and brain_cc.available())
             st["askToken"] = TOKEN
             st["links"] = LINKS
+            st["brainWhy"] = brain_cc.why() if brain_cc else "꺼짐: brain_cc.py 가 폴더에 없어 (새 zip 을 통째로 덮어써)"
             st["brainNote"] = brain_cc.expiry_note() if st["brain"] else ""
             return self._send(200, json.dumps(st, ensure_ascii=False))
         if path == "/api/ask":

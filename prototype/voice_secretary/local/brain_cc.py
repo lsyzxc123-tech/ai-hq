@@ -63,14 +63,20 @@ def child_env():
     return env
 
 
+NPM_EXE = ("node_modules/@anthropic-ai/claude-code/bin/claude.exe", "node_modules/@anthropic-ai/claude-code/claude.exe")
+
+
 def find_claude():
-    """.cmd/.bat 은 인자가 명령으로 해석될 수 있어 쓰지 않는다. claude.exe(또는 리눅스·맥의 실행 파일)만."""
+    """.cmd/.bat/.ps1 은 인자가 명령으로 해석될 수 있어 실행하지 않는다. 실제 claude.exe 만 쓴다.
+    npm 으로 깔린 경우 claude.cmd 옆 node_modules 안의 공식 패키지 claude.exe 를 찾고, 공식 설치 위치도 본다."""
     p = shutil.which("claude")
     if not p:
         return None
     if Path(p).suffix.lower() in (".cmd", ".bat", ".ps1"):
-        for c in (Path(p).with_name("claude.exe"), Path.home() / ".local" / "bin" / "claude.exe"):
-            if c.exists():
+        base = Path(p).resolve().parent
+        cands = [base / "claude.exe"] + [base / c for c in NPM_EXE] + [Path.home() / ".local" / "bin" / "claude.exe"]
+        for c in cands:
+            if c.is_file() and c.suffix.lower() == ".exe":
                 return str(c)
         return None
     return p
@@ -115,9 +121,9 @@ def available():
 
 def why():
     if os.environ.get("VS_BRAIN") != "claude":
-        return "꺼짐 (start_brain.bat 으로 켜면 돼)"
+        return "꺼짐: start.bat 으로 열렸어 (머리는 start_brain.bat 으로 열어야 켜져)"
     if find_claude() is None:
-        return "꺼짐: claude.exe 를 못 찾았어 (.cmd 는 안전 때문에 안 써)"
+        return "꺼짐: claude.exe 를 못 찾았어 (claude.cmd 는 안전 때문에 안 실행해. npm 설치면 claude.cmd 옆 node_modules 안의 claude.exe 를 찾는데 거기도 없어)"
     if not login_ok():
         return "꺼짐: 구독 로그인(claude.ai 계정)이 아니야"
     return "켜짐 (구독 로그인 확인됨)" + ((" · " + expiry_note()) if expiry_note() else "")
