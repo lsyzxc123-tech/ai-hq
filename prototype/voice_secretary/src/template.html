@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>천축 음성 비서 시제품</title>
+<meta name="claude:search" content="천축(CHEONCHUK) 음성 비서 화면 시제품. 가운데 캐릭터 축이가 대기·듣는 중·생각 중·답하는 중·경고 상태로 표정이 바뀌고, 양옆 HUD 상태판(서버 이전·진행 작업·승인 대기·신호등)이 있다. 글자나 음성으로 묻는 SF 계기판 스타일 AI 비서 대시보드. 값은 공개 로드맵에서 읽고, 못 읽으면 예시 자료로 표시한다.">
+<style>
+/*{{CSS}}*/
+</style>
+</head>
+<body data-state="idle">
+<div class="grid-bg"></div>
+<header>
+  <div class="brand"><b>天軸</b> CHEONCHUK · VOICE SECRETARY</div>
+  <button class="turnbar" id="turnBar" type="button" title="누르면 대표가 할 것 칸으로 가" hidden></button>
+  <a class="dashbtn" id="dashBtn" target="_blank" rel="noopener" hidden>대시보드 열기 ↗</a>
+  <button class="dashbtn" id="benchBtn" type="button" hidden>성능 점검</button>
+  <div class="banner" id="banner">이 PC 전용 · 읽기만 · 비용 $0</div>
+</header>
+<main>
+  <section class="col" aria-label="왼쪽 상태판">
+    <div class="hud" id="sumHud" hidden><span class="tag" id="tagSum">요약</span><h3>지금 상황 · 최신 요약</h3><div id="sumBody"></div></div>
+    <div class="hud" id="syncHud" hidden><span class="tag bad">어긋남</span><h3>대시보드와 비서가 달라</h3><div id="syncBody"></div></div>
+    <div class="hud" id="resHud" hidden><span class="tag" id="tagRes">결과</span><h3>결과 보기</h3><div id="resBody"></div></div>
+    <div class="hud" id="stepsHud"><span class="tag" id="tagSteps">읽는 중</span><h3>A1 서버 이전</h3>
+      <ul class="steps" id="steps"></ul>
+      <div class="bar"><span id="stepbar"></span></div>
+    </div>
+    <div class="hud" id="memoHud"><span class="tag ok">이 PC에만 저장</span><h3>대표 메모</h3><div id="memoBody"></div>
+      <form id="memoForm"><input id="memoIn" maxlength="200" placeholder="메모 넣기 (비밀번호·열쇠는 넣지 마)" autocomplete="off"><button type="submit">넣기</button></form>
+      <div class="note" style="font-size:11px;color:var(--dim);margin-top:6px">본사 지시나 승인이 아니야. 말로 "○○를 할 일에 넣어줘"도 돼.</div></div>
+    <details class="hud" id="jobsHud"><summary><span class="tag" id="tagJobs">읽는 중</span>사업별 지금 위치 <small>(눌러서 펼치기)</small></summary><div id="jobs"></div></details>
+  </section>
+
+  <section class="stage">
+    <div class="state-tag" id="stateTag">STANDBY</div>
+    <div class="state-sub" id="stateSub">대기 중</div>
+    <div class="aura"></div><div class="botwrap"><svg id="bot" viewBox="0 0 400 440" role="img" aria-label="천축 비서 캐릭터 축이">
+      <defs>
+        <radialGradient id="gb" cx="38%" cy="30%" r="80%"><stop offset="0" stop-color="#9ff3ff"/><stop offset=".45" stop-color="#4f8bff"/><stop offset="1" stop-color="#5b2fd6"/></radialGradient>
+        <radialGradient id="gf" cx="50%" cy="40%" r="70%"><stop offset="0" stop-color="#0b1431"/><stop offset="1" stop-color="#050a1e"/></radialGradient>
+        <linearGradient id="gr" x1="0" x2="1"><stop offset="0" stop-color="#4de2ff"/><stop offset="1" stop-color="#b08cff"/></linearGradient>
+      </defs>
+      <ellipse cx="200" cy="415" rx="90" ry="12" fill="#000" opacity=".4"/>
+      <circle class="glowring" cx="200" cy="230" r="120" fill="none" stroke="var(--accent)" stroke-width="3"/>
+      <circle class="glowring b" cx="200" cy="230" r="120" fill="none" stroke="var(--accent)" stroke-width="3"/>
+      <g class="hudring"><circle cx="200" cy="230" r="176" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="90 30 14 30" opacity=".75"/><circle cx="200" cy="230" r="160" fill="none" stroke="var(--vi)" stroke-width="2" stroke-dasharray="4 10" opacity=".6" class="rev"/><circle cx="200" cy="230" r="190" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="2 22" opacity=".5"/></g>
+      <g class="shakeg"><g class="body">
+        <!-- 축: 위아래로 뚫린 막대 + 위 다이아 -->
+        <line x1="200" y1="60" x2="200" y2="120" stroke="url(#gr)" stroke-width="5" stroke-linecap="round"/>
+        <path d="M200 30 L214 52 L200 74 L186 52Z" fill="var(--accent)" stroke="#fff8" stroke-width="2"/>
+        <!-- 몸 -->
+        <ellipse cx="200" cy="235" rx="128" ry="118" fill="url(#gb)"/>
+        <ellipse cx="200" cy="235" rx="127" ry="117" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="3"/>
+        <path d="M92 270 Q120 345 200 352 Q290 350 318 270 Q300 330 200 336 Q120 332 92 270Z" fill="#1a0a5a" opacity=".45"/>
+        <ellipse cx="150" cy="170" rx="46" ry="22" fill="#fff" opacity=".22" transform="rotate(-24 150 170)"/>
+        <!-- 얼굴 화면 -->
+        <rect x="108" y="170" width="184" height="116" rx="52" fill="url(#gf)" stroke="#ffffff30" stroke-width="2"/>
+        <g class="scan"><path d="M120 190H280M114 206H286M114 222H286M114 238H286M114 254H286M120 270H280"/></g>
+        <!-- 눈 -->
+        <g class="eye"><ellipse cx="160" cy="226" rx="21" ry="26" fill="#eaf8ff"/><g class="pupil"><ellipse cx="160" cy="228" rx="12" ry="16" fill="var(--accent)"/><circle class="eyeshine" cx="155" cy="220" r="4.5" fill="#fff"/></g></g>
+        <g class="eye"><ellipse cx="240" cy="226" rx="21" ry="26" fill="#eaf8ff"/><g class="pupil"><ellipse cx="240" cy="228" rx="12" ry="16" fill="var(--accent)"/><circle class="eyeshine" cx="235" cy="220" r="4.5" fill="#fff"/></g></g>
+        <!-- 경고 눈 -->
+        <g class="bang" fill="var(--bad)"><rect x="153" y="204" width="14" height="30" rx="5"/><circle cx="160" cy="246" r="7"/><rect x="233" y="204" width="14" height="30" rx="5"/><circle cx="240" cy="246" r="7"/></g>
+        <!-- 입 -->
+        <path id="mouth" class="mouth" d="M180 268 Q200 278 220 268" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>
+        <circle cx="128" cy="262" r="9" fill="#ff7ac6" opacity=".35"/><circle cx="272" cy="262" r="9" fill="#ff7ac6" opacity=".35"/>
+        <!-- 생각 점 -->
+        <g class="dots"><circle cx="200" cy="85" r="7" fill="var(--vi)"/><circle cx="200" cy="385" r="5" fill="var(--cy)"/><circle cx="62" cy="235" r="6" fill="var(--cy)"/><circle cx="338" cy="235" r="5" fill="var(--vi)"/></g>
+      </g></g>
+      <!-- 축 고리 -->
+      <g class="ring"><ellipse cx="200" cy="230" rx="172" ry="46" fill="none" stroke="url(#gr)" stroke-width="3" opacity=".85" transform="rotate(-18 200 230)"/>
+        <circle cx="30" cy="253" r="7" fill="var(--accent)"/></g>
+    </svg></div><div class="floor"><i></i><i></i><i></i></div>
+    <div class="eq" id="eq"></div>
+    <div class="reply empty" id="reply" aria-live="polite">버튼을 누르고 말하거나, 아래에 글자로 물어봐.</div>
+    <div class="replymeta" id="replyMeta"></div>
+    <div class="draft" id="draft" hidden></div>
+    <div class="ask"><input id="q" placeholder="예: 서버 이전 어디까지 왔어?" autocomplete="off"><button id="send">묻기</button></div>
+    <button class="ptt" id="ptt" disabled aria-label="누르고 말하기">TALK</button>
+    <div class="state-sub" id="pttHint">음성 인식이 꺼져 있어. 음성 인식 스위치를 켜면 쓸 수 있어 (스페이스 누르고 있기도 같음)</div>
+  </section>
+
+  <section class="col" aria-label="오른쪽 상태판">
+    <div class="hud" id="apprHud"><span class="tag" id="tagAppr">비공개 · 못 봄</span><h3>대표가 할 것 · 승인 대기</h3>
+      <div class="big" id="apprBig">?<small>건</small></div>
+      <div id="apprNote" style="font-size:12px;color:var(--dim);margin-top:8px">승인 대기는 비공개 자료라 이 화면이 못 읽어. 채팅 결정 카드에서 확인하고, 승인도 거기서만 눌러.</div></div>
+    <div class="hud" id="lightsHud"><span class="tag" id="tagLights">읽는 중</span><h3>신호등</h3><div class="lights" id="lights"></div></div>
+    <div class="hud privacy"><h3>음성 · 개인정보</h3>
+      <label><input type="checkbox" id="micSwitch"><span><b>음성 인식 켜기</b> (기본 꺼짐)<br>켜면 말소리가 <b>브라우저 회사 서버</b>(Chrome은 Google)로 전송될 수 있어. 이 페이지는 소리를 저장·전송하지 않아. 끄면 글자 입력만 써.</span></label>
+      <div style="margin-top:8px" id="privNote">답 읽어주기(TTS)는 이 기기 목소리만 골라 써. 없으면 소리 없이 글자로만 답해.</div>
+      <label style="margin-top:8px"><input type="checkbox" id="soundSw" checked><span>알림 소리 (승인 대기가 새로 오면 짧은 소리, 끌 수 있어)</span></label>
+      <div class="chips" id="chips"></div></div>
+  </section>
+</main>
+<div id="benchOv" hidden role="dialog" aria-modal="true" aria-label="성능 점검">
+  <div class="cardbox"><div class="cardtop"><span id="benchTitle">성능 점검</span><span id="benchVer"></span></div><div id="benchBody"></div><div class="cardbtns"><button id="benchGo">시작</button><button id="benchClose">닫기</button></div></div>
+</div>
+<div id="viewOv" hidden role="dialog" aria-modal="true" aria-label="결과 보기">
+  <div class="cardbox"><div class="cardtop"><span id="viewTitle"></span></div><pre id="viewBody"></pre><div class="cardbtns"><button id="viewClose">닫기</button></div></div>
+</div>
+<div id="cardOv" hidden role="dialog" aria-modal="true" aria-label="승인 대기 카드 안내">
+  <div class="cardbox">
+    <div class="cardtop"><span id="cardIdx"></span><span class="grade" id="cardGrade"></span></div>
+    <h2 id="cardTitle"></h2>
+    <dl id="cardRows"></dl>
+    <div class="cardmeta" id="cardMeta"></div>
+    <div class="cardwarn">이 화면에서는 승인이 안 돼. 아래 버튼은 채팅의 진짜 카드를 여는 것뿐이야.</div>
+    <div class="cardbtns"><button id="cardPrev">← 이전</button><button id="cardNext">다음 →</button><button id="cardRead">읽어 줘</button><a id="cardOpen" target="_blank" rel="noopener">채팅에서 열기</a><button id="cardClose">닫기</button></div>
+  </div>
+</div>
+<footer id="foot">음성으로 승인·삭제·결제·실행은 못 해 · 읽는 건 공개 로드맵 1개 + (이 PC 로컬 서버로 열 때만) 비공개 진행 요약 1개, 쓰기 0 · 소리는 이 페이지가 전송하지 않음</footer>
+
+<script>
+/*{{JS}}*/
+</script>
+</body>
+</html>
