@@ -55,12 +55,21 @@ globalThis.VS = globalThis.VS || {};
   const GLOSS = { E4: "서버 자동 실행기 시험", C2: "격리 시험", C3: "제한 시범", C4: "전면 운영" };
   function plain(t) {
     t = String(t == null ? "" : t); const used = {};
-    return t.replace(/(^|[^A-Za-z0-9(])(E4|C2|C3|C4)(?![A-Za-z0-9])(?!\s*\()/g, (m, a, k) => used[k] ? m : (used[k] = 1, `${a}${GLOSS[k]}(${k})`));
+    t = t.replace(/E4\s*서버 자동 실행기(?!\s*시험)/g, "서버 자동 실행기(E4)");
+    return t.replace(/(^|[^A-Za-z0-9(])(E4|C2|C3|C4)(?![A-Za-z0-9])(?!\s*\()/g, (m, a, k) => used[k] || t.indexOf(GLOSS[k]) >= 0 ? m : (used[k] = 1, `${a}${GLOSS[k]}(${k})`));
   }
   // 문장 끝 '야' 앞에 받침이 있으면 '이야'
   const ya = t => { t = String(t).replace(/[)\s]+$/, ""); const c = t.slice(-1).charCodeAt(0); return (c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 === 0) ? t + "야" : t + "이야"; };
-  const unparen = t => String(t || "").replace(/[()（）]/g, " ").replace(/\s+/g, " ").trim();
+  const unparen = t => String(t || "").replace(/\s*[(（]([^)）]*)[)）]/g, " · $1").replace(/\s+/g, " ").trim();
+  // 머리(Claude Code) 질문: 이 PC 서버가 켜 둔 경우에만. 답 글자만 받는다(읽기). 승인 전엔 서버가 404 를 돌려준다.
+  const brainOn = () => !!(L && L.brain && L.askToken);
+  async function askBrain(text, hist) {
+    const r = await fetch("/api/ask?q=" + encodeURIComponent(text) + "&h=" + encodeURIComponent(JSON.stringify((hist || []).slice(-4))), { headers: { "X-Ask-Token": L.askToken } });
+    if (!r.ok) throw new Error("brain " + r.status);
+    return r.json();
+  }
   VS.data = {
+    brainOn, askBrain,
     plain, unparen, ya,
     kst, approvals,
     loadLocal, local: () => L, localAgeMin, progressAgeMin,

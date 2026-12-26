@@ -132,9 +132,11 @@ globalThis.VS = globalThis.VS || {};
     } else box.hidden = true;
     if (r.kind === "show_cards") openCards(r.cards);
   }
+  const hist = [];
   function ask(text, source) {
     $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("draft").hidden = true;
-    VS.brain.handle({ v: 1, text, source: source || "text" }).then(r => setTimeout(() => {
+    VS.brain.handle({ v: 1, text, source: source || "text", history: hist }).then(r => setTimeout(() => {
+      hist.push({ role: "user", text }, { role: "bot", text: r.text }); if (hist.length > 8) hist.splice(0, hist.length - 8);
       showResponse(r);
       const bad = r.kind === "refuse" || r.kind === "error";
       if (bad) { setState("alert"); setTimeout(() => { if (state === "alert") setState("idle"); }, 2600); }

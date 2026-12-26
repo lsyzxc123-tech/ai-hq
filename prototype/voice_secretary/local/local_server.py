@@ -10,11 +10,14 @@
 실행:  python local_server.py [포트]     → 브라우저에서 http://127.0.0.1:8765/
 """
 import json
+import os
+import secrets
 import shutil
 import subprocess
 import sys
 import threading
 import time
+from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -23,6 +26,12 @@ INDEX = HERE / "index.html" if (HERE / "index.html").exists() else HERE.parent /
 GH_REPO = "repos/lsyzxc123-tech/ai-hq-inbox"
 GH_PATH = GH_REPO + "/contents/status/progress.json"  # 고정 경로 하나
 TTL = 120
+TOKEN = secrets.token_hex(16)  # 이 서버를 켤 때마다 새로 만든다. 같은 출처 화면만 /api/state 로 받아 간다.
+try:  # 머리(Claude Code) 어댑터는 승인 전이라 zip 에 없다. 없으면 규칙 답만 쓴다.
+    import brain_cc
+except ImportError:
+    brain_cc = None
+_ask = {"busy": False, "last": 0.0}
 _cache = {"v": None, "t": 0.0}
 _lock = threading.Lock()
 
@@ -155,8 +164,42 @@ class H(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             return self._send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
         if path == "/api/state":
-            return self._send(200, json.dumps(state(), ensure_ascii=False))
+            st = dict(state())
+            st["brain"] = bool(brain_cc and brain_cc.available())
+            st["askToken"] = TOKEN
+            return self._send(200, json.dumps(st, ensure_ascii=False))
+        if path == "/api/ask":
+            return self._ask()
         self._send(404, '{"error":"not found"}')
+
+    def _ask(self):
+        """머리에게 질문 하나. 읽기 전용(답 글자만 돌려줌). 토큰·Host 확인, 동시 1건, 1초 간격."""
+        if not (brain_cc and brain_cc.available()):
+            return self._send(404, '{"error":"brain off"}')
+        if not secrets.compare_digest(self.headers.get("X-Ask-Token") or "", TOKEN):
+            return self._send(403, '{"error":"token"}')
+        q = parse_qs(urlparse(self.path).query)
+        text = (q.get("q") or [""])[0][:200].strip()
+        if not text:
+            return self._send(400, '{"error":"empty"}')
+        try:
+            hist = json.loads((q.get("h") or ["[]"])[0][:800])
+            hist = hist if isinstance(hist, list) else []
+        except Exception:
+            hist = []
+        with _lock:
+            if _ask["busy"] or time.time() - _ask["last"] < 1:
+                return self._send(429, '{"error":"busy"}')
+            _ask["busy"] = True
+        try:
+            P = (state() or {}).get("progress")
+            res = brain_cc.ask(text, P, hist)
+            return self._send(200, json.dumps(res, ensure_ascii=False))
+        except Exception:
+            return self._send(502, '{"error":"brain failed"}')
+        finally:
+            with _lock:
+                _ask["busy"], _ask["last"] = False, time.time()
 
     def _no(self):
         self._send(405, '{"error":"read only"}')

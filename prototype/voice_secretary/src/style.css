@@ -139,3 +139,7 @@ main{height:100vh;grid-template-rows:minmax(0,1fr);align-items:stretch}
 #jobsHud[open] summary{margin-bottom:8px}
 .stg{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px}.stg span{padding:3px 10px;border-radius:99px;font-size:13px;border:1px solid #2a3a6a;color:var(--dim)}
 .stg span.done{color:var(--ok);border-color:#3df5a066}.stg span.doing{color:#04101f;background:var(--cy);border-color:var(--cy);font-weight:800}
+
+.col{justify-content:flex-start;padding-top:56px}
+@media (max-height:700px){.col{padding-top:40px}}
+@media (max-width:900px){.col{padding-top:0}}

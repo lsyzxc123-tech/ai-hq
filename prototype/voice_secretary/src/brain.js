@@ -102,6 +102,8 @@ globalThis.VS = globalThis.VS || {};
     if (!t) return R("error", "못 알아들었어. 다시 말해줘.");
     if (DENY.test(t) && !(/(대기|있어|있나|몇|뭐|확인|조회|알려|보여|읽어|띄워)/.test(t) && /(승인)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)))
       return R("refuse", "그건 음성으로 못 해. 승인·삭제·결제·실행은 채팅 결정 카드에서만 받아.");
+    if (/^(하이|안녕|헬로|여보세요|ㅎㅇ|반가워|야|저기|비서)[!?.~]*$/.test(t)) return R("answer", "응, 대표. 뭐 알려 줄까?");
+    if (/(고마워|고맙|감사|땡큐|ㄱㅅ)/.test(t) && t.length < 14) return R("answer", "응, 언제든 불러.");
     if (/(승인|카드)/.test(t) && /(알려|보여|읽어|띄워|있어|있나|몇|뭐|할거|할것)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)) return cardsAnswer();
     if (/(더할만|할만한|추천|심심|할게없|할거없|할일없|뭐하면좋|다음에뭐|더할거)/.test(t)) return suggestAnswer();
     if (/(승인|결정|카드|대기|할거|할일|할것|해야|뭐하면|뭘하면|내몫|숙제|할게있|내가뭐)/.test(t)) return mineAnswer(t);
@@ -126,17 +128,29 @@ globalThis.VS = globalThis.VS || {};
     if (/(비용|돈|예산)/.test(t)) return R("answer", "추가 비용 0원 통제가 규칙이야. 실제 사용액은 이 화면에 안 붙였어.");
     if (/(도움|뭐할수|할수있|사용법|명령)/.test(t)) return R("answer", "서버 이전, 사업별 위치, 신호등, 승인 대기 위치, 비용 규칙을 물어볼 수 있어. '…만들어줘'처럼 말하면 지시 초안까지 만들어. 승인·삭제·실행은 못 해.");
     if (DRAFTISH.test(t)) return mockChief(text.trim());
-    // 모르는 질문: '몰라'로 끝내지 않고, 지금 답할 수 있는 것 중 가장 가까운 걸 보여 준다 (맞는 척은 안 함).
-    const near = (/(지금|요즘|상황|어떻|진행|돌|뭐)/.test(t) ? workingAnswer() : null) || (hasP() ? mineAnswer() : null);
-    if (near) return R("answer", "그 질문은 정확히 못 알아들었어. 가장 가까운 걸 보여 줄게. " + near.text, { sources: near.sources });
-    return R("answer", "그 질문은 아직 몰라. 지금 답할 수 있는 건 서버 이전 상황, 대표가 할 일, 지금 하는 일, 사업별 위치, 신호등이야. '…만들어줘'는 초안까지만 만들어.");
+    // 모르는 질문: 억지로 할 일을 읽지 않고 짧게 되묻는다. 머리(Claude Code)가 켜져 있으면 handle 이 그쪽으로 넘긴다.
+    return R("answer", "잘 못 알아들었어. 한 번만 더 말해 줄래? 예: 서버 이전 어디까지 왔어, 승인할 거 있어.", { unknown: true });
   }
 
   // 교체 입구: VS.brain.handle 하나. 비서실장 연결 땐 같은 모양을 돌려주는 함수로 바꾼다.
+  // 모델 답을 응답 v1 로 옮긴다. 허용 kind 는 answer/draft/refuse 뿐, 실행 표시는 항상 false.
+  function fromModel(o) {
+    if (!o || typeof o.text !== "string" || !o.text.trim()) return null;
+    const meta = { sources: [{ label: "머리(Claude Code) · " + ((o.ms || 0) / 1000).toFixed(1) + "초", asOf: "", stale: false }] };
+    if (o.kind === "refuse") return R("refuse", o.text, meta);
+    if (o.kind === "draft" && o.draft && Array.isArray(o.draft.tasks)) return R("draft", o.text, Object.assign({ draft: o.draft }, meta));
+    return R("answer", o.text, meta);
+  }
   async function handle(req) {
     let r;
-    try { r = await (VS.brain.impl || ruleBrain)(String(req && req.text || "")); } catch (e) { r = R("error", "처리 중 오류가 났어."); }
+    const text = String(req && req.text || "");
+    try {
+      r = await (VS.brain.impl || ruleBrain)(text);
+      if (r && r.unknown && VS.data.brainOn()) {
+        try { const m = fromModel(await VS.data.askBrain(text, req.history)); if (m) r = m; } catch (e) { /* 머리 실패 → 짧은 되묻기 유지 */ }
+      }
+    } catch (e) { r = R("error", "처리 중 오류가 났어."); }
     return validate(r) ? r : R("error", "뜻 풀이 결과 모양이 맞지 않아서 버렸어.");
   }
-  VS.brain = { KINDS, validate, handle, ruleBrain, fromChiefReport, impl: null };
+  VS.brain = { KINDS, validate, handle, ruleBrain, fromChiefReport, fromModel, impl: null };
 })();
