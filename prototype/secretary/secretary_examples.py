@@ -1,4 +1,4 @@
-"""입출력 예시 생성기 (음성 비서 화면 시험용). `python prototype/secretary/examples.py` 가 examples.json 을 다시 쓰고, --check 는 같은지만 본다.
+"""입출력 예시 생성기 (음성 비서 화면 시험용). `python prototype/secretary/secretary_examples.py` 가 examples.json 을 다시 쓰고, --check 는 같은지만 본다.
 예시 글은 전부 지어낸 합성 문장이다. 화면은 이 파일의 out 을 그대로 입력으로 써서 화면 시험을 한다 (비서실장 코드를 부르지 않아도 됨)."""
 import json
 import sys
@@ -10,7 +10,7 @@ for p in (HQ / "dashboard", HQ / "prototype" / "hq_chat", HERE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 import registry  # noqa: E402
-import pipeline  # noqa: E402
+import secretary_pipeline as pipeline  # noqa: E402
 import secretary  # noqa: E402
 import voice_adapter  # noqa: E402
 

@@ -10,7 +10,7 @@ for p in (HQ / "dashboard", HQ / "prototype" / "hq_chat", HQ / "prototype" / "se
     sys.path.insert(0, str(p))
 import casual_eval as ce  # noqa: E402
 import casual_set as cs  # noqa: E402
-import pipeline  # noqa: E402
+import secretary_pipeline as pipeline  # noqa: E402
 import registry  # noqa: E402
 import secretary as sec  # noqa: E402
 import second_opinion as so  # noqa: E402
@@ -194,7 +194,7 @@ class Pipeline(unittest.TestCase):
 
 class Isolation(unittest.TestCase):
     def test_new_modules_have_no_write_network_process(self):
-        for name in ("second_opinion.py", "voice_adapter.py", "pipeline.py", "examples.py"):
+        for name in ("second_opinion.py", "voice_adapter.py", "secretary_pipeline.py", "secretary_examples.py"):
             tree = ast.parse((DIR / name).read_text(encoding="utf-8"))
             for n in ast.walk(tree):
                 if isinstance(n, ast.Import):
@@ -205,7 +205,7 @@ class Isolation(unittest.TestCase):
                 if isinstance(n, ast.Call):
                     f = n.func
                     nm = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
-                    if name != "examples.py":
+                    if name != "secretary_examples.py":
                         self.assertNotIn(nm, {"open", "write_text", "write_bytes", "system", "Popen", "urlopen"}, (name, nm))
 
 

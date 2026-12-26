@@ -125,7 +125,7 @@ class Safety(unittest.TestCase):
 class Examples(unittest.TestCase):
     def test_examples_file_matches_output_and_covers_every_kind(self):
         import json
-        import examples
+        import secretary_examples as examples
         f = HQ / "prototype" / "secretary" / "examples.json"
         data = json.loads(f.read_text(encoding="utf-8"))
         self.assertEqual(data, examples.build())

@@ -66,7 +66,7 @@
 - 낱말 규칙이 틀려도 이 단계가 막아 주는 구조다. 접수 뒤에도 기존 분해(`workplan`)가 승인 필요 업무를 한 번 더 카드로 돌린다 (입구가 위험 낱말을 놓친 걸 가정한 시험).
 - 모델 2차 판정: `docs/SECRETARY_SECOND_OPINION_DESIGN.md` (설계만, 호출 0, 규칙과 모델이 갈리면 더 엄격한 쪽).
 
-## 가상 종단 (`prototype/secretary/pipeline.py`, 운영 연결 0)
+## 가상 종단 (`prototype/secretary/secretary_pipeline.py`, 운영 연결 0)
 `handle` → 화면 확정(`confirm_order`) → `chief_flow` 접수·분해·배정·모의 실행·보고 → 음성 화면의 `progress.json` 모양(`VOICE_PROGRESS_BRIDGE.md` v1: `{v, asOf, doing, todo_ceo, cards}`, 칸당 120자·12개)으로 돌려준다. 승인 필요 일은 흐름을 돌리지 않고 `cards`·`todo_ceo` 에 카드 요청서만 올린다. 이 모듈은 파일을 쓰지 않는다 — 실제 `ai-hq-inbox status/progress.json` 쓰기는 코디네이터 사건 갱신이라는 별도 승인 항목이다. 음성 화면 응답 v1 로 바꾸는 어댑터는 `voice_adapter.to_brain_v1` (answer·draft·need_card·refuse·error, 되묻기는 answer+`ask:true`). 예시는 `examples.json` 의 `cases[].brain_v1`·`flows`.
 
 ## 실제 채팅 표본 재측정 (NOT_RUN)
