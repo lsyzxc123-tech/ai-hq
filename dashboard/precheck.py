@@ -250,12 +250,24 @@ KICK_GRACE_MIN = 20
 PRECHECK_KICK_MIN = 50
 
 
+KICK_TAIL_END_HOUR = 2  # 자정을 넘는 예약(예: 23:47 + 유예 → 다음 날 00:07)을 놓쳤을 때 다음 날 이 UTC 시(미만)까지만 깨움
+
+
 def kick_due(now, last_run_at, hm, days, grace=KICK_GRACE_MIN):
-    """예약 시각 + grace 가 지났고(같은 UTC 날), 그 예약 시각 이후 실행이 없으면 True."""
-    if now.weekday() not in days:
-        return False
+    """예약 시각 + grace 가 지났고, 그 예약 시각 이후 실행이 없으면 True.
+    기본은 오늘 몫(같은 UTC 날). 예약 시각 + grace 가 자정을 넘는 예약(23:47 같은 것)은 어제 몫이 다음 날 새벽(KICK_TAIL_END_HOUR 시 전)에
+    남아 있을 때만 어제 몫으로 판정한다 — 그때까지 오늘 몫은 아직 오지 않았고 요일은 '어제' 가 예약 요일인지로 본다(금→토 포함). 더 오래된 회차는 안 깨움."""
     h, m = (int(x) for x in hm.split(":"))
-    due = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    today_due = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    if today_due <= now:  # 오늘 몫이 이미 시작됨
+        if now.weekday() not in days:
+            return False
+        due = today_due
+    else:  # 오늘 몫 전 = 자정 넘는 어제 몫만 후보
+        due = today_due - timedelta(days=1)
+        crosses = (due + timedelta(minutes=grace)).date() > due.date()
+        if not crosses or due.weekday() not in days or now.hour >= KICK_TAIL_END_HOUR:
+            return False
     if now < due + timedelta(minutes=grace):
         return False
     return not (last_run_at and last_run_at >= due)
