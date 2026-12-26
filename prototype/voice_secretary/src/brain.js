@@ -18,7 +18,7 @@ globalThis.VS = globalThis.VS || {};
   }
   const R = (kind, text, extra) => Object.assign({ v: 1, kind, text, sources: [], mock: false }, extra || {});
   const src = () => { const D = VS.data.get(); return D.read === "ok" ? [{ label: "공개 로드맵", asOf: D.asOf, stale: VS.data.stale() }] : D.read === "sample" ? [{ label: "예시 자료", asOf: "예시", stale: false }] : []; };
-  const note = () => { const D = VS.data.get(); return D.read === "ok" ? ` (공개 로드맵 ${D.asOf} 기준${VS.data.stale() ? ", 낡은 자료야" : ""})` : D.read === "sample" ? " (예시 자료야)" : ""; };
+  const note = () => { const D = VS.data.get(); return D.read === "ok" ? ` (공개 로드맵 ${D.asOf} 기준${VS.data.stale() ? ", 낡은 자료야" : D.ageH > 2 ? ", " + Math.round(D.ageH) + "시간 전 값이라 최신이 아닐 수 있어" : ""})` : D.read === "sample" ? " (예시 자료야)" : ""; };
 
   // 비서실장 보고(prototype/chief_flow report 모양) → 응답 v1. 모의: 실제 연결 0.
   function fromChiefReport(rep, mock) {
@@ -44,21 +44,37 @@ globalThis.VS = globalThis.VS || {};
   function ageNote(m) { if (m == null) return ""; const t = m < 2 ? "방금" : m < 120 ? m + "분 전" : Math.round(m / 60) + "시간 전"; return ` (요약은 ${t} 기준${m > 360 ? ", 낡았을 수 있어" : ""})`; }
   function whyNoProgress() {
     const L = VS.data.local();
-    if (!L) return "이 파일은 로컬 서버 없이 열려서 비공개 요약을 못 읽어";
+    if (!L) return "이 파일은 로컬 서버 없이 열려서 비공개 요약을 못 읽어. start.bat 으로 열어줘";
     if (L.gh === "missing") return "이 PC에 gh가 없어서 비공개 요약을 못 읽어";
     if (L.gh === "no_login") return "gh 로그인이 안 돼 있어서 비공개 요약을 못 읽어";
-    if (L.progressErr === "not_found") return "진행 요약 파일이 아직 안 만들어졌어";
+    if (L.progressErr === "no_access") return "gh 로그인은 됐는데 이 계정으로는 비공개 보관함이 안 보여. 계정이 맞는지 확인해줘";
+    if (L.progressErr === "not_found") return "보관함은 보이는데 진행 요약 파일이 아직 없어";
     if (L.progressErr === "no_server") return "로컬 서버가 응답이 없어";
     return "진행 요약을 읽지 못했어";
   }
+  const hasP = () => { const L = VS.data.local(); return !!(L && L.progress); };
+  // 요약이 공개 로드맵보다 새것이면 요약을 먼저 쓴다.
+  function progFresher() { if (!hasP()) return false; const D = VS.data.get(); const pm = VS.data.progressAgeMin(); return D.read !== "ok" || (pm != null && pm < D.ageH * 60); }
   const lsrc = () => { const L = VS.data.local(); return L && L.progress ? [{ label: "진행 요약(이 PC 조회)", asOf: L.progress.asOf, stale: (VS.data.progressAgeMin() || 0) > 360 }] : []; };
   function mineAnswer() {
     const L = VS.data.local(), P = L && L.progress;
     if (!P) return R("answer", `${CARDNOTE} 대표가 할 일 요약도 ${whyNoProgress()}. 채팅에서 결정 카드를 직접 확인해줘.`);
     const todo = P.todo_ceo.slice(0, 3).map(x => `${cut(x.what, 50)}${x.where ? "(" + cut(x.where, 20) + ")" : ""}`);
     const cards = P.cards.slice(0, 3).map(x => cut(x.title, 40));
-    return R("answer", (todo.length ? "요약에 적힌 대표가 할 일은 " + todo.join(", ") + "이야." : "요약에는 대표가 할 일이 적혀 있지 않아.") +
+    return R("answer", (P.headline ? P.headline + " " : "") + (todo.length ? "요약에 적힌 대표가 할 일은 " + todo.join(", ") + "이야." : "요약에는 대표가 할 일이 적혀 있지 않아.") +
       (cards.length ? " 승인 카드로는 " + cards.join(", ") + "이 적혀 있어." : "") + " " + CARDNOTE + " 승인은 채팅 카드에서만 눌러." + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
+  }
+  function suggestAnswer() {
+    const P = VS.data.local() && VS.data.local().progress;
+    if (!P || !(P.suggest || []).length) return R("answer", "추천 목록이 아직 없어. 지금 할 수 있는 건 서버 이전 상황, 대표가 할 일, 사업별 위치를 묻는 거야. " + (P ? "" : whyNoProgress() + "."));
+    return R("answer", "할 게 없을 때 해 볼 만한 건 " + P.suggest.slice(0, 3).map(x => cut(x.what, 50)).join(", ") + "이야." + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
+  }
+  function upcomingText(P) { return (P.upcoming || []).slice(0, 3).map(x => `${cut(x.what, 30)} ${cut(x.when, 24)}`).join(", "); }
+  function serverFromProgress() {
+    const P = VS.data.local().progress, hit = P.doing.filter(x => /서버|이전|E[0-9]|C[0-9]/i.test(x.name + x.where));
+    if (!hit.length) return null;
+    const x = hit[0], up = (P.upcoming || []).find(u => /C3|이전/.test(u.what));
+    return R("answer", `최신 요약으로는 ${cut(x.name, 30)}${eun(x.name)} 지금 ${cut(x.where, 50)}, 다음은 ${cut(x.next, 50) || "적힌 게 없어"}야.` + (up ? ` ${cut(up.what, 30)}은 ${cut(up.when, 24)}이야.` : "") + ageNote(VS.data.progressAgeMin()), { sources: lsrc() });
   }
   function workingAnswer() {
     const L = VS.data.local(), P = L && L.progress;
@@ -72,11 +88,13 @@ globalThis.VS = globalThis.VS || {};
     if (!t) return R("error", "못 알아들었어. 다시 말해줘.");
     if (DENY.test(t) && !(/(대기|있어|있나|몇|뭐|확인|조회)/.test(t) && /(승인)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)))
       return R("refuse", "그건 음성으로 못 해. 승인·삭제·결제·실행은 채팅 결정 카드에서만 받아.");
-    if (/(승인|결정|카드|대기|할거|할일)/.test(t)) return mineAnswer();
-    if (/(뭐하|하고있|진행중|지금.*(작업|일))/.test(t) && !DRAFTISH.test(t)) { const a = workingAnswer(); if (a) return a; }
+    if (/(더할만|할만한|추천|심심|할게없|할거없|할일없|뭐하면좋|다음에뭐|더할거)/.test(t)) return suggestAnswer();
+    if (/(승인|결정|카드|대기|할거|할일|할것|해야|뭐하면|뭘하면|내몫|숙제|할게있|내가뭐)/.test(t)) return mineAnswer();
+    if (/(뭐하|하고있|진행중|지금.*(작업|일)|돌고|돌아가|돌려|진행돼|어떻게돼|어떻게되|뭐해)/.test(t) && !DRAFTISH.test(t)) { const a = workingAnswer(); if (a) return a; }
     const D = VS.data.get();
     const need = () => D.read === "fail" ? R("error", "공개 로드맵을 못 읽어서 답할 값이 없어. 지어내진 않을게.") : D.read === "loading" ? R("answer", "아직 읽는 중이야. 잠깐만.") : null;
     if (/(서버|이전|A1|에이원|C2|C3|C4|어디까지)/i.test(t)) {
+      if (progFresher()) { const f = serverFromProgress(); if (f) return f; }
       const n = need(); if (n) return n;
       const done = D.steps.filter(s => s[1] === "done").map(s => s[0]), now = D.steps.find(s => s[1] === "now");
       return R("answer", `서버 이전은 ${done.length ? done.join(", ") + " 끝, " : ""}${now ? "지금 " + now[0] + " 단계야" : "진행 중인 단계가 없어"}. 단계 기준 ${D.pct}퍼센트.` + ((D.rows.find(r => /서버 이전/.test(r[0])) || [])[3] ? " 다음은 " + cut(D.rows.find(r => /서버 이전/.test(r[0]))[3], 50) + "." : "") + note(), { sources: src() });
@@ -93,7 +111,10 @@ globalThis.VS = globalThis.VS || {};
     if (/(비용|돈|예산)/.test(t)) return R("answer", "추가 비용 0원 통제가 규칙이야. 실제 사용액은 이 화면에 안 붙였어.");
     if (/(도움|뭐할수|할수있|사용법|명령)/.test(t)) return R("answer", "서버 이전, 사업별 위치, 신호등, 승인 대기 위치, 비용 규칙을 물어볼 수 있어. '…만들어줘'처럼 말하면 지시 초안까지 만들어. 승인·삭제·실행은 못 해.");
     if (DRAFTISH.test(t)) return mockChief(text.trim());
-    return R("refuse", "그건 아직 몰라. 지금은 서버 이전, 사업별 위치, 신호등만 답하고 '…만들어줘'는 초안까지만 만들어.");
+    // 모르는 질문: '몰라'로 끝내지 않고, 지금 답할 수 있는 것 중 가장 가까운 걸 보여 준다 (맞는 척은 안 함).
+    const near = (/(지금|요즘|상황|어떻|진행|돌|뭐)/.test(t) ? workingAnswer() : null) || (hasP() ? mineAnswer() : null);
+    if (near) return R("answer", "그 질문은 정확히 못 알아들었어. 가장 가까운 걸 보여 줄게. " + near.text, { sources: near.sources });
+    return R("answer", "그 질문은 아직 몰라. 지금 답할 수 있는 건 서버 이전 상황, 대표가 할 일, 지금 하는 일, 사업별 위치, 신호등이야. '…만들어줘'는 초안까지만 만들어.");
   }
 
   // 교체 입구: VS.brain.handle 하나. 비서실장 연결 땐 같은 모양을 돌려주는 함수로 바꾼다.

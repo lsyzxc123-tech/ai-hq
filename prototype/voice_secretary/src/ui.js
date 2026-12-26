@@ -36,22 +36,31 @@ globalThis.VS = globalThis.VS || {};
     $("lights").innerHTML = lightsHtml();
   }
 
+  function ageStr(m) { return m == null ? "시각 모름" : m < 2 ? "방금" : m < 120 ? m + "분 전" : Math.round(m / 60) + "시간 전"; }
+  const WHY = {
+    missing: "이 PC에 gh가 없어 비공개 요약을 못 읽어. 공개 자료만 보여 줘.",
+    no_login: "gh 로그인이 안 돼 있어 비공개 요약을 못 읽어. 공개 자료만 보여 줘.",
+    no_access: "gh 로그인은 됐는데 이 계정으로는 비공개 보관함이 안 보여. 계정이 맞는지 확인해줘.",
+    not_found: "보관함은 보이는데 진행 요약 파일이 아직 없어.",
+  };
   function renderLocal() {
     const L = VS.data.local(), tag = $("tagAppr");
     if (!L) return;
-    const P = L.progress, m = VS.data.progressAgeMin();
+    const P = L.progress, m = VS.data.progressAgeMin(), hud = $("sumHud");
     if (P) {
-      const t = m == null ? "시각 모름" : m < 2 ? "방금" : m < 120 ? m + "분 전" : Math.round(m / 60) + "시간 전";
-      tag.textContent = t + " · 진행 요약"; tag.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
+      tag.textContent = ageStr(m) + " · " + (L.progressFrom === "file" ? "파일 요약" : "진행 요약"); tag.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
       $("apprBig").innerHTML = P.todo_ceo.length + "<small>건 대표가 할 것 (요약에 적힌 것)</small>";
-      $("apprNote").textContent = "채팅 결정 카드는 이 화면이 아직 못 읽어. 승인은 채팅 카드에서만 눌러.";
+      $("apprNote").innerHTML = P.todo_ceo.slice(0, 3).map(x => `<div class="row3"><span>${esc(x.what)}</span><small>${esc(x.where || "")}</small></div>`).join("") +
+        "<div style='margin-top:6px'>채팅 결정 카드는 이 화면이 아직 못 읽어. 승인은 채팅 카드에서만 눌러.</div>";
+      hud.hidden = false; const st = $("tagSum"); st.textContent = ageStr(m) + " 기준"; st.className = "tag" + (m != null && m > 360 ? " bad" : " ok");
+      $("sumBody").innerHTML = (P.headline ? `<div class="row3"><b>${esc(P.headline)}</b></div>` : "") +
+        P.doing.slice(0, 5).map(x => `<div class="row3"><span>${esc(x.name)}</span><span class="pc">${esc(x.owner || "")}</span><small>${esc(x.where)}${x.next ? " → 다음: " + esc(x.next) : ""}</small></div>`).join("") +
+        ((P.upcoming || []).length ? `<div class="row3"><small>앞으로: ${P.upcoming.slice(0, 5).map(u => esc(u.what + " " + u.when)).join(" · ")}</small></div>` : "");
     } else {
-      tag.textContent = "요약 없음"; tag.className = "tag bad";
+      hud.hidden = true;
+      tag.textContent = L.progressErr === "no_access" ? "권한 없음" : L.progressErr === "not_found" ? "파일 없음" : "요약 없음"; tag.className = "tag bad";
       $("apprBig").innerHTML = "?<small>건</small>";
-      $("apprNote").textContent = L.gh === "missing" ? "이 PC에 gh가 없어 비공개 요약을 못 읽어. 공개 자료만 보여 줘. 채팅 결정 카드는 못 읽어."
-        : L.gh === "no_login" ? "gh 로그인이 안 돼 있어 비공개 요약을 못 읽어. 공개 자료만 보여 줘. 채팅 결정 카드는 못 읽어."
-        : L.progressErr === "not_found" ? "진행 요약 파일이 아직 없어. 채팅 결정 카드는 못 읽으니 채팅에서 확인해줘."
-        : "진행 요약을 읽지 못했어. 채팅 결정 카드는 못 읽으니 채팅에서 확인해줘.";
+      $("apprNote").textContent = (WHY[L.gh !== "ok" ? L.gh : L.progressErr] || "진행 요약을 읽지 못했어.") + " 채팅 결정 카드는 못 읽으니 채팅에서 확인해줘.";
     }
   }
   setInterval(renderLocal, 15000);
@@ -116,6 +125,12 @@ globalThis.VS = globalThis.VS || {};
   $("eq").innerHTML = Array.from({ length: 23 }, (_, i) => `<b style="animation-delay:${(i * 97 % 600) / 1000}s;animation-duration:${.45 + (i * 53 % 40) / 100}s"></b>`).join("");
   document.querySelector(".stage").insertAdjacentHTML("beforeend", Array.from({ length: 14 }, (_, i) => `<span class="spark" style="left:${8 + (i * 37 % 84)}%;top:${45 + (i * 29 % 45)}%;animation-delay:${(i * 1.3) % 7}s"></span>`).join(""));
 
+  // ── 파일로 직접 열었을 때: 크게 알린다 ──
+  if (location.protocol === "file:") {
+    const b = $("banner"); b.textContent = "⚠ start.bat 으로 열어 줘 — 지금은 파일로 열려서 비공개 요약을 못 읽어";
+    b.className = "banner filewarn"; $("apprNote").textContent = "폴더의 start.bat 을 두 번 클릭하면 비공개 진행 요약과 '내가 할 것'을 읽어. 공개 자료만 지금 보여.";
+    $("tagAppr").textContent = "start.bat 필요"; $("tagAppr").className = "tag bad";
+  }
   // ── 시작 ──
   VS.ui = { render, renderLocal, setState, ask, getState: () => state };
   const demo = new URLSearchParams(location.search).get("demo"); if (demo && LABEL[demo]) setState(demo);

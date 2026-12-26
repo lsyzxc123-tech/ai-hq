@@ -59,8 +59,11 @@ class VoiceSecretaryTest(unittest.TestCase):
             self.assertNotIn(bad, srv, bad)
         self.assertIn("do_POST = do_PUT = do_DELETE", srv)
         # gh 는 고정 인자로만: 로그인 확인 + 파일 하나 GET
-        self.assertEqual(srv.count("_gh("), 3)  # 정의 1 + 호출 2
-        self.assertIn("ai-hq-inbox/contents/status/progress.json", srv)
+        self.assertEqual(srv.count("_gh("), 4)  # 정의 1 + 호출 3(로그인 확인·파일 GET·저장소 보이는지)
+        self.assertEqual(srv.count("read_text("), 1)  # 서버 옆 progress.json 하나만
+        self.assertIn('HERE / "progress.json"', srv)
+        self.assertIn('GH_REPO = "repos/lsyzxc123-tech/ai-hq-inbox"', srv)
+        self.assertIn("/contents/status/progress.json", srv)
         self.assertNotIn("-X", srv)
 
     def test_bat_checks_and_stays_local(self):
@@ -86,6 +89,25 @@ class VoiceSecretaryTest(unittest.TestCase):
         self.assertNotIn("0건", brain)
 
     @unittest.skipUnless(shutil.which("node"), "node 없음")
+    def test_short_phrases_and_stale_order(self):
+        js = (
+            "globalThis.window=globalThis;require('%s/src/data.js');require('%s/src/brain.js');"
+            "VS.data.set({read:'ok',asOf:'x',ageH:4,pct:33,steps:[['C2','done',100],['C3','now',0]],rows:[['A1 서버 이전',33,'지금 로드맵','다음 로드맵']]});"
+            "const P={asOf:'2026-12-26 23:21 KST',headline:'헤드',doing:[{name:'E4 서버',where:'요약 위치',next:'요약 다음'}],todo_ceo:[{what:'요약 할 일',where:'PC'}],cards:[],upcoming:[],suggest:[{what:'추천 하나'}]};"
+            "VS.data.local=()=>({gh:'ok',progress:P});VS.data.progressAgeMin=()=>20;(async()=>{const o={};"
+            "for(const t of ['내가 해야할거','할거 있나','뭐 하면 돼','지금 뭐 돌고 있어','더 할만한거 뭐야?/','서버 이전 어디까지 왔어']){o[t]=(await VS.brain.handle({v:1,text:t})).text}"
+            "console.log(JSON.stringify(o))})()" % (D, D)
+        )
+        o = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        for t in ("내가 해야할거", "할거 있나", "뭐 하면 돼"):
+            self.assertIn("요약 할 일", o[t])
+            self.assertIn("채팅 결정 카드는 이 화면이 아직 직접 못 읽어", o[t])
+        self.assertIn("요약 위치", o["지금 뭐 돌고 있어"])
+        self.assertIn("추천 하나", o["더 할만한거 뭐야?/"])
+        self.assertIn("요약 위치", o["서버 이전 어디까지 왔어"])  # 요약이 로드맵보다 새것이면 요약 먼저
+        self.assertNotIn("지금 로드맵", o["서버 이전 어디까지 왔어"])
+
+    @unittest.skipUnless(shutil.which("node"), "node 없음")
     def test_brain_contract_in_node(self):
         js = (
             "globalThis.window=globalThis;require('%s/src/data.js');require('%s/src/brain.js');"
@@ -101,7 +123,7 @@ class VoiceSecretaryTest(unittest.TestCase):
             self.assertEqual(out[t][0], "refuse")
         self.assertEqual(out["알림 묶음 시스템 만들어줘"], ["draft", True, False])
         self.assertEqual(out["보관 키 정리해줘"], ["need_card", True, False])
-        self.assertEqual(out["날씨"][0], "refuse")
+        self.assertEqual(out["날씨"][0], "answer")  # 모르는 말은 거절이 아니라 가장 가까운 안내
         self.assertFalse(out["badKind"])
         self.assertFalse(out["executed"])
 

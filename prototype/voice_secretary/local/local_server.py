@@ -3,7 +3,7 @@
 
 - 127.0.0.1 에서만 듣는다. Host 가 127.0.0.1/localhost 가 아니면 거절 (DNS 재바인딩 방어). GET 만 받는다.
 - 이 PC 에 이미 로그인된 gh 만 쓴다 (새 토큰·권한 없음). gh 가 없거나 로그인이 안 돼 있으면 그 사실을 화면에 알리고, 화면은 공개 자료만으로 뜬다.
-- 읽는 파일은 하나: ai-hq-inbox 의 status/progress.json (고정 경로, GET). 쓰기 0, 저장 0, 요청 기록 0.
+- 읽는 파일은 하나: ai-hq-inbox 의 status/progress.json (고정 경로, GET). gh 를 못 쓰면 서버 옆 progress.json 을 읽는다. 쓰기 0, 저장 0, 요청 기록 0.
 - 비공개 내용은 이 PC 화면에만 간다. 공개 저장소·공개 페이지에 올리지 않는다.
 - 120초 캐시(백그라운드 갱신). 응답의 generatedAt·progressAsOf 로 화면이 '몇 분 전 자료'를 항상 보여 준다.
 
@@ -20,7 +20,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 INDEX = HERE / "index.html" if (HERE / "index.html").exists() else HERE.parent / "index.html"
-GH_PATH = "repos/lsyzxc123-tech/ai-hq-inbox/contents/status/progress.json"  # 고정 경로 하나
+GH_REPO = "repos/lsyzxc123-tech/ai-hq-inbox"
+GH_PATH = GH_REPO + "/contents/status/progress.json"  # 고정 경로 하나
 TTL = 120
 _cache = {"v": None, "t": 0.0}
 _lock = threading.Lock()
@@ -45,28 +46,46 @@ def clean(j):
                 out.append({f: _s(it.get(f, ""), 120) for f in fields})
         return out
     return {"v": 1, "asOf": _s(j["asOf"], 40), "doing": items("doing", ("name", "where", "next", "owner")),
-            "todo_ceo": items("todo_ceo", ("what", "why", "where")), "cards": items("cards", ("title", "kind"))}
+            "todo_ceo": items("todo_ceo", ("what", "why", "where")), "cards": items("cards", ("title", "kind")),
+            "upcoming": items("upcoming", ("what", "when")), "suggest": items("suggest", ("what", "why", "where")), "headline": _s(j.get("headline", ""), 120)}
+
+
+def _local_file():
+    """gh 로 못 읽을 때의 길: 서버 옆에 둔 progress.json (대표가 GitHub 화면에서 받아 놓은 것). 읽기만 한다."""
+    f = HERE / "progress.json"
+    if not f.exists():
+        return None
+    try:
+        return clean(json.loads(f.read_text(encoding="utf-8")))
+    except Exception:
+        return None
 
 
 def compute():
-    out = {"source": "local", "generatedAt": int(time.time() * 1000), "gh": "ok", "progress": None, "progressErr": None}
+    out = {"source": "local", "generatedAt": int(time.time() * 1000), "gh": "ok", "progress": None, "progressErr": None, "progressFrom": None}
+    def fallback():
+        p = _local_file()
+        if p:
+            out["progress"], out["progressFrom"] = p, "file"
+        return out
     if not shutil.which("gh"):
         out["gh"] = "missing"
-        return out
+        return fallback()
     try:
         if _gh(["auth", "status"], 15).returncode != 0:
             out["gh"] = "no_login"
-            return out
+            return fallback()
         r = _gh(["api", "-H", "Accept: application/vnd.github.raw", GH_PATH])
         if r.returncode != 0:
-            err = (r.stderr or "") + (r.stdout or "")
-            out["progressErr"] = "not_found" if "404" in err or "Not Found" in err else "read_failed"
-            return out
+            # 404 는 '파일 없음'과 '권한 없음'이 같은 모양이라 저장소 자체가 보이는지로 가른다
+            seen = _gh(["api", GH_REPO, "--jq", ".full_name"]).returncode == 0
+            out["progressErr"] = "not_found" if seen else "no_access"
+            return fallback()
         p = clean(json.loads(r.stdout))
         if p is None:
             out["progressErr"] = "bad_shape"
         else:
-            out["progress"] = p
+            out["progress"], out["progressFrom"] = p, "gh"
     except Exception:
         out["progressErr"] = "read_failed"
     return out
