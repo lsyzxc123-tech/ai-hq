@@ -25,6 +25,9 @@
       <ul class="steps" id="steps"></ul>
       <div class="bar"><span id="stepbar"></span></div>
     </div>
+    <div class="hud" id="memoHud"><span class="tag ok">이 PC에만 저장</span><h3>대표 메모</h3><div id="memoBody"></div>
+      <form id="memoForm"><input id="memoIn" maxlength="200" placeholder="메모 넣기 (비밀번호·열쇠는 넣지 마)" autocomplete="off"><button type="submit">넣기</button></form>
+      <div class="note" style="font-size:11px;color:var(--dim);margin-top:6px">본사 지시나 승인이 아니야. 말로 "○○를 할 일에 넣어줘"도 돼.</div></div>
     <details class="hud" id="jobsHud"><summary><span class="tag" id="tagJobs">읽는 중</span>사업별 지금 위치 <small>(눌러서 펼치기)</small></summary><div id="jobs"></div></details>
   </section>
 
@@ -78,10 +81,10 @@
   </section>
 
   <section class="col" aria-label="오른쪽 상태판">
-    <div class="hud"><span class="tag" id="tagAppr">비공개 · 못 봄</span><h3>대표가 할 것 · 승인 대기</h3>
+    <div class="hud" id="apprHud"><span class="tag" id="tagAppr">비공개 · 못 봄</span><h3>대표가 할 것 · 승인 대기</h3>
       <div class="big" id="apprBig">?<small>건</small></div>
       <div id="apprNote" style="font-size:12px;color:var(--dim);margin-top:8px">승인 대기는 비공개 자료라 이 화면이 못 읽어. 채팅 결정 카드에서 확인하고, 승인도 거기서만 눌러.</div></div>
-    <div class="hud"><span class="tag" id="tagLights">읽는 중</span><h3>신호등</h3><div class="lights" id="lights"></div></div>
+    <div class="hud" id="lightsHud"><span class="tag" id="tagLights">읽는 중</span><h3>신호등</h3><div class="lights" id="lights"></div></div>
     <div class="hud privacy"><h3>음성 · 개인정보</h3>
       <label><input type="checkbox" id="micSwitch"><span><b>음성 인식 켜기</b> (기본 꺼짐)<br>켜면 말소리가 <b>브라우저 회사 서버</b>(Chrome은 Google)로 전송될 수 있어. 이 페이지는 소리를 저장·전송하지 않아. 끄면 글자 입력만 써.</span></label>
       <div style="margin-top:8px" id="privNote">답 읽어주기(TTS)는 이 기기 목소리만 골라 써. 없으면 소리 없이 글자로만 답해.</div>

@@ -78,6 +78,12 @@ globalThis.VS = globalThis.VS || {};
     if (!P || !(P.suggest || []).length) return R("answer", "추천 목록이 아직 없어." + (P ? "" : " " + whyNoProgress() + "."));
     return R("answer", "할 게 없으면 " + P.suggest.slice(0, 2).map(x => PL(cut(x.what, 40))).join(", ") + " 정도가 있어.", { sources: lsrc() });
   }
+  // 자주 묻는 '뭘 하면 좋을까' 는 머리 없이 정리된 자료로 바로 답한다(0초, 비용 0).
+  function nextAnswer() {
+    const P = VS.data.local() && VS.data.local().progress, c = P && (P.next_candidates || []).find(x => x.recommend === "true" || x.recommend === true);
+    if (!c) return null;
+    return R("answer", `추천 하나: ${PL(cut(c.what, 60))}. 이유: ${cut(c.why, 60)}. 대표가 할 일: ${cut(c.who, 40)}.`, { sources: lsrc() });
+  }
   function serverFromProgress() {
     const P = VS.data.local().progress, st = P.stages || [];
     if (st.length) {
@@ -97,14 +103,75 @@ globalThis.VS = globalThis.VS || {};
     return R("answer", "공개 로드맵 기준으로 말할게. " + D.rows.slice(0, 2).map(r => `${r[0]}${eun(r[0])} 지금 ${cut(r[2], 40)}`).join(". ") + "." + note(), { sources: src() });
   }
 
+
+  // ── 대표 메모·화면 설정: 이 PC 브라우저에만 저장, 본사 지시·승인 아님. 정해진 말과 목록만 받는다(머리가 만든 글은 여기로 안 옴). ──
+  const STOP = new Set(["메모", "할일", "일에", "목록", "완료", "끝냈어", "끝났어", "다했어", "체크", "해줘", "해", "줘", "지워줘", "삭제", "지워", "빼줘", "없애", "에서", "의", "를", "을", "은", "는", "이", "가", "내일"]);
+  function pickMemo(text, list) {
+    const toks = text.split(/[^가-힣A-Za-z0-9]+/).filter(w => w.length >= 2 && !STOP.has(w));
+    let best = -1, score = 0;
+    list.forEach((m, i) => { const n = toks.filter(w => m.text.includes(w)).length; if (n > score) { score = n; best = i; } });
+    return best;
+  }
+  const SRC_MEMO = () => ({ sources: [{ label: "이 PC 메모 · 본사 지시 아님", asOf: "", stale: false }] });
+  function memoCmd(text, t) {
+    const hasMemo = /(메모|할일목록)/.test(t), addTrig = /(할일|메모)(에|로)?(넣|추가|적|기록|저장|올려|등록)/.test(t) || /메모해/.test(t);
+    if ((!hasMemo && !addTrig) || /(칸|패널)/.test(t)) return null;
+    const list = VS.data.memoList();
+    if (/(메모|할일목록).*(뭐|보여|읽어|알려|있)/.test(t) && !addTrig) {
+      const open = list.filter(m => !m.done);
+      return R("answer", open.length ? "메모 " + open.length + "개야: " + open.slice(0, 4).map(m => cut(m.text, 24)).join(", ") + "." : "메모가 비어 있어.", SRC_MEMO());
+    }
+    if (/(완료|끝냈|끝났|다했|체크)/.test(t) && hasMemo) {
+      const i = pickMemo(text, list);
+      return i < 0 ? R("answer", "어떤 메모인지 못 찾았어. 메모 칸에서 직접 눌러도 돼.") : R("answer", (list[i].done ? "메모를 다시 열었어: " : "메모를 완료로 바꿨어: ") + cut(list[i].text, 24), Object.assign({ act: { type: "memo", op: "done", i } }, SRC_MEMO()));
+    }
+    if (/(지워|삭제|빼줘|없애)/.test(t) && hasMemo) {
+      if (/(전부|모두|다)/.test(t)) return R("answer", "메모를 한꺼번에 지우는 건 말로는 안 해. 메모 칸에서 하나씩 지워줘.");
+      const i = pickMemo(text, list);
+      return i < 0 ? R("answer", "어떤 메모인지 못 찾았어. 메모 칸에서 직접 지워도 돼.") : R("answer", "메모를 지웠어: " + cut(list[i].text, 24), Object.assign({ act: { type: "memo", op: "del", i } }, SRC_MEMO()));
+    }
+    if (addTrig) {
+      let c = text.replace(/\s+/g, " ").trim();
+      const m = c.match(/^(.*?)\s*(?:을|를|은|는|도)?\s*(?:내일\s*)?(?:할\s*일(?:\s*목록)?|메모)(?:에|로)?\s*(?:넣어|추가|적어|기록|저장|올려|등록|해)/);
+      c = m ? m[1].trim() : c.replace(/메모해?\s*줘?|메모\s*[:：]/g, "").trim();
+      if (/내일/.test(text) && !/^내일/.test(c)) c = "내일: " + c;
+      if (!c || c === "내일:") return R("answer", "무엇을 메모할지 같이 말해 줘. 예: 서버 경보 카드 보기를 할 일에 넣어줘.");
+      if (VS.data.looksSecret(c)) return R("refuse", "비밀번호나 열쇠처럼 보이는 값이라 저장 안 했어. 그런 값은 메모하지 마.");
+      if (VS.data.memoList().length >= 50) return R("answer", "메모가 50개라 가득 찼어. 하나 지워 줘.");
+      return R("answer", "메모에 넣었어: " + cut(c, 40) + ". 이 PC에만 저장돼. 본사 지시는 아니야.", Object.assign({ act: { type: "memo", op: "add", text: c.slice(0, 200) } }, SRC_MEMO()));
+    }
+    return null;
+  }
+  const PANEL_WORDS = [["sumHud", /(요약|지금상황)/], ["resHud", /(결과)/], ["jobsHud", /(사업별|사업)/], ["memoHud", /(메모)/], ["lightsHud", /(신호등)/], ["apprHud", /(승인대기|대표가할것|할것칸)/]];
+  const NEXT = { s: "s", m: "s", l: "m", xl: "l" }, UP = { s: "m", m: "l", l: "xl", xl: "xl" };
+  function uiCmd(t) {
+    const pr = VS.data.prefs();
+    if (/(글씨|글자|화면).*(크게|키워|작게|줄여|보통|원래)/.test(t)) {
+      const to = /(보통|원래)/.test(t) ? "m" : /(크게|키워)/.test(t) ? UP[pr.zoom] : NEXT[pr.zoom];
+      return R("answer", { s: "글씨를 작게 했어.", m: "글씨를 보통 크기로 했어.", l: "글씨를 크게 했어.", xl: "글씨를 가장 크게 했어." }[to], { act: { type: "ui", op: "zoom", val: to } });
+    }
+    if (/(말|목소리|읽는).*(빠르게|빨리|느리게|천천히|보통|원래)/.test(t)) {
+      const to = /(보통|원래)/.test(t) ? "m" : /(빠르게|빨리)/.test(t) ? "fast" : "slow";
+      return R("answer", { slow: "말을 천천히 할게.", m: "말 속도를 보통으로 했어.", fast: "말을 빠르게 할게." }[to], { act: { type: "ui", op: "rate", val: to } });
+    }
+    const hide = /(숨겨|감춰|가려|치워)/.test(t), show = /(칸|패널).*(보여|켜|띄워|다시)/.test(t) || /(보여|켜|띄워|다시보).*(칸|패널)/.test(t);
+    if (hide || show) {
+      const hit = PANEL_WORDS.find(([, re]) => re.test(t));
+      if (!hit) return /(음성|개인정보)/.test(t) ? R("answer", "음성·개인정보 칸은 안내라서 숨길 수 없어.") : null;
+      return R("answer", hide ? "칸을 숨겼어. 다시 보려면 '칸 보여줘'라고 해." : "칸을 다시 보여 줄게.", { act: { type: "ui", op: hide ? "hide" : "show", val: hit[0] } });
+    }
+    return null;
+  }
   function ruleBrain(text) {
     const t = text.replace(/\s+/g, "");
     if (!t) return R("error", "못 알아들었어. 다시 말해줘.");
+    { const mc = memoCmd(text, t) || uiCmd(t); if (mc) return mc; }
     if (DENY.test(t) && !(/(대기|있어|있나|몇|뭐|확인|조회|알려|보여|읽어|띄워)/.test(t) && /(승인)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)))
       return R("refuse", "그건 음성으로 못 해. 승인·삭제·결제·실행은 채팅 결정 카드에서만 받아.");
     if (/^(하이|안녕|헬로|여보세요|ㅎㅇ|반가워|야|저기|비서)[!?.~]*$/.test(t)) return R("answer", "응, 대표. 뭐 알려 줄까?");
     if (/(고마워|고맙|감사|땡큐|ㄱㅅ)/.test(t) && t.length < 14) return R("answer", "응, 언제든 불러.");
     if (/(승인|카드)/.test(t) && /(알려|보여|읽어|띄워|있어|있나|몇|뭐|할거|할것)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)) return cardsAnswer();
+    if (/(개발|발전|만들면|뭘.*하면좋|다음.*(개발|단계)|더.*개선)/.test(t) && !DRAFTISH.test(t)) { const n = nextAnswer(); if (n) return n; }
     if (/(더할만|할만한|추천|심심|할게없|할거없|할일없|뭐하면좋|다음에뭐|더할거)/.test(t)) return suggestAnswer();
     if (/(승인|결정|카드|대기|할거|할일|할것|해야|뭐하면|뭘하면|내몫|숙제|할게있|내가뭐)/.test(t)) return mineAnswer(t);
     if (/(뭐하|하고있|진행중|지금.*(작업|일)|돌고|돌아가|돌려|진행돼|어떻게돼|어떻게되|뭐해)/.test(t) && !DRAFTISH.test(t)) { const a = workingAnswer(); if (a) return a; }
@@ -136,7 +203,7 @@ globalThis.VS = globalThis.VS || {};
   // 모델 답을 응답 v1 로 옮긴다. 허용 kind 는 answer/draft/refuse 뿐, 실행 표시는 항상 false.
   function fromModel(o) {
     if (!o || typeof o.text !== "string" || !o.text.trim()) return null;
-    const meta = { sources: [{ label: "머리(Claude Code) · " + ((o.ms || 0) / 1000).toFixed(1) + "초", asOf: "", stale: false }] };
+    const meta = { sources: [{ label: "머리(Claude Code) · " + ((o.ms || 0) / 1000).toFixed(1) + "초" + (o.api_ms ? " (모델 " + (o.api_ms / 1000).toFixed(1) + " · 입력 " + (o.in_chars || 0) + "자 · " + (o.model || "기본") + ")" : ""), asOf: "", stale: false }] };
     if (o.kind === "refuse") return R("refuse", o.text, meta);
     if (o.kind === "draft" && o.draft && Array.isArray(o.draft.tasks)) return R("draft", o.text, Object.assign({ draft: o.draft }, meta));
     return R("answer", o.text, meta);

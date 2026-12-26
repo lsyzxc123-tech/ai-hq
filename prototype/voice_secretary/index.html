@@ -170,6 +170,13 @@ html,body{overflow-x:hidden}
   .col{font-size:13px}.stage{min-width:0}svg#bot{width:min(34vh,300px)}.floor{width:min(34vh,280px)}
   header .banner{font-size:11px;padding:4px 10px}.dashbtn{margin-right:4px}
 }
+.pref-hide{display:none!important}
+#memoBody .mi{display:flex;gap:8px;align-items:center;padding:3px 0;font-size:13px;border-bottom:1px solid #ffffff10}
+#memoBody .mi.done span{text-decoration:line-through;color:var(--dim)}#memoBody .mi span{flex:1;word-break:break-all}
+#memoBody .mi button{font:inherit;font-size:11px;color:var(--dim);background:none;border:1px solid #2a3a6a;border-radius:6px;padding:1px 7px;cursor:pointer}
+#memoForm{display:flex;gap:6px;margin-top:8px}#memoForm input{flex:1;min-width:0;font:inherit;font-size:13px;color:var(--ink);background:#0a1230;border:1px solid #2a3a6a;border-radius:8px;padding:5px 8px}
+#memoForm button{font:inherit;font-size:12px;color:#04101f;background:var(--cy);border:0;border-radius:8px;padding:4px 12px;cursor:pointer}
+.mempty{color:var(--dim);font-size:12px}
 
 </style>
 </head>
@@ -189,6 +196,9 @@ html,body{overflow-x:hidden}
       <ul class="steps" id="steps"></ul>
       <div class="bar"><span id="stepbar"></span></div>
     </div>
+    <div class="hud" id="memoHud"><span class="tag ok">이 PC에만 저장</span><h3>대표 메모</h3><div id="memoBody"></div>
+      <form id="memoForm"><input id="memoIn" maxlength="200" placeholder="메모 넣기 (비밀번호·열쇠는 넣지 마)" autocomplete="off"><button type="submit">넣기</button></form>
+      <div class="note" style="font-size:11px;color:var(--dim);margin-top:6px">본사 지시나 승인이 아니야. 말로 "○○를 할 일에 넣어줘"도 돼.</div></div>
     <details class="hud" id="jobsHud"><summary><span class="tag" id="tagJobs">읽는 중</span>사업별 지금 위치 <small>(눌러서 펼치기)</small></summary><div id="jobs"></div></details>
   </section>
 
@@ -242,10 +252,10 @@ html,body{overflow-x:hidden}
   </section>
 
   <section class="col" aria-label="오른쪽 상태판">
-    <div class="hud"><span class="tag" id="tagAppr">비공개 · 못 봄</span><h3>대표가 할 것 · 승인 대기</h3>
+    <div class="hud" id="apprHud"><span class="tag" id="tagAppr">비공개 · 못 봄</span><h3>대표가 할 것 · 승인 대기</h3>
       <div class="big" id="apprBig">?<small>건</small></div>
       <div id="apprNote" style="font-size:12px;color:var(--dim);margin-top:8px">승인 대기는 비공개 자료라 이 화면이 못 읽어. 채팅 결정 카드에서 확인하고, 승인도 거기서만 눌러.</div></div>
-    <div class="hud"><span class="tag" id="tagLights">읽는 중</span><h3>신호등</h3><div class="lights" id="lights"></div></div>
+    <div class="hud" id="lightsHud"><span class="tag" id="tagLights">읽는 중</span><h3>신호등</h3><div class="lights" id="lights"></div></div>
     <div class="hud privacy"><h3>음성 · 개인정보</h3>
       <label><input type="checkbox" id="micSwitch"><span><b>음성 인식 켜기</b> (기본 꺼짐)<br>켜면 말소리가 <b>브라우저 회사 서버</b>(Chrome은 Google)로 전송될 수 있어. 이 페이지는 소리를 저장·전송하지 않아. 끄면 글자 입력만 써.</span></label>
       <div style="margin-top:8px" id="privNote">답 읽어주기(TTS)는 이 기기 목소리만 골라 써. 없으면 소리 없이 글자로만 답해.</div>
@@ -303,13 +313,15 @@ globalThis.VS = globalThis.VS || {};
     return D;
   }
   // 로컬 모드: 대표 PC 의 local_server.py 가 준 /api/state (같은 주소에서만). 파일로 열었거나 서버가 없으면 null.
-  let L = null;
-  async function loadLocal() {
+  let L = null, Lsig = "";
+  async function loadLocal(fresh) {
     if (!/^https?:$/.test(location.protocol) || !/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return null;
     try {
-      const r = await fetch("/api/state", { cache: "no-store" }); const j = await r.json();
+      const r = await fetch("/api/state" + (fresh ? "?fresh=1" : ""), { cache: "no-store" }); const j = await r.json();
       L = j && j.source === "local" ? j : { gh: "error", progress: null, progressErr: "read_failed", generatedAt: Date.now() };
     } catch (e) { L = { gh: "error", progress: null, progressErr: "no_server", generatedAt: Date.now() }; }
+    const sig = JSON.stringify([L.progress, L.brain, L.brainWhy, L.gh, L.progressErr, L.links]);
+    L.changed = sig !== Lsig; Lsig = sig;  // 바뀐 게 없으면 화면을 다시 그리지 않는다
     return L;
   }
   const progressAgeMin = () => L && L.progress && Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T")) ? Math.max(0, Math.round((Date.now() - Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T"))) / 60000)) : null;
@@ -346,7 +358,23 @@ globalThis.VS = globalThis.VS || {};
     if (!r.ok) throw new Error("brain " + r.status);
     return r.json();
   }
+  // ── 이 PC 브라우저에만 저장하는 메모·화면 설정. 서버·GitHub 로 안 나간다. 정해진 키 두 개만. ──
+  const ST = (() => { try { return globalThis.localStorage; } catch (e) { return null; } })();
+  const KEYS = ["vs_memo_v1", "vs_prefs_v1"];
+  const rd = (k, d) => { try { return KEYS.includes(k) && ST ? (JSON.parse(ST.getItem(k)) || d) : d; } catch (e) { return d; } };
+  const wr = (k, v) => { try { if (KEYS.includes(k) && ST) ST.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장 못 해도 화면은 돌아가게 */ } };
+  const SECRETISH = /(비밀번호|비번|패스워드|password|passwd|토큰|token|api[_-]?key|secret|ghp_|github_pat_|sk-[A-Za-z0-9]|[A-Za-z0-9+\/_-]{32,}|\d{6,})/i;
+  const memoList = () => (rd("vs_memo_v1", []) || []).filter(m => m && typeof m.text === "string").slice(0, 50);
+  const memoSave = l => wr("vs_memo_v1", l.slice(0, 50));
+  const memoAdd = t => { const l = memoList(); l.push({ text: String(t).slice(0, 200), done: false, at: Date.now() }); memoSave(l); };
+  const memoDone = i => { const l = memoList(); if (l[i]) { l[i].done = !l[i].done; memoSave(l); } };
+  const memoDel = i => { const l = memoList(); l.splice(i, 1); memoSave(l); };
+  const PREF_DEF = { zoom: "m", hidden: [], rate: "m" };
+  const prefs = () => { const p = rd("vs_prefs_v1", {}) || {}; return { zoom: ["s", "m", "l", "xl"].includes(p.zoom) ? p.zoom : "m", hidden: Array.isArray(p.hidden) ? p.hidden.filter(x => PANELS.includes(x)) : [], rate: ["slow", "m", "fast"].includes(p.rate) ? p.rate : "m" }; };
+  const PANELS = ["sumHud", "resHud", "jobsHud", "memoHud", "lightsHud", "apprHud"];
+  const prefSet = p => wr("vs_prefs_v1", p);
   VS.data = {
+    memoList, memoAdd, memoDone, memoDel, looksSecret: t => SECRETISH.test(String(t)), prefs, prefSet, PANELS, sig: () => Lsig,
     brainOn, brainWhy, askBrain, links, fetchFile,
     plain, unparen, ya,
     kst, approvals,
@@ -439,6 +467,12 @@ globalThis.VS = globalThis.VS || {};
     if (!P || !(P.suggest || []).length) return R("answer", "추천 목록이 아직 없어." + (P ? "" : " " + whyNoProgress() + "."));
     return R("answer", "할 게 없으면 " + P.suggest.slice(0, 2).map(x => PL(cut(x.what, 40))).join(", ") + " 정도가 있어.", { sources: lsrc() });
   }
+  // 자주 묻는 '뭘 하면 좋을까' 는 머리 없이 정리된 자료로 바로 답한다(0초, 비용 0).
+  function nextAnswer() {
+    const P = VS.data.local() && VS.data.local().progress, c = P && (P.next_candidates || []).find(x => x.recommend === "true" || x.recommend === true);
+    if (!c) return null;
+    return R("answer", `추천 하나: ${PL(cut(c.what, 60))}. 이유: ${cut(c.why, 60)}. 대표가 할 일: ${cut(c.who, 40)}.`, { sources: lsrc() });
+  }
   function serverFromProgress() {
     const P = VS.data.local().progress, st = P.stages || [];
     if (st.length) {
@@ -458,14 +492,75 @@ globalThis.VS = globalThis.VS || {};
     return R("answer", "공개 로드맵 기준으로 말할게. " + D.rows.slice(0, 2).map(r => `${r[0]}${eun(r[0])} 지금 ${cut(r[2], 40)}`).join(". ") + "." + note(), { sources: src() });
   }
 
+
+  // ── 대표 메모·화면 설정: 이 PC 브라우저에만 저장, 본사 지시·승인 아님. 정해진 말과 목록만 받는다(머리가 만든 글은 여기로 안 옴). ──
+  const STOP = new Set(["메모", "할일", "일에", "목록", "완료", "끝냈어", "끝났어", "다했어", "체크", "해줘", "해", "줘", "지워줘", "삭제", "지워", "빼줘", "없애", "에서", "의", "를", "을", "은", "는", "이", "가", "내일"]);
+  function pickMemo(text, list) {
+    const toks = text.split(/[^가-힣A-Za-z0-9]+/).filter(w => w.length >= 2 && !STOP.has(w));
+    let best = -1, score = 0;
+    list.forEach((m, i) => { const n = toks.filter(w => m.text.includes(w)).length; if (n > score) { score = n; best = i; } });
+    return best;
+  }
+  const SRC_MEMO = () => ({ sources: [{ label: "이 PC 메모 · 본사 지시 아님", asOf: "", stale: false }] });
+  function memoCmd(text, t) {
+    const hasMemo = /(메모|할일목록)/.test(t), addTrig = /(할일|메모)(에|로)?(넣|추가|적|기록|저장|올려|등록)/.test(t) || /메모해/.test(t);
+    if ((!hasMemo && !addTrig) || /(칸|패널)/.test(t)) return null;
+    const list = VS.data.memoList();
+    if (/(메모|할일목록).*(뭐|보여|읽어|알려|있)/.test(t) && !addTrig) {
+      const open = list.filter(m => !m.done);
+      return R("answer", open.length ? "메모 " + open.length + "개야: " + open.slice(0, 4).map(m => cut(m.text, 24)).join(", ") + "." : "메모가 비어 있어.", SRC_MEMO());
+    }
+    if (/(완료|끝냈|끝났|다했|체크)/.test(t) && hasMemo) {
+      const i = pickMemo(text, list);
+      return i < 0 ? R("answer", "어떤 메모인지 못 찾았어. 메모 칸에서 직접 눌러도 돼.") : R("answer", (list[i].done ? "메모를 다시 열었어: " : "메모를 완료로 바꿨어: ") + cut(list[i].text, 24), Object.assign({ act: { type: "memo", op: "done", i } }, SRC_MEMO()));
+    }
+    if (/(지워|삭제|빼줘|없애)/.test(t) && hasMemo) {
+      if (/(전부|모두|다)/.test(t)) return R("answer", "메모를 한꺼번에 지우는 건 말로는 안 해. 메모 칸에서 하나씩 지워줘.");
+      const i = pickMemo(text, list);
+      return i < 0 ? R("answer", "어떤 메모인지 못 찾았어. 메모 칸에서 직접 지워도 돼.") : R("answer", "메모를 지웠어: " + cut(list[i].text, 24), Object.assign({ act: { type: "memo", op: "del", i } }, SRC_MEMO()));
+    }
+    if (addTrig) {
+      let c = text.replace(/\s+/g, " ").trim();
+      const m = c.match(/^(.*?)\s*(?:을|를|은|는|도)?\s*(?:내일\s*)?(?:할\s*일(?:\s*목록)?|메모)(?:에|로)?\s*(?:넣어|추가|적어|기록|저장|올려|등록|해)/);
+      c = m ? m[1].trim() : c.replace(/메모해?\s*줘?|메모\s*[:：]/g, "").trim();
+      if (/내일/.test(text) && !/^내일/.test(c)) c = "내일: " + c;
+      if (!c || c === "내일:") return R("answer", "무엇을 메모할지 같이 말해 줘. 예: 서버 경보 카드 보기를 할 일에 넣어줘.");
+      if (VS.data.looksSecret(c)) return R("refuse", "비밀번호나 열쇠처럼 보이는 값이라 저장 안 했어. 그런 값은 메모하지 마.");
+      if (VS.data.memoList().length >= 50) return R("answer", "메모가 50개라 가득 찼어. 하나 지워 줘.");
+      return R("answer", "메모에 넣었어: " + cut(c, 40) + ". 이 PC에만 저장돼. 본사 지시는 아니야.", Object.assign({ act: { type: "memo", op: "add", text: c.slice(0, 200) } }, SRC_MEMO()));
+    }
+    return null;
+  }
+  const PANEL_WORDS = [["sumHud", /(요약|지금상황)/], ["resHud", /(결과)/], ["jobsHud", /(사업별|사업)/], ["memoHud", /(메모)/], ["lightsHud", /(신호등)/], ["apprHud", /(승인대기|대표가할것|할것칸)/]];
+  const NEXT = { s: "s", m: "s", l: "m", xl: "l" }, UP = { s: "m", m: "l", l: "xl", xl: "xl" };
+  function uiCmd(t) {
+    const pr = VS.data.prefs();
+    if (/(글씨|글자|화면).*(크게|키워|작게|줄여|보통|원래)/.test(t)) {
+      const to = /(보통|원래)/.test(t) ? "m" : /(크게|키워)/.test(t) ? UP[pr.zoom] : NEXT[pr.zoom];
+      return R("answer", { s: "글씨를 작게 했어.", m: "글씨를 보통 크기로 했어.", l: "글씨를 크게 했어.", xl: "글씨를 가장 크게 했어." }[to], { act: { type: "ui", op: "zoom", val: to } });
+    }
+    if (/(말|목소리|읽는).*(빠르게|빨리|느리게|천천히|보통|원래)/.test(t)) {
+      const to = /(보통|원래)/.test(t) ? "m" : /(빠르게|빨리)/.test(t) ? "fast" : "slow";
+      return R("answer", { slow: "말을 천천히 할게.", m: "말 속도를 보통으로 했어.", fast: "말을 빠르게 할게." }[to], { act: { type: "ui", op: "rate", val: to } });
+    }
+    const hide = /(숨겨|감춰|가려|치워)/.test(t), show = /(칸|패널).*(보여|켜|띄워|다시)/.test(t) || /(보여|켜|띄워|다시보).*(칸|패널)/.test(t);
+    if (hide || show) {
+      const hit = PANEL_WORDS.find(([, re]) => re.test(t));
+      if (!hit) return /(음성|개인정보)/.test(t) ? R("answer", "음성·개인정보 칸은 안내라서 숨길 수 없어.") : null;
+      return R("answer", hide ? "칸을 숨겼어. 다시 보려면 '칸 보여줘'라고 해." : "칸을 다시 보여 줄게.", { act: { type: "ui", op: hide ? "hide" : "show", val: hit[0] } });
+    }
+    return null;
+  }
   function ruleBrain(text) {
     const t = text.replace(/\s+/g, "");
     if (!t) return R("error", "못 알아들었어. 다시 말해줘.");
+    { const mc = memoCmd(text, t) || uiCmd(t); if (mc) return mc; }
     if (DENY.test(t) && !(/(대기|있어|있나|몇|뭐|확인|조회|알려|보여|읽어|띄워)/.test(t) && /(승인)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)))
       return R("refuse", "그건 음성으로 못 해. 승인·삭제·결제·실행은 채팅 결정 카드에서만 받아.");
     if (/^(하이|안녕|헬로|여보세요|ㅎㅇ|반가워|야|저기|비서)[!?.~]*$/.test(t)) return R("answer", "응, 대표. 뭐 알려 줄까?");
     if (/(고마워|고맙|감사|땡큐|ㄱㅅ)/.test(t) && t.length < 14) return R("answer", "응, 언제든 불러.");
     if (/(승인|카드)/.test(t) && /(알려|보여|읽어|띄워|있어|있나|몇|뭐|할거|할것)/.test(t) && !/(해줘|해라|할게|하자|눌러)/.test(t)) return cardsAnswer();
+    if (/(개발|발전|만들면|뭘.*하면좋|다음.*(개발|단계)|더.*개선)/.test(t) && !DRAFTISH.test(t)) { const n = nextAnswer(); if (n) return n; }
     if (/(더할만|할만한|추천|심심|할게없|할거없|할일없|뭐하면좋|다음에뭐|더할거)/.test(t)) return suggestAnswer();
     if (/(승인|결정|카드|대기|할거|할일|할것|해야|뭐하면|뭘하면|내몫|숙제|할게있|내가뭐)/.test(t)) return mineAnswer(t);
     if (/(뭐하|하고있|진행중|지금.*(작업|일)|돌고|돌아가|돌려|진행돼|어떻게돼|어떻게되|뭐해)/.test(t) && !DRAFTISH.test(t)) { const a = workingAnswer(); if (a) return a; }
@@ -497,7 +592,7 @@ globalThis.VS = globalThis.VS || {};
   // 모델 답을 응답 v1 로 옮긴다. 허용 kind 는 answer/draft/refuse 뿐, 실행 표시는 항상 false.
   function fromModel(o) {
     if (!o || typeof o.text !== "string" || !o.text.trim()) return null;
-    const meta = { sources: [{ label: "머리(Claude Code) · " + ((o.ms || 0) / 1000).toFixed(1) + "초", asOf: "", stale: false }] };
+    const meta = { sources: [{ label: "머리(Claude Code) · " + ((o.ms || 0) / 1000).toFixed(1) + "초" + (o.api_ms ? " (모델 " + (o.api_ms / 1000).toFixed(1) + " · 입력 " + (o.in_chars || 0) + "자 · " + (o.model || "기본") + ")" : ""), asOf: "", stale: false }] };
     if (o.kind === "refuse") return R("refuse", o.text, meta);
     if (o.kind === "draft" && o.draft && Array.isArray(o.draft.tasks)) return R("draft", o.text, Object.assign({ draft: o.draft }, meta));
     return R("answer", o.text, meta);
@@ -533,10 +628,12 @@ globalThis.VS = globalThis.VS || {};
     return speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith("ko") && v.localService)[0] || null;
   }
   // 읽기: 시작·끝 콜백만. 목소리가 없으면 글자 길이로 시간을 흉내 내 입 모양만 움직인다.
+  const RATE = { slow: .85, m: 1.05, fast: 1.3 }; let rateKey = "m";
+  const setRate = k => { if (RATE[k]) rateKey = k; };
   function speak(text, onStart, onEnd) {
     const v = pickVoice();
     if (!v) { onStart(); setTimeout(onEnd, Math.min(6000, 900 + text.length * 70)); return; }
-    const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = "ko-KR"; u.rate = 1.05;
+    const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = "ko-KR"; u.rate = RATE[rateKey];
     u.onstart = onStart; u.onend = u.onerror = onEnd;
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }
@@ -560,7 +657,7 @@ globalThis.VS = globalThis.VS || {};
     const r = rec; let txt = ""; try { txt = r._get(); r.onend = null; r.stop(); } catch (_) {}
     h.onDone(txt);
   }
-  VS.speech = { supported: !!SR, speak, cancelSpeak, startListen, stopListen, isHolding: () => holding };
+  VS.speech = { supported: !!SR, setRate, speak, cancelSpeak, startListen, stopListen, isHolding: () => holding };
 })();
 
 // 화면층: 그리기와 눌러 보기만 한다. 뜻 풀이는 VS.brain.handle, 자료는 VS.data, 소리는 VS.speech 에 맡긴다.
@@ -739,10 +836,49 @@ globalThis.VS = globalThis.VS || {};
     const upd = () => { const t = $("orderText").value.trim(); $("orderGo").href = lk.orderNew + "?labels=hq-order&title=" + encodeURIComponent("[지시] " + t.split("\n")[0].slice(0, 60)) + "&body=" + encodeURIComponent(t); };
     $("orderText").addEventListener("input", upd); upd();
   }
+
+  // ── 메모·화면 설정 (이 PC 브라우저에만 저장) ──
+  const ZOOM = { s: .9, m: 1, l: 1.15, xl: 1.3 };
+  function applyPrefs() {
+    const p = VS.data.prefs();
+    document.body.style.zoom = ZOOM[p.zoom]; VS.speech.setRate(p.rate);
+    VS.data.PANELS.forEach(id => { const el = $(id); if (el) el.classList.toggle("pref-hide", p.hidden.includes(id)); });
+  }
+  function renderMemo() {
+    const box = $("memoBody"), l = VS.data.memoList(); box.textContent = "";
+    if (!l.length) { const d = document.createElement("div"); d.className = "mempty"; d.textContent = "메모가 없어."; box.appendChild(d); return; }
+    l.forEach((m, i) => {
+      const row = document.createElement("div"); row.className = "mi" + (m.done ? " done" : "");
+      const sp = document.createElement("span"); sp.textContent = m.text;
+      const b1 = document.createElement("button"); b1.type = "button"; b1.textContent = m.done ? "되돌리기" : "완료"; b1.onclick = () => { VS.data.memoDone(i); renderMemo(); };
+      const b2 = document.createElement("button"); b2.type = "button"; b2.textContent = "지우기"; b2.onclick = () => { VS.data.memoDel(i); renderMemo(); };
+      row.append(sp, b1, b2); box.appendChild(row);
+    });
+  }
+  function applyAct(a) {
+    if (!a) return;
+    if (a.type === "memo") { if (a.op === "add") VS.data.memoAdd(a.text); else if (a.op === "done") VS.data.memoDone(a.i); else if (a.op === "del") VS.data.memoDel(a.i); renderMemo(); }
+    if (a.type === "ui") {
+      const p = VS.data.prefs();
+      if (a.op === "zoom" && ZOOM[a.val]) p.zoom = a.val;
+      if (a.op === "rate" && ["slow", "m", "fast"].includes(a.val)) p.rate = a.val;
+      if (a.op === "hide" && VS.data.PANELS.includes(a.val) && !p.hidden.includes(a.val)) p.hidden.push(a.val);
+      if (a.op === "show") p.hidden = p.hidden.filter(x => x !== a.val);
+      VS.data.prefSet(p); applyPrefs();
+    }
+  }
+  $("memoForm").addEventListener("submit", e => {
+    e.preventDefault(); const v = $("memoIn").value.trim(); if (!v) return;
+    if (VS.data.looksSecret(v)) { $("memoIn").value = ""; $("memoIn").placeholder = "비밀번호·열쇠처럼 보여서 저장 안 했어"; return; }
+    VS.data.memoAdd(v); $("memoIn").value = ""; renderMemo();
+  });
+  applyPrefs(); renderMemo();
   const hist = [];
   function ask(text, source) {
     lastText = text; $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("replyMeta").textContent = ""; $("draft").hidden = true;
-    VS.brain.handle({ v: 1, text, source: source || "text", history: hist }).then(r => setTimeout(() => {
+    // 묻는 순간 요약을 새로 읽는다(GitHub 호출은 서버가 15초에 1번으로 묶음). 2.5초 안에 못 읽으면 지금 값으로 답한다.
+    Promise.race([VS.data.loadLocal(true), new Promise(ok => setTimeout(ok, 2500))]).catch(() => {}).then(L => { if (L && L.changed) { renderLocal(); checkNew(); } return VS.brain.handle({ v: 1, text, source: source || "text", history: hist }); }).then(r => setTimeout(() => {
+      applyAct(r.act);
       hist.push({ role: "user", text }, { role: "bot", text: r.text }); if (hist.length > 8) hist.splice(0, hist.length - 8);
       showResponse(r);
       const bad = r.kind === "refuse" || r.kind === "error";
@@ -794,7 +930,7 @@ globalThis.VS = globalThis.VS || {};
   VS.ui = { render, renderLocal, openCards, setState, ask, getState: () => state };
   const demo = new URLSearchParams(location.search).get("demo"); if (demo && LABEL[demo]) setState(demo);
   render();
-  if (!globalThis.VS_PREVIEW_SAMPLE) { VS.data.load().then(render); const pull = () => VS.data.loadLocal().then(() => { renderLocal(); checkNew(); }); pull(); setInterval(pull, 60000); } else { VS.data.set(VS.data.SAMPLE); render(); }
+  if (!globalThis.VS_PREVIEW_SAMPLE) { VS.data.load().then(render); const pull = () => VS.data.loadLocal().then(L => { if (L && L.changed) { renderLocal(); checkNew(); } }); pull(); setInterval(pull, 30000); } else { VS.data.set(VS.data.SAMPLE); render(); }
 })();
 
 </script>

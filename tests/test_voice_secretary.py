@@ -23,8 +23,11 @@ class VoiceSecretaryTest(unittest.TestCase):
         self.assertIn('fetch("/api/ask?', HTML)
         self.assertIn('fetch("/api/state"', HTML)
         self.assertIn("127", HTML)
-        for bad in ("method:", "POST", "XMLHttpRequest", "WebSocket", "sendBeacon", "<script src", "<link", "@import", "localStorage", "document.cookie", "eval(", "new Function"):
-            self.assertNotIn(bad, HTML, bad)
+        # 메모·화면 설정은 이 PC 브라우저 저장소 한 곳(정해진 키 두 개)에만. 서버·네트워크로 나가는 길과 섞이지 않는다.
+        self.assertEqual(HTML.count("localStorage"), 1)
+        self.assertIn('["vs_memo_v1", "vs_prefs_v1"]', HTML)
+        for bad in ("method:", "POST", "XMLHttpRequest", "WebSocket", "sendBeacon", "<script src", "<link", "@import", "document.cookie", "eval(", "new Function"):
+            self.assertFalse(bad in HTML, "금지 문자열: " + bad)
 
     def test_no_invented_values_on_failure(self):
         self.assertNotIn("SNAP.", HTML)
@@ -84,10 +87,10 @@ class VoiceSecretaryTest(unittest.TestCase):
             subprocess.run(["python3", str(D / "make_zip.py"), str(out)], check=True, capture_output=True)
             z = zipfile.ZipFile(out)
             names = sorted(z.namelist())
-            self.assertEqual(names, sorted(["cheonchuk/READ_ME_읽어보기.txt", "cheonchuk/brain_cc.py", "cheonchuk/index.html", "cheonchuk/local_server.py", "cheonchuk/VERSION.txt", "cheonchuk/start.bat", "cheonchuk/start_brain.bat"]))
+            self.assertEqual(names, sorted(["cheonchuk/READ_ME_읽어보기.txt", "cheonchuk/brain_cc.py", "cheonchuk/index.html", "cheonchuk/local_server.py", "cheonchuk/VERSION.txt", "cheonchuk/start.bat", "cheonchuk/start_brain.bat", "cheonchuk/start_brain_fast.bat"]))
             ver = z.read("cheonchuk/VERSION.txt").decode().strip()
             self.assertRegex(ver, r"^v\d+$")
-            for b in ("start.bat", "start_brain.bat"):
+            for b in ("start.bat", "start_brain.bat", "start_brain_fast.bat"):
                 self.assertIn("[VERSION " + ver + "]", z.read("cheonchuk/" + b).decode("utf-8"))
 
     def test_never_claims_zero_cards(self):
@@ -134,6 +137,25 @@ class VoiceSecretaryTest(unittest.TestCase):
         self.assertEqual(out["날씨"][0], "answer")  # 모르는 말은 거절이 아니라 가장 가까운 안내
         self.assertFalse(out["badKind"])
         self.assertFalse(out["executed"])
+
+
+class BrainModelArgTest(unittest.TestCase):
+    def test_model_only_from_allowlist(self):
+        import importlib.util, os
+        from pathlib import Path
+        spec = importlib.util.spec_from_file_location("bc2", str(Path(__file__).resolve().parents[1] / "prototype/voice_secretary/local/brain_cc.py"))
+        bc = importlib.util.module_from_spec(spec); spec.loader.exec_module(bc)
+        old = os.environ.get("VS_BRAIN_MODEL")
+        try:
+            os.environ.pop("VS_BRAIN_MODEL", None)
+            self.assertNotIn("--model", bc.build_args("x", "s", "t"))
+            os.environ["VS_BRAIN_MODEL"] = "haiku"
+            self.assertEqual(bc.build_args("x", "s", "t")[-2:], ["--model", "haiku"])
+            os.environ["VS_BRAIN_MODEL"] = "haiku --dangerously-skip-permissions"
+            self.assertNotIn("--model", bc.build_args("x", "s", "t"))
+        finally:
+            if old is None: os.environ.pop("VS_BRAIN_MODEL", None)
+            else: os.environ["VS_BRAIN_MODEL"] = old
 
 
 class BrainFindNpmTest(unittest.TestCase):
@@ -327,7 +349,7 @@ class OneScreenFrontTest(unittest.TestCase):
 
     def test_public_page_has_no_private_repo_or_write_paths(self):
         for bad in ("ai-hq-inbox", "issues/new", "orderNew\": \"", "progress.json"):
-            self.assertNotIn(bad, HTML, bad)  # 공개 페이지 본문엔 비공개 보관함 이름·경로가 없다(서버가 링크를 내려 줌)
+            self.assertFalse(bad in HTML, "금지 문자열: " + bad)  # 공개 페이지 본문엔 비공개 보관함 이름·경로가 없다(서버가 링크를 내려 줌)
         self.assertIn("본사에 보내기", HTML)
         self.assertIn("GitHub에서 확정", HTML)
         self.assertIn("대시보드 열기", HTML)

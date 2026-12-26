@@ -29,7 +29,8 @@ GH_PATH = GH_REPO + "/contents/status/progress.json"  # 고정 경로 하나
 LINKS = {"dashboard": "https://lsyzxc123-tech.github.io/ai-hq-dashboard/",  # 공개 대시보드(새 탭으로 열기만)
          "orderNew": "https://github.com/lsyzxc123-tech/ai-hq-inbox/issues/new"}  # 방법 A: 채워진 새 글 화면을 열기만(제출은 대표가 GitHub 에서)
 FILE_OK = re.compile(r"^reports/[A-Za-z0-9_.\-/]{1,120}\.(md|txt)$")
-TTL = 120
+TTL = 60
+FRESH_GAP = 15  # 질문할 때 새로 읽기 요청이 와도 GitHub 호출은 15초에 1번까지
 TOKEN = secrets.token_hex(16)  # 이 서버를 켤 때마다 새로 만든다. 같은 출처 화면만 /api/state 로 받아 간다.
 try:  # 머리(Claude Code) 어댑터는 승인 전이라 zip 에 없다. 없으면 규칙 답만 쓴다.
     import brain_cc
@@ -151,10 +152,13 @@ def compute():
     return out
 
 
-def state():
+def state(fresh=False):
+    need = False
     with _lock:
         if _cache["v"] is None:
             _cache["v"], _cache["t"] = compute(), time.time()
+        elif fresh and time.time() - _cache["t"] > FRESH_GAP and not _cache.get("busy"):
+            _cache["busy"], need = True, True
         elif time.time() - _cache["t"] > TTL and not _cache.get("busy"):
             _cache["busy"] = True
             def bg():
@@ -162,6 +166,11 @@ def state():
                 with _lock:
                     _cache["v"], _cache["t"], _cache["busy"] = v, time.time(), False
             threading.Thread(target=bg, daemon=True).start()
+    if need:
+        v = compute()
+        with _lock:
+            _cache["v"], _cache["t"], _cache["busy"] = v, time.time(), False
+    with _lock:
         return _cache["v"]
 
 
@@ -191,7 +200,7 @@ class H(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             return self._send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
         if path == "/api/state":
-            st = dict(state())
+            st = dict(state(fresh="fresh=1" in self.path))
             st["brain"] = bool(brain_cc and brain_cc.available())
             st["askToken"] = TOKEN
             st["links"] = LINKS

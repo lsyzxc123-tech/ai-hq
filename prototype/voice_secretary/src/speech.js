@@ -11,10 +11,12 @@ globalThis.VS = globalThis.VS || {};
     return speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith("ko") && v.localService)[0] || null;
   }
   // 읽기: 시작·끝 콜백만. 목소리가 없으면 글자 길이로 시간을 흉내 내 입 모양만 움직인다.
+  const RATE = { slow: .85, m: 1.05, fast: 1.3 }; let rateKey = "m";
+  const setRate = k => { if (RATE[k]) rateKey = k; };
   function speak(text, onStart, onEnd) {
     const v = pickVoice();
     if (!v) { onStart(); setTimeout(onEnd, Math.min(6000, 900 + text.length * 70)); return; }
-    const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = "ko-KR"; u.rate = 1.05;
+    const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = "ko-KR"; u.rate = RATE[rateKey];
     u.onstart = onStart; u.onend = u.onerror = onEnd;
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }
@@ -38,5 +40,5 @@ globalThis.VS = globalThis.VS || {};
     const r = rec; let txt = ""; try { txt = r._get(); r.onend = null; r.stop(); } catch (_) {}
     h.onDone(txt);
   }
-  VS.speech = { supported: !!SR, speak, cancelSpeak, startListen, stopListen, isHolding: () => holding };
+  VS.speech = { supported: !!SR, setRate, speak, cancelSpeak, startListen, stopListen, isHolding: () => holding };
 })();

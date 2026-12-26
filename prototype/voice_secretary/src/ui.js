@@ -174,10 +174,49 @@ globalThis.VS = globalThis.VS || {};
     const upd = () => { const t = $("orderText").value.trim(); $("orderGo").href = lk.orderNew + "?labels=hq-order&title=" + encodeURIComponent("[지시] " + t.split("\n")[0].slice(0, 60)) + "&body=" + encodeURIComponent(t); };
     $("orderText").addEventListener("input", upd); upd();
   }
+
+  // ── 메모·화면 설정 (이 PC 브라우저에만 저장) ──
+  const ZOOM = { s: .9, m: 1, l: 1.15, xl: 1.3 };
+  function applyPrefs() {
+    const p = VS.data.prefs();
+    document.body.style.zoom = ZOOM[p.zoom]; VS.speech.setRate(p.rate);
+    VS.data.PANELS.forEach(id => { const el = $(id); if (el) el.classList.toggle("pref-hide", p.hidden.includes(id)); });
+  }
+  function renderMemo() {
+    const box = $("memoBody"), l = VS.data.memoList(); box.textContent = "";
+    if (!l.length) { const d = document.createElement("div"); d.className = "mempty"; d.textContent = "메모가 없어."; box.appendChild(d); return; }
+    l.forEach((m, i) => {
+      const row = document.createElement("div"); row.className = "mi" + (m.done ? " done" : "");
+      const sp = document.createElement("span"); sp.textContent = m.text;
+      const b1 = document.createElement("button"); b1.type = "button"; b1.textContent = m.done ? "되돌리기" : "완료"; b1.onclick = () => { VS.data.memoDone(i); renderMemo(); };
+      const b2 = document.createElement("button"); b2.type = "button"; b2.textContent = "지우기"; b2.onclick = () => { VS.data.memoDel(i); renderMemo(); };
+      row.append(sp, b1, b2); box.appendChild(row);
+    });
+  }
+  function applyAct(a) {
+    if (!a) return;
+    if (a.type === "memo") { if (a.op === "add") VS.data.memoAdd(a.text); else if (a.op === "done") VS.data.memoDone(a.i); else if (a.op === "del") VS.data.memoDel(a.i); renderMemo(); }
+    if (a.type === "ui") {
+      const p = VS.data.prefs();
+      if (a.op === "zoom" && ZOOM[a.val]) p.zoom = a.val;
+      if (a.op === "rate" && ["slow", "m", "fast"].includes(a.val)) p.rate = a.val;
+      if (a.op === "hide" && VS.data.PANELS.includes(a.val) && !p.hidden.includes(a.val)) p.hidden.push(a.val);
+      if (a.op === "show") p.hidden = p.hidden.filter(x => x !== a.val);
+      VS.data.prefSet(p); applyPrefs();
+    }
+  }
+  $("memoForm").addEventListener("submit", e => {
+    e.preventDefault(); const v = $("memoIn").value.trim(); if (!v) return;
+    if (VS.data.looksSecret(v)) { $("memoIn").value = ""; $("memoIn").placeholder = "비밀번호·열쇠처럼 보여서 저장 안 했어"; return; }
+    VS.data.memoAdd(v); $("memoIn").value = ""; renderMemo();
+  });
+  applyPrefs(); renderMemo();
   const hist = [];
   function ask(text, source) {
     lastText = text; $("q").value = text; setState("thinking"); $("reply").classList.remove("empty"); $("reply").textContent = "…"; $("replyMeta").textContent = ""; $("draft").hidden = true;
-    VS.brain.handle({ v: 1, text, source: source || "text", history: hist }).then(r => setTimeout(() => {
+    // 묻는 순간 요약을 새로 읽는다(GitHub 호출은 서버가 15초에 1번으로 묶음). 2.5초 안에 못 읽으면 지금 값으로 답한다.
+    Promise.race([VS.data.loadLocal(true), new Promise(ok => setTimeout(ok, 2500))]).catch(() => {}).then(L => { if (L && L.changed) { renderLocal(); checkNew(); } return VS.brain.handle({ v: 1, text, source: source || "text", history: hist }); }).then(r => setTimeout(() => {
+      applyAct(r.act);
       hist.push({ role: "user", text }, { role: "bot", text: r.text }); if (hist.length > 8) hist.splice(0, hist.length - 8);
       showResponse(r);
       const bad = r.kind === "refuse" || r.kind === "error";
@@ -229,5 +268,5 @@ globalThis.VS = globalThis.VS || {};
   VS.ui = { render, renderLocal, openCards, setState, ask, getState: () => state };
   const demo = new URLSearchParams(location.search).get("demo"); if (demo && LABEL[demo]) setState(demo);
   render();
-  if (!globalThis.VS_PREVIEW_SAMPLE) { VS.data.load().then(render); const pull = () => VS.data.loadLocal().then(() => { renderLocal(); checkNew(); }); pull(); setInterval(pull, 60000); } else { VS.data.set(VS.data.SAMPLE); render(); }
+  if (!globalThis.VS_PREVIEW_SAMPLE) { VS.data.load().then(render); const pull = () => VS.data.loadLocal().then(L => { if (L && L.changed) { renderLocal(); checkNew(); } }); pull(); setInterval(pull, 30000); } else { VS.data.set(VS.data.SAMPLE); render(); }
 })();

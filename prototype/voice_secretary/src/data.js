@@ -32,13 +32,15 @@ globalThis.VS = globalThis.VS || {};
     return D;
   }
   // 로컬 모드: 대표 PC 의 local_server.py 가 준 /api/state (같은 주소에서만). 파일로 열었거나 서버가 없으면 null.
-  let L = null;
-  async function loadLocal() {
+  let L = null, Lsig = "";
+  async function loadLocal(fresh) {
     if (!/^https?:$/.test(location.protocol) || !/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return null;
     try {
-      const r = await fetch("/api/state", { cache: "no-store" }); const j = await r.json();
+      const r = await fetch("/api/state" + (fresh ? "?fresh=1" : ""), { cache: "no-store" }); const j = await r.json();
       L = j && j.source === "local" ? j : { gh: "error", progress: null, progressErr: "read_failed", generatedAt: Date.now() };
     } catch (e) { L = { gh: "error", progress: null, progressErr: "no_server", generatedAt: Date.now() }; }
+    const sig = JSON.stringify([L.progress, L.brain, L.brainWhy, L.gh, L.progressErr, L.links]);
+    L.changed = sig !== Lsig; Lsig = sig;  // 바뀐 게 없으면 화면을 다시 그리지 않는다
     return L;
   }
   const progressAgeMin = () => L && L.progress && Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T")) ? Math.max(0, Math.round((Date.now() - Date.parse(L.progress.asOf.replace(" KST", "+09:00").replace(" ", "T"))) / 60000)) : null;
@@ -75,7 +77,23 @@ globalThis.VS = globalThis.VS || {};
     if (!r.ok) throw new Error("brain " + r.status);
     return r.json();
   }
+  // ── 이 PC 브라우저에만 저장하는 메모·화면 설정. 서버·GitHub 로 안 나간다. 정해진 키 두 개만. ──
+  const ST = (() => { try { return globalThis.localStorage; } catch (e) { return null; } })();
+  const KEYS = ["vs_memo_v1", "vs_prefs_v1"];
+  const rd = (k, d) => { try { return KEYS.includes(k) && ST ? (JSON.parse(ST.getItem(k)) || d) : d; } catch (e) { return d; } };
+  const wr = (k, v) => { try { if (KEYS.includes(k) && ST) ST.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장 못 해도 화면은 돌아가게 */ } };
+  const SECRETISH = /(비밀번호|비번|패스워드|password|passwd|토큰|token|api[_-]?key|secret|ghp_|github_pat_|sk-[A-Za-z0-9]|[A-Za-z0-9+\/_-]{32,}|\d{6,})/i;
+  const memoList = () => (rd("vs_memo_v1", []) || []).filter(m => m && typeof m.text === "string").slice(0, 50);
+  const memoSave = l => wr("vs_memo_v1", l.slice(0, 50));
+  const memoAdd = t => { const l = memoList(); l.push({ text: String(t).slice(0, 200), done: false, at: Date.now() }); memoSave(l); };
+  const memoDone = i => { const l = memoList(); if (l[i]) { l[i].done = !l[i].done; memoSave(l); } };
+  const memoDel = i => { const l = memoList(); l.splice(i, 1); memoSave(l); };
+  const PREF_DEF = { zoom: "m", hidden: [], rate: "m" };
+  const prefs = () => { const p = rd("vs_prefs_v1", {}) || {}; return { zoom: ["s", "m", "l", "xl"].includes(p.zoom) ? p.zoom : "m", hidden: Array.isArray(p.hidden) ? p.hidden.filter(x => PANELS.includes(x)) : [], rate: ["slow", "m", "fast"].includes(p.rate) ? p.rate : "m" }; };
+  const PANELS = ["sumHud", "resHud", "jobsHud", "memoHud", "lightsHud", "apprHud"];
+  const prefSet = p => wr("vs_prefs_v1", p);
   VS.data = {
+    memoList, memoAdd, memoDone, memoDel, looksSecret: t => SECRETISH.test(String(t)), prefs, prefSet, PANELS, sig: () => Lsig,
     brainOn, brainWhy, askBrain, links, fetchFile,
     plain, unparen, ya,
     kst, approvals,
