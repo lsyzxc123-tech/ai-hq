@@ -87,10 +87,41 @@ def tool_of(kind):
     return "alert_proof" if kind == ALERT_KIND else "c2_host"
 
 
+_ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
+
+
+def _utc_now():
+    import datetime
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+ALERT_NOW = _utc_now   # replaceable in tests
+
+
+def _iso(s):
+    import datetime
+    if not isinstance(s, str) or not _ISO.fullmatch(s):
+        raise ValueError("time")
+    return datetime.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+
+
+def _sibling(f, name):
+    """Bytes of a file stored beside the result: plain name only, resolved parent must be the result's folder (no symlink escape)."""
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        raise ValueError("name")
+    g = f.parent / name
+    if g.resolve().parent != f.parent.resolve():
+        raise ValueError("escape")
+    return g.read_bytes()
+
+
 def alert_provenance(f, res, commit):
     """kind alert only: the collector's own claim is not trusted. The preserved raw runs/jobs files (beside the result,
     same sha256), the baseline at the verified commit and the observation time must reproduce the checks and the
-    selected runs exactly. Any missing or different piece -> False."""
+    selected runs exactly. The evidence also expires (baseline evidence_ttl_hours after observation; a future or broken
+    time is refused) and needs the online comparison receipt: a fresh public-API fetch of the selected runs and the drill
+    jobs that matches the preserved raw data field by field. Any missing or different piece -> False."""
     try:
         import importlib.util
         spec = importlib.util.spec_from_file_location("alert_proof", ROOT / "tools" / "alert_proof.py")
@@ -103,16 +134,41 @@ def alert_provenance(f, res, commit):
         base, base_sha = ALERT_BASELINE_AT(commit)
         if base_sha != p["baseline_sha256"] or (p.get("repo"), p.get("workflow_path")) != (base["repo"], base["workflow_path"]):
             return False
+        now, obs = ALERT_NOW(), _iso(p["observed_at"])
+        ttl = base.get("evidence_ttl_hours")
+        if not isinstance(ttl, int) or isinstance(ttl, bool) or ttl <= 0 or obs > now or (now - obs).total_seconds() > ttl * 3600:
+            return False                      # future/broken time, or expired: freshness is not the 90-day signature lifetime
         raws = []
         for name, want in ((p["runs_file"], p["runs_sha256"]), (p["jobs_file"], p["jobs_sha256"])):
-            if "/" in name or "\\" in name or name.startswith("."):
-                return False
-            raw = (f.parent / name).read_bytes()
+            raw = _sibling(f, name)
             if hashlib.sha256(raw).hexdigest() != want:
                 return False
             raws.append(raw)
         checks, sel = ap.evaluate(json.loads(raws[0]), json.loads(raws[1]), res.get("drill_run"), base, p["observed_at"])
-        return checks == res.get("checks") and sel == p.get("selected_runs")
+        if checks != res.get("checks") or sel != p.get("selected_runs"):
+            return False
+        on = p.get("online")                  # online comparison done at collect time, re-verified here from the stored copies
+        if not isinstance(on, dict) or not all(isinstance(on.get(k), str) for k in ("file", "sha256", "compared_at")):
+            return False
+        rraw = _sibling(f, on["file"])
+        if hashlib.sha256(rraw).hexdigest() != on["sha256"]:
+            return False
+        rc = json.loads(rraw)
+        stem = on["file"][:-len(ap.ON_RECEIPT)] if on["file"].endswith(ap.ON_RECEIPT) else None
+        if not stem or not isinstance(rc, dict) or rc.get("kind") != "alert_online" or rc.get("status") != "PASS" or rc.get("mismatches") \
+                or rc.get("compared_at") != on["compared_at"] or (rc.get("repo"), rc.get("workflow_path")) != (base["repo"], base["workflow_path"]) \
+                or rc.get("runs_sha256") != p["runs_sha256"] or rc.get("jobs_sha256") != p["jobs_sha256"]:
+            return False
+        cmp_at = _iso(rc["compared_at"])
+        if cmp_at > obs or (obs - cmp_at).total_seconds() > 3600:      # compared just before the result was made, never after
+            return False
+        fr, fj = _sibling(f, stem + ap.ON_RUNS), _sibling(f, stem + ap.ON_JOBS)
+        if hashlib.sha256(fr).hexdigest() != rc.get("fetched_runs_sha256") or hashlib.sha256(fj).hexdigest() != rc.get("fetched_jobs_sha256"):
+            return False
+        ids = [x.get("id") for x in sel]
+        if not ids or sorted(map(str, rc.get("checked_run_ids", []))) != sorted(map(str, ids)):
+            return False
+        return ap.compare_online(raws[0], raws[1], fr, fj, ids, res.get("drill_run"), base) == []   # recomputed, not trusted
     except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, RecursionError):
         return False
 

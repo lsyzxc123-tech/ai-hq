@@ -11,6 +11,8 @@
 한계(limits)는 결과 파일에 항상 적는다: 이 경로는 GitHub 작업 실패만 다루고, A1 서버 경보는 다루지 않는다.
 네트워크·비밀값 없음: 입력은 `gh api` 로 받아 둔 공개 JSON 파일 (실행 목록, 훈련 실행의 작업 목록).
 
+온라인 대조(verify-online 단계가 collect 안에 들어 있음, 명령 한 줄): 받아 둔 원자료의 핵심 필드(저장소·워크플로·head·이벤트·결론·시각·계정)를
+공개 GitHub API(로그인 없이 읽힘)에서 지금 다시 받은 값과 대조한다. 못 받으면 NOT_RUN(종료 3, 파일 안 만듦), 다르면 FAIL(종료 1). 결과·대조 영수증은 gates.py 가 다시 검증한다.
   python tools/alert_proof.py collect --runs R.json --jobs J.json --drill-run ID --commit SHA --out FILE
   python tools/alert_proof.py record --result ai-hq-inbox/<경로> --env-name NAME --gate G --covers V7
 """
@@ -54,8 +56,9 @@ def load_baseline(commit):
     """The versioned baseline at the tool's own commit (never a CLI value): owner, counts and limits are fixed there."""
     b = json.loads(_git(commit, BASELINE))
     ok = isinstance(b, dict) and all(k in b for k in ("repo", "workflow_path", "owner_login", "owner_id", "min_runs",
-                                                        "max_gap_hours", "max_age_hours", "effective_at"))
-    if not ok or not isinstance(b["owner_id"], int) or not isinstance(b["min_runs"], int):
+                                                        "max_gap_hours", "max_age_hours", "effective_at", "evidence_ttl_hours"))
+    if not ok or not isinstance(b["owner_id"], int) or not isinstance(b["min_runs"], int) \
+            or not isinstance(b["evidence_ttl_hours"], int) or isinstance(b["evidence_ttl_hours"], bool) or b["evidence_ttl_hours"] <= 0:
         raise ValueError("bad baseline")
     return b, hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest()
 
@@ -120,21 +123,103 @@ def evaluate(runs, jobs, drill_run, base, observed_at):
             chk("drill_failed", drill, "훈련 실행이 일부러 실패로 끝남(작업 목록이 이 실행의 것)" if drill else "훈련 실행 조건 불충분 또는 작업 목록이 이 실행의 것이 아님")], sel
 
 
-RAW_RUNS, RAW_JOBS = ".runs.json", ".jobs.json"      # 원자료는 결과 파일 옆에 <결과 이름>.runs.json / .jobs.json 으로 보존
+RAW_RUNS, RAW_JOBS = ".runs.json", ".jobs.json"
+ON_RECEIPT, ON_RUNS, ON_JOBS = ".online.json", ".online.runs.json", ".online.jobs.json"
+SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
+RUN_KEYS = ("id", "path", "head_sha", "event", "conclusion", "status", "created_at")      # 원자료는 결과 파일 옆에 <결과 이름>.runs.json / .jobs.json 으로 보존
 
 
-def collect(runs_raw, jobs_raw, drill_run, commit, observed_at=None, stem="alert"):
+class OnlineUnavailable(Exception):
+    """Network/API problem while re-fetching: the check did not run (NOT_RUN), it is neither a pass nor a fail."""
+
+
+def _http_fetch(url):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "hq-alert-proof"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.read()
+    except Exception as e:           # 네트워크·한도·서버 오류 전부 '못 했음'
+        raise OnlineUnavailable(type(e).__name__)
+
+
+FETCH = _http_fetch    # replaceable in tests
+
+
+def _run_view(r):
+    return {**{k: r.get(k) for k in RUN_KEYS}, "repo": (r.get("repository") or {}).get("full_name"),
+            "actor_login": (r.get("actor") or {}).get("login"), "actor_id": (r.get("actor") or {}).get("id")}
+
+
+def _job_view(j):
+    return {"id": j.get("id"), "run_id": j.get("run_id"), "status": j.get("status"), "conclusion": j.get("conclusion"),
+            "steps": [[x.get("name"), x.get("conclusion")] for x in (j.get("steps") or []) if isinstance(x, dict)]}
+
+
+def compare_online(runs_raw, jobs_raw, f_runs_raw, f_jobs_raw, run_ids, drill_run, base):
+    """Mismatch list between the preserved raw data and a fresh fetch, for the selected runs and the drill jobs. Empty = same."""
+    bad = []
+    try:
+        mine = {r.get("id"): r for r in json.loads(runs_raw).get("workflow_runs", []) if isinstance(r, dict)}
+        fresh = {r.get("id"): r for r in json.loads(f_runs_raw).get("workflow_runs", []) if isinstance(r, dict)}
+        for rid in sorted(set(run_ids), key=str):
+            if rid not in mine or rid not in fresh:
+                bad.append("run %s 없음(보존 %s·재조회 %s)" % (rid, rid in mine, rid in fresh)); continue
+            a, b = _run_view(mine[rid]), _run_view(fresh[rid])
+            if a["repo"] != base["repo"] or b["repo"] != base["repo"] or a["path"] != base["workflow_path"]:
+                bad.append("run %s 저장소·워크플로 불일치" % rid)
+            bad += ["run %s 필드 %s 다름" % (rid, k) for k in a if a[k] != b[k]]
+        ja = sorted((_job_view(j) for j in json.loads(jobs_raw).get("jobs", []) if isinstance(j, dict)), key=lambda x: str(x["id"]))
+        jb = sorted((_job_view(j) for j in json.loads(f_jobs_raw).get("jobs", []) if isinstance(j, dict)), key=lambda x: str(x["id"]))
+        if not ja or ja != jb or any(j["run_id"] != drill_run for j in jb):
+            bad.append("훈련 실행 작업 목록 다름")
+    except (ValueError, TypeError, AttributeError):
+        bad.append("원자료를 읽지 못함")
+    return bad
+
+
+def verify_online(runs_raw, jobs_raw, drill_run, base, now=None, fetch=None):
+    """-> (receipt dict, fetched runs bytes, fetched jobs bytes). Raises OnlineUnavailable when the API cannot be reached."""
+    fetch = fetch or FETCH
+    now = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    wf = base["workflow_path"].rsplit("/", 1)[-1]
+    urls, items = [], []
+    for page in (1, 2, 3):
+        u = "https://api.github.com/repos/%s/actions/workflows/%s/runs?per_page=100&page=%d" % (base["repo"], wf, page)
+        urls.append(u); part = json.loads(fetch(u)).get("workflow_runs", [])
+        items += part
+        if len(part) < 100: break
+    f_runs = (json.dumps({"workflow_runs": items}, sort_keys=True) + "\n").encode()
+    ju = "https://api.github.com/repos/%s/actions/runs/%d/jobs?per_page=100" % (base["repo"], drill_run)
+    urls.append(ju); f_jobs = fetch(ju)
+    _, sel = evaluate(json.loads(runs_raw), json.loads(jobs_raw), drill_run, base, now)
+    ids = [x["id"] for x in sel]
+    bad = compare_online(runs_raw, jobs_raw, f_runs, f_jobs, ids, drill_run, base)
+    return {"kind": "alert_online", "status": "PASS" if not bad and ids else "FAIL", "compared_at": now, "repo": base["repo"],
+            "workflow_path": base["workflow_path"], "endpoints": urls, "checked_run_ids": ids, "mismatches": bad,
+            "runs_sha256": hashlib.sha256(runs_raw).hexdigest(), "jobs_sha256": hashlib.sha256(jobs_raw).hexdigest(),
+            "fetched_runs_sha256": hashlib.sha256(f_runs).hexdigest(), "fetched_jobs_sha256": hashlib.sha256(f_jobs).hexdigest()}, f_runs, f_jobs
+
+
+def collect(runs_raw, jobs_raw, drill_run, commit, observed_at=None, stem="alert", receipt_raw=None):
     """Raw bytes of the two API files are kept by digest; observed_at is the tool's own clock (UTC), never a CLI value."""
     observed_at = observed_at or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     base, base_sha = load_baseline(commit)
     checks, sel = evaluate(json.loads(runs_raw), json.loads(jobs_raw), drill_run, base, observed_at)
+    prov_extra = {}
+    if receipt_raw is not None:
+        rc = json.loads(receipt_raw)
+        if rc.get("status") != "PASS" or rc.get("runs_sha256") != hashlib.sha256(runs_raw).hexdigest() \
+                or rc.get("jobs_sha256") != hashlib.sha256(jobs_raw).hexdigest():
+            raise ValueError("online receipt does not match")
+        prov_extra = {"online": {"file": stem + ON_RECEIPT, "sha256": hashlib.sha256(receipt_raw).hexdigest(), "compared_at": rc["compared_at"]}}
     return {"tool": TOOL, "version": VERSION, "kind": "alert", "commit": commit, "env": "github-actions-hq",
             "fingerprint": workflow_fingerprint(commit), "drill_run": drill_run, "checks": checks,
             "result": "PASS" if all(c["result"] == "PASS" for c in checks) else "FAIL",
             "provenance": {"repo": base["repo"], "workflow_path": base["workflow_path"], "baseline_sha256": base_sha,
                            "runs_file": stem + RAW_RUNS, "jobs_file": stem + RAW_JOBS,
                            "runs_sha256": hashlib.sha256(runs_raw).hexdigest(), "jobs_sha256": hashlib.sha256(jobs_raw).hexdigest(),
-                           "observed_at": observed_at, "selected_runs": sel},
+                           "observed_at": observed_at, "selected_runs": sel, **prov_extra},
             "human_receipt": "attest_signature", "limits": list(LIMITS), "tool_sha": tool_sha()}
 
 
@@ -183,15 +268,30 @@ def main(argv=None):
         if out.exists():
             sys.exit("결과 파일은 새 파일로 (--out)")
         rr, jr = Path(a.runs).read_bytes(), Path(a.jobs).read_bytes()
-        obj = collect(rr, jr, a.drill_run, a.commit, stem=out.stem)
+        if not SAFE_NAME.fullmatch(out.stem):
+            sys.exit("결과 이름은 영문·숫자·.-_ 만")
+        sfxs = (RAW_RUNS, RAW_JOBS, ON_RECEIPT, ON_RUNS, ON_JOBS)
+        if any(out.with_name(out.stem + x).exists() for x in sfxs):
+            sys.exit("원자료·대조 사본이 이미 있음")
+        base, _ = load_baseline(a.commit)
+        try:
+            receipt, f_runs, f_jobs = verify_online(rr, jr, a.drill_run, base)
+        except OnlineUnavailable as e:
+            print("NOT_RUN: 온라인 대조 못 함 (%s) — 파일을 만들지 않음, 잠시 뒤 다시" % e)
+            return 3
+        receipt_raw = (json.dumps(receipt, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode()
+        if receipt["status"] != "PASS":
+            print("FAIL: 온라인 대조 불일치 — 파일을 만들지 않음:", "; ".join(receipt["mismatches"]) or "선택한 실행 없음")
+            return 1
+        obj = collect(rr, jr, a.drill_run, a.commit, stem=out.stem, receipt_raw=receipt_raw)
         raw = (json.dumps(obj, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode()
-        for sfx in (RAW_RUNS, RAW_JOBS):
-            if out.with_name(out.stem + sfx).exists():
-                sys.exit("원자료 사본이 이미 있음")
-        out.with_name(out.stem + RAW_RUNS).write_bytes(rr)
-        out.with_name(out.stem + RAW_JOBS).write_bytes(jr)
-        out.write_bytes(raw)
-        print("alert %s sha256=%s" % (obj["result"], hashlib.sha256(raw).hexdigest()))
+        files = [(out.with_name(out.stem + RAW_RUNS), rr), (out.with_name(out.stem + RAW_JOBS), jr), (out.with_name(out.stem + ON_RECEIPT), receipt_raw),
+                 (out.with_name(out.stem + ON_RUNS), f_runs), (out.with_name(out.stem + ON_JOBS), f_jobs), (out, raw)]
+        for path, data in files:          # 임시 파일에 모두 쓴 뒤 한꺼번에 확정(중간 실패 시 일부만 남지 않게, 결과 파일은 마지막)
+            path.with_name(path.name + ".tmp").write_bytes(data)
+        for path, _ in files:
+            path.with_name(path.name + ".tmp").replace(path)
+        print("alert %s sha256=%s (온라인 대조 PASS)" % (obj["result"], hashlib.sha256(raw).hexdigest()))
         return 0 if obj["result"] == "PASS" else 1
     print(json.dumps({"gate": a.gate, "record": record(a.result, a.env_name, a.gate, a.covers)}, ensure_ascii=False, indent=1))
     return 0

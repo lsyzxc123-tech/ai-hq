@@ -21,8 +21,19 @@ ENVS = {"github-actions-hq": {"fingerprint": FP}}
 
 BASE = {"repo": "lsyzxc123-tech/ai-hq", "workflow_path": ".github/workflows/hq-watcher.yml", "owner_login": "owner1",
         "owner_id": 7, "min_runs": 6, "max_gap_hours": 14, "max_age_hours": 14,
-        "effective_at": "2026-12-25T00:00:00Z"}
+        "effective_at": "2026-12-25T00:00:00Z", "evidence_ttl_hours": 24}
 NOW = "2026-12-26T15:00:00Z"
+CMP = "2026-12-26T14:50:00Z"          # 온라인 대조 시각(관측 10분 전)
+
+
+def fake_fetch(runs=None, jobs_obj=None):
+    r = json.dumps(runs if runs is not None else good_runs()).encode()
+    j = json.dumps(jobs_obj if jobs_obj is not None else jobs()).encode()
+    return lambda url: r if "/runs?" in url else j
+
+
+def make_receipt(rr, jj, fetch=None, now=CMP):
+    return alert_proof.verify_online(rr, jj, 99, BASE, now, fetch or fake_fetch())
 
 
 def run(i, created, event="schedule", concl="success", actor="owner1", aid=7, path=BASE["workflow_path"], repo=BASE["repo"]):
@@ -128,21 +139,32 @@ class Gate(unittest.TestCase):
         self.inbox = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.inbox, True)
         self.attest = mock.Mock(return_value=True)
+        self.clock = alert_proof._t("2026-12-26T16:00:00Z")           # 관측 1시간 뒤
+        self.now = lambda: self.clock
         for p in (mock.patch.object(gates, "INBOX", self.inbox), mock.patch.object(gates, "TOOL_SHA_AT", lambda c, t="c2_host": t + "-" * 3),
                   mock.patch.object(gates, "ATTEST_CHECK", self.attest),
-                  mock.patch.object(gates, "ALERT_BASELINE_AT", lambda c: (BASE, "b" * 64))):
+                  mock.patch.object(gates, "ALERT_BASELINE_AT", lambda c: (BASE, "b" * 64)),
+                  mock.patch.object(gates, "ALERT_NOW", self.now)):
             p.start()
             self.addCleanup(p.stop)
 
-    def made(self, tamper=None, drop_prov=False, **kw):
+    def made(self, tamper=None, drop_prov=False, fetch=None, rc_over=None, no_online=False, store_runs=None, **kw):
         """결과 파일을 실제 수집기(collect)로 만들고 원자료를 옆에 보존한다. tamper(body) 로 결과만 고친다."""
         rr, jj = json.dumps(good_runs()).encode(), json.dumps(jobs()).encode()
         with mock.patch.object(alert_proof, "load_baseline", lambda c: (BASE, "b" * 64)), \
                 mock.patch.object(alert_proof, "workflow_fingerprint", lambda c: FP):
-            body = alert_proof.collect(rr, jj, 99, REAL["commit"], NOW, stem="a")
+            receipt, fr, fj = make_receipt(rr, jj, fetch)
+            receipt.update(rc_over or {})
+            rraw = (json.dumps(receipt, sort_keys=True) + "\n").encode()
+            body = alert_proof.collect(rr, jj, 99, REAL["commit"], NOW, stem="a", receipt_raw=rraw if not no_online else None) \
+                if receipt["status"] == "PASS" else alert_proof.collect(rr, jj, 99, REAL["commit"], NOW, stem="a")
         body["tool_sha"] = "alert_proof---"
         (self.inbox / "a.runs.json").write_bytes(rr)
         (self.inbox / "a.jobs.json").write_bytes(jj)
+        if not no_online:
+            (self.inbox / "a.online.json").write_bytes(rraw)
+            (self.inbox / "a.online.runs.json").write_bytes(store_runs if store_runs is not None else fr)
+            (self.inbox / "a.online.jobs.json").write_bytes(fj)
         body.update(kw)
         if drop_prov:
             body.pop("provenance")
@@ -208,6 +230,100 @@ class Gate(unittest.TestCase):
         g = ids["G-P8-ALERT"]
         self.assertEqual((g["accepts"], g["require"]), ({"alert": ["V7"]}, ["alert"]))
         self.assertFalse(gates.gate_view(g, NEVER, {})["met"]["real"])
+
+
+class FreshAndOnline(Gate):
+    """GPT r3: 기한(관측 뒤 24시간, 서명 90일과 별개)과 온라인 대조 영수증."""
+    def at(self, iso):
+        self.clock = alert_proof._t(iso)
+
+    def test_ttl_just_before_exact_and_after(self):
+        g = self.made()
+        for iso, want in (("2026-12-27T14:59:59Z", True), ("2026-12-27T15:00:00Z", True), ("2026-12-27T15:00:01Z", False)):
+            self.at(iso); self.assertEqual(self.met(g), want, iso)
+
+    def test_clock_going_back_or_future_observation_never_passes(self):
+        g = self.made()
+        self.at("2026-12-26T14:59:59Z"); self.assertFalse(self.met(g))          # 관측이 현재보다 미래
+        def broken(b): b["provenance"]["observed_at"] = "어제"
+        def missing(b): b["provenance"].pop("observed_at")
+        for f in (broken, missing): self.assertFalse(self.met(self.made(tamper=f)), f.__name__)
+
+    def test_missing_or_bad_ttl_in_baseline_refuses(self):
+        for bad in (None, 0, -5, True, "24"):
+            b = dict(BASE); b["evidence_ttl_hours"] = bad
+            if bad is None: b.pop("evidence_ttl_hours")
+            g = self.made()
+            with mock.patch.object(gates, "ALERT_BASELINE_AT", lambda c, b=b: (b, "b" * 64)):
+                self.assertFalse(self.met(g), repr(bad))
+
+    def test_without_online_receipt_no_pass(self):
+        self.assertFalse(self.met(self.made(no_online=True)))
+
+    def test_online_mismatch_blocks_before_a_result_exists(self):
+        r = good_runs(); r["workflow_runs"][0]["conclusion"] = "failure"
+        rec, _, _ = make_receipt(json.dumps(good_runs()).encode(), json.dumps(jobs()).encode(), fake_fetch(r))
+        self.assertEqual(rec["status"], "FAIL"); self.assertTrue(rec["mismatches"])
+
+    def test_every_compared_field_is_checked(self):
+        rr, jj = json.dumps(good_runs()).encode(), json.dumps(jobs()).encode()
+        for field, val in (("head_sha", "f" * 40), ("event", "push"), ("conclusion", "cancelled"), ("created_at", "2026-12-26T14:31:01Z"),
+                           ("status", "queued"), ("path", ".github/workflows/x.yml")):
+            r = good_runs(); r["workflow_runs"][5][field] = val
+            rec, _, _ = make_receipt(rr, jj, fake_fetch(r)); self.assertEqual(rec["status"], "FAIL", field)
+        r = good_runs(); r["workflow_runs"][5]["actor"] = {"login": "other", "id": 7}
+        self.assertEqual(make_receipt(rr, jj, fake_fetch(r))[0]["status"], "FAIL")
+        r = good_runs(); r["workflow_runs"][5]["repository"] = {"full_name": "x/y"}
+        self.assertEqual(make_receipt(rr, jj, fake_fetch(r))[0]["status"], "FAIL")
+        self.assertEqual(make_receipt(rr, jj, fake_fetch(jobs_obj=jobs(drill="success")))[0]["status"], "FAIL")
+
+    def test_stored_copies_are_recompared_and_hashed(self):
+        for name in ("a.online.runs.json", "a.online.jobs.json", "a.online.json"):
+            g = self.made(); (self.inbox / name).write_bytes((self.inbox / name).read_bytes() + b" ")
+            self.assertFalse(self.met(g), name)
+        g = self.made()                                     # 영수증이 거짓 PASS 를 주장해도 gate 가 원자료 대조를 다시 한다
+        r = good_runs(); r["workflow_runs"][2]["head_sha"] = "e" * 40
+        fr = json.dumps(r).encode(); (self.inbox / "a.online.runs.json").write_bytes(fr)
+        rc = json.loads((self.inbox / "a.online.json").read_text()); rc["fetched_runs_sha256"] = hashlib.sha256(fr).hexdigest()
+        self.assertFalse(self.met(self.made(rc_over={"fetched_runs_sha256": hashlib.sha256(fr).hexdigest()})))
+        self.assertFalse(self.met(self.made(rc_over={"checked_run_ids": [1]})))
+        self.assertFalse(self.met(self.made(rc_over={"mismatches": ["x"]})))
+
+    def test_gate_recompares_even_when_receipt_claims_pass(self):
+        r = good_runs(); r["workflow_runs"][2]["head_sha"] = "e" * 40
+        fr2 = json.dumps(r).encode()                # 저장된 재조회 사본이 원자료와 다르고, 영수증은 그 사본의 해시를 PASS 로 적음
+        self.assertFalse(self.met(self.made(store_runs=fr2, rc_over={"fetched_runs_sha256": hashlib.sha256(fr2).hexdigest()})))
+
+    def test_symlink_beside_result_is_refused(self):
+        g = self.made(); outside = self.inbox.parent / "outside.runs.json"
+        outside.write_bytes((self.inbox / "a.runs.json").read_bytes()); (self.inbox / "a.runs.json").unlink(); (self.inbox / "a.runs.json").symlink_to(outside)
+        self.addCleanup(lambda: outside.unlink() if outside.exists() else None)
+        self.assertFalse(self.met(g))
+
+    def test_compared_time_must_be_just_before_observation(self):
+        for cmp_at in ("2026-12-26T15:00:01Z", "2026-12-26T13:59:59Z"):
+            rr, jj = json.dumps(good_runs()).encode(), json.dumps(jobs()).encode()
+            with mock.patch.object(alert_proof, "load_baseline", lambda c: (BASE, "b" * 64)), mock.patch.object(alert_proof, "workflow_fingerprint", lambda c: FP):
+                g = self.made(rc_over={"compared_at": cmp_at}); self.assertFalse(self.met(g), cmp_at)
+
+    def test_online_check_not_run_is_not_a_pass_and_makes_no_files(self):
+        def down(url): raise alert_proof.OnlineUnavailable("URLError")
+        tmp = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "r.json").write_text(json.dumps(good_runs())); (tmp / "j.json").write_text(json.dumps(jobs()))
+        argv = ["collect", "--runs", str(tmp / "r.json"), "--jobs", str(tmp / "j.json"), "--drill-run", "99", "--commit", "d" * 40, "--out", str(tmp / "res.json")]
+        with mock.patch.object(alert_proof, "load_baseline", lambda c: (BASE, "b" * 64)), mock.patch.object(alert_proof, "workflow_fingerprint", lambda c: FP), \
+                mock.patch.object(alert_proof, "FETCH", down):
+            self.assertEqual(alert_proof.main(argv), 3)
+        self.assertEqual(sorted(x.name for x in tmp.iterdir()), ["j.json", "r.json"])
+        with mock.patch.object(alert_proof, "load_baseline", lambda c: (BASE, "b" * 64)), mock.patch.object(alert_proof, "workflow_fingerprint", lambda c: FP), \
+                mock.patch.object(alert_proof, "FETCH", fake_fetch()), mock.patch.object(alert_proof, "_now_utc", lambda: NOW, create=True):
+            rc = alert_proof.main(argv)
+        self.assertIn(rc, (0, 1)); self.assertTrue((tmp / "res.online.json").exists() and (tmp / "res.json").exists())
+        self.assertFalse(any(x.name.endswith(".tmp") for x in tmp.iterdir()))
+
+    def test_symlink_or_odd_names_refused(self):
+        def odd(b): b["provenance"]["online"]["file"] = "a/online.json"
+        self.assertFalse(self.met(self.made(tamper=odd)))
 
 
 class Record(unittest.TestCase):
