@@ -78,7 +78,7 @@ RESULT_SCOPE = {
 # tools/alert_proof.py (human receipt = the user's attest signature only); kept apart: RESULT_SCOPE mirrors c2_host.SCOPE
 ALERT_SCOPE = {"alert": ("baseline_window", "schedule_recent", "schedule_fresh", "schedule_owner", "drill_failed")}
 # tools/c3_exit_proof.py: the four C3-exit gates; every result carries baseline_window·params·rule, recomputed from the raw facts file kept beside it
-EXIT_SCOPE = {k: ("baseline_window", "params", "rule") for k in ("c3_evidence", "c3_blame", "c3_backoff", "c3_time")}
+EXIT_SCOPE = {k: ("baseline_window", "params", "decision", "rule") for k in ("c3_evidence", "c3_blame", "c3_backoff", "c3_time")}
 ALL_SCOPE = {**RESULT_SCOPE, **ALERT_SCOPE, **EXIT_SCOPE}
 # result generator: tool name -> its file; every kind other than "alert" comes from c2_host
 TOOL_FILE = {"c2_host": "tools/c2_host.py", "alert_proof": "tools/alert_proof.py", "c3_exit_proof": "tools/c3_exit_proof.py"}
@@ -186,6 +186,8 @@ def exit_provenance(f, res, commit):
         p = res.get("provenance")
         if not isinstance(p, dict) or any(not isinstance(p.get(k), str) for k in ("baseline_sha256", "facts_file", "facts_sha256")):
             return False
+        if not EXIT_COMMIT_OK(commit):                                       # 기준 커밋은 병합된 기준 가지의 계보 안에 있어야 함
+            return False
         base, base_sha = EXIT_BASELINE_AT(commit)
         if base_sha != p["baseline_sha256"] or res.get("criteria_version") != base["criteria_version"]:
             return False
@@ -195,8 +197,8 @@ def exit_provenance(f, res, commit):
         facts = json.loads(raw)
         if not isinstance(facts, dict) or facts.get("kind") != res.get("kind") or facts.get("env_fingerprint") != res.get("fingerprint"):
             return False
-        checks, status = ep.evaluate(res["kind"], facts, res.get("params"), base)
-        return status in ("PASS", "FAIL") and checks == res.get("checks") \
+        checks, status = ep.evaluate(res["kind"], facts, res.get("params"), base, ep.ledger_from_dir(INBOX / "decisions"))
+        return status in ("PASS", "FAIL") and checks == res.get("checks") and res.get("source") == facts.get("source") \
             and res.get("result") == ("PASS" if all(c["result"] == "PASS" for c in checks) else "FAIL")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, RecursionError):
         return False
@@ -211,6 +213,17 @@ def _exit_baseline_at(commit):
 
 
 EXIT_BASELINE_AT = _exit_baseline_at   # replaceable in tests
+
+
+def _exit_commit_ok(commit):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("c3_exit_proof", ROOT / "tools" / "c3_exit_proof.py")
+    ep = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ep)
+    return ep.commit_ok(commit)
+
+
+EXIT_COMMIT_OK = _exit_commit_ok   # replaceable in tests
 
 
 def _alert_baseline_at(commit):
