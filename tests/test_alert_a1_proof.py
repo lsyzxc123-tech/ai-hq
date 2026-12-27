@@ -16,7 +16,7 @@ import alert_proof  # noqa: E402
 import gates  # noqa: E402
 from test_hq_c2_gates import FP, NEVER, REAL, gate  # noqa: E402
 
-A1 = {"mode": "a1", "fail_prefix": "실패", "quiet_prefix": "장애 계속 중", "repo": "lsyzxc123-tech/ai-hq", "workflow_path": ".github/workflows/hq-a1-watch.yml", "owner_login": "owner1",
+A1 = {"mode": "a1", "fail_prefix": "실패", "quiet_prefix": "장애 계속 중", "branch": "main", "repo": "lsyzxc123-tech/ai-hq", "workflow_path": ".github/workflows/hq-a1-watch.yml", "owner_login": "owner1",
       "owner_id": 7, "min_runs": 6, "quiet_lead": 12, "max_gap_hours": 2, "max_age_hours": 12,
       "effective_at": "2026-12-28T00:00:00Z", "ok_step": "박동 확인", "drill_step": "실패 — 박동 오래됨", "evidence_ttl_hours": 24}
 NOW = "2026-12-29T03:00:00Z"
@@ -29,7 +29,8 @@ def run(i, minutes, event="schedule", concl="success", actor="owner1", aid=7, pa
     import datetime
     ts = (datetime.datetime(2026, 12, 29, 0, 0, tzinfo=datetime.timezone.utc) + datetime.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"id": i, "event": event, "status": "completed", "conclusion": concl, "created_at": ts, "head_sha": "a" * 40,
-            "path": path, "repository": {"full_name": repo}, "actor": {"login": actor, "id": aid}}
+            "path": path, "repository": {"full_name": repo}, "actor": {"login": actor, "id": aid},
+            "head_branch": "main", "run_attempt": 1}
 
 
 def good_runs(n=18):
@@ -129,6 +130,23 @@ class EvaluateA1(unittest.TestCase):
         self.assertEqual(ids(good_runs(), jobs(over={7: j}))["schedule_recent"], "FAIL")
         j = job_for(7); j["steps"][2]["conclusion"] = "success"
         self.assertEqual(ids(good_runs(), jobs(over={7: j}))["schedule_recent"], "FAIL")
+
+    def test_whitelist_unknown_success_step_is_not_normal(self):
+        """독립 검토: 억제 단계 이름이 원문 식으로 기록되거나 이름을 못 알아봐도(성공한 알 수 없는 단계) 정상으로 안 센다."""
+        for nm in ("${{ format('장애 계속 중(메일 줄임):{0}', steps.beat.outputs.class) }}", "muted-step", "Run something"):
+            j = job_for(7); j["steps"][3] = {"name": nm, "conclusion": "success"}
+            self.assertEqual(ids(good_runs(), jobs(over={7: j}))["schedule_recent"], "FAIL", nm)
+        j = job_for(7); j["steps"] = [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@abc", "conclusion": "success"}] + j["steps"] \
+            + [{"name": "Post Run actions/checkout@abc", "conclusion": "success"}, {"name": "Complete job", "conclusion": "success"}]
+        self.assertEqual(ids(good_runs(), jobs(over={7: j}))["schedule_recent"], "PASS")       # GitHub 가 붙이는 단계는 허용
+
+    def test_only_first_attempt_on_default_branch_counts(self):
+        for field, val in (("head_branch", "evil"), ("head_branch", None), ("run_attempt", 2), ("run_attempt", None)):
+            for rid in (3, DRILL):
+                g = good_runs()
+                next(r for r in g["workflow_runs"] if r["id"] == rid)[field] = val
+                e = ids(g, jobs(g["workflow_runs"]))
+                self.assertEqual(e["drill_failed" if rid == DRILL else "schedule_recent"], "FAIL", (field, val, rid))
 
     def test_jobs_of_other_runs_or_extra_runs_are_not_a_pass(self):
         g = good_runs()

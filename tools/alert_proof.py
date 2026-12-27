@@ -31,7 +31,7 @@ VERSION = 1
 WORKFLOW = ".github/workflows/hq-watcher.yml"
 BASELINE = "registry/alert_baseline.json"
 A1_BASELINE = "registry/alert_a1_baseline.json"     # kind alert_a1 (G-P8-ALERT-A1): the A1 server alert path, same machinery
-A1_KEYS = ("ok_step", "drill_step", "quiet_lead", "fail_prefix", "quiet_prefix")
+A1_KEYS = ("ok_step", "drill_step", "quiet_lead", "fail_prefix", "quiet_prefix", "branch")
 OK_STEP = "예약 작업 회차 기록 확인"
 DRILL_STEP = "알림 전달 훈련"
 LIMITS = ("이 경로는 GitHub 작업 실패 알림만 증명한다. A1 서버 경보는 이 증거에 포함되지 않는다 (별도 관문 G-P8-ALERT-A1).",
@@ -193,17 +193,23 @@ def evaluate_a1(runs, jobs, drill_run, base, observed_at):
             return False
         if any(n.startswith(base["quiet_prefix"]) and c != "skipped" for n, c in st):
             return False
-        return not any(n.startswith(base["fail_prefix"]) and c != "skipped" for n, c in st)
-    jobs_ok = bool(sched) and all(normal_job(r.get("id")) for r in sched)
+        if any(n.startswith(base["fail_prefix"]) and c != "skipped" for n, c in st):
+            return False
+        # 허용 목록: 성공한 단계는 박동 확인과 GitHub 가 붙이는 준비·정리·체크아웃 단계뿐. 그 밖의 이름(원문 식으로 기록된 억제 단계 포함)이 성공이면 정상으로 안 센다
+        return all(n.startswith(base["ok_step"]) or n in ("Set up job", "Complete job")
+                   or n.startswith("Run actions/checkout") or n.startswith("Post Run actions/checkout") for n, c in st if c != "skipped")
+    def on_main_first(r):      # 기본 가지에서 첫 시도로 돈 실행만(다른 가지의 변조 워크플로·재실행으로 초록이 된 실행 배제)
+        return r.get("head_branch") == base["branch"] and r.get("run_attempt") == 1
+    jobs_ok = bool(sched) and all(normal_job(r.get("id")) and on_main_first(r) for r in sched)
     if ok_sched and not jobs_ok:
-        ok_sched, note = False, "직전 실행 중 '정상'(박동 확인 성공·실패/장애 계속 중 단계 건너뜀)이 아닌 것이 있음(작업 목록 확인)"
+        ok_sched, note = False, "직전 실행 중 '정상'(기본 가지 첫 시도·박동 확인 성공·실패/장애 계속 중 단계 건너뜀·그 밖의 성공 단계 없음)이 아닌 것이 있음"
     elif ok_sched:
         note += ", 작업 목록으로 전부 정확한 정상 확인"
     dst = steps_of(drill_run)
     bound = bool(jl) and set(by_run) == {r.get("id") for r in sched} | {drill_run}
     okk = [c for n, c in dst if n.startswith(base["ok_step"])]
     drl = [c for n, c in dst if n.startswith(base["drill_step"])]
-    drill = bool(d) and bound and d.get("event") == "workflow_dispatch" and d.get("conclusion") == "failure" \
+    drill = bool(d) and bound and on_main_first(d) and d.get("event") == "workflow_dispatch" and d.get("conclusion") == "failure" \
         and (d.get("actor") or {}).get("login") == base["owner_login"] and (d.get("actor") or {}).get("id") == base["owner_id"] \
         and okk == ["success"] and drl == ["failure"]
     sel = [{"id": r.get("id"), "created_at": r.get("created_at"), "head_sha": r.get("head_sha"), "event": r.get("event"),
@@ -223,7 +229,7 @@ def evaluate_a1(runs, jobs, drill_run, base, observed_at):
 RAW_RUNS, RAW_JOBS = ".runs.json", ".jobs.json"
 ON_RECEIPT, ON_RUNS, ON_JOBS = ".online.json", ".online.runs.json", ".online.jobs.json"
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
-RUN_KEYS = ("id", "path", "head_sha", "event", "conclusion", "status", "created_at")      # 원자료는 결과 파일 옆에 <결과 이름>.runs.json / .jobs.json 으로 보존
+RUN_KEYS = ("id", "path", "head_sha", "event", "conclusion", "status", "created_at", "head_branch", "run_attempt")      # 원자료는 결과 파일 옆에 <결과 이름>.runs.json / .jobs.json 으로 보존
 
 
 class OnlineUnavailable(Exception):

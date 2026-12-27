@@ -14,5 +14,6 @@
  "drill_step": "실패 — 박동 오래됨",
  "fail_prefix": "실패",
  "quiet_prefix": "장애 계속 중",
+ "branch": "main",
  "evidence_ttl_hours": 24
 }
