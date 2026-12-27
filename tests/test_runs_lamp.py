@@ -4,7 +4,7 @@
 고친 점 = 그 기준에 걸렸어도 워크플로에 적힌 cron 의 다음 예정 회차가 아직 안 왔으면 빨강 대신 노랑 '쉬는 구간일 수 있음'.
           그 회차 뒤 평소 간격의 절반이 지나도 실행이 없으면 빨강.
 지키는 것 = (1) 알아채는 시각은 전과 같다: 새 기준이 초록이 아닌 때 = 옛 기준이 빨강인 때
-            (2) 다음 예정 회차가 이미 지난 멈춤은 빨강 시점도 전과 같다
+            (2) '다음 예정 회차 + 평소 간격의 절반'이 옛 기준 시각보다 앞인 멈춤은 빨강 시점도 전과 같다
             (3) cron 을 확실히 못 읽으면 옛 기준 그대로 빨강
 """
 import base64
@@ -67,6 +67,7 @@ PATTERNS = [
     ("하루 세 번 08시 뒤 멈춤", [at(d, h, 40) for d in (9, 10) for h in (2, 8, 14)] + [at(11, 2, 40), at(11, 8, 40)], WATCHER),
     ("하루 세 번 14시 뒤 멈춤", [at(d, h, 40) for d in (9, 10, 11) for h in (2, 8, 14)], WATCHER),
     ("주 1회", [at(d, 12, 20) for d in (6, 13, 20, 27)], ["0 12 * * 0"]),
+    ("하루 다섯 번 고르지 않게", [at(d, h, 10) for d in (9, 10) for h in (0, 4, 8, 12, 15)], ["0 0,4,8,12,15 * * *"]),
 ]
 
 
@@ -80,13 +81,17 @@ class NoticedAsEarlyAsBefore(unittest.TestCase):
                 now = last + k * H
                 self.assertEqual(lamp(times, now, cr) != "초록", lamp(times, now) == "빨강", (label, k))
 
-    def test_red_only_inside_old_red(self):
+    def test_red_no_later_than_next_slot_plus_half_interval(self):
+        # 빨강 시각 = max(옛 기준 시각, 다음 예정 회차 + 평소 간격의 절반). 다음 예정 회차는 늦어도 7일 안.
         for label, times, cr in PATTERNS:
-            last = max(times)
-            for k in range(1, 24 * 20):
-                now = last + k * H
-                if lamp(times, now, cr) == "빨강":
-                    self.assertEqual(lamp(times, now), "빨강", (label, k))
+            ts = sorted(times, reverse=True)[:7]
+            med = sorted((a - b).total_seconds() / 3600 for a, b in zip(ts, ts[1:]))[(len(ts) - 1) // 2]
+            nxt = runs.next_slot(cr, max(times))
+            self.assertLessEqual(nxt - max(times), timedelta(days=7, minutes=1), label)
+            old, new = first(times, "none", "빨강"), first(times, cr, "빨강")
+            bound = int((nxt - max(times)).total_seconds() / 3600 + med / 2) + 1
+            self.assertGreaterEqual(new, old, label)
+            self.assertLessEqual(new, max(old, bound), label)
 
     def test_every_stop_ends_red(self):
         for label, times, cr in PATTERNS:
@@ -102,6 +107,16 @@ class NoticedAsEarlyAsBefore(unittest.TestCase):
             self.assertEqual(first(times, cr, "빨강"), first(times, "none", "빨강"), label)
             self.assertIsNone(first(times, cr, "노랑"), label)
         self.assertEqual(first(TO_THU, WEEKDAY, "빨강"), 61)        # 24시간 × 2.5 = 60시간을 넘긴 첫 시각 (일요일)
+
+    def test_run_just_before_slot_does_not_skip_that_slot(self):
+        last = at(10, 23, 34) + timedelta(seconds=30)               # 23:35 회차 30초 전에 생긴 실행
+        self.assertEqual(runs.next_slot(BUNCHED, last), at(10, 23, 35))
+        self.assertEqual(runs.next_slot(BUNCHED, at(10, 23, 35)), at(11, 12, 35))   # 회차 시각에 생긴 실행은 그 회차 것
+
+    def test_cron_lookup_failing_once_shows_red_that_time(self):
+        # 조회가 한 번 실패하면 그 회차만 빨강(엄격한 쪽), 다시 읽히면 노랑으로 돌아온다
+        got = [runs.judge(sched(WEEK1), at(14, h), crons=lambda r, c=c: c)[0] for h, c in ((11, WEEKDAY), (12, None), (13, WEEKDAY))]
+        self.assertEqual(got, ["노랑", "빨강", "노랑"])
 
 
 class RestGap(unittest.TestCase):
@@ -149,7 +164,7 @@ class UnknownCronKeepsOldRule(unittest.TestCase):
 
     def test_unreadable_or_unsupported_cron_is_red(self):
         for cr in (None, [], ["0 0 1 * *"], ["엉뚱한 글"], ["7 22 * * 1-5", "bad"], ["7 22 * * 1-5", "5/15 * * * *"],
-                   ["7 22 * * 1/2"], ["*/90 22 * * 1-5"], ["75 22 * * 1-5"]):
+                   ["7 22 * * 1/2"], ["*/90 22 * * 1-5"], ["75 22 * * 1-5"], ["7 22 * * 1-7"], ["7 24 * * 1-5"]):
             self.assertEqual(lamp(WEEK1, self.MON, cr), "빨강", cr)
 
     def test_cron_lookup_error_is_red(self):
@@ -175,7 +190,8 @@ class UnknownCronKeepsOldRule(unittest.TestCase):
     def test_cron_ok_only_plain_shapes(self):
         for c in ("7 22 * * 1-5", "*/15 * * * *", "7,27,47 * * * *", "31 2,8,14 * * *", "0 12 * * 0"):
             self.assertTrue(runs.cron_ok(c), c)
-        for c in ("5/15 * * * *", "0 0 * * 1/2", "*/90 * * * *", "0 0 1 * *", "0 0 * 1 *", "@daily", "0 0 * *", "0 0 * * MON"):
+        for c in ("5/15 * * * *", "0 0 * * 1/2", "*/90 * * * *", "0 0 1 * *", "0 0 * 1 *", "@daily", "0 0 * *", "0 0 * * MON", "0 0 * * 7", "0 0 * * */7",
+                  "60 0 * * *", "0 24 * * *"):
             self.assertFalse(runs.cron_ok(c), c)
 
 
@@ -202,7 +218,7 @@ class CronSource(unittest.TestCase):
         base = 'on:\n  schedule:\n    - cron: "0 0 * * 1"\n'
         self.assertEqual(runs.cron_lines(base), ["0 0 * * 1"])
         for extra in ('    - {cron: "17 * * * *"}\n', '    - "cron": "17 * * * *"\n', "    - cron: >-\n        17 * * * *\n",
-                      '      timezone: "Asia/Seoul"\n', '    - cron: "0 0 1 * *"\n', '    - cron: "5/15 * * * *"\n', "jobs:\n  a:\n    steps:\n      - run: 'echo cron: x'\n"):
+                      '      timezone: "Asia/Seoul"\n', '    - "cr\\x6fn": "17 * * * *"\n', '    - cron: "0 0 1 * *"\n', '    - cron: "5/15 * * * *"\n', "jobs:\n  a:\n    steps:\n      - run: 'echo cron: x'\n"):
             self.assertIsNone(runs.cron_lines(base + extra), extra)   # 성긴 cron 만 읽혀 느슨해지는 일을 막음
 
     def test_workflow_crons_reads_default_branch_file_and_caches(self):

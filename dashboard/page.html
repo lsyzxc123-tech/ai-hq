@@ -2873,7 +2873,7 @@ document.addEventListener('submit', (e) => {
 hq('servers', (el) => {
   const bt = dget('built'), built = bt && bt[0] ? String(bt[0].built_kst || '') : '';
   const al = dget('alerts') || [], runs = dget('runs') || [];
-  const missed = al.filter((a) => /예약이 안 돔|예약 미실행/.test(String(a.text)));
+  const missed = al.filter((a) => /예약이 안 돔|예약 미실행|예약 쉬는 구간/.test(String(a.text)));
   const hqRun = runs.find((r) => r.repo === 'ai-hq');
   const rows = [
     ['GitHub 예약 실행', missed.length ? 'warn' : built ? 'ok' : '', missed.length ? '주의 · 안 도는 곳 ' + missed.length + '곳 (' + missed.map((a) => a.repo).join(', ') + ')' : built ? '정상 · 최근 판정에 안 돈 곳 없음' : '확인 안 됨', built ? built.slice(5, 16) : '—', '저장소마다 정해진 시각에 돌아야 하는 실행'],

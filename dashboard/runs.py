@@ -48,6 +48,7 @@ def _blocked(r):
 
 CRON_RE = re.compile(r"""^\s*-\s*cron:\s*(['"]?)([^'"#\n]+?)\1\s*(?:#.*)?$""", re.M)
 CRON_KEY_RE = re.compile(r"""^(?!\s*#).*?(?<![\w-])["']?cron["']?\s*:""", re.M)
+ESC_KEY_RE = re.compile(r"""^(?!\s*#)[^#\n]*"[^"\n]*\\[^"\n]*"\s*:""", re.M)   # 역슬래시로 풀어 쓴 키("cr\x6fn") = 못 읽은 것으로
 TZ_KEY_RE = re.compile(r"""^(?!\s*#).*?(?<![\w-])["']?timezone["']?\s*:""", re.M)
 _NUM = r"\d+(?:-\d+)?"
 FIELD_RE = re.compile(rf"^(?:\*|\*/\d+|{_NUM}(?:,{_NUM})*)$")
@@ -55,11 +56,12 @@ FIELD_RE = re.compile(rf"^(?:\*|\*/\d+|{_NUM}(?:,{_NUM})*)$")
 
 def cron_lines(text):
     """워크플로 파일 글 → 적힌 cron 식 목록 (주석 처리된 줄은 뺌). 하나라도 확실히 못 읽으면 None:
-    'cron' 키가 있는 줄 수와 읽어 낸 식 수가 다르거나(다른 YAML 모양이 섞임), 시간대 키가 있거나, cron 이 없거나,
+    'cron' 키가 있는 줄 수와 읽어 낸 식 수가 다르거나(다른 YAML 모양이 섞임), 시간대 키·역슬래시로 풀어 쓴 키가 있거나, cron 이 없거나,
     뜻 그대로 해석할 수 없는 식(cron_ok 밖)이 하나라도 섞였을 때."""
     text = text or ""
     found = [m.group(2).strip() for m in CRON_RE.finditer(text)]
-    if not found or len(found) != len(CRON_KEY_RE.findall(text)) or TZ_KEY_RE.search(text) or not all(cron_ok(c) for c in found):
+    if not found or len(found) != len(CRON_KEY_RE.findall(text)) or TZ_KEY_RE.search(text) or ESC_KEY_RE.search(text) \
+            or not all(cron_ok(c) for c in found):
         return None
     return found
 
@@ -69,8 +71,11 @@ def cron_ok(expr):
     f = str(expr).split()
     if len(f) != 5 or f[2] != "*" or f[3] != "*" or not all(FIELD_RE.fullmatch(x) for x in (f[0], f[1], f[4])):
         return False
-    for x, hi in ((f[0], 59), (f[1], 23), (f[4], 6)):
-        if x.startswith("*/") and not 1 <= int(x[2:]) <= hi:
+    for x, hi in ((f[0], 59), (f[1], 23), (f[4], 6)):   # 요일은 0~6 만 (7 을 일요일로 읽는 것은 구현마다 달라 받지 않음)
+        if x.startswith("*/"):
+            if not 1 <= int(x[2:]) <= hi:
+                return False
+        elif x != "*" and any(int(n) > hi for n in re.findall(r"\d+", x)):
             return False
     return True
 
@@ -81,7 +86,7 @@ def next_slot(crons, last):
         import schedwatch
         if not crons or not all(cron_ok(c) for c in crons):
             return None
-        nxt = [t for c in crons for t in schedwatch.slots(c, last + timedelta(minutes=1), last + timedelta(days=15))]
+        nxt = [t for c in crons for t in schedwatch.slots(c, last + timedelta(seconds=1), last + timedelta(days=15))]
         return min(nxt) if nxt else None
     except Exception:
         return None
