@@ -571,3 +571,72 @@ class SingleRunner(Base):
                                                          str(self.root), str(self.policy_path), str(self.pub))
         self.assertEqual(subprocess.run([sys.executable, "-c", code]).returncode, 9)
         self.runner().open(exclusive=True)   # 죽은 프로세스의 잠금은 남지 않음
+
+
+class RepairReports(Base):
+    """02/04: 완료 줄은 있는데 저장 줄·머리가 덜 쓰인 채 죽음 → 정지 → repair_reports 로만 마무리. 억지 맞춤 금지."""
+
+    def crash_in_report(self, where):
+        r = self.started()
+        r.tick()
+        if where == "head1":      # 재무 줄 뒤, 재무 머리 전
+            patch = mock.patch.object(R.ShadowRunner, "_write_head", side_effect=KeyboardInterrupt("crash"))
+        elif where == "mem":      # 재무 줄·머리 뒤, 교훈 줄 전
+            patch = mock.patch.object(r.mem, "add", side_effect=KeyboardInterrupt("crash"))
+        else:                     # 완료 줄 뒤, 저장 전부 전
+            patch = mock.patch.object(R.ShadowRunner, "_report", side_effect=KeyboardInterrupt("crash"))
+        with patch:
+            with self.assertRaises(KeyboardInterrupt):
+                r.tick()
+        r.close()
+        self.runners.remove(r)
+
+    def check_repair(self, where):
+        self.crash_in_report(where)
+        with self.assertRaises(R.Halt):
+            self.started()                           # 재시작은 멈춤(조용히 안 돎)
+        r = self.runner()
+        after = r.repair_reports("시험: 저장 도중 종료 확인")
+        self.assertEqual(after["finance"], [2, 2])
+        self.assertEqual(after["memory"], [2, 2])
+        r.close()
+        self.runners.remove(r)
+        r2 = self.started()                          # 이제 열림
+        self.assertEqual(r2.tick().status, "REPORTED")
+        t = F._trace(self.root)
+        self.assertEqual(t["violations"], [])
+        log = (self.root / F.LEDGER).with_name("recover.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(log), 1)
+        self.assertIn("저장 도중", log[0])
+
+    def test_killed_between_finance_line_and_its_head(self):
+        self.check_repair("head1")
+
+    def test_killed_between_finance_and_lesson(self):
+        self.check_repair("mem")
+
+    def test_killed_after_completed_line_before_any_store_line(self):
+        self.check_repair("none")
+
+    def test_ledger_rolled_back_cannot_be_forced_to_match(self):
+        r = self.started()
+        for _ in range(4):
+            r.tick()
+        r.close(); self.runners.remove(r)
+        rows = (self.root / F.LEDGER).read_text(encoding="utf-8").splitlines(True)
+        (self.root / F.LEDGER).write_text("".join(rows[:4]), encoding="utf-8")     # 원장만 2건으로 되돌림
+        r = self.runner()
+        with self.assertRaisesRegex(R.Halt, "한 줄 넘게 다름"):
+            r.repair_reports("시험: 억지로 맞추면 안 됨")
+        self.assertEqual(len((self.root / F.LEDGER).read_text(encoding="utf-8").splitlines()), 4)
+
+    def test_open_attempt_must_be_settled_first(self):
+        r = self.started()
+        r.tick()
+        with mock.patch.object(R, "replay", side_effect=[123, RuntimeError("crash mid run")]):
+            with self.assertRaisesRegex(R.Halt, "UNKNOWN_OUTCOME"):
+                r.tick()
+        r.close(); self.runners.remove(r)
+        r2 = self.runner()
+        with self.assertRaisesRegex(R.Halt, "열린 시도"):
+            r2.repair_reports("시험: 열린 시도 있음")

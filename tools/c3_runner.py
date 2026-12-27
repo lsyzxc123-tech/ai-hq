@@ -428,6 +428,72 @@ class ShadowRunner:
             raise Halt("닫기 실패: %s" % error)
         return r["task"]
 
+    def repair_reports(self, reason):
+        """02/04: the ledger says COMPLETED but the finance/lesson line or its head file did not get written (killed in
+        between). Finish exactly what the Hub settlement of the LAST completed job says — never edit the ledger, never
+        write a line for any other job, never force counts to agree. Refuses anything but 'last job, at most one line
+        per store missing'. A person runs it with the service stopped; who/when/why goes to recover.jsonl."""
+        if not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 100:
+            raise Halt("확인 내용(reason)을 3~100자로")
+        rows = ledger.read(self.p.ledger) if self.p.ledger.exists() else []
+        if ShadowLedger.open_attempts(rows):
+            raise Halt("열린 시도가 있음 — 먼저 settle 로 닫음")
+        done = [r for r in rows if r.get("kind") == "실행" and r.get("state") == "COMPLETED"]
+        if not done:
+            raise Halt("완료 기록이 없음 — 고칠 것 없음")
+        hub = self._open_hub()
+        try:
+            self.fin, self.mem = self._stores()
+        except Halt:
+            raise
+        n = len(done)
+        before = {"ledger_completed": n, "finance": [self.fin.n, self._head("finance")[0]],
+                  "memory": [self.mem.n, self._head("memory")[0]]}
+        for st in (self.fin, self.mem):
+            if st.n not in (n - 1, n):
+                raise Halt("저장 줄 수(%d)가 완료 수(%d)와 한 줄 넘게 다름 — 이 명령으로 못 고침(백업 한 세트 복원 또는 증거 보관)" % (st.n, n))
+        last = done[-1]
+        unit, _, num = last["target"].partition("#")
+        try:
+            job = int(num)
+            row = hub.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()
+            res = hub.db.execute("SELECT generation,state FROM reservations WHERE job=? ORDER BY generation DESC", (job,)).fetchone()
+        except (ValueError, sqlite3.Error):
+            raise Halt("마지막 완료 작업의 큐 기록을 읽을 수 없음")
+        if unit != self.policy["unit"] or row is None or row[0] != "succeeded" or res is None or res[1] != "settled":
+            raise Halt("마지막 완료 작업이 큐에서 정산 끝난 상태가 아님 — 이 명령으로 못 고침")
+        kind = next((k for k, v in SHORT.items() if last["task"].startswith("c3s-%s-" % v)), None)
+        if kind is None:
+            raise Halt("작업 종류를 알 수 없음")
+        from hq_core.glue import Run
+        run = Run(last["task"], job, last["target"], last["sha"], "", 0, kind=kind)
+        run.claim = (job, None, res[0])
+        if self.fin.n == n and self.mem.n == n:       # 줄은 다 있고 머리만 뒤처짐
+            pass
+        else:
+            self._report(run, only_missing=True)
+        for name, st in (("finance", self.fin), ("memory", self.mem)):
+            if self._head(name)[0] < st.n:
+                self._write_head(name, st)
+        after = {"finance": [self.fin.n, self._head("finance")[0]], "memory": [self.mem.n, self._head("memory")[0]]}
+        if not (self.fin.n == self.mem.n == n and self._head("finance")[0] == self._head("memory")[0] == n):
+            raise Halt("고친 뒤에도 개수가 안 맞음: %s — 사람이 확인" % after)
+        self._recover_log("repair-reports", reason, before, after)
+        return after
+
+    def _recover_log(self, kind, reason, before, after):
+        """Append-only: who (the OS user and sudo origin), when, why, what changed. Never rewritten."""
+        row = {"at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "kind": kind,
+               "reason": reason.strip(), "user": os.environ.get("SUDO_USER") or os.environ.get("USER") or str(os.getuid()),
+               "before": before, "after": after}
+        path = self.p.ledger.with_name("recover.jsonl")
+        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            os.write(fd, (json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
     def resume_restart(self, confirm, wait_s=15):
         """A person, after a reboot they know about: lift only the 'restart' halt, signed with the host owner key."""
         from hq_core.queue import CLOCK_STABLE_MS
@@ -620,7 +686,7 @@ class ShadowRunner:
         self.out("C3-0 %s %s 완료 (승인 %s)" % (key, kind, self.approval_id))
         return run
 
-    def _report(self, run):
+    def _report(self, run, only_missing=False):
         """After G5: the Hub settlement goes to the finance store (unsigned, MAC) and one lesson to the lesson store
         (signed by the host's store key, never approved_by). Heads are written after each line."""
         from hq_core.finance import CONTRACT as FIN
@@ -631,8 +697,9 @@ class ShadowRunner:
         e = {"contract": FIN, "entry_id": "c3s-fin-%d-%d" % (job, gen), "unit": self.policy["unit"], "at": now,
              "category": "model_api", "amount": s["actual"], "source": "hub_settlement", "ref": "job:%d:%d" % (job, gen),
              "corrects": None, "approved_by": None, "note": "C3-0 그림자(합성)"}
-        if self.fin.add(e) != "stored":
-            raise Halt("장부 저장 거부")
+        if not (only_missing and self.fin.n >= self._done_count()):
+            if self.fin.add(e) != "stored":
+                raise Halt("장부 저장 거부")
         self._write_head("finance", self.fin)
         lesson = {"contract": LESSON, "lesson_id": "c3s-%d" % job, "unit": self.policy["unit"], "scope": "unit", "at": now,
                   "claim": "그림자 작업 %s 의 결과가 미리 계산한 값과 같았다(합성, 외부 효과 없음)" % run.kind,
@@ -641,9 +708,14 @@ class ShadowRunner:
         entry = {"op": "add", "author": STORE_ID, "lesson": lesson}
         n = _nonce()
         from hq_core.policy import sign
-        if self.mem.add(entry, nonce=n, sig=sign(self.keys[STORE_ID], self.mem.op, entry, n, self.hub.instance)) != "stored":
-            raise Halt("교훈 저장 거부")
+        if not (only_missing and self.mem.n >= self._done_count()):
+            if self.mem.add(entry, nonce=n, sig=sign(self.keys[STORE_ID], self.mem.op, entry, n, self.hub.instance)) != "stored":
+                raise Halt("교훈 저장 거부")
         self._write_head("memory", self.mem)
+
+    def _done_count(self):
+        rows = ledger.read(self.p.ledger) if self.p.ledger.exists() else []
+        return sum(1 for r in rows if r.get("kind") == "실행" and r.get("state") == "COMPLETED")
 
     def close(self):
         if self.hub is not None:
@@ -682,13 +754,15 @@ def main(argv=None):
     k = sub.add_parser("keygen")
     k.add_argument("--out", required=True)
     sub.add_parser("version")
-    for name in ("check", "run", "once", "resume-clock", "settle"):
+    for name in ("check", "run", "once", "resume-clock", "settle", "repair-reports"):
         sp = sub.add_parser(name)
         sp.add_argument("--root", default="/")
         if name == "resume-clock":
             sp.add_argument("--confirm", required=True, help="restart (재부팅 정지만)")
         if name == "settle":
             sp.add_argument("--attempt", required=True)
+            sp.add_argument("--reason", required=True)
+        if name == "repair-reports":
             sp.add_argument("--reason", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "keygen":
@@ -708,6 +782,9 @@ def main(argv=None):
             return 0
         if a.cmd == "settle":
             print("닫음(FAILED, 다시 안 돌림): %s" % runner.settle(a.attempt, a.reason))
+            return 0
+        if a.cmd == "repair-reports":
+            print("저장 줄·머리 마무리(원장은 안 건드림): %s" % runner.repair_reports(a.reason))
             return 0
         if a.cmd == "resume-clock":
             runner.resume_restart(a.confirm)
