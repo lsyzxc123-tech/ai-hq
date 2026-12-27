@@ -53,7 +53,7 @@
    "closed": {
     "verdict": "PASS",
     "at": "2026-12-28",
-    "evidence": "적용으로 정함(A2 고정 해제 뒤): dashboard/runs.py 적힌 cron 대조, tests/test_runs_lamp.py"
+    "evidence": "적용으로 정함(A2 고정 해제 뒤 배정, ai-hq PR 499): dashboard/runs.py 쉬는 구간은 노랑·놓친 회차는 빨강, tests/test_runs_lamp.py"
    }
   },
   {
