@@ -1,0 +1,36 @@
+# A1 서버 박동 감시(15분 예약). 비공개 보관함 이슈 박동 댓글을 읽어 오래됐거나 이상이면 일부러 실패로 끝남 → Actions 실패 메일. 공개 로그에는 정상/실패 한 줄만.
+name: hq-a1-watch
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read          # 직전 실행 이력 읽기(같은 저장소) — 메일 줄임용
+concurrency: { group: hq-a1-watch, cancel-in-progress: false }
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with: { persist-credentials: false }
+      - name: 박동 확인
+        id: beat
+        env:
+          GH_TOKEN: ${{ secrets.HQ_INBOX_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          A1_API: https://api.github.com/repos/lsyzxc123-tech/ai-hq-inbox
+          A1_COMMENT_ID: ${{ vars.A1_BEAT_COMMENT_ID }}
+          A1_RUNS_API: https://api.github.com/repos/${{ github.repository }}/actions/workflows/hq-a1-watch.yml
+        run: python3 -I tools/a1_watch.py
+      - name: 실패 — 박동 오래됨
+        if: ${{ steps.beat.outputs.decision == 'fail' && steps.beat.outputs.class == 'stale' }}
+        run: exit 1
+      - name: 실패 — 이상 보고
+        if: ${{ steps.beat.outputs.decision == 'fail' && steps.beat.outputs.class == 'fault' }}
+        run: exit 1
+      # 억제된 실행은 초록이지만 '정상'이 아님: 노란 경고 + 단계 이름에 분류가 남아 다음 실행이 지속 횟수에 셈
+      - name: ${{ format('장애 계속 중(메일 줄임):{0}', steps.beat.outputs.class) }}
+        if: ${{ steps.beat.outputs.decision == 'suppressed' }}
+        run: echo "::warning::장애 계속 중 (메일 줄임) — 정상 아님"
