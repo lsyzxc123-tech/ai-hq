@@ -640,3 +640,44 @@ class RepairReports(Base):
         r2 = self.runner()
         with self.assertRaisesRegex(R.Halt, "열린 시도"):
             r2.repair_reports("시험: 열린 시도 있음")
+
+
+class ClockRecovery(Base):
+    """01: 시계가 튀어 멈춘 뒤 사람이 풀 수 있다(서명·안정 5초 필요, 이유 기록). restore 는 못 푼다."""
+
+    def test_clock_jump_halt_can_be_lifted_by_a_person_with_a_reason(self):
+        import time as _t
+        real = _t.time_ns
+        off = [0]
+        with mock.patch("time.time_ns", lambda: real() + off[0]):
+            r = self.started()
+            r.tick()
+            off[0] = 3_000_000_000                                  # 벽시계 +3초 (이후 유지)
+            with self.assertRaises(R.Halt):
+                r.tick()
+            r.close(); self.runners.remove(r)
+            with self.assertRaisesRegex(R.Halt, "clock jump"):
+                self.started()
+            r2 = self.runner()
+            with self.assertRaisesRegex(R.Halt, "--reason"):
+                r2.resume_restart("clock")                          # 이유 없으면 안 풂
+            with self.assertRaisesRegex(R.Halt, "--confirm clock"):
+                r2.resume_restart("restart", reason="x" * 5)        # 종류가 다르면 안 풂
+            _t.sleep(6)                                            # 안정 5초
+            self.assertTrue(r2.resume_restart("clock", reason="시험: 시계 단계 확인"))
+            r2.close(); self.runners.remove(r2)
+            log = (self.root / F.LEDGER).with_name("recover.jsonl").read_text(encoding="utf-8")
+            self.assertIn("시계 단계 확인", log)
+            r3 = self.started()                                     # 이제 열림 (열린 시도가 있으면 settle 이 먼저)
+            rows = R.ledger.read(self.root / F.LEDGER)
+            for o in R.ShadowLedger.open_attempts(rows):
+                r3.settle(o["attempt"], "시험: 시계 점프로 못 시작한 작업")
+            self.assertEqual(r3.tick().status, "REPORTED")
+
+    def test_restore_halt_is_not_lifted_by_this_command(self):
+        r = self.runner()
+        r._open_hub()
+        r.hub.db.execute("UPDATE clock_guard SET halted='restore', stable_since=1 WHERE id=1")
+        r.hub.db.commit()
+        with self.assertRaisesRegex(R.Halt, "restore"):
+            r.resume_restart("restart")

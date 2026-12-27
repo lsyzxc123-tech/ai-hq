@@ -494,13 +494,23 @@ class ShadowRunner:
         finally:
             os.close(fd)
 
-    def resume_restart(self, confirm, wait_s=15):
-        """A person, after a reboot they know about: lift only the 'restart' halt, signed with the host owner key."""
+    RESUMABLE = {"restart": "restart", "clock jump": "clock", "clock drift": "clock"}   # 정지 종류 → --confirm 값
+
+    def resume_restart(self, confirm, wait_s=15, reason=None):
+        """A person, after a reboot or a clock step they know about: lift the 'restart' / 'clock jump' / 'clock drift'
+        halt with the Hub's own signed resume (host owner key; it needs the clock stable for 5 s, re-bases queue time,
+        blocks every running lease on the unknown cost and revokes approvals issued under the suspect clock).
+        'restore' and 'anchor lost' (an older copy came back) are never lifted here: the parts have to match first.
+        Who/when/why goes to recover.jsonl."""
         from hq_core.queue import CLOCK_STABLE_MS
         hub = self._open_hub()
         st = hub.clock_status()
-        if st["halted"] != "restart" or confirm != "restart":
-            raise Halt("재부팅 정지(restart)만 이 명령으로 풂 — 지금 상태: %s" % st["halted"])
+        halted = st["halted"]
+        if halted not in self.RESUMABLE or confirm != self.RESUMABLE[halted]:
+            raise Halt("이 명령은 재부팅(restart)·시계 변경(clock jump/drift) 정지만 풂 — 지금 상태: %s%s" % (
+                halted, "" if halted not in self.RESUMABLE else " (--confirm %s)" % self.RESUMABLE[halted]))
+        if halted != "restart" and not (isinstance(reason, str) and 3 <= len(reason.strip()) <= 100):
+            raise Halt("시계 변경 정지는 확인 내용(--reason 3~100자) 필요")
         deadline = time.monotonic() + wait_s
         while (st["stable_ms"] or 0) < CLOCK_STABLE_MS and time.monotonic() < deadline:
             time.sleep(1)
@@ -508,6 +518,7 @@ class ShadowRunner:
         n, args = _nonce(), {"request": "c3-resume-" + os.urandom(6).hex()}
         if not hub.admin(OWNER_ID, "resume_clock", args, n, self._sig(OWNER_ID, "resume_clock", args, n)):
             raise Halt("재개 안 됨(시계가 아직 안정되지 않음) — 잠시 뒤 다시")
+        self._recover_log("resume-clock", reason or "재부팅 확인", {"halted": halted}, {"halted": hub.clock_status()["halted"]})
         return True
 
     # ---- open everything; first start sets up the control plane once ----
@@ -557,10 +568,11 @@ class ShadowRunner:
         ended = len({(r.get("task"), r.get("attempt")) for r in led if r.get("kind") == "실행"
                      and r.get("state") in ("COMPLETED", "FAILED")})
         opened = len(ShadowLedger.open_attempts(led))
-        # 큐에서 이미 시작된 작업(queued 가 아닌 것) 수: 끝난 시도 이상, 끝난+열린 시도 이하여야 함.
+        # 큐에서 이미 시작된 작업(queued 가 아닌 것) 수: 완료 수 이상, 끝난+열린 시도 이하여야 함(시계 점프로 Hub 가 안 받은
+        # 작업은 FAILED 줄만 있고 큐엔 queued 로 남으므로 '끝난 수'가 아니라 '완료 수'가 아래 한계).
         # 요청만 하고 죽어 queued 로 남은 고아 작업은 정상(다음 tick 이 새 작업을 만듦) — 거짓 정지 방지.
         started = self.hub.db.execute("SELECT count(*) FROM jobs WHERE state NOT IN ('queued','authorized')").fetchone()[0]
-        if not (ended <= started <= ended + opened) or self.fin.n != done or self.mem.n != done:
+        if not (done <= started <= ended + opened) or self.fin.n != done or self.mem.n != done:
             raise Halt("원장(%d건)·큐(%d건)·저장(%d/%d줄) 개수가 서로 다름(일부만 되돌려졌거나 쓰기 도중 멈춤 의심) — 자동 재시작 안 함. 복구: 서비스를 멈추고 원장·큐·저장·머리를 같은 시점 백업 한 세트로 함께 되돌리거나, 되돌릴 수 없으면 증거로 보관하고 새 실행으로 시작(사람이 확인)"
                        % (done, started, self.fin.n, self.mem.n))
 
@@ -758,7 +770,8 @@ def main(argv=None):
         sp = sub.add_parser(name)
         sp.add_argument("--root", default="/")
         if name == "resume-clock":
-            sp.add_argument("--confirm", required=True, help="restart (재부팅 정지만)")
+            sp.add_argument("--confirm", required=True, help="restart(재부팅 정지) 또는 clock(시계 변경 정지)")
+            sp.add_argument("--reason", default=None, help="clock 일 때 필수: 무엇을 확인했는지")
         if name == "settle":
             sp.add_argument("--attempt", required=True)
             sp.add_argument("--reason", required=True)
@@ -787,8 +800,8 @@ def main(argv=None):
             print("저장 줄·머리 마무리(원장은 안 건드림): %s" % runner.repair_reports(a.reason))
             return 0
         if a.cmd == "resume-clock":
-            runner.resume_restart(a.confirm)
-            print("재부팅 정지 풂 — 이제 systemctl start hq-c3-runner")
+            runner.resume_restart(a.confirm, reason=a.reason)
+            print("정지 풂 — 열린 시도가 있으면 settle, 없으면 systemctl start hq-c3-runner")
             return 0
         runner.open(exclusive=True)
         if a.cmd == "once":
