@@ -541,3 +541,33 @@ class Consistency(Base):
         r.close(); self.runners.remove(r)
         r2 = self.started()                            # 거짓 정지 없이 열림
         self.assertEqual(r2.tick().status, "REPORTED")
+
+
+class SingleRunner(Base):
+    """05: 실행기(run/once)는 한 번에 하나만. check·settle 은 잠금 없이 무해."""
+
+    def test_second_exclusive_open_is_refused_and_released_on_close(self):
+        a = self.runner()
+        a.open(exclusive=True)
+        b = self.runner()
+        with self.assertRaisesRegex(R.Halt, "이미 이 큐를 쓰는 중"):
+            b.open(exclusive=True)
+        a.close()
+        self.runners.remove(a)
+        c = self.runner()
+        c.open(exclusive=True)            # 첫째가 닫히면 풀림
+
+    def test_non_exclusive_open_is_still_allowed_for_check_and_settle(self):
+        a = self.runner()
+        a.open(exclusive=True)
+        b = self.runner()
+        b.open()                          # 잠금 안 씀(점검용)
+
+    def test_the_lock_dies_with_a_killed_process(self):
+        import subprocess
+        code = ("import sys,os;sys.path[:0]=[%r,%r];import c3_runner as R;"
+                "r=R.ShadowRunner(%r,key_owner_uid=os.getuid(),policy_path=%r,key_path=%r,out=lambda *_:None);"
+                "r.open(exclusive=True);os._exit(9)") % (str(R.__file__).rsplit('/',1)[0], str(Path(R.__file__).resolve().parents[1]),
+                                                         str(self.root), str(self.policy_path), str(self.pub))
+        self.assertEqual(subprocess.run([sys.executable, "-c", code]).returncode, 9)
+        self.runner().open(exclusive=True)   # 죽은 프로세스의 잠금은 남지 않음

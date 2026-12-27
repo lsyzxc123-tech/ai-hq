@@ -445,8 +445,24 @@ class ShadowRunner:
         return True
 
     # ---- open everything; first start sets up the control plane once ----
-    def open(self):
+    def _exclusive(self):
+        """Only one process may run jobs (`run`/`once`): a second one would register a second worker and the first
+        would stop with UNVERIFIED mid-job. A kernel lock dies with its process, so a crash never leaves it stuck.
+        check/settle/resume-clock never take it."""
+        import fcntl
+        path = self.p.queue / "runner.lock"
+        fd = os.open(str(path), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            raise Halt("다른 실행기가 이미 이 큐를 쓰는 중(잠금 보유) — 둘째는 시작하지 않음")
+        self._lockfd = fd
+
+    def open(self, exclusive=False):
         from hq_core.glue import Glue, RunnerTable
+        if exclusive:
+            self._exclusive()
         self._open_hub()
         halted = self.hub.clock_status()["halted"]
         if halted is not None:
@@ -632,6 +648,9 @@ class ShadowRunner:
     def close(self):
         if self.hub is not None:
             self.hub.close()
+        fd, self._lockfd = getattr(self, "_lockfd", None), None
+        if fd is not None:
+            os.close(fd)
 
 
 HEARTBEAT_S = 10   # one third of the Hub's worker TTL (30 s): two late beats in a row are still tolerated
@@ -694,7 +713,7 @@ def main(argv=None):
             runner.resume_restart(a.confirm)
             print("재부팅 정지 풂 — 이제 systemctl start hq-c3-runner")
             return 0
-        runner.open()
+        runner.open(exclusive=True)
         if a.cmd == "once":
             runner.tick()
         else:
