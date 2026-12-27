@@ -602,7 +602,10 @@ class ReadOnly(Base):
 
     def test_does_not_touch_frozen_files(self):
         import discover
+        import json
         import subprocess
+        if not json.loads((HQ / "registry" / "a2_freeze.json").read_text(encoding="utf-8")).get("active"):
+            self.skipTest("A2 고정 꺼짐 (판정 끝) — 고정 파일 대조 안 함")
         out = subprocess.run(["git", "diff", "--name-only", "origin/main", "--", *discover.DET_FILES], cwd=HQ, capture_output=True, text=True)
         if out.returncode != 0:
             self.skipTest("origin/main 이 없어 고정 파일 대조를 못 함 (CI 에서는 PR 시험 tests/test_a2_freeze.py 가 대신 봄)")

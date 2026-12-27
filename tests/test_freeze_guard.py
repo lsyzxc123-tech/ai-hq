@@ -31,7 +31,8 @@ class Pure(unittest.TestCase):
 class Real(unittest.TestCase):
     def test_real_table_has_a1_and_a2_guard(self):
         items = {i["id"]: i for i in freezes.load()["items"]}
-        self.assertEqual(items["a2-baseline"]["files"], list(discover.DET_FILES))  # 표와 감지 코드 목록이 어긋나면 안 됨
+        if "a2-baseline" in items:               # A2 고정이 끝나면 표에서 빠짐 (registry/a2_freeze.json active=false)
+            self.assertEqual(items["a2-baseline"]["files"], list(discover.DET_FILES))  # 표와 감지 코드 목록이 어긋나면 안 됨
         hold = items["a1-c2-evidence-hold"]
         if "files" in hold:                      # 보류 중: 고정 파일 둘 다 막혀 있어야 함 (12-20 합본 머지 뒤 전체 복원)
             self.assertIn("hq_core/*.py", hold["files"])
