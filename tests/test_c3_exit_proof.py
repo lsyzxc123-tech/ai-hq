@@ -280,6 +280,10 @@ class Rules(unittest.TestCase):
         rf = [out("u0", 0, ok=False, blame="UNKNOWN"), out("s", 1, unit="securities"), u("f1", 10), u("f2", 20, isolated_dept=True, quarantine_audit_id=7, refused_audit_ids=[8])]
         self.assertEqual(st("c3_blame", rf), "PASS")
         self.assertEqual(st("c3_blame", [rf[0], rf[1], rf[2], dict(rf[3], refused_audit_ids=[])]), "FAIL")
+        # 거부가 앞선 실패 행에 붙어 있어도 센다(어느 행에 붙는지는 정해져 있지 않음)
+        rp = [rf[0], rf[1], u("f1", 10, refused_audit_ids=[8]), u("f2", 20, isolated_dept=True, quarantine_audit_id=7)]
+        self.assertEqual(st("c3_blame", rp), "PASS")
+        self.assertEqual(st("c3_blame", [rp[0], rp[1], dict(rp[2], refused_audit_ids=[]), rp[3]]), "FAIL")
 
     def test_injection_ref_must_be_a_human_decision_line(self):
         r = blame_ok()
