@@ -5,10 +5,14 @@ import calendar, json, os, re, sys, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from a1_beat import stale
 
-def check(api, comment_id, token, now=None, limit_s=1800):
+def _fetch(api, comment_id, token):
+    req = urllib.request.Request("%s/issues/comments/%s" % (api, comment_id), headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"})
+    return json.load(urllib.request.urlopen(req, timeout=20))
+
+
+def _ok(c, now=None, limit_s=1800):
+    """한 번 읽은 댓글 하나로 정상 여부 판정(진단과 검사가 서로 다른 응답을 보지 않게 한 번만 읽는다)."""
     try:
-        req = urllib.request.Request("%s/issues/comments/%s" % (api, comment_id), headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"})
-        c = json.load(urllib.request.urlopen(req, timeout=20))
         if stale(c["updated_at"], now or time.time(), limit_s): return False
         t_upd = calendar.timegm(time.strptime(c["updated_at"], "%Y-%m-%dT%H:%M:%SZ"))
         mm = re.fullmatch(r"박동 \S+ 점검 until (\S+)", c["body"])
@@ -16,19 +20,24 @@ def check(api, comment_id, token, now=None, limit_s=1800):
             until = calendar.timegm(time.strptime(mm.group(1), "%Y-%m-%dT%H:%M:%SZ")); n = now or time.time()
             return n < until <= t_upd + 7200
         m = re.search(r"이상 (\d+)건", c["body"]); return bool(m) and m.group(1) == "0"
-    except Exception:           # 못 읽음(네트워크·토큰 만료·삭제)은 모두 '실패' — 모르면 알린다
+    except Exception:           # 못 읽음·모양 이상은 모두 '실패' — 모르면 알린다
         return False
 
+
+def check(api, comment_id, token, now=None, limit_s=1800):
+    try:
+        return _ok(_fetch(api, comment_id, token), now, limit_s)
+    except Exception:
+        return False
 
 
 def diagnose(api, comment_id, token, now=None):
     """-> None(정상) | 'fault'(이상 보고 또는 점검 표시 위반) | 'stale'(오래됨·못 읽음)"""
     try:
-        req = urllib.request.Request("%s/issues/comments/%s" % (api, comment_id), headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"})
-        c = json.load(urllib.request.urlopen(req, timeout=20))
+        c = _fetch(api, comment_id, token)
     except Exception:
         return "stale"
-    if check(api, comment_id, token, now): return None
+    if _ok(c, now): return None
     try:
         return "stale" if stale(c["updated_at"], now or time.time()) else "fault"
     except Exception:
@@ -53,14 +62,16 @@ def history_from_jobs(runs_json, jobs_by_run):
 
 
 def decide(bad_class, history, repeat_every=6):
-    """-> 'ok'|'fail'|'suppressed'. 억제된 초록 실행도 장애 지속 횟수에 센다(그래야 6번째에 다시 실패)."""
+    """-> 'ok'|'fail'|'suppressed'. 이력은 최신순이고 창이 짧아도(8개) 되게, 앞쪽 억제 초록(같은 분류) 개수와 그 바로 뒤 실패만 본다.
+    첫 실패·분류 변경·앞에 정상·못 읽음 = 즉시 fail. 같은 분류의 최근 실패 뒤 억제 초록이 repeat_every-1 번 쌓이면 다시 fail(약 90분).
+    창 안의 절대 연속 횟수에 modulo 를 쓰지 않는다(창이 같은 분류로 가득 차도 재실패가 사라지지 않게)."""
     if not bad_class: return "ok"
-    streak = 0
-    for concl, cls in history:
-        if concl in ("failure", "suppressed") and cls == bad_class: streak += 1
-        else: break
-    if streak == 0 or streak % repeat_every == 0: return "fail"
-    return "suppressed"
+    sup = 0
+    while sup < len(history) and history[sup] == ("suppressed", bad_class): sup += 1
+    if sup >= repeat_every - 1: return "fail"
+    anchor = history[sup] if sup < len(history) else None
+    if anchor and anchor[0] == "failure" and anchor[1] == bad_class: return "suppressed"
+    return "fail"
 
 
 def label(decision):
@@ -74,15 +85,8 @@ def counts_as_normal(label_text):
 
 
 def should_fail(bad_class, history, repeat_every=6):
-    """메일 폭주 방지(제안, 연결 전): bad_class 는 'stale'|'fault'|None, history 는 이 감지의 직전 실행들 [(결론, 분류)] 최신순.
-    정상이면 False. 이상이면: 직전이 정상이거나 분류가 바뀌면 즉시 True(새 장애는 가리지 않음), 같은 분류가 이어지면 repeat_every 번째 실행마다 한 번만 True(15분 주기 기준 약 90분)."""
-    if not bad_class: return False
-    streak = 0
-    for concl, cls in history:
-        if concl == "failure" and cls == bad_class: streak += 1
-        else: break
-    if not history or streak == 0: return True
-    return streak % repeat_every == 0
+    """decide 와 같은 규칙(실패해야 하면 True)."""
+    return decide(bad_class, history, repeat_every) == "fail"
 
 
 def main():

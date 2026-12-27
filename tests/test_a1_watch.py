@@ -36,8 +36,9 @@ class D(unittest.TestCase):
         self.assertTrue(sf("stale", [("success", None)]))              # 새 장애
         self.assertFalse(sf("stale", [("failure", "stale")]))          # 같은 장애 지속 -> 조용
         self.assertTrue(sf("fault", [("failure", "stale")]))           # 분류 바뀜 -> 즉시
-        self.assertTrue(sf("stale", [("failure", "stale")] * 6))       # 90분마다 재알림
-        self.assertFalse(sf("stale", [("failure", "stale")] * 5))
+        self.assertTrue(sf("stale", [("suppressed", "stale")] * 5 + [("failure", "stale")]))     # 90분마다 재알림
+        self.assertFalse(sf("stale", [("suppressed", "stale")] * 4 + [("failure", "stale")]))
+        self.assertTrue(sf("stale", [("suppressed", "stale")] * 8))                              # 실패가 창 밖이어도 재알림(창이 가득 차도 사라지지 않음)
 
 
 class E(unittest.TestCase):
@@ -50,6 +51,20 @@ class E(unittest.TestCase):
         h = [("suppressed", "stale")] * 5 + [("failure", "stale")]
         self.assertEqual(a1_watch.decide("stale", h), "fail")                    # 첫 실패 뒤 6회 지속 → 7번째 실행(약 105분)에 다시 실패
         self.assertEqual(a1_watch.decide("stale", h[1:]), "suppressed")
+    def test_long_outage_keeps_renotifying_with_the_real_8_run_window(self):
+        """GPT r1 ②: 20회 넘게 이어지는 장애에서도 6회 간격 재실패가 계속 나야 한다(창 8개, 절대 연속 횟수 modulo 금지)."""
+        hist, fails = [], []
+        for i in range(60):
+            d = a1_watch.decide("stale", hist[:8])
+            fails.append(d == "fail")
+            hist.insert(0, ("failure", "stale") if d == "fail" else ("suppressed", "stale"))
+        self.assertEqual([i for i, f in enumerate(fails) if f], list(range(0, 60, 6)))
+        for i in range(3):                                   # 창이 전부 억제 초록이어도(실패가 창 밖) 다시 실패
+            self.assertEqual(a1_watch.decide("stale", [("suppressed", "stale")] * 8), "fail")
+        d2 = [a1_watch.decide("fault", hist[:8])]            # 분류가 바뀌면 억제하지 않음
+        self.assertEqual(d2, ["fail"])
+        self.assertEqual(a1_watch.decide("stale", [("success", None)] + hist[:7]), "fail")   # 사이에 정상이 끼면 새 장애
+        self.assertEqual(a1_watch.decide("stale", [("suppressed", "fault"), ("failure", "stale")]), "fail")   # 다른 분류의 억제 실행은 이어 붙이지 않음
     def test_class_change_and_recovery_never_suppressed(self):
         self.assertEqual(a1_watch.decide("fault", [("suppressed", "stale")]), "fail")
         self.assertEqual(a1_watch.decide(None, [("failure", "stale")]), "ok")
