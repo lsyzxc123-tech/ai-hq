@@ -31,7 +31,7 @@ VERSION = 1
 WORKFLOW = ".github/workflows/hq-watcher.yml"
 BASELINE = "registry/alert_baseline.json"
 A1_BASELINE = "registry/alert_a1_baseline.json"     # kind alert_a1 (G-P8-ALERT-A1): the A1 server alert path, same machinery
-A1_KEYS = ("ok_step", "drill_step", "quiet_lead")
+A1_KEYS = ("ok_step", "drill_step", "quiet_lead", "fail_prefix", "quiet_prefix")
 OK_STEP = "예약 작업 회차 기록 확인"
 DRILL_STEP = "알림 전달 훈련"
 LIMITS = ("이 경로는 GitHub 작업 실패 알림만 증명한다. A1 서버 경보는 이 증거에 포함되지 않는다 (별도 관문 G-P8-ALERT-A1).",
@@ -69,7 +69,7 @@ def load_baseline(commit, path=BASELINE):
         raise ValueError("bad baseline")
     if path == A1_BASELINE and (b.get("mode") != "a1" or not all(k in b for k in A1_KEYS) or not isinstance(b["quiet_lead"], int)
                                 or isinstance(b["quiet_lead"], bool) or b["quiet_lead"] < 1
-                                or not all(isinstance(b[k], str) and b[k] for k in ("ok_step", "drill_step"))):
+                                or not all(isinstance(b[k], str) and b[k] for k in ("ok_step", "drill_step", "fail_prefix", "quiet_prefix"))):
         raise ValueError("bad a1 baseline")
     return b, hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest()
 
@@ -154,7 +154,7 @@ def evaluate_a1(runs, jobs, drill_run, base, observed_at):
     n, lead = base["min_runs"], base["quiet_lead"]
     sched, ok_sched, own, fresh, note, fnote = [], False, False, False, "훈련 실행을 못 찾음", "훈련 실행을 못 찾음"
     try:
-        if d is not None and d.get("event") in ("schedule", "workflow_dispatch"):
+        if d is not None and d.get("event") == "workflow_dispatch":
             dt = _t(d["created_at"])
             before = sorted((r for r in mine if r.get("event") == "schedule" and r is not d and _t(r["created_at"]) < dt),
                             key=lambda r: r["created_at"], reverse=True)
@@ -175,15 +175,36 @@ def evaluate_a1(runs, jobs, drill_run, base, observed_at):
     except (KeyError, ValueError, TypeError):
         note = "시각을 읽지 못함"
     jl = [j for j in (jobs.get("jobs", []) if isinstance(jobs, dict) else []) if isinstance(j, dict)]
-    bound = bool(jl) and all(j.get("run_id") == drill_run for j in jl)
-    steps = {}
+    by_run = {}
     for j in jl:
-        for s_ in (j.get("steps", []) if isinstance(j.get("steps"), list) else []):
-            if isinstance(s_, dict) and isinstance(s_.get("name"), str):
-                steps[s_["name"]] = s_.get("conclusion")
-    okk = [c for k, c in steps.items() if k.startswith(base["ok_step"])]
-    drl = [c for k, c in steps.items() if k.startswith(base["drill_step"])]
-    drill = bool(d) and bound and d.get("event") in ("schedule", "workflow_dispatch") and d.get("conclusion") == "failure" \
+        by_run.setdefault(j.get("run_id"), []).append(j)
+
+    def steps_of(rid):
+        out = []
+        for j in by_run.get(rid, []):
+            out += [(x.get("name"), x.get("conclusion")) for x in (j.get("steps") if isinstance(j.get("steps"), list) else [])
+                    if isinstance(x, dict) and isinstance(x.get("name"), str)]
+        return out
+    # 선택한 모든 정상 실행의 작업 목록을 읽어 정확한 정상만 인정: 박동 확인 성공 1회, 실패·'장애 계속 중' 단계는 전부 건너뜀.
+    # (억제되어 초록으로 끝난 실행은 '장애 계속 중' 단계가 success 라 여기서 걸러진다)
+    def normal_job(rid):
+        st = steps_of(rid)
+        if not st or [c for n, c in st if n.startswith(base["ok_step"])] != ["success"]:
+            return False
+        if any(n.startswith(base["quiet_prefix"]) and c != "skipped" for n, c in st):
+            return False
+        return not any(n.startswith(base["fail_prefix"]) and c != "skipped" for n, c in st)
+    jobs_ok = bool(sched) and all(normal_job(r.get("id")) for r in sched)
+    if ok_sched and not jobs_ok:
+        ok_sched, note = False, "직전 실행 중 '정상'(박동 확인 성공·실패/장애 계속 중 단계 건너뜀)이 아닌 것이 있음(작업 목록 확인)"
+    elif ok_sched:
+        note += ", 작업 목록으로 전부 정확한 정상 확인"
+    dst = steps_of(drill_run)
+    bound = bool(jl) and set(by_run) == {r.get("id") for r in sched} | {drill_run}
+    okk = [c for n, c in dst if n.startswith(base["ok_step"])]
+    drl = [c for n, c in dst if n.startswith(base["drill_step"])]
+    drill = bool(d) and bound and d.get("event") == "workflow_dispatch" and d.get("conclusion") == "failure" \
+        and (d.get("actor") or {}).get("login") == base["owner_login"] and (d.get("actor") or {}).get("id") == base["owner_id"] \
         and okk == ["success"] and drl == ["failure"]
     sel = [{"id": r.get("id"), "created_at": r.get("created_at"), "head_sha": r.get("head_sha"), "event": r.get("event"),
             "actor_login": (r.get("actor") or {}).get("login"), "actor_id": (r.get("actor") or {}).get("id")}
@@ -196,7 +217,7 @@ def evaluate_a1(runs, jobs, drill_run, base, observed_at):
     return [chk("baseline_window", window, "선택한 실행이 모두 기준선 고정(effective_at) 뒤" if window else "기준선 고정 전 실행이 섞였거나 실행이 없음"),
             chk("schedule_recent", ok_sched, note), chk("schedule_fresh", fresh, fnote),
             chk("schedule_owner", own, "직전 예약 실행 계정(login·id)이 기준선 소유자와 같음" if own else "기준선 소유자와 다르거나 확인 못 함"),
-            chk("drill_failed", drill, "박동을 멈춘 훈련에서 감시가 일부러 실패로 끝남(작업 목록이 이 실행의 것)" if drill else "훈련 실행 조건 불충분 또는 작업 목록이 이 실행의 것이 아님")], sel
+            chk("drill_failed", drill, "박동을 멈춘 뒤 대표가 직접 실행(수동)한 감시 작업이 일부러 실패로 끝남(작업 목록이 선택한 실행들의 것)" if drill else "훈련 실행 조건 불충분 또는 작업 목록이 이 실행의 것이 아님")], sel
 
 
 RAW_RUNS, RAW_JOBS = ".runs.json", ".jobs.json"
@@ -262,7 +283,10 @@ def compare_online(runs_raw, jobs_raw, f_runs_raw, f_jobs_raw, run_ids, drill_ru
                 bad.append("재조회 범위(300건)가 선택 구간을 덮지 못함")
         ja = sorted((_job_view(j) for j in json.loads(jobs_raw).get("jobs", []) if isinstance(j, dict)), key=lambda x: str(x["id"]))
         jb = sorted((_job_view(j) for j in json.loads(f_jobs_raw).get("jobs", []) if isinstance(j, dict)), key=lambda x: str(x["id"]))
-        if not ja or ja != jb or any(j["run_id"] != drill_run for j in jb):
+        if base.get("mode") == "a1":      # 선택한 모든 실행(정상 구간+훈련)의 작업 목록이 같고, 실행마다 작업이 있어야 함
+            if not ja or ja != jb or {j["run_id"] for j in jb} != set(run_ids):
+                bad.append("선택한 실행들의 작업 목록 다름")
+        elif not ja or ja != jb or any(j["run_id"] != drill_run for j in jb):
             bad.append("훈련 실행 작업 목록 다름")
     except (ValueError, TypeError, AttributeError):
         bad.append("원자료를 읽지 못함")
@@ -281,15 +305,41 @@ def verify_online(runs_raw, jobs_raw, drill_run, base, now=None, fetch=None):
         items += part
         if len(part) < 100: break
     f_runs = (json.dumps({"workflow_runs": items}, sort_keys=True) + "\n").encode()
-    ju = "https://api.github.com/repos/%s/actions/runs/%d/jobs?per_page=100" % (base["repo"], drill_run)
-    urls.append(ju); f_jobs = fetch(ju)
     _, sel = evaluate(json.loads(runs_raw), json.loads(jobs_raw), drill_run, base, now)
     ids = [x["id"] for x in sel]
+    if base.get("mode") == "a1":      # 선택한 실행마다 작업 목록을 새로 받아 합친다(정상 구간 전체가 정확한 '정상'인지 보려면 전부 필요)
+        allj = []
+        for rid in ids:
+            ju = "https://api.github.com/repos/%s/actions/runs/%d/jobs?per_page=100" % (base["repo"], rid)
+            urls.append(ju); allj += [j for j in json.loads(fetch(ju)).get("jobs", []) if isinstance(j, dict)]
+        f_jobs = (json.dumps({"jobs": sorted(allj, key=lambda j: (str(j.get("run_id")), str(j.get("id"))))}, sort_keys=True) + "\n").encode()
+    else:
+        ju = "https://api.github.com/repos/%s/actions/runs/%d/jobs?per_page=100" % (base["repo"], drill_run)
+        urls.append(ju); f_jobs = fetch(ju)
     bad = compare_online(runs_raw, jobs_raw, f_runs, f_jobs, ids, drill_run, base)
     return {"kind": "alert_online", "status": "PASS" if not bad and ids else "FAIL", "compared_at": now, "repo": base["repo"],
             "workflow_path": base["workflow_path"], "endpoints": urls, "checked_run_ids": ids, "mismatches": bad,
             "runs_sha256": hashlib.sha256(runs_raw).hexdigest(), "jobs_sha256": hashlib.sha256(jobs_raw).hexdigest(),
             "fetched_runs_sha256": hashlib.sha256(f_runs).hexdigest(), "fetched_jobs_sha256": hashlib.sha256(f_jobs).hexdigest()}, f_runs, f_jobs
+
+
+def gather_a1(drill_run, base, fetch=None, now=None):
+    """kind alert_a1 입력 수집(대표 PC): 공개 API 에서 실행 목록과, 선택된 실행(정상 구간+훈련) 전부의 작업 목록을 받아 원자료 2개를 만든다.
+    -> (runs_raw, jobs_raw). 이 뒤 collect 가 같은 자료를 한 번 더 새로 받아 대조한다."""
+    fetch = fetch or FETCH
+    now = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    wf = base["workflow_path"].rsplit("/", 1)[-1]
+    items = []
+    for page in (1, 2, 3):
+        part = json.loads(fetch("https://api.github.com/repos/%s/actions/workflows/%s/runs?per_page=100&page=%d" % (base["repo"], wf, page))).get("workflow_runs", [])
+        items += part
+        if len(part) < 100: break
+    runs_raw = (json.dumps({"workflow_runs": items}, sort_keys=True) + "\n").encode()
+    _, sel = evaluate(json.loads(runs_raw), {"jobs": []}, drill_run, base, now)
+    allj = []
+    for x in sel:
+        allj += [j for j in json.loads(fetch("https://api.github.com/repos/%s/actions/runs/%d/jobs?per_page=100" % (base["repo"], x["id"]))).get("jobs", []) if isinstance(j, dict)]
+    return runs_raw, (json.dumps({"jobs": allj}, sort_keys=True) + "\n").encode()
 
 
 def collect(runs_raw, jobs_raw, drill_run, commit, observed_at=None, stem="alert", receipt_raw=None, kind="alert"):
@@ -350,12 +400,24 @@ def main(argv=None):
         c.add_argument(a, required=True)
     c.add_argument("--drill-run", type=int, required=True)
     c.add_argument("--kind", choices=("alert", "alert_a1"), default="alert")
+    gt = sub.add_parser("gather")      # alert_a1 전용: 원자료(실행 목록+선택 실행들의 작업 목록)를 공개 API 에서 받아 파일로
+    gt.add_argument("--commit", required=True); gt.add_argument("--drill-run", type=int, required=True); gt.add_argument("--stem", required=True)
     r = sub.add_parser("record")
     r.add_argument("--result", required=True)
     r.add_argument("--env-name", required=True)
     r.add_argument("--gate", required=True)
     r.add_argument("--covers", nargs="*", default=[])
     a = ap.parse_args(argv)
+    if a.cmd == "gather":
+        if not SAFE_NAME.fullmatch(Path(a.stem).name) or Path(a.stem).with_name(Path(a.stem).name + RAW_RUNS).exists() or Path(a.stem).with_name(Path(a.stem).name + RAW_JOBS).exists():
+            sys.exit("이름 형식 오류 또는 이미 있음")
+        base, _ = load_baseline(a.commit, A1_BASELINE)
+        try:
+            rr, jr = gather_a1(a.drill_run, base)
+        except OnlineUnavailable as e:
+            print("NOT_RUN: 공개 API 를 못 읽음 (%s)" % e); return 3
+        Path(a.stem + RAW_RUNS).write_bytes(rr); Path(a.stem + RAW_JOBS).write_bytes(jr)
+        print("원자료 저장: %s%s·%s (이어서 collect --kind alert_a1 --runs … --jobs …)" % (a.stem, RAW_RUNS, RAW_JOBS)); return 0
     if a.cmd == "collect":
         out = Path(a.out)
         if out.exists():
