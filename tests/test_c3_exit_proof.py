@@ -29,11 +29,20 @@ D = "2026-12-29T01:%02d:00Z"
 _P0 = {"n_evidence": 2, "n_blame": 2, "n_time": 1, "decided_at": "2026-12-27T12:00:00Z"}   # 시험 값(실제 값 아님)
 
 
-def with_decision(body, lid="D-T-1", at=None):
-    """건수 기준 params 를 대표 결정 원장 줄(시험용)에 묶는다. -> (params, ledger 함수)"""
+def inj_line(lid="D-T-INJ", at="2026-12-27T00:00:00Z", lo=EPOCH - 10**6, hi=EPOCH + 10**9, resources=("sub", "inject-det", "inject-other"), **kw):
+    d = {"id": lid, "at": at, "actor": "사용자(이성윤), 결정 카드 선택", "source_msg": "cmsg_test", "kind": "c3_exit_injection",
+         "from_ms": lo, "to_ms": hi, "resources": list(resources)}
+    d.update(kw)
+    return json.dumps(d).encode()
+
+
+def with_decision(body, lid="D-T-1", at=None, inj=None):
+    """건수 기준 params 를 대표 결정 원장 줄(시험용)에 묶는다 + 주입 훈련 승인 줄. -> (params, ledger 함수)"""
     line = json.dumps({"id": lid, "at": at or body["decided_at"], "actor": "사용자(이성윤), 결정 카드 선택", "source_msg": "cmsg_test",
                        "c3_exit_params_sha256": hashlib.sha256(ep.canonical(body)).hexdigest()}).encode()
-    return dict(body, decision={"id": lid, "line_sha256": hashlib.sha256(line).hexdigest()}), (lambda i: line if i == lid else None)
+    extra = inj if inj is not None else inj_line()
+    lines = {lid: line, json.loads(extra)["id"]: extra}
+    return dict(body, decision={"id": lid, "line_sha256": hashlib.sha256(line).hexdigest()}), (lambda i: lines.get(i))
 
 
 P, LEDGER = with_decision(_P0)
@@ -53,7 +62,7 @@ def facts(kind, rows, **kw):
                 for i, r in enumerate(rows)]
     f = {"contract": ep.CONTRACT, "kind": kind, "env_fingerprint": FP, "rows": rows}
     if kind in ("c3_blame", "c3_backoff"):
-        f.update(source="controlled_injection", injection_ref="D-T-1")
+        f.update(source="controlled_injection", injection_ref="D-T-INJ")
     f.update(kw)
     return f
 
@@ -198,14 +207,11 @@ class Rules(unittest.TestCase):
         self.assertEqual(st("c3_blame", res), "PASS")
         self.assertEqual(st("c3_blame", res[:2] + [dict(res[2], blame="UNIT")]), "FAIL")
         # 실행기가 잠잠(expired + lost) 이면 EXECUTOR
-        exe = [out("e", 0, ok=False, blame="EXECUTOR", reason="expired", worker_lost=True, worker_state_audit_id=5000),
-               out("t", 100, ok=False, unit="u2", blame="UNKNOWN", reason="expired", hq_refused=True, refusal_audit_id=5001)]
-        self.assertEqual(st("c3_blame", exe), "PASS")
-        self.assertEqual(st("c3_blame", [dict(exe[0], worker_lost=False, worker_state_audit_id=None), exe[1]]), "FAIL")      # 실행기 정지 신고를 뺀 정답은 UNKNOWN
-        # 자기 신고 불리언은 감사 ID 에 묶인다(GPT 아닌 독립 검토 지적): ID 없는 worker_lost·hq_refused·control 은 형식 오류
-        self.assertEqual(st("c3_blame", [dict(exe[0], worker_state_audit_id=None), exe[1]]), "FAIL")
-        self.assertEqual(st("c3_blame", [exe[0], dict(exe[1], refusal_audit_id=None)]), "FAIL")
-        self.assertEqual(st("c3_blame", [dict(exe[0], reason="failed"), exe[1]]), "FAIL")                                     # expired 가 아니면 lost 신고 불가
+        exe = [out("e", 0, ok=False, blame="EXECUTOR", reason="expired", worker_lost=True),
+               out("t", 100, ok=False, unit="u2", blame="UNKNOWN", reason="expired", hq_refused=True)]
+        self.assertEqual(st("c3_blame", exe), "NOT_RUN")                                  # 원천 감사가 아직 없는 사건은 증거로 못 씀(서버 선행 과제)
+        self.assertIn("원천 감사", note("c3_blame", exe))
+        self.assertEqual(st("c3_blame", [dict(exe[0], reason="failed"), exe[1]]), "FAIL")   # expired 가 아니면 lost 신고 불가(형식 오류)
         # 제어 무결성: kill 감사 ID 필수, 경로(resource)가 없을 수 있음
         ctl = out("c", 0, ok=False, blame="CONTROL", control=True, kill_audit_id=7000, resource=None)
         k = out("k", 10, ok=False, blame="UNKNOWN")
@@ -243,7 +249,7 @@ class Rules(unittest.TestCase):
         gap[2]["outcome_id"] = 50                                                    # 중간 기록 누락(1, 2, 50)
         self.assertEqual(st("c3_blame", gap), "FAIL")
         cut = [dict(x, outcome_id=x["outcome_id"] + 4) for x in facts("c3_blame", r)["rows"]]   # 앞부분이 잘림(첫 id 5, 창 10분 미충족)
-        self.assertEqual(st("c3_blame", cut), "FAIL")
+        self.assertEqual(st("c3_blame", cut), "NOT_RUN")
         P1 = with_decision(dict(_P0, n_blame=1))
         late = [dict(out("s0", 0, unit="securities"), outcome_id=5), dict(out("s1", 1000, unit="securities"), outcome_id=6),
                 dict(out("t1", 700_000, ok=False, blame="UNKNOWN"), outcome_id=7)]
@@ -277,7 +283,8 @@ class Rules(unittest.TestCase):
 
     def test_injection_ref_must_be_a_human_decision_line(self):
         r = blame_ok()
-        self.assertEqual(st("c3_blame", r, injection_ref="D-T-1"), "PASS")
+        self.assertEqual(st("c3_blame", r, injection_ref="D-T-INJ"), "PASS")
+        self.assertEqual(st("c3_blame", r, injection_ref="D-T-1"), "FAIL")                       # 대표의 다른 결정 줄(훈련 승인 아님)로는 통과 못 함
         self.assertEqual(st("c3_blame", r, injection_ref="D-NOPE"), "FAIL")                      # 원장에 없는 근거
         line = json.dumps({"id": "D-T-1", "at": P["decided_at"], "actor": "claude", "source_msg": "cmsg_x",
                            "c3_exit_params_sha256": hashlib.sha256(ep.canonical({k: v for k, v in P.items() if k != "decision"})).hexdigest()}).encode()
@@ -460,7 +467,7 @@ class Gate(unittest.TestCase):
 
     def write_ledger(self, body, lid="D-T-1", at=None):
         params, led = with_decision(body, lid, at)
-        (self.inbox / "decisions" / "d.jsonl").write_bytes(led(lid) + b"\n")
+        (self.inbox / "decisions" / "d.jsonl").write_bytes(led(lid) + b"\n" + led("D-T-INJ") + b"\n")
         return params
 
     def made(self, kind="c3_blame", rows=None, tamper=None, tamper_facts=None, params=None, gid="G-P5-BLAME", **fkw):
@@ -580,7 +587,7 @@ class RealHub(HubBase):
             esc = None
         self.assertEqual(len(rows), 7)
         base = dict(BASE, effective_at="2026-10-01T00:00:00Z")
-        p, led = with_decision(dict(_P0, decided_at="2026-11-01T00:00:00Z"))
+        p, led = with_decision(dict(_P0, decided_at="2026-11-01T00:00:00Z"), inj=inj_line(at="2026-10-15T00:00:00Z", lo=0, hi=4 * 10**12, resources=("sub",)))
         checks, status = ep.evaluate("c3_backoff", facts("c3_backoff", rows), p, base, led)
         self.assertEqual(status, "PASS", checks)
 
@@ -639,7 +646,7 @@ class Cli(unittest.TestCase):
         t = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, t, True)
         (t / "decisions").mkdir()
-        (t / "decisions" / "d.jsonl").write_bytes(LEDGER("D-T-1") + b"\n")
+        (t / "decisions" / "d.jsonl").write_bytes(LEDGER("D-T-1") + b"\n" + LEDGER("D-T-INJ") + b"\n")
         (t / "f.json").write_text(json.dumps(facts("c3_blame", [out("s", 0)])))
         (t / "p.json").write_text(json.dumps(P))
         argv = ["collect", "--kind", "blame", "--facts", str(t / "f.json"), "--params", str(t / "p.json"), "--commit", "x" * 40, "--out", str(t / "out.json"),

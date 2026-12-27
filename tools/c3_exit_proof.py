@@ -217,13 +217,12 @@ def _blame_rows_ok(rows):
             return False
         # 자기 신고 불리언은 감사 ID 에 묶는다: 제어 무결성 정지(kill)·실행기 상태·HQ 의 갱신 거부
         bind = lambda flag, aid: (flag is True and _nn(aid)) or (flag is False and aid is None)
-        if not (bind(control, r.get("kill_audit_id")) and bind(r["worker_lost"], r.get("worker_state_audit_id"))
-                and bind(r["hq_refused"], r.get("refusal_audit_id"))):
+        if not bind(control, r.get("kill_audit_id")):          # CONTROL 은 hq_core 가 kill 감사를 씀 → 그 ID 에 묶는다
             return False
         if (r["worker_lost"] or r["hq_refused"]) and r["reason"] != "expired":
             return False
     oid = [r["outcome_id"] for r in rows]
-    ids = [r[k] for r in rows if not r["ok"] for k in ("blame_audit_id", "kill_audit_id", "worker_state_audit_id", "refusal_audit_id", "quarantine_audit_id")
+    ids = [r[k] for r in rows if not r["ok"] for k in ("blame_audit_id", "kill_audit_id", "quarantine_audit_id")
            if r.get(k) is not None] + [x for r in rows if not r["ok"] for x in r.get("refused_audit_ids", [])]
     return all(b == a + 1 for a, b in zip(oid, oid[1:])) and _unique_ints(ids)     # outcome_id 연속(중간 누락 없음), 모든 감사 ID 유일
 
@@ -235,8 +234,8 @@ def _rule(kind, rows, p, base, facts=None, ledger=None):
     if kind in ("c3_blame", "c3_backoff"):
         if src not in ("natural", "controlled_injection") or (src == "controlled_injection" and not (isinstance((facts or {}).get("injection_ref"), str) and facts["injection_ref"])):
             return "FAIL", "source 는 natural 또는 controlled_injection(+injection_ref 필수)이어야 함"
-        if src == "controlled_injection" and not _human_line(ledger, facts["injection_ref"]):
-            return "FAIL", "주입 훈련 근거(injection_ref)가 대표 결정 원장의 대표 결정 줄이 아님"
+        if src == "controlled_injection" and rows and not _injection_ok(ledger, facts["injection_ref"], kind, rows):
+            return "FAIL", "주입 훈련 근거(injection_ref)가 대표 결정 원장의 c3_exit_injection 줄이 아니거나 자료가 그 줄의 시간·자원 범위 밖"
     if kind == "c3_evidence":
         if not _unique_ids(rows) or not all(type(r.get("ok")) is bool and _bundle_ok(r) and isinstance(r.get("side"), str) and r["side"] for r in rows) \
                 or not _unique_ints([r.get("audit_id") for r in rows]):
@@ -270,11 +269,13 @@ def _rule(kind, rows, p, base, facts=None, ledger=None):
         fails = [r for r in rows if r["ok"] is False]
         if not fails:
             return "NOT_RUN", "실패 사건 0건"
+        if any(r["worker_lost"] or r["hq_refused"] for r in fails):
+            return "NOT_RUN", "실행기 정지(worker_lost)·HQ 갱신 거부(hq_refused) 행은 현재 hq_core 에 원천 감사가 없어 증거로 못 씀(서버 선행 과제): 그런 행 없이 다시 수집"
         for i, r in enumerate(rows):
             if r["ok"]:
                 continue
             if rows[0]["outcome_id"] != 1 and r["at_ms"] - rows[0]["at_ms"] < base["blame_window_s"] * 1000:
-                return "FAIL", "기록 앞부분이 잘렸을 수 있음(첫 기록이 outcome_id 1 이 아니고 창 10분이 안 채워짐): %s" % r["id"]
+                return "NOT_RUN", "기록 앞부분이 잘렸을 수 있음(첫 기록이 outcome_id 1 이 아니고 창 10분이 안 채워짐): 창 앞 10분을 포함해 다시 수집 %s" % r["id"]
             if r["blame"] not in base["blames"]:
                 return "FAIL", "분류 없음/모르는 유형: %s" % r["id"]
             want = attribute(rows[:i], r, base)
@@ -286,7 +287,7 @@ def _rule(kind, rows, p, base, facts=None, ledger=None):
                     continue
                 if h["ok"]:
                     break
-                streak += h.get("blame") == "UNIT"
+                streak += (h.get("blame") == "UNIT") + len(h.get("refused_audit_ids", []))
             streak += (r["blame"] == "UNIT") + len(r.get("refused_audit_ids", []))      # 거부된 보고도 연속 카운터를 올림(connect._fault)
             if r["isolated_dept"] and not (r["blame"] == "UNIT" and streak >= base["fault_limit"] and r["quarantine_audit_id"] is not None):
                 return "FAIL", "부서 격리가 재계산 기준(UNIT 연속 %d회 이상)에 안 맞음: %s" % (base["fault_limit"], r["id"])
@@ -358,6 +359,20 @@ def _human_line(ledger, did):
         return False
     return isinstance(line, dict) and isinstance(line.get("actor"), str) and line["actor"].startswith("사용자") \
         and isinstance(line.get("source_msg"), str) and line["source_msg"].startswith("cmsg_")
+
+
+def _injection_ok(ledger, did, kind, rows):
+    """주입 훈련 승인 줄: kind=c3_exit_injection, 허용 시간 범위[from_ms,to_ms]·자원 목록. 자료가 전부 그 안이어야 하고 줄의 시각이 첫 행보다 앞."""
+    if not _human_line(ledger, did):
+        return False
+    line = json.loads(ledger(did))
+    res, lo, hi = line.get("resources"), line.get("from_ms"), line.get("to_ms")
+    if line.get("kind") != "c3_exit_injection" or not (isinstance(res, list) and res and all(isinstance(x, str) and x for x in res)) \
+            or not (_nn(lo) and _nn(hi) and lo < hi) or not isinstance(line.get("at"), str):
+        return False
+    if not rows or _t(line["at"]).timestamp() > min(r["at_ms"] for r in rows) / 1000.0:
+        return False
+    return all(lo <= r["at_ms"] <= hi and (r.get("resource") in res or (kind == "c3_blame" and r.get("resource") is None)) for r in rows)
 
 
 def _decision_ok(p, ledger):

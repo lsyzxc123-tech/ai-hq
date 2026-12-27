@@ -31,3 +31,10 @@ python tools/c3_exit_proof.py record --result ai-hq-inbox/<경로> --env-name <�
 - 사실 파일의 감사 ID·원본 해시는 추적용이다: 이 도구가 서버 감사 DB 나 청구서 원본을 직접 열어 보지 않는다. 창 안 기록이 빠짐없는지도 수집기와 attest 가 보증한다.
 - 동시 실행 중이던 일이 쿨다운 안에 실패해 다시 연 경우는 BACKOFF 증거로 쓰지 않는다(FAIL).
 - 실패 주입은 이 도구의 일이 아니다(별도 승인·별도 실행기, 결과에 출처 표시).
+
+## 12-28 독립 검토 2차 반영
+- `injection_ref` 는 결정 원장의 대표 줄 중 `kind: c3_exit_injection` 이고 `from_ms`·`to_ms`·`resources` 가 있는 줄만 인정한다. 줄의 `at` 이 첫 행보다 앞서야 하고, 모든 행이 그 시간·자원 범위 안이어야 한다. 대표의 다른 결정 줄로는 통과 못 한다.
+- `worker_state_audit_id`·`refusal_audit_id` 의 원천 감사는 현재 hq_core 에 없다(서버 선행 과제). worker_lost·hq_refused 실패 행이 있으면 BLAME 은 NOT_RUN 이다. 그런 행 없이 다시 수집한다.
+- 앞부분이 잘린 자료는 FAIL 이 아니라 NOT_RUN: 창 앞 10분을 포함해 다시 수집한다.
+- 격리 연속 계산은 이전 행에 붙은 `refused_audit_ids` 도 센다.
+- 한계: 결정 줄의 `actor`·`source_msg` 는 문자열 검사이며 진본은 대표 attest 서명이 보증한다.
