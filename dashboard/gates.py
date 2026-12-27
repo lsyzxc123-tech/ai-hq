@@ -76,15 +76,17 @@ RESULT_SCOPE = {
     "store": ("store", "store_host_probe", "store_in_operation", "protect"),
 }
 # tools/alert_proof.py (human receipt = the user's attest signature only); kept apart: RESULT_SCOPE mirrors c2_host.SCOPE
-ALERT_SCOPE = {"alert": ("baseline_window", "schedule_recent", "schedule_fresh", "schedule_owner", "drill_failed")}
+_ALERT_CHECKS = ("baseline_window", "schedule_recent", "schedule_fresh", "schedule_owner", "drill_failed")
+ALERT_SCOPE = {"alert": _ALERT_CHECKS, "alert_a1": _ALERT_CHECKS}      # alert_a1 = A1 server alert path (G-P8-ALERT-A1), same tool
 ALL_SCOPE = {**RESULT_SCOPE, **ALERT_SCOPE}
 # result generator: tool name -> its file; every kind other than "alert" comes from c2_host
 TOOL_FILE = {"c2_host": "tools/c2_host.py", "alert_proof": "tools/alert_proof.py"}
 ALERT_KIND = "alert"
+ALERT_KINDS = ("alert", "alert_a1")
 
 
 def tool_of(kind):
-    return "alert_proof" if kind == ALERT_KIND else "c2_host"
+    return "alert_proof" if kind in ALERT_KINDS else "c2_host"
 
 
 _ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
@@ -131,7 +133,7 @@ def alert_provenance(f, res, commit):
         if not isinstance(p, dict) or any(not isinstance(p.get(k), str) for k in
                                           ("runs_file", "jobs_file", "runs_sha256", "jobs_sha256", "baseline_sha256", "observed_at")):
             return False
-        base, base_sha = ALERT_BASELINE_AT(commit)
+        base, base_sha = ALERT_BASELINE_AT(commit) if res.get("kind") == ALERT_KIND else ALERT_BASELINE_AT(commit, "registry/alert_a1_baseline.json")
         if base_sha != p["baseline_sha256"] or (p.get("repo"), p.get("workflow_path")) != (base["repo"], base["workflow_path"]):
             return False
         now, obs = ALERT_NOW(), _iso(p["observed_at"])
@@ -173,12 +175,12 @@ def alert_provenance(f, res, commit):
         return False
 
 
-def _alert_baseline_at(commit):
+def _alert_baseline_at(commit, path=None):
     import importlib.util
     spec = importlib.util.spec_from_file_location("alert_proof", ROOT / "tools" / "alert_proof.py")
     ap = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ap)
-    return ap.load_baseline(commit)
+    return ap.load_baseline(commit) if path is None else ap.load_baseline(commit, path)
 
 
 ALERT_BASELINE_AT = _alert_baseline_at   # replaceable in tests
@@ -225,14 +227,14 @@ def verify_artifact(path, digest, record=None, accepts=None):
         # generator: the exact tool of the verified commit; kind: one this gate accepts, for the checks it may prove
         if kind not in ALL_SCOPE or res.get("tool") != tool_of(kind) or kind not in accepts \
                 or not set(record["covers"]) <= set(accepts[kind]) \
-                or res.get("tool_sha") != (TOOL_SHA_AT(record["commit"]) if kind != ALERT_KIND
-                                           else TOOL_SHA_AT(record["commit"], "alert_proof")):
+                or res.get("tool_sha") != (TOOL_SHA_AT(record["commit"], "alert_proof") if kind in ALERT_KINDS
+                                           else TOOL_SHA_AT(record["commit"])):
             return False
         if record["result"] == "PASS":   # scope: everything this kind must check was checked and passed
             got = {c.get("id"): c.get("result") for c in res.get("checks", []) if isinstance(c, dict)}
             if any(got.get(c) != "PASS" for c in ALL_SCOPE[kind]):
                 return False
-        if kind == ALERT_KIND and not alert_provenance(f, res, record["commit"]):
+        if kind in ALERT_KINDS and not alert_provenance(f, res, record["commit"]):
             return False
         # anyone who can write to the inbox can write such a file: it counts only when the user signed this exact
         # file (approval ledger line what = "evidence:<sha256>") after running the tool on the host

@@ -30,6 +30,8 @@ TOOL = "alert_proof"
 VERSION = 1
 WORKFLOW = ".github/workflows/hq-watcher.yml"
 BASELINE = "registry/alert_baseline.json"
+A1_BASELINE = "registry/alert_a1_baseline.json"     # kind alert_a1 (G-P8-ALERT-A1): the A1 server alert path, same machinery
+A1_KEYS = ("ok_step", "drill_step", "quiet_lead")
 OK_STEP = "예약 작업 회차 기록 확인"
 DRILL_STEP = "알림 전달 훈련"
 LIMITS = ("이 경로는 GitHub 작업 실패 알림만 증명한다. A1 서버 경보는 이 증거에 포함되지 않는다 (별도 관문 G-P8-ALERT-A1).",
@@ -37,12 +39,17 @@ LIMITS = ("이 경로는 GitHub 작업 실패 알림만 증명한다. A1 서버 
           "메일 수신은 기계가 모른다: 대표의 attest 서명만이 수신 확인이다.")
 
 
+LIMITS_A1 = ("이 증거는 A1 서버 박동 → 감시 작업 실패 경로만 증명한다 (훈련: 박동을 일부러 멈춘 뒤 감시가 실패로 끝남).",
+             "실행기가 켜져 있는데 멈춘 경우(원장 읽기 권한 없음)와 가짜 정상 박동은 잡지 못한다.",
+             "메일 수신은 기계가 모른다: 대표의 attest 서명만이 수신 확인이다.")
+
+
 def _t(s):
     return datetime.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
 
 
-def workflow_fingerprint(commit):
-    return hashlib.sha256(_git(commit, WORKFLOW)).hexdigest()
+def workflow_fingerprint(commit, path=WORKFLOW):
+    return hashlib.sha256(_git(commit, path)).hexdigest()
 
 
 def _git(commit, path):
@@ -52,14 +59,18 @@ def _git(commit, path):
     return out.stdout.replace(b"\r\n", b"\n")
 
 
-def load_baseline(commit):
+def load_baseline(commit, path=BASELINE):
     """The versioned baseline at the tool's own commit (never a CLI value): owner, counts and limits are fixed there."""
-    b = json.loads(_git(commit, BASELINE))
+    b = json.loads(_git(commit, path))
     ok = isinstance(b, dict) and all(k in b for k in ("repo", "workflow_path", "owner_login", "owner_id", "min_runs",
                                                         "max_gap_hours", "max_age_hours", "effective_at", "evidence_ttl_hours"))
     if not ok or not isinstance(b["owner_id"], int) or not isinstance(b["min_runs"], int) \
             or not isinstance(b["evidence_ttl_hours"], int) or isinstance(b["evidence_ttl_hours"], bool) or b["evidence_ttl_hours"] <= 0:
         raise ValueError("bad baseline")
+    if path == A1_BASELINE and (b.get("mode") != "a1" or not all(k in b for k in A1_KEYS) or not isinstance(b["quiet_lead"], int)
+                                or isinstance(b["quiet_lead"], bool) or b["quiet_lead"] < 1
+                                or not all(isinstance(b[k], str) and b[k] for k in ("ok_step", "drill_step"))):
+        raise ValueError("bad a1 baseline")
     return b, hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest()
 
 
@@ -70,6 +81,8 @@ def _own_run(r, base):
 
 def evaluate(runs, jobs, drill_run, base, observed_at):
     """-> (checks, selected). A bad shape is a FAIL, never an exception."""
+    if isinstance(base, dict) and base.get("mode") == "a1":
+        return evaluate_a1(runs, jobs, drill_run, base, observed_at)
     def chk(i, ok, note):
         return {"id": i, "result": "PASS" if ok else "FAIL", "note": note}
     items = runs.get("workflow_runs") if isinstance(runs, dict) else None
@@ -121,6 +134,69 @@ def evaluate(runs, jobs, drill_run, base, observed_at):
             chk("schedule_recent", ok_sched, note), chk("schedule_fresh", fresh, fnote),
             chk("schedule_owner", own, "예약 실행 계정(login·id)이 기준선 소유자와 같음" if own else "기준선 소유자와 다르거나 확인 못 함"),
             chk("drill_failed", drill, "훈련 실행이 일부러 실패로 끝남(작업 목록이 이 실행의 것)" if drill else "훈련 실행 조건 불충분 또는 작업 목록이 이 실행의 것이 아님")], sel
+
+
+def evaluate_a1(runs, jobs, drill_run, base, observed_at):
+    """kind alert_a1 (A1 server alert, detector workflow hq-a1-watch): the drill is a detector run that FAILED on purpose
+    because the heartbeat was stopped. Normal runs = the min_runs scheduled green runs right before it, preceded by
+    quiet_lead more green runs (a failure streak mutes later mails and those muted green runs must never count as normal:
+    with no failure in that lead there is no streak before the drill). Only run-level data plus the drill's jobs are used."""
+    def chk(i, ok, note):
+        return {"id": i, "result": "PASS" if ok else "FAIL", "note": note}
+    items = runs.get("workflow_runs") if isinstance(runs, dict) else None
+    items = [r for r in items if isinstance(r, dict)] if isinstance(items, list) else []
+    seen_ids, mine = set(), []
+    for r in items:
+        if _own_run(r, base) and r.get("id") not in seen_ids:
+            seen_ids.add(r.get("id")); mine.append(r)
+    foreign = len(items) - len(mine)
+    d = next((r for r in mine if r.get("id") == drill_run), None)
+    n, lead = base["min_runs"], base["quiet_lead"]
+    sched, ok_sched, own, fresh, note, fnote = [], False, False, False, "훈련 실행을 못 찾음", "훈련 실행을 못 찾음"
+    try:
+        if d is not None and d.get("event") in ("schedule", "workflow_dispatch"):
+            dt = _t(d["created_at"])
+            before = sorted((r for r in mine if r.get("event") == "schedule" and r is not d and _t(r["created_at"]) < dt),
+                            key=lambda r: r["created_at"], reverse=True)
+            sched = before[:n + lead]
+            note = "훈련 직전 예약 실행 %d회 (최소 %d+앞 구간 %d), 다른 저장소·워크플로 %d건" % (len(sched), n, lead, foreign)
+            if len(sched) >= n + lead:
+                if all(r.get("conclusion") == "success" and r.get("status") == "completed" for r in sched):
+                    ts = sorted(_t(r["created_at"]) for r in sched) + [dt]
+                    gaps = [(b - a).total_seconds() / 3600 for a, b in zip(ts, ts[1:])]
+                    ok_sched = max(gaps) <= base["max_gap_hours"]
+                    note = "직전 %d회 전부 성공(앞 구간에 실패 없음), 훈련까지 가장 긴 간격 %.1f시간" % (len(sched), max(gaps))
+                else:
+                    note = "직전 구간에 실패·미완료 실행이 있음(실패가 이어지면 메일이 줄어 정상으로 못 셈)"
+            age = (_t(observed_at) - dt).total_seconds() / 3600
+            fresh, fnote = 0 <= age <= base["max_age_hours"], "관측 시각 기준 훈련 실행이 %.1f시간 전 (허용 %s시간, 미래 시각은 거부)" % (age, base["max_age_hours"])
+            own = bool(sched) and all((r.get("actor") or {}).get("login") == base["owner_login"]
+                                       and (r.get("actor") or {}).get("id") == base["owner_id"] for r in sched)
+    except (KeyError, ValueError, TypeError):
+        note = "시각을 읽지 못함"
+    jl = [j for j in (jobs.get("jobs", []) if isinstance(jobs, dict) else []) if isinstance(j, dict)]
+    bound = bool(jl) and all(j.get("run_id") == drill_run for j in jl)
+    steps = {}
+    for j in jl:
+        for s_ in (j.get("steps", []) if isinstance(j.get("steps"), list) else []):
+            if isinstance(s_, dict) and isinstance(s_.get("name"), str):
+                steps[s_["name"]] = s_.get("conclusion")
+    okk = [c for k, c in steps.items() if k.startswith(base["ok_step"])]
+    drl = [c for k, c in steps.items() if k.startswith(base["drill_step"])]
+    drill = bool(d) and bound and d.get("event") in ("schedule", "workflow_dispatch") and d.get("conclusion") == "failure" \
+        and okk == ["success"] and drl == ["failure"]
+    sel = [{"id": r.get("id"), "created_at": r.get("created_at"), "head_sha": r.get("head_sha"), "event": r.get("event"),
+            "actor_login": (r.get("actor") or {}).get("login"), "actor_id": (r.get("actor") or {}).get("id")}
+           for r in sched + ([d] if d else [])]
+    try:
+        since = _t(base["effective_at"])
+        window = bool(sel) and all(_t(r["created_at"]) >= since for r in sel)
+    except (KeyError, ValueError, TypeError):
+        window = False
+    return [chk("baseline_window", window, "선택한 실행이 모두 기준선 고정(effective_at) 뒤" if window else "기준선 고정 전 실행이 섞였거나 실행이 없음"),
+            chk("schedule_recent", ok_sched, note), chk("schedule_fresh", fresh, fnote),
+            chk("schedule_owner", own, "직전 예약 실행 계정(login·id)이 기준선 소유자와 같음" if own else "기준선 소유자와 다르거나 확인 못 함"),
+            chk("drill_failed", drill, "박동을 멈춘 훈련에서 감시가 일부러 실패로 끝남(작업 목록이 이 실행의 것)" if drill else "훈련 실행 조건 불충분 또는 작업 목록이 이 실행의 것이 아님")], sel
 
 
 RAW_RUNS, RAW_JOBS = ".runs.json", ".jobs.json"
@@ -216,10 +292,10 @@ def verify_online(runs_raw, jobs_raw, drill_run, base, now=None, fetch=None):
             "fetched_runs_sha256": hashlib.sha256(f_runs).hexdigest(), "fetched_jobs_sha256": hashlib.sha256(f_jobs).hexdigest()}, f_runs, f_jobs
 
 
-def collect(runs_raw, jobs_raw, drill_run, commit, observed_at=None, stem="alert", receipt_raw=None):
+def collect(runs_raw, jobs_raw, drill_run, commit, observed_at=None, stem="alert", receipt_raw=None, kind="alert"):
     """Raw bytes of the two API files are kept by digest; observed_at is the tool's own clock (UTC), never a CLI value."""
     observed_at = observed_at or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    base, base_sha = load_baseline(commit)
+    base, base_sha = load_baseline(commit) if kind == "alert" else load_baseline(commit, A1_BASELINE)
     checks, sel = evaluate(json.loads(runs_raw), json.loads(jobs_raw), drill_run, base, observed_at)
     prov_extra = {}
     if receipt_raw is not None:
@@ -228,14 +304,14 @@ def collect(runs_raw, jobs_raw, drill_run, commit, observed_at=None, stem="alert
                 or rc.get("jobs_sha256") != hashlib.sha256(jobs_raw).hexdigest():
             raise ValueError("online receipt does not match")
         prov_extra = {"online": {"file": stem + ON_RECEIPT, "sha256": hashlib.sha256(receipt_raw).hexdigest(), "compared_at": rc["compared_at"]}}
-    return {"tool": TOOL, "version": VERSION, "kind": "alert", "commit": commit, "env": "github-actions-hq",
-            "fingerprint": workflow_fingerprint(commit), "drill_run": drill_run, "checks": checks,
+    return {"tool": TOOL, "version": VERSION, "kind": kind, "commit": commit, "env": "github-actions-hq",
+            "fingerprint": workflow_fingerprint(commit) if kind == "alert" else workflow_fingerprint(commit, base["workflow_path"]), "drill_run": drill_run, "checks": checks,
             "result": "PASS" if all(c["result"] == "PASS" for c in checks) else "FAIL",
             "provenance": {"repo": base["repo"], "workflow_path": base["workflow_path"], "baseline_sha256": base_sha,
                            "runs_file": stem + RAW_RUNS, "jobs_file": stem + RAW_JOBS,
                            "runs_sha256": hashlib.sha256(runs_raw).hexdigest(), "jobs_sha256": hashlib.sha256(jobs_raw).hexdigest(),
                            "observed_at": observed_at, "selected_runs": sel, **prov_extra},
-            "human_receipt": "attest_signature", "limits": list(LIMITS), "tool_sha": tool_sha()}
+            "human_receipt": "attest_signature", "limits": list(LIMITS if kind == "alert" else LIMITS_A1), "tool_sha": tool_sha()}
 
 
 def tool_sha():
@@ -249,7 +325,7 @@ def record(result_path, env_name, gate, covers, register=None, inbox=None, verif
         raise ValueError("result file must be stored in ai-hq-inbox")
     raw = p.read_bytes()
     res = json.loads(raw)
-    if not isinstance(res, dict) or res.get("tool") != TOOL or res.get("kind") != "alert" \
+    if not isinstance(res, dict) or res.get("tool") != TOOL or res.get("kind") not in ("alert", "alert_a1") \
             or res.get("result") not in ("PASS", "FAIL") or not re.fullmatch(r"[0-9a-f]{64}", str(res.get("fingerprint"))) \
             or not re.fullmatch(r"[0-9a-f]{40}", str(res.get("commit"))):
         raise ValueError("not an alert_proof result")
@@ -257,12 +333,13 @@ def record(result_path, env_name, gate, covers, register=None, inbox=None, verif
         raise ValueError("environment name")
     reg = register if register is not None else json.loads((ROOT / "registry" / "stages.json").read_text(encoding="utf-8"))
     g = next((x for x in reg.get("gates", []) if x.get("id") == gate), None)
-    allowed = (g or {}).get("accepts", {}).get("alert")
+    kind = res["kind"]
+    allowed = (g or {}).get("accepts", {}).get(kind)
     if not isinstance(allowed, list) or set(covers) - set(allowed):
         raise ValueError("gate %s does not accept an alert result for %s" % (gate, ",".join(covers) or "-"))
     return {"level": "real", "result": res["result"], "commit": res["commit"], "env": "%s@%s" % (env_name, res["fingerprint"]),
             "method": "tools/alert_proof.py", "basis": "ai-hq-inbox:%s#%s" % (p.relative_to(inbox).as_posix(), hashlib.sha256(raw).hexdigest()),
-            "verifier": verifier, "recheck": [WORKFLOW, BASELINE, "tools/alert_proof.py"], "covers": list(covers), "replaces": replaces}
+            "verifier": verifier, "recheck": [WORKFLOW, BASELINE, "tools/alert_proof.py"] if kind == "alert" else [".github/workflows/hq-a1-watch.yml", A1_BASELINE, "tools/alert_proof.py"], "covers": list(covers), "replaces": replaces}
 
 
 def main(argv=None):
@@ -272,6 +349,7 @@ def main(argv=None):
     for a in ("--runs", "--jobs", "--commit", "--out"):
         c.add_argument(a, required=True)
     c.add_argument("--drill-run", type=int, required=True)
+    c.add_argument("--kind", choices=("alert", "alert_a1"), default="alert")
     r = sub.add_parser("record")
     r.add_argument("--result", required=True)
     r.add_argument("--env-name", required=True)
@@ -288,7 +366,7 @@ def main(argv=None):
         sfxs = (RAW_RUNS, RAW_JOBS, ON_RECEIPT, ON_RUNS, ON_JOBS)
         if any(out.with_name(out.stem + x).exists() for x in sfxs):
             sys.exit("원자료·대조 사본이 이미 있음")
-        base, _ = load_baseline(a.commit)
+        base, _ = load_baseline(a.commit) if a.kind == "alert" else load_baseline(a.commit, A1_BASELINE)
         try:
             receipt, f_runs, f_jobs = verify_online(rr, jr, a.drill_run, base)
         except OnlineUnavailable as e:
@@ -298,7 +376,7 @@ def main(argv=None):
         if receipt["status"] != "PASS":
             print("FAIL: 온라인 대조 불일치 — 파일을 만들지 않음:", "; ".join(receipt["mismatches"]) or "선택한 실행 없음")
             return 1
-        obj = collect(rr, jr, a.drill_run, a.commit, stem=out.stem, receipt_raw=receipt_raw)
+        obj = collect(rr, jr, a.drill_run, a.commit, stem=out.stem, receipt_raw=receipt_raw, kind=a.kind)
         raw = (json.dumps(obj, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode()
         files = [(out.with_name(out.stem + RAW_RUNS), rr), (out.with_name(out.stem + RAW_JOBS), jr), (out.with_name(out.stem + ON_RECEIPT), receipt_raw),
                  (out.with_name(out.stem + ON_RUNS), f_runs), (out.with_name(out.stem + ON_JOBS), f_jobs), (out, raw)]
