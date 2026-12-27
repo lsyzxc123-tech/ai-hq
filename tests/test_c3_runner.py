@@ -351,6 +351,9 @@ class Runs(Base):
                 def heartbeat(w):
                     beats.append(clock[0])
                     return True
+                @staticmethod
+                def clock_status():
+                    return {"halted": None}
             def tick(self):
                 return None
 
@@ -793,3 +796,24 @@ class RetryAndExpiry(Base):
         with self.assertRaises(R.Halt):
             R.ShadowRunner(self.root, key_owner_uid=os.getuid(), policy_path=self.policy_path, key_path=self.pub,
                            today=lambda: TODAY.isoformat(), out=lambda *_: None, recovery=True)
+
+
+class BeatClockHalt(unittest.TestCase):
+    """_beat 는 시계 가드가 멈췄으면 다음 작업 전에도 Halt(재시작이 풀지 못함, resume-clock 필요)."""
+
+    def test_halted_clock_stops_at_the_beat(self):
+        class Hub:
+            @staticmethod
+            def heartbeat(*a, **k):
+                return True
+            @staticmethod
+            def clock_status():
+                return {"halted": "clock jump"}
+        class FakeRunner:
+            hub = Hub()
+            worker = "w"
+            def _recover_log(self, *a, **k):
+                pass
+        with self.assertRaises(R.Halt) as ctx:
+            R._beat(FakeRunner())
+        self.assertNotIsInstance(ctx.exception, R.Retry)

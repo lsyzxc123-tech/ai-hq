@@ -768,6 +768,12 @@ def _beat(runner):
         except (AttributeError, OSError):
             pass
         raise Retry("작업자 신호가 만료됨(Hub 가 갱신을 거부, 작업 사이) — 이 프로세스는 다시 등록하지 않고 종료(코드 4), 재시작이 새로 등록")
+    # The Hub renews the signal even after a wall-clock step; only the clock guard knows. Looking at it here stops the
+    # shadow at the next beat (<=10 s) instead of at the next job (up to one interval). A halt leaves with Halt, not Retry:
+    # a restart does not lift it, resume-clock does.
+    halted = runner.hub.clock_status()["halted"]
+    if halted:
+        raise Halt("시계 정지 감지(작업 사이 신호 확인): %s — resume-clock 로 사람이 풂" % (halted,))
 
 
 def _serve(runner, interval, stop):
