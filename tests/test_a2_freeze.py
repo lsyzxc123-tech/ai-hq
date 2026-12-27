@@ -34,12 +34,17 @@ class A2Freeze(unittest.TestCase):
         self.assertEqual(past, list(range(1, FZ["attempt"] + (1 if closed else 0))))
         if FZ["active"]:
             self.assertNotIn(FZ["attempt"], past)  # 돌고 있는 시도에 결과를 미리 적지 않음
+        else:
+            self.assertTrue(closed, "고정을 끄려면 이번 시도의 결과·사유를 history 에 남겨야 함 (사유 없이 끄기 금지)")
         for h in FZ["history"]:
             self.assertIn(h["result"], ("FAIL", "PASS", "ABORTED"))
             self.assertTrue(h["reason"].strip())
-            if h["attempt"] == FZ["attempt"]:    # 끝난 이번 시도: 시작 뒤에 끝남
+            self.assertLessEqual(h["from"], h["to"])
+            self.assertEqual(len(h["det_hash"]), 16)
+            if h["attempt"] == FZ["attempt"]:    # 끝난 이번 시도: 시작 뒤에 끝남, 해시는 고정했던 값 그대로 (judge 가 이 값으로 다시 잼)
                 self.assertLess(FZ["attempt_start"], h["to"])
                 self.assertLessEqual(FZ["attempt_start"], h["from"])
+                self.assertEqual(h["det_hash"], FZ["det_hash"])
             else:
                 self.assertLessEqual(h["to"], FZ["attempt_start"])
         self.assertEqual(len(FZ["det_hash"]), 16)
