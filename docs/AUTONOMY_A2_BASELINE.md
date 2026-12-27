@@ -13,8 +13,9 @@
 - **고정 파일 변경 차단**: `tests/test_a2_freeze.py` 가 `discover.DET_FILES` 해시를 `a2_freeze.json` 의 `det_hash` 와 맞춰 봄 → 고정 파일을 바꾸는 PR 은 필수 시험(linux·windows)에서 실패. 그래도 main 에 들어오면 그림자 회차가 해시를 비교해 **기록하지 않고** 종료 코드 3 + 채팅 한 줄 (기록이 섞여 시도가 망가지는 것을 막음). 되돌리면 같은 시도를 이어 감.
 - **2차 시도: FAIL (12-21 판정).** 14칸 중 12 PASS, 우선순위 적절성·중복률 NOT_RUN — 9번째마다 고정 표본 4개가 모두 새 선택 0개라 우선순위 적절성은 구조적으로 측정 불가였음. 경위 보관함 `reports/2026-12-21-a2-attempt2-result.md`. 3차 사전 등록 = [AUTONOMY_A2_ATTEMPT3](AUTONOMY_A2_ATTEMPT3.md).
 - **3차 시도 (사용자 12-21 승인): 12-22 09:13 KST 회차부터** (`attempt` 3, `attempt_start` 2026-12-22T00:00Z, 같은 `det_hash`). 판정·라벨은 [AUTONOMY_A2_ATTEMPT3](AUTONOMY_A2_ATTEMPT3.md) 대로.
+- **3차 시도: FAIL, 조기 종료 (사용자 12-28 05:21 KST 승인).** 17회차·간격 5.5일 시점에 `long_wait_unexplained` 3(기준 0) — 첫 회차 `s20261222-09` 에서 14일 넘게 열린 후보 3건이 선택에 못 들었고, (회차, 후보) 누적 집합이라 뒤 회차로 줄지 않아 통과 불가가 확정됨. 조기 종료로 못 채운 칸(최소 회차·최소 기간·즉시 알림 평균·라벨 지표 5칸·보조 관문 표본)은 NOT_RUN 으로 구분. 기록 17줄과 원장은 보관함에 그대로 보존, `discover.py judge ../ai-hq-inbox 3` 으로 다시 볼 수 있음(종료 뒤 회차가 덧붙으면 숫자가 달라지므로 판정 시점 값은 보관함 `reports/2026-12-28-a2-attempt3-result.md` 가 정본). 고정 해제: `registry/a2_freeze.json` active=false · history 3번, `registry/freezes.json` a2-baseline 삭제. **4차 자동 재개 없음(새 사전 등록 + 사용자 승인 뒤에만), A3 보류.** 3차 사전 등록 문서는 고치지 않음.
 - 판정: 36회차 + 첫~마지막 간격 12일 → 2차 첫 회차 12-09 09:13 이면 이르면 **12-21 09:13 KST 회차 뒤**. 그 전에 2차 표본 회차 확인 1번.
-- **A2 동안 고정**: `discover.DET_FILES`(discover·alerts·build·runs·usage·expiry·status·scorecard·registry .py, hq_core/agenda.py). 바꾸려면 판정을 끝내거나(active=false), 사용자 재시작 승인 뒤 attempt 를 올리고 history 에 지난 시도를 남긴다.
+- **A2 동안 고정**: `discover.DET_FILES`(discover·alerts·build·runs·usage·expiry·status·scorecard·registry .py, hq_core/agenda.py). 바꾸려면 판정을 끝내거나(active=false), 사용자 재시작 승인 뒤 attempt 를 올리고 history 에 지난 시도를 남긴다. **12-28 부터 꺼짐(3차 종료)** — 다시 켜는 것은 다음 시도 사전 등록·승인 때.
 
 ## 1. A2 에서 하는 것 / 하지 않는 것
 | 한다 (사용자 승인 뒤에만) | 하지 않는다 |
