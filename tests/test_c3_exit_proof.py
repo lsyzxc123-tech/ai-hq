@@ -31,7 +31,8 @@ _P0 = {"n_evidence": 2, "n_blame": 2, "n_time": 1, "decided_at": "2026-12-27T12:
 
 def with_decision(body, lid="D-T-1", at=None):
     """건수 기준 params 를 대표 결정 원장 줄(시험용)에 묶는다. -> (params, ledger 함수)"""
-    line = json.dumps({"id": lid, "at": at or body["decided_at"], "c3_exit_params_sha256": hashlib.sha256(ep.canonical(body)).hexdigest()}).encode()
+    line = json.dumps({"id": lid, "at": at or body["decided_at"], "actor": "사용자(이성윤), 결정 카드 선택", "source_msg": "cmsg_test",
+                       "c3_exit_params_sha256": hashlib.sha256(ep.canonical(body)).hexdigest()}).encode()
     return dict(body, decision={"id": lid, "line_sha256": hashlib.sha256(line).hexdigest()}), (lambda i: line if i == lid else None)
 
 
@@ -46,9 +47,13 @@ def run(i, m=0, ok=True, **kw):
 
 
 def facts(kind, rows, **kw):
+    if kind == "c3_blame":                                    # outcome_id 는 연속이어야 하므로 비워 둔 칸은 순서대로 채운다
+        rows = [dict(r, outcome_id=i + 1 if r.get("outcome_id") is None else r["outcome_id"],
+                     **({"blame_audit_id": 1000 + 10 * i} if r.get("ok") is False and r.get("blame_audit_id") is None else {})) if isinstance(r, dict) else r
+                for i, r in enumerate(rows)]
     f = {"contract": ep.CONTRACT, "kind": kind, "env_fingerprint": FP, "rows": rows}
     if kind in ("c3_blame", "c3_backoff"):
-        f.update(source="controlled_injection", injection_ref="inj-1")
+        f.update(source="controlled_injection", injection_ref="D-T-1")
     f.update(kw)
     return f
 
@@ -62,13 +67,10 @@ def note(kind, rows, p=P, **kw):
 
 
 # ---- BLAME 행 만들기: unit_outcomes 모양 + 실패 기록 칸
-_o = itertools.count(1)
-
-
 def out(i, ms=0, ok=True, unit="media", resource="sub", worker="w1", **kw):
-    d = dict(id=i, outcome_id=next(_o), at_ms=EPOCH + ms, unit=unit, resource=resource, worker=worker, ok=ok)
+    d = dict(id=i, outcome_id=None, at_ms=EPOCH + ms, unit=unit, resource=resource, worker=worker, ok=ok)
     if not ok:
-        d.update(blame="UNKNOWN", state="failed", reason="failed", worker_lost=False, hq_refused=False, blame_audit_id=next(_o) + 1000,
+        d.update(blame="UNKNOWN", state="failed", reason="failed", worker_lost=False, hq_refused=False, blame_audit_id=None,
                  isolated_dept=False, quarantine_audit_id=None)
     d.update(kw)
     return d
@@ -172,7 +174,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(st("c3_blame", [{k: v for k, v in x.items() if k != "blame"} if x["id"] == "t1" else x for x in r]), "FAIL")
         self.assertEqual(st("c3_blame", r + [dict(out("c", 3000), blame="RESOURCE")]), "FAIL")           # 성공 기록에 귀책
         self.assertEqual(st("c3_blame", [r[0], None, r[2]]), "FAIL")                                      # 이상한 행을 버리지 않음
-        for k in ("state", "reason", "worker_lost", "hq_refused", "blame_audit_id", "isolated_dept"):
+        for k in ("state", "reason", "worker_lost", "hq_refused", "isolated_dept"):
             self.assertEqual(st("c3_blame", [{x: y for x, y in e.items() if x != k} if e["id"] == "t1" else e for e in r]), "FAIL", k)
 
     def test_blame_is_recomputed_from_raw_facts_gpt_blocker2(self):
@@ -196,11 +198,21 @@ class Rules(unittest.TestCase):
         self.assertEqual(st("c3_blame", res), "PASS")
         self.assertEqual(st("c3_blame", res[:2] + [dict(res[2], blame="UNIT")]), "FAIL")
         # 실행기가 잠잠(expired + lost) 이면 EXECUTOR
-        exe = [out("e", 0, ok=False, blame="EXECUTOR", reason="expired", worker_lost=True), out("t", 100, ok=False, unit="u2", blame="UNKNOWN", reason="expired", hq_refused=True)]
+        exe = [out("e", 0, ok=False, blame="EXECUTOR", reason="expired", worker_lost=True, worker_state_audit_id=5000),
+               out("t", 100, ok=False, unit="u2", blame="UNKNOWN", reason="expired", hq_refused=True, refusal_audit_id=5001)]
         self.assertEqual(st("c3_blame", exe), "PASS")
-        self.assertEqual(st("c3_blame", [dict(exe[0], worker_lost=False), exe[1]]), "FAIL")
-        # 제어 무결성
-        self.assertEqual(st("c3_blame", [out("c", 0, ok=False, blame="CONTROL", control=True), out("k", 10, ok=False, blame="UNKNOWN")]), "PASS")
+        self.assertEqual(st("c3_blame", [dict(exe[0], worker_lost=False, worker_state_audit_id=None), exe[1]]), "FAIL")      # 실행기 정지 신고를 뺀 정답은 UNKNOWN
+        # 자기 신고 불리언은 감사 ID 에 묶인다(GPT 아닌 독립 검토 지적): ID 없는 worker_lost·hq_refused·control 은 형식 오류
+        self.assertEqual(st("c3_blame", [dict(exe[0], worker_state_audit_id=None), exe[1]]), "FAIL")
+        self.assertEqual(st("c3_blame", [exe[0], dict(exe[1], refusal_audit_id=None)]), "FAIL")
+        self.assertEqual(st("c3_blame", [dict(exe[0], reason="failed"), exe[1]]), "FAIL")                                     # expired 가 아니면 lost 신고 불가
+        # 제어 무결성: kill 감사 ID 필수, 경로(resource)가 없을 수 있음
+        ctl = out("c", 0, ok=False, blame="CONTROL", control=True, kill_audit_id=7000, resource=None)
+        k = out("k", 10, ok=False, blame="UNKNOWN")
+        self.assertEqual(st("c3_blame", [ctl, k]), "PASS")
+        self.assertEqual(st("c3_blame", [dict(ctl, kill_audit_id=None), k]), "FAIL")                                         # 신고만으로 CONTROL 불가
+        self.assertEqual(st("c3_blame", [dict(ctl, control=False, kill_audit_id=None), k]), "FAIL")                          # CONTROL 인데 control 아님: 재계산 UNKNOWN 과 다름
+        self.assertEqual(st("c3_blame", [dict(k, resource=None), ctl]), "FAIL")                                              # control 이 아닌데 resource 없음
 
     def test_isolation_is_recomputed(self):
         r = blame_ok()
@@ -223,6 +235,64 @@ class Rules(unittest.TestCase):
         self.assertEqual(st("c3_blame", r, injection_ref=""), "FAIL")
         self.assertEqual(st("c3_backoff", bk(CHAIN), source=None), "FAIL")
         self.assertIn("controlled_injection", note("c3_blame", r))
+
+
+    def test_blame_window_completeness_and_row_rules(self):
+        r = blame_ok()
+        gap = [dict(x) for x in facts("c3_blame", r)["rows"]]
+        gap[2]["outcome_id"] = 50                                                    # 중간 기록 누락(1, 2, 50)
+        self.assertEqual(st("c3_blame", gap), "FAIL")
+        cut = [dict(x, outcome_id=x["outcome_id"] + 4) for x in facts("c3_blame", r)["rows"]]   # 앞부분이 잘림(첫 id 5, 창 10분 미충족)
+        self.assertEqual(st("c3_blame", cut), "FAIL")
+        P1 = with_decision(dict(_P0, n_blame=1))
+        late = [dict(out("s0", 0, unit="securities"), outcome_id=5), dict(out("s1", 1000, unit="securities"), outcome_id=6),
+                dict(out("t1", 700_000, ok=False, blame="UNKNOWN"), outcome_id=7)]
+        self.assertEqual(st("c3_blame", late, p=P1[0], ledger=P1[1]), "NOT_RUN")           # 잘렸어도 실패가 첫 기록에서 10분 넘게 뒤라 창이 채워짐(UNKNOWN 뿐이라 약한 증거)
+        back = [r[0], r[1], dict(r[2], at_ms=r[0]["at_ms"] - 1)]                       # 시계가 되돌려진 기록(outcome_id 순서만 강제)
+        self.assertIn(st("c3_blame", back), ("PASS", "FAIL"))
+        self.assertNotIn("순서", note("c3_blame", back))
+
+    def test_attribution_boundaries(self):
+        """이식 함수의 경계: 창 경계(정확히 10분)는 포함, 1ms 더 오래된 기록은 제외, 같은 부서의 RESOURCE 실패는 근거 아님."""
+        edge = lambda dt, extra=0: [out("s1", 0, unit="securities"), out("t1", 600_000 + extra, ok=False, blame="TASK", state="retry_wait")]
+        P1 = with_decision(dict(_P0, n_blame=1))
+        one = lambda rows: st("c3_blame", rows, p=P1[0], ledger=P1[1])
+        self.assertEqual(one(edge(0)), "PASS")                                          # since = now-600000 → 정확히 경계는 창 안
+        self.assertEqual(one(edge(0, 1)), "FAIL")                            # 1ms 지나면 창 밖(근거 없음 → UNKNOWN 이 정답)
+        self.assertEqual(one([out("s1", 0, unit="securities"), out("t1", 600_001, ok=False, blame="UNKNOWN")]), "NOT_RUN")   # 정답 UNKNOWN 만 있으면 약한 증거
+        # 같은 부서의 RESOURCE 실패는 '다른 부서가 자원 탓을 했다'는 근거가 아님
+        same = [out("a", 0, ok=False, blame="UNKNOWN"), out("b", 10, ok=False, blame="RESOURCE")]
+        self.assertEqual(st("c3_blame", same), "FAIL")
+        own = [out("a", 500_000, ok=False, unit="u1"), out("b", 500_100, ok=False, unit="u2"),
+               out("m1", 600_000, ok=False, unit="media", blame="RESOURCE"), out("m2", 1_100_050, ok=False, unit="media", blame="UNKNOWN")]
+        self.assertEqual(one([x for x in own]), "PASS")      # 자기 부서의 지난 RESOURCE 기록은 근거 아님(다른 부서 실패는 창 밖) → 정답 UNKNOWN
+        # 부서 연속 실패는 성공으로 끊긴다
+        u = lambda i, m, **kw: out(i, m, ok=False, blame="UNIT", state="failed", **kw)
+        brk = [out("u0", 0, ok=False, blame="UNKNOWN"), out("s", 1, unit="securities"), u("f1", 10), u("f2", 20), out("m", 25), u("f3", 30, isolated_dept=True, quarantine_audit_id=7)]
+        self.assertEqual(st("c3_blame", brk), "FAIL")                                   # 성공이 끼어 연속 3회가 아님
+        # 거부된 보고도 연속 카운터를 올린다(connect._fault): UNIT 2회 + 거부 1회 = 격리
+        rf = [out("u0", 0, ok=False, blame="UNKNOWN"), out("s", 1, unit="securities"), u("f1", 10), u("f2", 20, isolated_dept=True, quarantine_audit_id=7, refused_audit_ids=[8])]
+        self.assertEqual(st("c3_blame", rf), "PASS")
+        self.assertEqual(st("c3_blame", [rf[0], rf[1], rf[2], dict(rf[3], refused_audit_ids=[])]), "FAIL")
+
+    def test_injection_ref_must_be_a_human_decision_line(self):
+        r = blame_ok()
+        self.assertEqual(st("c3_blame", r, injection_ref="D-T-1"), "PASS")
+        self.assertEqual(st("c3_blame", r, injection_ref="D-NOPE"), "FAIL")                      # 원장에 없는 근거
+        line = json.dumps({"id": "D-T-1", "at": P["decided_at"], "actor": "claude", "source_msg": "cmsg_x",
+                           "c3_exit_params_sha256": hashlib.sha256(ep.canonical({k: v for k, v in P.items() if k != "decision"})).hexdigest()}).encode()
+        bad = dict(P, decision={"id": "D-T-1", "line_sha256": hashlib.sha256(line).hexdigest()})
+        self.assertEqual(st("c3_blame", r, p=bad, ledger=lambda i: line if i == "D-T-1" else None), "FAIL")   # 대표가 한 결정이 아닌 줄로는 결박 안 됨
+
+    def test_backoff_boundaries(self):
+        ok = bk(CHAIN)
+        edge = [dict(x) for x in ok]                                                       # 다음 재개방이 정확히 해제 예정 시각 = 정상
+        self.assertEqual(st("c3_backoff", edge), "PASS")
+        early = [dict(x) for x in ok]
+        early[1] = dict(early[1], at_ms=ok[0]["until_ms"] - 1, until_ms=ok[0]["until_ms"] - 1 + 120_000)        # 1ms 이르게
+        self.assertEqual(st("c3_backoff", early), "FAIL")
+        eq = ok[:3] + [dict(ok[3], escalate_audit_id=ok[3]["audit_id"])]                    # escalate 감사 ID = circuit 감사 ID
+        self.assertEqual(st("c3_backoff", eq), "FAIL")
 
     # ---------- BACKOFF ----------
     def test_backoff(self):
@@ -352,12 +422,17 @@ class Lineage(unittest.TestCase):
         t = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, t, True)
         g = lambda *a: subprocess.run(["git", "-C", str(t)] + list(a), capture_output=True, text=True, check=True).stdout.strip()
         g("init", "-q", "-b", "main"); g("config", "user.email", "t@example.invalid"); g("config", "user.name", "t")
-        (t / "f").write_text("1"); g("add", "f"); g("commit", "-q", "-m", "one"); on_main = g("rev-parse", "HEAD")
+        (t / "registry").mkdir()
+        bf = t / "registry" / "c3_exit_baseline.json"
+        bf.write_text('{"v": 1}'); (t / "f").write_text("1"); g("add", "."); g("commit", "-q", "-m", "one"); on_main = g("rev-parse", "HEAD")
         g("checkout", "-q", "-b", "side"); (t / "f").write_text("2"); g("commit", "-qam", "side"); on_side = g("rev-parse", "HEAD")
         g("checkout", "-q", "main"); (t / "f").write_text("3"); g("commit", "-qam", "three"); main_tip = g("rev-parse", "HEAD")
+        bf.write_text('{"v": 2}'); g("commit", "-qam", "looser baseline merged later"); newer = g("rev-parse", "HEAD")
         with mock.patch.object(ep, "ROOT", t), mock.patch.object(ep, "LINEAGE_REFS", ("origin/main", "main")):
-            self.assertTrue(ep.commit_ok(on_main))
-            self.assertTrue(ep.commit_ok(main_tip))
+            self.assertFalse(ep.commit_ok(on_main))                           # 계보 안이지만 기준선 내용이 지금 main 끝과 다름(느슨한 옛 값 재사용 금지)
+            self.assertTrue(ep.commit_ok(newer))
+            bf.write_text('{"v": 1}'); g("commit", "-qam", "same as the older one")
+            self.assertTrue(ep.commit_ok(g("rev-parse", "HEAD")))
             self.assertFalse(ep.commit_ok(on_side))                          # 옆 가지에서만 있는 커밋
             self.assertFalse(ep.commit_ok("a" * 40))                          # 없는 커밋
             self.assertFalse(ep.commit_ok("main"))                            # 40자 해시가 아님
@@ -432,7 +507,7 @@ class Gate(unittest.TestCase):
     def test_changed_params_must_still_be_consistent(self):
         # 결과에 적힌 params 를 바꿔 FAIL 자료를 PASS 로 만들 수 없다: 판정기는 적힌 params 로 다시 계산해 checks 와 비교한다
         p1 = self.write_ledger(dict(_P0, n_blame=1))
-        weak = self.made(rows=blame_ok()[:1] + [blame_ok()[1], dict(blame_ok()[2], blame="TASK", state="retry_wait", outcome_id=99, id="t9", blame_audit_id=1999, at_ms=EPOCH + 5000)], params=p1)
+        weak = self.made(rows=blame_ok(), params=p1)
         self.assertTrue(self.met(weak))                       # 정직하게 N=1 로 만든 결과는 N=1 로 통과(대표가 정한 값이 결과에 남는다)
         late = self.made(params=self.write_ledger(dict(_P0, decided_at="2026-12-29T03:00:00Z")))       # 자료 뒤에 정한 기준 → 결과가 FAIL
         self.assertFalse(self.met(late))
