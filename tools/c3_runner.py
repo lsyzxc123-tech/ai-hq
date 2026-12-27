@@ -470,6 +470,14 @@ class ShadowRunner:
         for name, st in (("finance", self.fin), ("memory", self.mem)):
             if self._head(name) != (st.n, st.head):   # a crash between a store line and its head: a person looks first
                 raise Halt("%s 머리 기록이 저장 끝과 다름(쓰기 도중 멈춤 의심) — 사람이 확인" % name)
+        led = ledger.read(self.p.ledger) if self.p.ledger.exists() else []
+        done = sum(1 for r in led if r.get("kind") == "실행" and r.get("state") == "COMPLETED")
+        ended = len({(r.get("task"), r.get("attempt")) for r in led if r.get("kind") == "실행"
+                     and r.get("state") in ("COMPLETED", "FAILED")})
+        ended += len(ShadowLedger.open_attempts(led))     # 끝나지 않은 시도도 큐엔 이미 작업이 있음(정상)
+        if self.jobs_done() != ended or self.fin.n != done or self.mem.n != done:
+            raise Halt("원장(%d건)·큐(%d건)·저장(%d/%d줄) 개수가 서로 다름(일부만 되돌려졌거나 쓰기 도중 멈춤 의심) — 자동 재시작 안 함. 복구: 서비스를 멈추고 원장·큐·저장·머리를 같은 시점 백업 한 세트로 함께 되돌리거나, 되돌릴 수 없으면 증거로 보관하고 새 실행으로 시작(사람이 확인)"
+                       % (done, self.jobs_done(), self.fin.n, self.mem.n))
 
     def _sig(self, who, op, args, nonce):
         from hq_core.policy import sign
@@ -569,9 +577,12 @@ class ShadowRunner:
         payload = {"value": seed}
         args = Router.route_args(key, payload, pol["unit"], pol["action"], task, 0, False)
         nn = _nonce()
-        job, state = self.hub.request_model(key, payload, requester=REQ_ID, unit=pol["unit"], action=pol["action"],
-                                            task=task, max_cost=0, nonce=nn, signature=self._sig(REQ_ID, "route", args, nn),
-                                            allow_paid=False)
+        try:
+            job, state = self.hub.request_model(key, payload, requester=REQ_ID, unit=pol["unit"], action=pol["action"],
+                                                task=task, max_cost=0, nonce=nn, signature=self._sig(REQ_ID, "route", args, nn),
+                                                allow_paid=False)
+        except PermissionError as error:   # 긴급 정지·동결·권한 거부: 종료 3(재시작 금지), 사람이 풀 때까지 멈춤
+            raise Halt("Hub 가 작업 요청을 거부함(%s) — 사람이 확인할 때까지 재시작 안 함" % error)
         if state != "authorized":
             raise Halt("그림자 작업이 자동 허가되지 않음(%s)" % state)
         digest = self.glue.full_digest(job)
