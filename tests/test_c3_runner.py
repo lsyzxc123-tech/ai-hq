@@ -749,3 +749,47 @@ class BackupSet(Base):
         with self.assertRaisesRegex(R.Halt, "이미 이 큐를 쓰는 중"):
             R.backup_set(self.root, self.tmp / "bk")
         self.assertFalse((self.tmp / "bk").exists())
+
+
+class RetryAndExpiry(Base):
+    """07: 작업 사이 신호 만료는 종료 코드 4(재시작이 새로 등록), 프로세스가 스스로 재등록하지 않음.
+    10: 승인이 만료돼도 복구 명령(settle·resume-clock·repair-reports)은 쓸 수 있고, 작업은 못 돌림."""
+
+    def test_idle_heartbeat_loss_exits_with_retry_code_and_a_restart_registers_a_new_worker(self):
+        r = self.started()
+        r.tick()
+        with mock.patch.object(r.hub, "heartbeat", return_value=False):
+            with self.assertRaises(R.Retry):
+                R._beat(r)
+        log = (self.root / F.LEDGER).with_name("recover.jsonl").read_text(encoding="utf-8")
+        self.assertIn("worker-expired", log)
+        r.close(); self.runners.remove(r)
+        r2 = self.started()                                   # 재시작 = 열기 검사 전부 다시 + 새 작업자
+        self.assertEqual(r2.tick().status, "REPORTED")
+        done = [x["task"] for x in R.ledger.read(self.root / F.LEDGER) if x["state"] == "COMPLETED"]
+        self.assertEqual(done, ["c3s-q-1", "c3s-r-2"])        # 중복·유실 없음
+
+    def test_retry_is_not_the_halt_exit_code(self):
+        self.assertEqual((R.HALT, R.RETRY), (3, 4))
+        self.assertTrue(issubclass(R.Retry, R.Halt))
+
+    def test_expired_approval_still_allows_recovery_commands_but_never_a_job(self):
+        r = self.started()
+        r.tick()
+        r.close(); self.runners.remove(r)
+        far = (TODAY + datetime.timedelta(days=400)).isoformat()
+        with self.assertRaises(R.Halt):
+            R.ShadowRunner(self.root, key_owner_uid=os.getuid(), policy_path=self.policy_path, key_path=self.pub,
+                           today=lambda: far, out=lambda *_: None)
+        rec = R.ShadowRunner(self.root, key_owner_uid=os.getuid(), policy_path=self.policy_path, key_path=self.pub,
+                             today=lambda: far, out=lambda *_: None, recovery=True)
+        self.runners.append(rec)
+        self.assertEqual(rec.repair_reports("시험: 승인 만료 뒤 복구 명령"), {"finance": [1, 1], "memory": [1, 1]})
+        with self.assertRaisesRegex(R.Halt, "복구 전용"):
+            rec.tick()
+
+    def test_a_bad_signature_is_still_refused_in_recovery_mode(self):
+        self.approve(self.line(ref="cmsg_C3RUNNERAPPROVE01").replace('"seq": 1', '"seq": 2'))
+        with self.assertRaises(R.Halt):
+            R.ShadowRunner(self.root, key_owner_uid=os.getuid(), policy_path=self.policy_path, key_path=self.pub,
+                           today=lambda: TODAY.isoformat(), out=lambda *_: None, recovery=True)

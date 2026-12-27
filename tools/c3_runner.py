@@ -64,11 +64,18 @@ SHORT = {"queue_selfcheck": "q", "replay_synthetic": "r"}
 TASK_KIND = "shadow_check"
 RESOURCE = "local"
 HALT = 3
+RETRY = 4
 DAY_MS = 86_400_000
 
 
 class Halt(Exception):
     """A reason the runner must stop and wait for a person (exit code 3, systemd does not restart it)."""
+
+
+class Retry(Halt):
+    """A stop that is safe to retry by restarting the process (exit code 4): the worker signal lapsed BETWEEN jobs, so no
+    job was in flight. The restart goes through open() again (counts, clock, ledger, approval), registers a NEW worker and
+    the unit's own limit (3 restarts per hour, 60 s apart) ends repeated cases in a stop that a person must look at."""
 
 
 # ---------------- policy and the signed approval ----------------
@@ -171,7 +178,7 @@ def _sig_ok(pub, msg, sig):
         return False
 
 
-def check_approval(text, policy, version, today, key_path=None):
+def check_approval(text, policy, version, today, key_path=None, window=True):
     """(approval id, until) for the one signed line that approves exactly this policy version for this environment
     today; raises Halt otherwise. The key must be the one the policy names (fingerprint), and the line must verify."""
     try:
@@ -205,7 +212,7 @@ def check_approval(text, policy, version, today, key_path=None):
     msg = gates.approval_message(x["seq"], x["what"], x["at"], x["ref"], x["scope"], x["version"], x["until"])
     if not _sig_ok(raw, msg, sig):
         raise Halt("그림자 승인 서명이 맞지 않음")
-    if not x["at"] <= today <= x["until"]:
+    if window and not x["at"] <= today <= x["until"]:
         raise Halt("그림자 승인 기간 밖(%s~%s, 오늘 %s)" % (x["at"], x["until"], today))
     # id from the signed bytes, not the line text: re-spacing or re-encoding the same approval cannot reset its count
     return "%d:%s" % (x["seq"], hashlib.sha256(msg).hexdigest()[:16]), x["until"]
@@ -382,7 +389,11 @@ def _take_lock(queue_dir):
 
 
 class ShadowRunner:
-    def __init__(self, root="/", key_owner_uid=0, today=None, policy_path=POLICY, key_path=None, out=print):
+    def __init__(self, root="/", key_owner_uid=0, today=None, policy_path=POLICY, key_path=None, out=print, recovery=False):
+        # recovery=True (settle/resume-clock/repair-reports): the signature and policy are still verified, only the
+        # date window is skipped — a person must be able to close what an expired approval left open. Such a runner
+        # can never run a job (tick refuses).
+        self.recovery = recovery
         self.p, self.out = Paths(root), out
         self.today = today or (lambda: datetime.datetime.now(datetime.timezone.utc).date().isoformat())
         self.policy = load_policy(policy_path)
@@ -391,7 +402,7 @@ class ShadowRunner:
             text = self.p.approval.read_text(encoding="utf-8")
         except OSError:
             raise Halt("그림자 승인 파일 없음")
-        self.approval_id, self.until = check_approval(text, self.policy, self.version, self.today(), key_path)
+        self.approval_id, self.until = check_approval(text, self.policy, self.version, self.today(), key_path, window=not recovery)
         self.keys = load_keys(self.p.keys, key_owner_uid)
         load_owners(self.p.owners, self.policy, key_owner_uid)
         try:
@@ -663,6 +674,8 @@ class ShadowRunner:
         return self.hub.db.execute("SELECT count(*) FROM jobs").fetchone()[0]
 
     def tick(self):
+        if self.recovery:
+            raise Halt("복구 전용 실행기는 작업을 돌리지 않음")
         from hq_core.glue import Run
         from hq_core.router import Router
         pol = self.policy
@@ -748,7 +761,13 @@ def _beat(runner):
     # An expired worker cannot be renewed (the Hub refuses it). Never re-register it silently:
     # that would weaken the single-executor guard. Stop and let a person restart the unit.
     if not runner.hub.heartbeat(runner.worker):
-        raise Halt("작업자 신호가 만료됨(Hub 가 갱신을 거부) — 조용히 다시 등록하지 않음, 사람이 확인")
+        # _beat runs only between jobs (a tick is one synchronous call), so nothing was in flight: leave with the
+        # retry code. The process never re-registers itself; a restart does, after every start-up check.
+        try:                                   # 기록은 최선(디스크 가득이어도 종료 코드는 그대로 나가야 함)
+            runner._recover_log("worker-expired", "작업자 신호 만료(작업 사이) — 재시작 시도", {}, {})
+        except (AttributeError, OSError):
+            pass
+        raise Retry("작업자 신호가 만료됨(Hub 가 갱신을 거부, 작업 사이) — 이 프로세스는 다시 등록하지 않고 종료(코드 4), 재시작이 새로 등록")
 
 
 def _serve(runner, interval, stop):
@@ -916,7 +935,7 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
     runner = None
     try:
-        runner = ShadowRunner(a.root)
+        runner = ShadowRunner(a.root, recovery=a.cmd in ("settle", "resume-clock", "repair-reports"))
         if a.cmd == "check":
             print("점검 정상: 승인 %s(~%s) · 정책 %s" % (runner.approval_id, runner.until, runner.version))
             return 0
@@ -936,6 +955,9 @@ def main(argv=None):
         else:
             _serve(runner, runner.policy["interval_s"], lambda: bool(stop))
         return 0
+    except Retry as why:
+        print("C3-0 재시작 필요(자동 재시도 가능): %s" % why, file=sys.stderr)
+        return RETRY
     except Halt as why:
         print("C3-0 멈춤: %s" % why, file=sys.stderr)
         return HALT
