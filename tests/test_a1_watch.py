@@ -19,7 +19,7 @@ class T(unittest.TestCase):
     def test_output_has_no_state_details(self):
         import subprocess, os, sys
         H.body = {"updated_at": f(60), "body": "박동 SECRET 이상 2건"}
-        r = subprocess.run([sys.executable, "-I", str(pathlib.Path(__file__).resolve().parents[1] / "tools" / "a1_watch.py")], env={**os.environ, "A1_API": self.api, "A1_COMMENT_ID": "1", "GH_TOKEN": "TOK", "GITHUB_OUTPUT": ""}, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-I", str(pathlib.Path(__file__).resolve().parents[1] / "tools" / "a1_watch.py")], env={**os.environ, "A1_API": self.api, "A1_COMMENT_ID": "1", "GH_TOKEN": "TOK", "GITHUB_OUTPUT": "", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual((r.returncode, r.stdout.strip(), r.stderr), (0, "실패", "")); self.assertNotIn("SECRET", r.stdout + r.stderr)
 class M(T):
     def test_maintenance_valid_expired_and_too_long(self):
