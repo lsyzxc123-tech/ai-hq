@@ -39,6 +39,7 @@ import datetime
 import hashlib
 import json
 import os
+import shutil
 import signal
 import sqlite3
 import stat
@@ -366,6 +367,20 @@ def _nonce():
     return "n" + os.urandom(12).hex()
 
 
+def _take_lock(queue_dir):
+    """Only one process may run jobs (`run`/`once`) or take a backup set: a second runner would register a second worker
+    and the first would stop with UNVERIFIED mid-job. A kernel lock dies with its process, so a crash never leaves it
+    stuck. check/settle/resume-clock never take it."""
+    import fcntl
+    fd = os.open(str(Path(queue_dir) / "runner.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise Halt("다른 실행기가 이미 이 큐를 쓰는 중(잠금 보유) — 둘째는 시작하지 않음")
+    return fd
+
+
 class ShadowRunner:
     def __init__(self, root="/", key_owner_uid=0, today=None, policy_path=POLICY, key_path=None, out=print):
         self.p, self.out = Paths(root), out
@@ -523,18 +538,7 @@ class ShadowRunner:
 
     # ---- open everything; first start sets up the control plane once ----
     def _exclusive(self):
-        """Only one process may run jobs (`run`/`once`): a second one would register a second worker and the first
-        would stop with UNVERIFIED mid-job. A kernel lock dies with its process, so a crash never leaves it stuck.
-        check/settle/resume-clock never take it."""
-        import fcntl
-        path = self.p.queue / "runner.lock"
-        fd = os.open(str(path), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            os.close(fd)
-            raise Halt("다른 실행기가 이미 이 큐를 쓰는 중(잠금 보유) — 둘째는 시작하지 않음")
-        self._lockfd = fd
+        self._lockfd = _take_lock(self.p.queue)
 
     def open(self, exclusive=False):
         from hq_core.glue import Glue, RunnerTable
@@ -760,9 +764,124 @@ def _serve(runner, interval, stop):
             runner.tick()
 
 
+# ---------------- a consistent backup SET: queue + ledger + stores + heads (+ anchor, recover log, /etc copies) ----------------
+SET_FILES = ("ledger/ledger.jsonl", "ledger/recover.jsonl", "stores/finance.jsonl", "stores/memory.jsonl")
+
+
+def _set_members(root):
+    """(relative path, absolute path) of every file that must travel together; the queue DB is copied by the sqlite API."""
+    r = Path(root)
+    base, heads = Path(c3_facts.BASE), Path(c3_facts.HEADS)
+    out = [(str(base / f).lstrip("/"), r / str(base / f).lstrip("/")) for f in SET_FILES]
+    out += [(str(heads / h).lstrip("/"), r / str(heads / h).lstrip("/")) for h in ("finance.head", "memory.head", "queue.anchor")]
+    return out
+
+
+def backup_set(root, out):
+    """One consistent set (service stopped: the run lock must be free). Refuses an existing target. Writes a manifest of
+    sha256 + counts and re-reads the copy as a runner would (counts must agree) before saying done."""
+    out = Path(out)
+    if out.exists():
+        raise Halt("백업 폴더가 이미 있음(덮어쓰지 않음): %s" % out)
+    qdir = Paths(root).queue
+    lockfd = _take_lock(qdir)                           # 돌고 있는 실행기가 있으면 거절(서비스 멈춘 뒤)
+    try:
+        out.mkdir(parents=True, mode=0o700)
+        manifest = {}
+        for rel, src in _set_members(root):
+            if src.exists():
+                dst = out / rel
+                dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                shutil.copy2(src, dst)
+                os.chmod(dst, 0o600)
+                manifest[rel] = hashlib.sha256(dst.read_bytes()).hexdigest()
+        qsrc = next(iter(sorted(qdir.glob("*.sqlite3"))), None)
+        if qsrc is None:
+            raise Halt("큐 파일 없음")
+        qrel = str(qsrc.relative_to(root)).lstrip("/") if str(root) != "/" else str(qsrc).lstrip("/")
+        dst = out / qrel
+        dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        a, b = sqlite3.connect(str(qsrc)), sqlite3.connect(str(dst))
+        try:
+            a.backup(b)
+        finally:
+            b.close(); a.close()
+        os.chmod(dst, 0o600)
+        manifest[qrel] = hashlib.sha256(dst.read_bytes()).hexdigest()
+        (out / "MANIFEST.json").write_text(json.dumps(manifest, sort_keys=True, indent=1), encoding="utf-8")
+        # the copy must itself be a consistent set: count it like open() does (no keys needed for counting)
+        counts = _set_counts(out)
+        if not counts["ok"]:
+            raise Halt("백업본의 개수가 서로 안 맞음(%s) — 백업 실패, 폐기" % counts)
+        (out / "COUNTS.json").write_text(json.dumps(counts, sort_keys=True), encoding="utf-8")
+        return counts
+    except BaseException:
+        shutil.rmtree(out, ignore_errors=True)         # 반쯤 된 백업은 남기지 않음(백업 폴더만, 운영 자료는 안 건드림)
+        raise
+    finally:
+        os.close(lockfd)
+
+
+def _set_counts(root):
+    p = Paths(root)
+    rows = ledger.read(p.ledger) if p.ledger.exists() else []
+    done = sum(1 for r in rows if r.get("kind") == "실행" and r.get("state") == "COMPLETED")
+    ended = len({(r.get("task"), r.get("attempt")) for r in rows if r.get("kind") == "실행" and r.get("state") in ("COMPLETED", "FAILED")})
+    opened = len(ShadowLedger.open_attempts(rows))
+    q = next(iter(sorted(p.queue.glob("*.sqlite3"))), None)
+    started = 0
+    if q is not None:
+        c = sqlite3.connect("file:%s?mode=ro" % q, uri=True)
+        try:
+            started = c.execute("SELECT count(*) FROM jobs WHERE state NOT IN ('queued','authorized')").fetchone()[0]
+        finally:
+            c.close()
+    lines = {n: (len(f.read_text(encoding="utf-8").splitlines()) if f.exists() else 0) for n, f in p.stores.items()}
+    heads = {}
+    for n in p.stores:
+        hp = p.heads / (n + ".head")
+        heads[n] = json.loads(hp.read_text(encoding="utf-8"))[0] if hp.exists() else 0
+    ok = done <= started <= ended + opened and all(lines[n] == done == heads[n] for n in p.stores)
+    return {"ok": ok, "completed": done, "jobs_started": started, "ended": ended, "open": opened, "store_lines": lines, "heads": heads}
+
+
+def restore_set(root, src):
+    """Into EMPTY places only (a person has moved the live set aside as evidence first — nothing is deleted here).
+    Verifies the manifest hashes, copies the whole set, then re-counts. A set from another boot may come up halted
+    'restart': that is lifted with resume-clock, as after any reboot."""
+    src, r = Path(src), Path(root)
+    try:
+        manifest = json.loads((src / "MANIFEST.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise Halt("백업 목록(MANIFEST.json)을 읽을 수 없음")
+    for rel, digest in manifest.items():
+        f = src / rel
+        if not f.is_file() or hashlib.sha256(f.read_bytes()).hexdigest() != digest:
+            raise Halt("백업 파일이 목록과 다름(변조·손상): %s" % rel)
+    for rel in manifest:
+        if (r / rel).exists():
+            raise Halt("복원할 자리가 비어 있지 않음(덮어쓰지 않음): %s — 지금 자료를 증거 폴더로 옮긴 뒤" % rel)
+    p = Paths(root)
+    if p.queue.exists() and any(p.queue.glob("*.sqlite3*")):
+        raise Halt("큐 폴더가 비어 있지 않음(덮어쓰지 않음)")
+    for rel in manifest:
+        dst = r / rel
+        dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        shutil.copy2(src / rel, dst)
+        os.chmod(dst, 0o600)
+    counts = _set_counts(root)
+    if not counts["ok"]:
+        raise Halt("복원 뒤 개수가 서로 안 맞음(%s) — 시작하지 말고 확인" % counts)
+    return counts
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="c3_runner")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("backup-set", "restore-set"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--root", default="/")
+        sp.add_argument("--dir", required=True, help="백업 폴더(backup-set: 새로 만듦 / restore-set: 읽음)")
     k = sub.add_parser("keygen")
     k.add_argument("--out", required=True)
     sub.add_parser("version")
@@ -784,6 +903,14 @@ def main(argv=None):
         return 0
     if a.cmd == "version":
         print(policy_version())
+        return 0
+    if a.cmd in ("backup-set", "restore-set"):
+        try:
+            c = backup_set(a.root, a.dir) if a.cmd == "backup-set" else restore_set(a.root, a.dir)
+        except Halt as why:
+            print("C3-0 멈춤: %s" % why, file=sys.stderr)
+            return HALT
+        print("%s 완료: %s" % (a.cmd, c))
         return 0
     stop = []
     signal.signal(signal.SIGTERM, lambda *_: stop.append(1))

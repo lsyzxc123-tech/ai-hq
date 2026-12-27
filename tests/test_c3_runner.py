@@ -681,3 +681,71 @@ class ClockRecovery(Base):
         r.hub.db.commit()
         with self.assertRaisesRegex(R.Halt, "restore"):
             r.resume_restart("restart")
+
+
+class BackupSet(Base):
+    """03: 큐·원장·저장·머리는 한 세트로 백업·복원한다. 큐만 되돌린 상태는 억지로 못 푼다(설계). 덮어쓰기·삭제 없음."""
+
+    def run_n(self, n):
+        r = self.started()
+        for _ in range(n):
+            r.tick()
+        r.close(); self.runners.remove(r)
+
+    def move_live_aside(self):
+        ev = self.tmp / "evidence"
+        ev.mkdir()
+        for rel in ("var/lib/hq-c3", "var/lib/hq-c3-heads"):
+            shutil.move(str(self.root / rel), str(ev / rel.replace("/", "_")))
+        return ev
+
+    def test_backup_then_restore_set_continues_without_duplicates(self):
+        self.run_n(3)
+        bk = self.tmp / "bk"
+        counts = R.backup_set(self.root, bk)
+        self.assertEqual((counts["completed"], counts["ok"]), (3, True))
+        self.run_n(2)                                        # 백업 뒤 2건 = 허용 손실 범위
+        self.move_live_aside()
+        self.assertEqual(R.restore_set(self.root, bk)["completed"], 3)
+        r = self.started()
+        self.assertEqual(r.tick().status, "REPORTED")
+        done = [x["task"] for x in R.ledger.read(self.root / F.LEDGER) if x["state"] == "COMPLETED"]
+        self.assertEqual(len(done), len(set(done)))
+        self.assertEqual(done[-1], "c3s-r-4")
+        self.assertEqual(F._trace(self.root)["violations"], [])
+
+    def test_queue_only_restore_stays_halted_and_the_set_restore_is_the_way_out(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        self.run_n(2)
+        q = next((self.root / "var/lib/hq-c3/queue").glob("*.sqlite3"))
+        for e in ("-wal", "-shm"):
+            if Path(str(q) + e).exists():
+                Path(str(q) + e).unlink()
+        shutil.copy(next((bk / "var/lib/hq-c3/queue").glob("*.sqlite3")), q)
+        with self.assertRaisesRegex(R.Halt, "restore"):
+            self.started()
+        self.move_live_aside()
+        R.restore_set(self.root, bk)
+        self.assertEqual(self.started().tick().status, "REPORTED")
+
+    def test_restore_refuses_a_non_empty_target_and_a_tampered_backup(self):
+        self.run_n(1)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        with self.assertRaisesRegex(R.Halt, "비어 있지 않음"):
+            R.restore_set(self.root, bk)
+        with self.assertRaisesRegex(R.Halt, "이미 있음"):
+            R.backup_set(self.root, bk)                      # 덮어쓰기 없음
+        (bk / "var/lib/hq-c3/ledger/ledger.jsonl").write_text("x\n", encoding="utf-8")
+        self.move_live_aside()
+        with self.assertRaisesRegex(R.Halt, "목록과 다름"):
+            R.restore_set(self.root, bk)
+
+    def test_backup_refuses_while_a_runner_is_running(self):
+        r = self.runner()
+        r.open(exclusive=True)
+        with self.assertRaisesRegex(R.Halt, "이미 이 큐를 쓰는 중"):
+            R.backup_set(self.root, self.tmp / "bk")
+        self.assertFalse((self.tmp / "bk").exists())
