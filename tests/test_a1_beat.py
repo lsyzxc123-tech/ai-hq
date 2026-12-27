@@ -1,5 +1,5 @@
 import sys, pathlib; sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
-import http.server, json, os, shutil, stat, tempfile, threading, time, unittest
+import http.server, json, os, shutil, stat, sys, tempfile, threading, time, unittest
 import a1_beat
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -10,6 +10,7 @@ class H(http.server.BaseHTTPRequestHandler):
     do_PATCH = do_POST = _do
     def log_message(self, *a): pass
 
+@unittest.skipIf(sys.platform == "win32", "서버(리눅스)용 프로그램 — 가짜 systemctl 이 셸 스크립트")
 class T(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d, True)
