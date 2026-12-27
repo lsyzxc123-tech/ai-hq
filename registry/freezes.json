@@ -47,40 +47,40 @@
    "note": "원본 '기간 한정 규칙' 칸. 12-09 main c8be3de 에서 읽어 대조"
   },
   {
-   "id": "r7-gate-watch",
-   "name": "엔진 게이트 변경 보류 (12-10 관측)",
-   "scope": "엔진 워크플로 예약 회차 게이트 변경. 관측이 정상이어도 설계 결함은 해결 처리 안 함",
-   "since": "2026-12-09",
-   "until": "2026-12-10",
-   "release_condition": "12-10 관측 뒤 적용 범위·승인 필요 여부를 정함. 증권사 엔진은 위 재점검 동결 뒤",
-   "source_repo": "ai-hq-inbox",
-   "source_path": "risk/register.md",
-   "verified_by": "checked",
-   "note": "원본은 위험 장부의 예약 회차 실행 제어 줄"
-  },
-  {
-   "id": "signing-key-hold",
-   "name": "서명 키·승인자 지문 등록 보류",
-   "scope": "승인 서명 키와 승인자 지문 등록",
-   "since": "2026-12-09",
-   "until": null,
-   "release_condition": "A1 호스트 쓰기 단계 승인 뒤 사용자 지시",
-   "source_repo": "project-memory",
-   "source_path": "사용자 2026-12-09 00:38 KST 지시",
-   "verified_by": "unchecked",
-   "note": "원본이 파일이 아니라 대화 지시라 대조 불가"
-  },
-  {
    "id": "momentum-hold",
-   "name": "모멘텀 v2 시작 보류",
-   "scope": "momentum-bot v2 머지·실행",
+   "name": "모멘텀 v2 실제 자료 실행 보류",
+   "scope": "momentum-bot v2 새 코드·AI 호출·실제 자료 실행 (명부 status paused)",
    "since": "2026-12-04",
    "until": null,
-   "release_condition": "Claude 사용량 한도 초기화 뒤 사용자 시작 지시",
-   "source_repo": "project-memory",
-   "source_path": "사용자 2026-12-04 지시",
-   "verified_by": "unchecked",
-   "note": "원본이 대화 지시라 대조 불가"
+   "release_condition": "사용자가 실행 장소를 정하고 무료 자료 범위 안에서 실행",
+   "source_repo": "momentum-bot",
+   "source_path": "docs/로드맵.md",
+   "verified_by": "checked",
+   "note": "12-04 의 '사용량 초기화 뒤 시작 지시' 조건은 12-08 에 충족·조건부 승인됨. 지금 보류 사유는 원본 3단계 '여기' 줄(실행 장소·읽기 접속 미정). 12-28 원본 대조"
+  },
+  {
+   "id": "pta-verdict-criteria",
+   "name": "Price Tag Atlas 판정 기준 고정",
+   "scope": "01-07 판정의 운영·시청 기준과 집계 설정. 판정 전에 기준을 바꾸지 않음",
+   "since": "2026-12-23",
+   "until": "2027-01-07",
+   "release_condition": "판정 뒤 오너가 다음 기준을 정함. 세는 대상이 덜 차면 판정일이 밀릴 수 있고, 그때는 날짜를 PR 로 다시",
+   "source_repo": "price-tag-atlas",
+   "source_path": "docs/OPERATIONS.md",
+   "verified_by": "checked",
+   "note": "원본 25.7·25.8절(오너 12-23 승인). 기준 값은 원본에만 둠. 12-28 표에 추가(그 전엔 표에 없었음)"
+  },
+  {
+   "id": "new-work-hold",
+   "name": "새 사업·새 관찰 멈춤",
+   "scope": "새 사업 착수와 0원 관찰. 본사 새 기능은 정해 둔 범위만",
+   "since": "2026-12-27",
+   "until": "2027-01-07",
+   "release_condition": "유튜브 판정 뒤 사용자가 다시 봄",
+   "source_repo": "ai-hq-inbox",
+   "source_path": "decisions/2026-12.jsonl",
+   "verified_by": "checked",
+   "note": "결정 D-20261227-01·D-20261227-02. 기존 사업 변경(끄기·종료)은 이 결정에 없음. 12-28 표에 추가"
   }
  ]
 }
