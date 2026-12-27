@@ -494,3 +494,50 @@ class Isolation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Consistency(Base):
+    """장애 시험(12-28): 원장·큐·저장은 한 세트라 일부만 되돌려지면 조용히 돌지 않고 멈춘다. 킬스위치는 재시작 금지(Halt)."""
+
+    def test_old_ledger_alone_is_refused_at_open(self):
+        import shutil
+        r = self.started()
+        r.tick(); r.tick()
+        old = self.tmp / "old-ledger.jsonl"
+        shutil.copy(self.root / F.LEDGER, old)
+        r.tick(); r.tick()
+        r.close(); self.runners.remove(r)
+        shutil.copy(old, self.root / F.LEDGER)
+        with self.assertRaisesRegex(R.Halt, "개수가 서로 다름"):
+            self.started()
+
+    def test_open_attempt_is_not_a_count_mismatch(self):
+        r = self.started()
+        r.tick()
+        with mock.patch.object(R, "replay", side_effect=[123, RuntimeError("crash mid run")]):
+            with self.assertRaisesRegex(R.Halt, "UNKNOWN_OUTCOME"):
+                r.tick()
+        r.close(); self.runners.remove(r)
+        r2 = self.started()          # 열기는 통과, 새 claim 만 막힘
+        with self.assertRaisesRegex(R.Halt, "끝나지 않은 시도"):
+            r2.tick()
+
+    def test_kill_switch_is_a_halt_not_a_restart_loop(self):
+        r = self.started()
+        r.tick()
+        r.hub.kill(R.REQ_ID, "test")
+        with self.assertRaisesRegex(R.Halt, "거부"):
+            r.tick()
+        self.assertEqual(R.main.__name__, "main")
+
+    def test_orphan_queued_job_after_a_crash_before_claim_is_not_a_mismatch(self):
+        from unittest import mock as _m
+        from hq_core.glue import Glue
+        r = self.started()
+        r.tick()
+        with _m.patch.object(Glue, "full_digest", side_effect=KeyboardInterrupt("crash")):
+            with self.assertRaises(KeyboardInterrupt):
+                r.tick()                               # 큐엔 작업이 생겼지만 원장 claim 전에 죽음
+        r.close(); self.runners.remove(r)
+        r2 = self.started()                            # 거짓 정지 없이 열림
+        self.assertEqual(r2.tick().status, "REPORTED")
