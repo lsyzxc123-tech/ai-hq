@@ -529,3 +529,15 @@ class Consistency(Base):
         with self.assertRaisesRegex(R.Halt, "거부"):
             r.tick()
         self.assertEqual(R.main.__name__, "main")
+
+    def test_orphan_queued_job_after_a_crash_before_claim_is_not_a_mismatch(self):
+        from unittest import mock as _m
+        from hq_core.glue import Glue
+        r = self.started()
+        r.tick()
+        with _m.patch.object(Glue, "full_digest", side_effect=KeyboardInterrupt("crash")):
+            with self.assertRaises(KeyboardInterrupt):
+                r.tick()                               # 큐엔 작업이 생겼지만 원장 claim 전에 죽음
+        r.close(); self.runners.remove(r)
+        r2 = self.started()                            # 거짓 정지 없이 열림
+        self.assertEqual(r2.tick().status, "REPORTED")
