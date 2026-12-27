@@ -16,6 +16,7 @@ class T(unittest.TestCase):
     def test_unparsable_body_fails(self): self.assertFalse(self.chk(60, "????"))
     def test_unreadable_or_404_or_dead_fails(self):
         H.code = 404; self.assertFalse(a1_watch.check(self.api, 1, "t")); self.s.shutdown(); self.s.server_close(); self.assertFalse(a1_watch.check(self.api, 1, "t"))
+    @unittest.skipIf(sys.platform == "win32", "실제 실행은 리눅스 러너 — -I 는 PYTHONIOENCODING 을 무시해 윈도 콘솔 인코딩으로 출력이 깨짐")
     def test_output_has_no_state_details(self):
         import subprocess, os, sys
         H.body = {"updated_at": f(60), "body": "박동 SECRET 이상 2건"}
