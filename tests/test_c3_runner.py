@@ -511,8 +511,10 @@ class Consistency(Base):
         r.tick(); r.tick()
         r.close(); self.runners.remove(r)
         shutil.copy(old, self.root / F.LEDGER)
-        with self.assertRaisesRegex(R.Halt, "개수가 서로 다름"):
+        with self.assertRaisesRegex(R.Halt, "개수가 서로 다름") as ctx:
             self.started()
+        for must in ("증거 폴더에 옮겨", "restore-set", "지우지 않음"):     # 복구 문구: 증거 보관 → 같은 시점 세트 복원 → 삭제 금지
+            self.assertIn(must, str(ctx.exception))
 
     def test_open_attempt_is_not_a_count_mismatch(self):
         r = self.started()

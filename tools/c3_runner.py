@@ -588,7 +588,7 @@ class ShadowRunner:
         # 요청만 하고 죽어 queued 로 남은 고아 작업은 정상(다음 tick 이 새 작업을 만듦) — 거짓 정지 방지.
         started = self.hub.db.execute("SELECT count(*) FROM jobs WHERE state NOT IN ('queued','authorized')").fetchone()[0]
         if not (done <= started <= ended + opened) or self.fin.n != done or self.mem.n != done:
-            raise Halt("원장(%d건)·큐(%d건)·저장(%d/%d줄) 개수가 서로 다름(일부만 되돌려졌거나 쓰기 도중 멈춤 의심) — 자동 재시작 안 함. 복구: 서비스를 멈추고 원장·큐·저장·머리를 같은 시점 백업 한 세트로 함께 되돌리거나, 되돌릴 수 없으면 증거로 보관하고 새 실행으로 시작(사람이 확인)"
+            raise Halt("원장(%d건)·큐(%d건)·저장(%d/%d줄) 개수가 서로 다름(일부만 되돌려졌거나 쓰기 도중 멈춤 의심) — 자동 재시작 안 함. 복구(어떤 단계도 파일을 지우지 않음): ① 서비스를 멈춤 ② 지금 원장·큐·저장·머리를 한 묶음으로 증거 폴더에 옮겨 보관(이동만, 복사·삭제 아님) ③ 같은 시점 백업 한 세트를 restore-set 으로 복원(한 부분만 되돌리기 금지) ④ 복원이 실패하면 그 자리에서 멈추고 화면만 보냄(증거 폴더를 지우지 않음). 백업이 없으면 증거로 보관한 채 새 실행으로 시작(사람이 확인)"
                        % (done, started, self.fin.n, self.mem.n))
 
     def _sig(self, who, op, args, nonce):
