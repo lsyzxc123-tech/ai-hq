@@ -210,6 +210,17 @@ class Rules(unittest.TestCase):
         dup = [dict(x) for x in r]; dup[1]["audit_sha256"] = dup[0]["audit_sha256"]     # 한 감사 줄을 두 행에 재사용
         self.assertEqual(st("c3_evidence", dup), "FAIL")
 
+    def test_evidence_side_checks_cover_source_rows_and_missing_list_gpt_r2_review(self):
+        r = evid_ok()
+        src_bad_subject = [dict(x, audit_subject="pta") if x["id"] == "a" else x for x in r]       # 원본 행의 감사 주체가 side 와 다름
+        self.assertEqual(st("c3_evidence", src_bad_subject), "FAIL")
+        src_fake_side = [dict(x, side="made-up-a", audit_subject="made-up-a") if x["id"] == "a" else x for x in r]   # 원본만 가짜, 사용 행은 합법
+        self.assertEqual(st("c3_evidence", src_fake_side), "FAIL")
+        no_list = {k: v for k, v in BASE.items() if k != "evidence_sides"}
+        self.assertEqual(ep.evaluate("c3_evidence", facts("c3_evidence", r), P, no_list, LEDGER)[1], "FAIL")   # 목록 없으면 닫힘
+        for tail in ("\n", " ", "\t"):
+            self.assertEqual(st("c3_evidence", [dict(x, audit_sha256=x["audit_sha256"] + tail) if x["id"] == "c" else x for x in r]), "FAIL", repr(tail))
+
     def test_evidence_side_list_in_baseline_is_validated_and_real(self):
         good = dict(BASE)
         with mock.patch.object(ep, "_git", lambda c, p: json.dumps(good).encode()):
