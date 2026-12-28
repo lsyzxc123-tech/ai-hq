@@ -746,6 +746,67 @@ class BackupSet(Base):
         with self.assertRaisesRegex(R.Halt, "목록과 다름"):
             R.restore_set(self.root, bk)
 
+    def test_backup_records_time_hashes_and_every_component(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        c = R.backup_set(self.root, bk)
+        meta = json.loads((bk / "META.json").read_text(encoding="utf-8"))
+        names = set(meta["files"])
+        for must in ("sqlite3", "ledger.jsonl", "finance.jsonl", "memory.jsonl", "finance.head", "memory.head", "queue.anchor"):
+            self.assertTrue(any(n.endswith(must) for n in names), must)          # 큐·장부·저장·머리·anchor 전부
+        self.assertRegex(meta["created_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(meta["set_sha256"], c["set_sha256"])
+        self.assertTrue(all(len(v["sha256"]) == 64 and v["size"] > 0 or v["size"] == 0 for v in meta["files"].values()))
+        (bk / "META.json").write_text(json.dumps(dict(meta, set_sha256="0" * 64)), encoding="utf-8")
+        self.move_live_aside()
+        with self.assertRaisesRegex(R.Halt, "세트 해시"):
+            R.restore_set(self.root, bk)
+
+    def tree(self):
+        return sorted((str(p.relative_to(self.root)), p.stat().st_size) for p in (self.root / "var").rglob("*") if p.is_file())
+
+    def test_restore_failing_midway_leaves_no_half_set_and_deletes_nothing(self):
+        self.run_n(3)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        ev = self.move_live_aside()
+        before_ev = sorted((str(p.relative_to(ev)), p.stat().st_size) for p in ev.rglob("*") if p.is_file())
+        real = os.rename
+        calls = {"n": 0}
+        def flaky(a, b, *x, **k):
+            if ".restoring-" in str(a):
+                calls["n"] += 1
+                if calls["n"] == 4:
+                    raise OSError("disk full (simulated)")
+            return real(a, b, *x, **k)
+        with mock.patch.object(R.os, "rename", flaky):
+            with self.assertRaises(OSError):
+                R.restore_set(self.root, bk)
+        live = [n for n, _ in self.tree() if ".restoring-" not in n and ".restore-failed-" not in n]
+        self.assertEqual(live, [], live)                     # 정식 이름으로는 아무것도 없음(반쪽 세트 없음)
+        kept = [n for n, _ in self.tree() if ".restore-failed-" in n or ".restoring-" in n]
+        self.assertTrue(kept)                                # 지우지 않고 이름만 바뀜
+        self.assertEqual(sorted((str(p.relative_to(ev)), p.stat().st_size) for p in ev.rglob("*") if p.is_file()), before_ev)
+        self.assertTrue(all((bk / n).is_file() for n in json.loads((bk / "MANIFEST.json").read_text(encoding="utf-8"))))   # 백업 그대로
+        # 실패 잔여물만 다른 곳으로 옮기면 다시 복원이 된다
+        junk = self.tmp / "junk"
+        junk.mkdir()
+        for n, _ in self.tree():
+            shutil.move(str(self.root / n), str(junk / n.replace("/", "_")))
+        self.assertEqual(R.restore_set(self.root, bk)["completed"], 3)
+        self.assertEqual(self.started().tick().status, "REPORTED")
+
+    def test_failed_backup_is_renamed_not_deleted(self):
+        self.run_n(1)
+        bk = self.tmp / "bk"
+        with mock.patch.object(R, "_set_counts", return_value={"ok": False}):
+            with self.assertRaises(R.Halt):
+                R.backup_set(self.root, bk)
+        self.assertFalse(bk.exists())
+        left = [p for p in self.tmp.iterdir() if p.name.startswith("bk.FAILED-")]
+        self.assertEqual(len(left), 1)
+        self.assertTrue((left[0] / "MANIFEST.json").exists())
+
     def test_backup_refuses_while_a_runner_is_running(self):
         r = self.runner()
         r.open(exclusive=True)

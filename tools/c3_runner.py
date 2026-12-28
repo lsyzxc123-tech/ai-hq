@@ -837,14 +837,28 @@ def backup_set(root, out):
         # the copy must itself be a consistent set: count it like open() does (no keys needed for counting)
         counts = _set_counts(out)
         if not counts["ok"]:
-            raise Halt("백업본의 개수가 서로 안 맞음(%s) — 백업 실패, 폐기" % counts)
+            raise Halt("백업본의 개수가 서로 안 맞음(%s) — 백업 실패, 쓰지 않음" % counts)
         (out / "COUNTS.json").write_text(json.dumps(counts, sort_keys=True), encoding="utf-8")
+        # 시점·해시·크기 기록: 세트 해시(= 목록 전체의 sha256)를 사람이 서명 기록에 옮겨 적을 수 있게 화면에도 찍는다
+        meta = {"created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "files": {rel: {"sha256": d, "size": (out / rel).stat().st_size} for rel, d in sorted(manifest.items())},
+                "set_sha256": _set_sha(manifest), "counts": counts}
+        (out / "META.json").write_text(json.dumps(meta, sort_keys=True, indent=1), encoding="utf-8")
+        counts = dict(counts, set_sha256=meta["set_sha256"], created_at=meta["created_at"], files=len(manifest))
         return counts
     except BaseException:
-        shutil.rmtree(out, ignore_errors=True)         # 반쯤 된 백업은 남기지 않음(백업 폴더만, 운영 자료는 안 건드림)
+        # 반쯤 된 백업도 지우지 않고 이름만 바꿔 남긴다(쓸 수 없는 표시). 운영 자료는 안 건드림.
+        try:
+            out.rename(out.with_name(out.name + ".FAILED-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")))
+        except OSError:
+            pass
         raise
     finally:
         os.close(lockfd)
+
+
+def _set_sha(manifest):
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def _set_counts(root):
@@ -872,8 +886,11 @@ def _set_counts(root):
 
 def restore_set(root, src):
     """Into EMPTY places only (a person has moved the live set aside as evidence first — nothing is deleted here).
-    Verifies the manifest hashes, copies the whole set, then re-counts. A set from another boot may come up halted
-    'restart': that is lifted with resume-clock, as after any reboot."""
+    Order: verify hashes (+ the set hash in META.json when present) and counts of the backup itself -> stage every file beside
+    its target under a temporary name and re-verify -> rename each into place. If any step fails (a rename, the re-count) the
+    files already moved are renamed back to '*.restore-failed-<UTC>' (kept, never deleted) and the places are empty again, so
+    a half-restored set never exists under the live names. A set from another boot may come up halted 'restart': that is
+    lifted with resume-clock, as after any reboot."""
     src, r = Path(src), Path(root)
     try:
         manifest = json.loads((src / "MANIFEST.json").read_text(encoding="utf-8"))
@@ -883,21 +900,55 @@ def restore_set(root, src):
         f = src / rel
         if not f.is_file() or hashlib.sha256(f.read_bytes()).hexdigest() != digest:
             raise Halt("백업 파일이 목록과 다름(변조·손상): %s" % rel)
+    try:
+        meta = json.loads((src / "META.json").read_text(encoding="utf-8"))
+    except OSError:
+        meta = None                                    # 12-28 이전 형식(META 없음)은 목록 해시만으로 복원
+    except ValueError:
+        raise Halt("백업 기록(META.json) 형식 오류")
+    if meta is not None and meta.get("set_sha256") != _set_sha(manifest):
+        raise Halt("백업 세트 해시가 기록과 다름(목록 변조 의심)")
+    pre = _set_counts(src)
+    if not pre["ok"]:
+        raise Halt("백업 자체의 개수가 서로 안 맞음(%s) — 복원하지 않음" % pre)
     for rel in manifest:
         if (r / rel).exists():
             raise Halt("복원할 자리가 비어 있지 않음(덮어쓰지 않음): %s — 지금 자료를 증거 폴더로 옮긴 뒤" % rel)
     p = Paths(root)
     if p.queue.exists() and any(p.queue.glob("*.sqlite3*")):
         raise Halt("큐 폴더가 비어 있지 않음(덮어쓰지 않음)")
-    for rel in manifest:
-        dst = r / rel
-        dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        shutil.copy2(src / rel, dst)
-        os.chmod(dst, 0o600)
-    counts = _set_counts(root)
-    if not counts["ok"]:
-        raise Halt("복원 뒤 개수가 서로 안 맞음(%s) — 시작하지 말고 확인" % counts)
-    return counts
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    staged = []                                        # (임시 이름, 최종 이름)
+    moved = []
+    try:
+        for rel in sorted(manifest):
+            dst = r / rel
+            dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            tmp = dst.with_name(dst.name + ".restoring-" + stamp)
+            shutil.copy2(src / rel, tmp)
+            os.chmod(tmp, 0o600)
+            fd = os.open(str(tmp), os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            if hashlib.sha256(tmp.read_bytes()).hexdigest() != manifest[rel]:
+                raise Halt("복사 직후 해시가 다름: %s" % rel)
+            staged.append((tmp, dst))
+        for tmp, dst in staged:
+            os.rename(tmp, dst)                        # 같은 폴더 안 이름 바꾸기 = 원자적
+            moved.append(dst)
+        counts = _set_counts(root)
+        if not counts["ok"]:
+            raise Halt("복원 뒤 개수가 서로 안 맞음(%s) — 시작하지 말고 확인" % counts)
+        return counts
+    except BaseException:
+        for dst in reversed(moved):                    # 살린 이름에서 내림 — 지우지 않고 이름만 바꿈
+            try:
+                os.rename(dst, dst.with_name(dst.name + ".restore-failed-" + stamp))
+            except OSError:
+                pass
+        raise
 
 
 def main(argv=None):
