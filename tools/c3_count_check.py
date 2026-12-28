@@ -16,6 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.dont_write_bytecode = True      # 서버 저장소 폴더에 __pycache__ 도 만들지 않음(쓰기 0)
 # 서버에서 저장소 작업 트리를 더럽히지 않으려고 이 파일을 저장소 밖에 두고 돌릴 수 있다: --repo <ai-hq 작업 트리>
 _repo = next((sys.argv[i + 1] for i, x in enumerate(sys.argv[:-1]) if x == "--repo"), None)
 ROOT = Path(_repo).resolve() if _repo else Path(__file__).resolve().parents[1]

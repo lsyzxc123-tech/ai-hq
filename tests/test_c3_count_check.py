@@ -167,6 +167,21 @@ class Check(T.Base):
         self.assertIn('"verdict": "OK"', p.stdout)
         self.assertEqual(snapshot(self.root), before)
 
+    def test_creates_no_pycache_in_the_server_repo_tree(self):
+        import subprocess
+        r = self.started()
+        r.tick()
+        r.close(); self.runners.remove(r)
+        repo2 = self.tmp / "repo2"
+        for d in ("tools", "dashboard", "hq_core", "registry"):
+            shutil.copytree(ROOT / d, repo2 / d, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(ROOT / "tools" / "c3_count_check.py", self.tmp / "c3cc.py")
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+        p = subprocess.run([sys.executable, "-I", str(self.tmp / "c3cc.py"), "--repo", str(repo2), "--root", str(self.root)],
+                           capture_output=True, text=True, timeout=60, env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([str(x) for x in repo2.rglob("__pycache__")], [])
+
     def test_judge_boundaries(self):
         ok = lambda d, s, e, o: C.judge(d, s, e, o, {"finance": d, "memory": d}, {"finance": d, "memory": d})
         self.assertEqual(ok(0, 0, 0, 0), [])
