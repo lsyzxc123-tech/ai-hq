@@ -29,6 +29,7 @@ _ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 NEED = {"c3_evidence": "n_evidence", "c3_blame": "n_blame", "c3_time": "n_time", "c3_backoff": None}
 LIMITS = ("이 도구는 사실 파일의 내용만 판정한다. 사실 파일이 실제 실행기·청구서에서 나왔다는 것은 사람이 attest 서명으로 확인한다.",
           "사실 파일 안의 감사 ID·원본 해시는 추적용 결박이다. 이 도구는 서버의 감사 DB 나 청구서 원본을 직접 열어 보지 않는다(그림자 실행기가 이 칸을 실제로 채우는지는 서버 종단 시험 NOT_RUN).",
+          "EVIDENCE 의 side 는 '같은 실행기 안에서 같은 묶음을 따로 관측·보고한 인증된 Hub 부서'다(실행 위치가 아님). 도구는 side 가 기준선의 허용 주체이고 행의 audit_subject 와 같고 audit_sha256 이 있는지만 본다. 그 값이 실제 감사 줄(주체·해시)과 같은지는 수집기가 옮긴 값을 대표 attest 가 원본 감사 줄과 대조해 확인한다.",
           "BLAME 은 사실 파일의 실패 기록·직전 10분 기록으로 hq_core/connect.py 의 분류를 다시 계산해 신고값과 대조한다. 창 안의 기록이 빠짐없이 들어 있는지는 수집기와 attest 가 보증한다.",
           "BACKOFF 는 재개방 시각·해제 예정 시각의 간격을 검사하므로, 동시 실행 중이던 일이 쿨다운 안에 실패해 다시 연 경우는 증거로 쓰지 않는다(FAIL).",
           "주입 훈련(source=controlled_injection)과 자연 장애는 결과에 구분해 적힌다. 주입 증거를 실제 증거로 칠지는 GPT 1회차 판정: Hub 를 실제로 통과하고 통제 훈련임이 명시되면 인정.")
@@ -71,6 +72,10 @@ def load_baseline(commit):
     ok = isinstance(b, dict) and b.get("criteria_version") == "v1" and isinstance(b.get("effective_at"), str) \
         and isinstance(b.get("blames"), list) and all(type(b.get(k)) is int and b[k] > 0 for k in (
             "backoff_window_s", "backoff_cap_s", "backoff_base_s", "escalate_after", "evidence_ttl_hours", "blame_window_s", "fault_limit"))
+    sides = b.get("evidence_sides")
+    ok = ok and isinstance(sides, list) and len(sides) >= 2 and len(set(sides)) == len(sides) \
+        and all(isinstance(x, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,31}(\.[a-z][a-z0-9_-]{0,31})*", x) for x in sides) \
+        and not any(x != y and (y + ".").startswith(x + ".") for x in sides for y in sides)      # 상하 관계 부서는 서로 독립이 아님
     if not ok:
         raise ValueError("bad baseline")
     _t(b["effective_at"])
@@ -240,6 +245,15 @@ def _rule(kind, rows, p, base, facts=None, ledger=None):
         if not _unique_ids(rows) or not all(type(r.get("ok")) is bool and _bundle_ok(r) and isinstance(r.get("side"), str) and r["side"] for r in rows) \
                 or not _unique_ints([r.get("audit_id") for r in rows]):
             return "FAIL", "기록 id 없음/중복, ok 가 참거짓이 아님, 묶음 칸 형식 오류, side(실행 주체)·감사 ID 없음/중복"
+        sides = base.get("evidence_sides") or []
+        bad = [r["id"] for r in rows if r["side"] not in sides]
+        if bad:
+            return "FAIL", "side 가 기준선의 허용 주체 목록(evidence_sides)에 없음(임의 문자열·별칭·옛 이름 불가): %s" % bad[0]
+        if any(r.get("audit_subject") != r["side"] for r in rows):
+            return "FAIL", "side 가 감사 줄이 가리키는 주체(audit_subject)와 다름 또는 없음"
+        shas = [r.get("audit_sha256") for r in rows]
+        if not all(isinstance(x, str) and re.fullmatch(r"[0-9a-f]{64}", x) for x in shas) or len(set(shas)) != len(shas):
+            return "FAIL", "감사 줄 원본 해시(audit_sha256)가 없거나 형식 오류/중복"
         by = {r["id"]: r for r in rows}
         if any("evidence_from" in r and r["evidence_from"] is not None and not (isinstance(r["evidence_from"], str) and r["evidence_from"]) for r in rows):
             return "FAIL", "evidence_from 은 기록 id 문자열이어야 함"
@@ -259,7 +273,7 @@ def _rule(kind, rows, p, base, facts=None, ledger=None):
             return "FAIL", "한 원본을 여러 번 증거로 씀(원본 1건 = 증거 1건)"
         if len({_bundle(r) for r in used}) < 2:
             return "NOT_RUN", "증거 쌍이 쓰인 묶음이 2개 미만(증거와 무관한 묶음은 세지 않음)"
-        return ("PASS", "같은 묶음·다른 쪽 증거 %d건(기준 %d), 다른 묶음 사용 0, 쓰인 묶음 %d개" % (len(used), n, len({_bundle(r) for r in used}))) if len(used) >= n \
+        return ("PASS", "같은 묶음·다른 주체(side) 증거 %d건(기준 %d), 다른 묶음 사용 0, 쓰인 묶음 %d개, 쓰인 주체 %s — 감사 줄 대조는 대표 attest" % (len(used), n, len({_bundle(r) for r in used}), "·".join(sorted({r["side"] for r in used} | {by[x]["side"] for x in srcs})))) if len(used) >= n \
             else ("NOT_RUN", "증거로 쓰인 기록 %d < %d" % (len(used), n))
     if kind == "c3_blame":
         if not _blame_rows_ok(rows):

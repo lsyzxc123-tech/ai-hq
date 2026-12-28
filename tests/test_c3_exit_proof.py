@@ -23,7 +23,8 @@ from test_hq_c2_gates import FP, NEVER, REAL, gate  # noqa: E402
 
 ENVS = {"c3-exit": {"fingerprint": FP}}
 BASE = {"criteria_version": "v1", "effective_at": "2026-12-26T00:00:00Z", "blames": list(connect.BLAMES), "backoff_window_s": 21600,
-        "backoff_base_s": 60, "backoff_cap_s": 3600, "escalate_after": 4, "evidence_ttl_hours": 720, "blame_window_s": 600, "fault_limit": 3}
+        "backoff_base_s": 60, "backoff_cap_s": 3600, "escalate_after": 4, "evidence_ttl_hours": 720, "blame_window_s": 600, "fault_limit": 3,
+        "evidence_sides": ["securities", "pta"]}
 EPOCH = int(datetime.datetime(2026, 12, 29, 1, 0, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000)   # 시험 자료 기준 시각(ms)
 D = "2026-12-29T01:%02d:00Z"
 _P0 = {"n_evidence": 2, "n_blame": 2, "n_time": 1, "decided_at": "2026-12-27T12:00:00Z"}   # 시험 값(실제 값 아님)
@@ -50,8 +51,10 @@ _n = itertools.count(1)
 
 
 def run(i, m=0, ok=True, **kw):
-    d = dict(id=i, at=D % m, kind="replay", model="det", runner="a1", size=10, limit=30, ok=ok, side="a1", audit_id=next(_n))
+    d = dict(id=i, at=D % m, kind="replay", model="det", runner="a1", size=10, limit=30, ok=ok, side="securities", audit_id=next(_n))
     d.update(kw)
+    d.setdefault("audit_subject", d["side"])
+    d.setdefault("audit_sha256", hashlib.sha256(("audit-%s-%s" % (i, d["audit_id"])).encode()).hexdigest())
     return d
 
 
@@ -120,8 +123,8 @@ def bill(i="i1", **kw):
 
 def evid_ok():
     a, a2 = run("a", 0), run("a2", 1)
-    b = run("b", 1, runner="gh", side="gh")
-    return [a, a2, b, run("c", 2, evidence_from="a", side="gh"), run("d", 3, evidence_from="b", side="a1", runner="gh")]
+    b = run("b", 1, runner="gh", side="pta")
+    return [a, a2, b, run("c", 2, evidence_from="a", side="pta"), run("d", 3, evidence_from="b", side="securities", runner="gh")]
 
 
 class Rules(unittest.TestCase):
@@ -142,27 +145,27 @@ class Rules(unittest.TestCase):
         self.assertEqual(st("c3_evidence", evid_ok()), "PASS")
         a, b = evid_ok()[0], evid_ok()[2]
         self.assertEqual(st("c3_evidence", [a]), "NOT_RUN")
-        self.assertEqual(st("c3_evidence", [a, b, run("c", 2, evidence_from="a", side="gh")]), "NOT_RUN")      # 1 < 2
+        self.assertEqual(st("c3_evidence", [a, b, run("c", 2, evidence_from="a", side="pta")]), "NOT_RUN")      # 1 < 2
         r = evid_ok()
-        self.assertEqual(st("c3_evidence", r[:4] + [run("d", 3, evidence_from="a", side="gh")]), "FAIL")      # 한 원본 두 번
-        self.assertEqual(st("c3_evidence", [a, b, run("c", 2, runner="gh", evidence_from="a", side="gh")]), "FAIL")    # 묶음 다름
-        self.assertEqual(st("c3_evidence", [a, b, run("c", 2, evidence_from="zz", side="gh")]), "FAIL")
+        self.assertEqual(st("c3_evidence", r[:4] + [run("d", 3, evidence_from="a", side="pta")]), "FAIL")      # 한 원본 두 번
+        self.assertEqual(st("c3_evidence", [a, b, run("c", 2, runner="gh", evidence_from="a", side="pta")]), "FAIL")    # 묶음 다름
+        self.assertEqual(st("c3_evidence", [a, b, run("c", 2, evidence_from="zz", side="pta")]), "FAIL")
         self.assertEqual(st("c3_evidence", [a, b, run("a", 2)]), "FAIL")                                    # id 중복
-        self.assertEqual(st("c3_evidence", [a, run("x", 1, ok=False, runner="gh", side="gh"), run("c", 2, runner="gh", evidence_from="x")]), "FAIL")
+        self.assertEqual(st("c3_evidence", [a, run("x", 1, ok=False, runner="gh", side="pta"), run("c", 2, runner="gh", evidence_from="x")]), "FAIL")
         self.assertEqual(st("c3_evidence", [run("A", 0, evidence_from="A"), b]), "FAIL")                    # 자기 자신
-        self.assertEqual(st("c3_evidence", [run("a", 5), b, run("c", 2, evidence_from="a", side="gh")]), "FAIL")   # 원본이 더 늦음
+        self.assertEqual(st("c3_evidence", [run("a", 5), b, run("c", 2, evidence_from="a", side="pta")]), "FAIL")   # 원본이 더 늦음
         self.assertEqual(st("c3_evidence", [a, b, run("c", 2, ok=0)]), "FAIL")                              # ok 가 참거짓 아님
-        self.assertEqual(st("c3_evidence", r[:4] + [run("d", 3, evidence_from=0, side="gh")]), "FAIL")      # 0/빈 값을 '미사용'으로 넘기지 않음
+        self.assertEqual(st("c3_evidence", r[:4] + [run("d", 3, evidence_from=0, side="pta")]), "FAIL")      # 0/빈 값을 '미사용'으로 넘기지 않음
         none_b = dict(kind=None, model=None, runner=None, size=None, limit=None)
         self.assertEqual(st("c3_evidence", [run("a", **none_b), run("b", 1, **none_b), run("c", 2, evidence_from="a", **none_b)]), "FAIL")
 
     def test_evidence_gpt_blocker3_unrelated_bundle_and_same_side(self):
         a, a2 = run("a", 0), run("a2", 1)
-        c, d = run("c", 2, evidence_from="a", side="gh"), run("d", 3, evidence_from="a2", side="gh")
-        unrelated = run("z", 4, runner="other", side="gh")
+        c, d = run("c", 2, evidence_from="a", side="pta"), run("d", 3, evidence_from="a2", side="pta")
+        unrelated = run("z", 4, runner="other", side="pta")
         self.assertEqual(st("c3_evidence", [a, a2, c, d]), "NOT_RUN")                 # 증거 쌍이 한 묶음뿐
         self.assertEqual(st("c3_evidence", [a, a2, c, d, unrelated]), "NOT_RUN")      # 증거와 무관한 두 번째 묶음 한 행으로는 조건을 못 채움
-        self.assertEqual(st("c3_evidence", [a, a2, run("c", 2, evidence_from="a", side="a1"), run("d", 3, evidence_from="a2", side="a1")]), "FAIL")   # 같은 쪽 자기증거
+        self.assertEqual(st("c3_evidence", [a, a2, run("c", 2, evidence_from="a", side="securities"), run("d", 3, evidence_from="a2", side="securities")]), "FAIL")   # 같은 쪽 자기증거
         r = evid_ok()
         for k in ("side", "audit_id"):
             self.assertEqual(st("c3_evidence", [{x: y for x, y in e.items() if x != k} for e in r]), "FAIL", k)
@@ -170,6 +173,67 @@ class Rules(unittest.TestCase):
         self.assertEqual(st("c3_evidence", dup), "FAIL")                                # 감사 ID 중복
         late = [dict(e) for e in r]; late[3]["audit_id"] = 0                             # 사용 기록의 감사 ID 가 원본보다 앞
         self.assertEqual(st("c3_evidence", late), "FAIL")
+
+    # ---------- EVIDENCE: side = 같은 실행기 안의 독립 보고 주체 (GPT 2회차 직접 차단) ----------
+    def _swap_sides(self, rows, mp):
+        return [dict(r, side=mp.get(r["side"], r["side"]), audit_subject=mp.get(r["audit_subject"], r["audit_subject"])) for r in rows]
+
+    def test_evidence_side_must_be_a_registered_subject_gpt_r2(self):
+        r = evid_ok()
+        self.assertEqual(st("c3_evidence", r), "PASS")
+        # GPT 재현: 임의 문자열 made-up-a / made-up-b 는 서로 달라도 독립 출처가 아니다
+        fake = self._swap_sides(r, {"securities": "made-up-a", "pta": "made-up-b"})
+        self.assertEqual(st("c3_evidence", fake), "FAIL")
+        self.assertIn("허용 주체", note("c3_evidence", fake))
+        # 한쪽만 모르는 이름이어도 FAIL(원본·사용 어느 쪽이든)
+        self.assertEqual(st("c3_evidence", self._swap_sides(r, {"pta": "made-up-b"})), "FAIL")
+        self.assertEqual(st("c3_evidence", self._swap_sides(r, {"securities": "made-up-a"})), "FAIL")
+        # 별칭·대소문자·옛 이름·공백·빈 값으로는 같은 주체의 두 이름을 '서로 다른 주체'로 만들 수 없다
+        for alias in ("Securities", "securities ", "securities-2", "sec", "securities.chart", "", None, 7):
+            rows = [dict(x) for x in r]
+            rows[3]["side"] = rows[3]["audit_subject"] = alias            # c: 사용 행 (원본 a = securities, 사용 = pta 였던 것)
+            self.assertEqual(st("c3_evidence", rows), "FAIL", repr(alias))
+        # 별칭 두 개로 짝을 맞춰도(원본 securities, 사용 securities-x) 통과 못 함
+        same_family = [dict(x) for x in r]
+        same_family[3]["side"] = same_family[3]["audit_subject"] = "securities.chart"
+        self.assertEqual(st("c3_evidence", same_family), "FAIL")
+
+    def test_evidence_side_must_match_the_audit_subject_and_hash_gpt_r2(self):
+        r = evid_ok()
+        wrong = [dict(x) for x in r]; wrong[3]["audit_subject"] = "securities"        # 사용 행은 pta 라고 하는데 감사 줄 주체는 securities
+        self.assertEqual(st("c3_evidence", wrong), "FAIL")
+        self.assertIn("audit_subject", note("c3_evidence", wrong))
+        for k in ("audit_subject", "audit_sha256"):
+            self.assertEqual(st("c3_evidence", [{a: b for a, b in x.items() if a != k} if x["id"] == "c" else x for x in r]), "FAIL", k)
+        for bad in ("", "xyz", "A" * 64, "a" * 63, 5, None):
+            self.assertEqual(st("c3_evidence", [dict(x, audit_sha256=bad) if x["id"] == "c" else x for x in r]), "FAIL", repr(bad))
+        dup = [dict(x) for x in r]; dup[1]["audit_sha256"] = dup[0]["audit_sha256"]     # 한 감사 줄을 두 행에 재사용
+        self.assertEqual(st("c3_evidence", dup), "FAIL")
+
+    def test_evidence_side_list_in_baseline_is_validated_and_real(self):
+        good = dict(BASE)
+        with mock.patch.object(ep, "_git", lambda c, p: json.dumps(good).encode()):
+            self.assertEqual(ep.load_baseline("x")[0]["evidence_sides"], ["securities", "pta"])
+        bad_lists = [None, [], ["securities"], ["securities", "securities"], ["securities", "Securities"], ["securities", "securities.chart"],
+                     ["securities.chart", "securities"], ["securities", "pta "], ["securities", 3], ["securities", ""], "securities,pta"]
+        for sides in bad_lists:
+            b = dict(BASE, evidence_sides=sides)
+            if sides is None: b.pop("evidence_sides")
+            with mock.patch.object(ep, "_git", lambda c, p, b=b: json.dumps(b).encode()):
+                with self.assertRaises(ValueError, msg=repr(sides)):
+                    ep.load_baseline("x")
+        # 진짜 기준선 파일: 허용 주체는 명부의 정식 부서 id 이고, 별칭이 아니고, 서로 상하 관계가 아니다
+        real = json.loads((ROOT / "registry" / "c3_exit_baseline.json").read_text(encoding="utf-8"))
+        with mock.patch.object(ep, "_git", lambda c, p: json.dumps(real).encode()):
+            ep.load_baseline("x")
+        sys.path.insert(0, str(ROOT / "dashboard"))
+        import registry as reg
+        ids = {u["id"] for u in reg.units(reg.load())}
+        aliases = {a for u in reg.units(reg.load()) for a in (u.get("aliases") or [])}
+        for s in real["evidence_sides"]:
+            self.assertIn(s, ids, s)
+            self.assertNotIn(s, aliases, s)
+        self.assertEqual(real["evidence_sides"], BASE["evidence_sides"])
 
     # ---------- BLAME ----------
     def test_blame(self):
