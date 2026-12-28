@@ -217,11 +217,15 @@ def backoff_rows(db):
     return rows
 
 
+# 훈련 큐의 부서 이름 → 기준선 evidence_sides 의 정식 부서 id (c3_exit_proof 는 허용 id 밖 side 를 FAIL 처리)
+DEFAULT_SIDE_MAP = {"securities": "securities", "media": "pta"}
+
+
 def evidence_rows(db, side_map=None):
     """모든 결과를 한 행씩: 묶음(kind·model·runner·size·limit)은 큐의 route·작업 입력·한도에서, side 는 unit→side 설정(기본 unit 이름),
     audit_id 는 그 작업의 감사 줄. 실패한 UNIT/TASK 귀책 행만 같은 묶음·다른 side 의 가장 가까운 앞선 성공을 evidence_from 으로 인용."""
     import datetime
-    side_map = side_map or {}
+    side_map = DEFAULT_SIDE_MAP if side_map is None else side_map
     rows, ok_by_bundle = [], {}
     for o in db.execute("SELECT * FROM unit_outcomes ORDER BY id"):
         rt = db.execute("SELECT task,max_cost FROM routes WHERE job=?", (o["job"],)).fetchone()
@@ -232,13 +236,14 @@ def evidence_rows(db, side_map=None):
         size = len(jb[0].encode("utf-8"))
         bundle = (json.loads(rt["task"])["kind"], model[0], "exec", size, int(rt["max_cost"]))
         op = "settle" if o["ok"] else "blame"
-        a = db.execute("SELECT id FROM audit WHERE op=? AND job=? ORDER BY id DESC", (op, o["job"])).fetchone()
+        a = db.execute("SELECT id,hash FROM audit WHERE op=? AND job=? ORDER BY id DESC", (op, o["job"])).fetchone()
         if a is None:
             continue
         side = side_map.get(o["unit"], o["unit"])
         row = {"id": "e%d" % o["id"], "at": datetime.datetime.fromtimestamp(o["at"] / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                "kind": bundle[0], "model": bundle[1], "runner": bundle[2], "size": bundle[3], "limit": bundle[4],
-               "ok": bool(o["ok"]), "side": side, "audit_id": a["id"]}
+               "ok": bool(o["ok"]), "side": side, "audit_id": a["id"],
+               "audit_subject": side, "audit_sha256": _sha64(a["hash"])}
         if not o["ok"] and o["blame"] in ("UNIT", "TASK"):
             src = next((r for r in reversed(ok_by_bundle.get(bundle, [])) if r["side"] != side), None)
             if src is not None:
@@ -248,6 +253,11 @@ def evidence_rows(db, side_map=None):
         rows.append(row)
     used = {r["evidence_from"] for r in rows if r.get("evidence_from")}
     return _one_source_each(rows)
+
+
+def _sha64(h):
+    """감사 줄의 원본 해시(Hub 가 줄마다 남긴 hash). 64자 소문자 hex 가 아니면 그 줄의 sha256 으로 정규화하지 않고 그대로 FAIL 하게 둔다."""
+    return h
 
 
 def _one_source_each(rows):

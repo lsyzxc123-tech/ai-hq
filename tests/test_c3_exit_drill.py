@@ -20,7 +20,7 @@ except ImportError:
 EPOCH = int(datetime.datetime(2026, 12, 29, 1, 0, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000)
 BASE = {"criteria_version": "v1", "effective_at": "2026-12-26T00:00:00Z", "blames": ["RESOURCE", "EXECUTOR", "UNIT", "TASK", "QUOTA", "CONTROL", "UNKNOWN"],
         "backoff_window_s": 21600, "backoff_base_s": 60, "backoff_cap_s": 3600, "escalate_after": 4, "evidence_ttl_hours": 720,
-        "blame_window_s": 600, "fault_limit": 3}
+        "blame_window_s": 600, "fault_limit": 3, "evidence_sides": ["securities", "pta"]}
 FP = "f" * 64
 
 
@@ -62,10 +62,10 @@ class Drill(unittest.TestCase):
         d = self.drill()
         d.evidence_day("1")
         rows = D.evidence_rows(d.q.db)
-        honest_same = D.evidence_rows(d.q.db, side_map={"securities": "x", "media": "x"})   # 추출기는 같은 쪽을 인용하지 않음
+        honest_same = D.evidence_rows(d.q.db, side_map={"securities": "securities", "media": "securities"})   # 추출기는 같은 쪽을 인용하지 않음
         self.assertFalse(any(r.get("evidence_from") for r in honest_same))
         self.assertEqual(status("c3_evidence", honest_same)[1], "NOT_RUN")
-        same = [dict(r, side="x") for r in rows]                                            # 인용은 두고 side 만 같게 위조
+        same = [dict(r, side="securities", audit_subject="securities") for r in rows]                                            # 인용은 두고 side 만 같게 위조
         self.assertEqual(status("c3_evidence", same)[1], "FAIL")
         forged = [dict(r, audit_id=rows[0]["audit_id"]) for r in rows]                     # 감사 ID 중복
         self.assertEqual(status("c3_evidence", forged)[1], "FAIL")
@@ -74,6 +74,25 @@ class Drill(unittest.TestCase):
         cross[k]["limit"] += 1                                                              # 다른 묶음을 증거로
         self.assertEqual(status("c3_evidence", cross)[1], "FAIL")
         self.assertNotEqual(status("c3_evidence", rows)[1], "FAIL")
+
+    def test_sides_are_baseline_ids_and_every_row_carries_subject_and_unique_audit_hash(self):
+        import re
+        d = self.drill()
+        d.evidence_day("1")
+        rows = D.evidence_rows(d.q.db)
+        self.assertEqual({r["side"] for r in rows}, {"securities", "pta"})                   # 큐 부서 이름(media)이 아니라 허용 id
+        self.assertTrue(all(r["audit_subject"] == r["side"] for r in rows))
+        shas = [r["audit_sha256"] for r in rows]
+        self.assertTrue(all(re.fullmatch(r"[0-9a-f]{64}", x) for x in shas))
+        self.assertEqual(len(set(shas)), len(shas))
+        raw = D.evidence_rows(d.q.db, side_map={})                                          # 큐 이름 그대로 = 허용 목록 밖
+        self.assertEqual(status("c3_evidence", raw)[1], "FAIL")
+        for k in ("audit_subject", "audit_sha256"):
+            cut = [{x: v for x, v in r.items() if x != k} for r in rows]
+            self.assertEqual(status("c3_evidence", cut)[1], "FAIL", k)
+        dup = [dict(r) for r in rows]
+        dup[1]["audit_sha256"] = dup[0]["audit_sha256"]
+        self.assertEqual(status("c3_evidence", dup)[1], "FAIL")
 
     def test_blame_rows_from_two_days(self):
         d = self.drill()
