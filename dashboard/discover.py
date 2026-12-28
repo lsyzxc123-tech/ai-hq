@@ -400,21 +400,34 @@ def judge(inbox, attempt=None):
     시도 번호로 가른다(같은 해시가 다시 와도 옛 시도 기록은 안 섞임). 지난 시도는 그 시도의 고정 해시로 다시 잰다."""
     fz = freeze()
     attempt = attempt or fz["attempt"]
-    if attempt == fz["attempt"]:
+    h = [x for x in fz["history"] if x["attempt"] == attempt]
+    if attempt == fz["attempt"] and not h:   # 돌고 있는 시도: 지금 코드 해시로
         want, start, frm = det_hash(), fz["attempt_start"], fz["attempt_start"]
+    elif attempt == fz["attempt"]:
+        # 판정이 끝난 이번 시도(active=false, 결과가 history 에 있음): 그때 고정했던 해시로 다시 잰다
+        # (고정이 풀린 뒤 감지 코드가 바뀌어도 끝난 판정 숫자는 그대로)
+        want, start, frm = h[0]["det_hash"], fz["attempt_start"], fz["attempt_start"]
     else:
-        h = [x for x in fz["history"] if x["attempt"] == attempt]
         if not h:
             print("모르는 시도")
             return 2
         want, start, frm = h[0]["det_hash"], h[0]["to"], h[0]["from"]
     recs = _read_jsonl(inbox / "agenda_shadow.jsonl")
+    after_close = 0
+    if h:
+        # 끝난 시도: 종료 시각(to) 뒤에 같은 번호로 붙은 줄은 판정 밖 (고정이 꺼진 뒤에도 회차는 같은 번호로 계속 기록한다).
+        # 숨기지 않고 개수를 after_close_ignored 로 보여 준다
+        keep = [r for r in recs if not (isinstance(r, dict) and r.get("attempt") == attempt
+                                        and isinstance(r.get("at"), str) and r["at"] >= h[0]["to"])]
+        after_close, recs = len(recs) - len(keep), keep
     lp = inbox / "agenda_labels.json"
     labels = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else None
     m = agenda.metrics(recs, labels=labels, det_hash=want, attempt=attempt, attempt_start=start, attempt_from=frm)
     res, ok = agenda.judge(m)
-    print(json.dumps({"pass": ok, "attempt": attempt, "criteria_version": agenda.A2_CRITERIA["version"],
-                      "result": res, "metrics": m}, ensure_ascii=False, indent=1))
+    out = {"pass": ok, "attempt": attempt, "criteria_version": agenda.A2_CRITERIA["version"], "result": res, "metrics": m}
+    if after_close:
+        out["after_close_ignored"] = after_close  # 종료 뒤에 붙은 줄 수 (판정에 안 넣음, 숨기지 않고 표시)
+    print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0 if ok else 1
 
 

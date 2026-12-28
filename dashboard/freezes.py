@@ -111,11 +111,11 @@ def _by_id(items, i):
 
 def _check_a2(items, root):
     it = _by_id(items, "a2-baseline")
-    if not it:
-        return ["a2-baseline 항목 없음"]
     fz = json.loads((root / "registry" / "a2_freeze.json").read_text(encoding="utf-8"))
-    if not fz.get("active"):
-        return ["a2_freeze.json 이 꺼졌는데 표에 a2-baseline 이 남음 — 표를 고칠 것"]
+    if not fz.get("active"):  # 판정이 끝나 고정이 꺼짐: 표에도 없어야 정상
+        return ["a2_freeze.json 이 꺼졌는데 표에 a2-baseline 이 남음 — 표를 고칠 것"] if it else []
+    if not it:
+        return ["a2_freeze.json 이 켜져 있는데 표에 a2-baseline 항목 없음"]
     e = []
     if it.get("since") != fz["attempt_start"][:10]:
         e.append(f"a2-baseline: since 가 a2_freeze attempt_start({fz['attempt_start'][:10]}) 와 다름")

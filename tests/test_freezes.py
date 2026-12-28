@@ -18,7 +18,8 @@ class Real(unittest.TestCase):
 
     def test_five_sources_present(self):
         ids = {x["id"] for x in TBL["items"]}
-        for need in ("a2-baseline", "securities-review-freeze", "r7-gate-watch", "revenue-ban"):
+        # a2-baseline 은 고정이 켜진 동안만 (아래 test_a2_table_follows_freeze). r7-gate-watch 는 날짜가 지나 12-28 표에서 뺌
+        for need in ("securities-review-freeze", "a1-c2-evidence-hold", "revenue-ban"):
             self.assertIn(need, ids)
 
     def test_memory_sources_never_checked(self):
@@ -30,7 +31,15 @@ class Real(unittest.TestCase):
         import discover
         import json
         fz = json.loads((HQ / "registry" / "a2_freeze.json").read_text(encoding="utf-8"))
+        if not fz["active"]:
+            self.skipTest("A2 고정 꺼짐")
         self.assertEqual(discover.det_hash(), fz["det_hash"])
+
+    def test_a2_table_follows_freeze(self):
+        import json
+        fz = json.loads((HQ / "registry" / "a2_freeze.json").read_text(encoding="utf-8"))
+        ids = {x["id"] for x in TBL["items"]}
+        self.assertEqual("a2-baseline" in ids, bool(fz["active"]))  # 켜져 있으면 표에 있고, 꺼지면 표에서 빠짐
 
 
 class Breaks(unittest.TestCase):
@@ -42,7 +51,22 @@ class Breaks(unittest.TestCase):
         return freezes.check(t)[0]
 
     def test_a2_date_mismatch(self):
-        self.assertTrue(self.mut("a2-baseline", since="2026-12-08"))
+        # 실제 표에는 고정이 꺼지면 a2-baseline 이 없으므로, 켜진 상태·꺼진 상태를 합성 자료로 확인
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "registry").mkdir()
+            fzp = root / "registry" / "a2_freeze.json"
+            fzp.write_text(json.dumps({"active": True, "attempt_start": "2026-12-09T00:00:00Z"}), encoding="utf-8")
+            ok = [{"id": "a2-baseline", "since": "2026-12-09", "until": "2026-12-21"}]
+            bad = [{"id": "a2-baseline", "since": "2026-12-08", "until": "2026-12-21"}]
+            self.assertEqual(freezes._check_a2(ok, root), [])
+            self.assertTrue(freezes._check_a2(bad, root))
+            self.assertTrue(freezes._check_a2([], root))     # 켜져 있는데 표에 없음
+            fzp.write_text(json.dumps({"active": False}), encoding="utf-8")
+            self.assertEqual(freezes._check_a2([], root), [])  # 꺼졌고 표에도 없음 = 정상
+            self.assertTrue(freezes._check_a2(ok, root))     # 꺼졌는데 표에 남음
 
     def test_numleak_pending_requires_table_item(self):
         # numleak-pending 항목은 12-23 종료. 대기 줄이 다시 생기면 동결표 항목도 같이 있어야 한다.
@@ -74,7 +98,9 @@ class Breaks(unittest.TestCase):
         self.assertTrue(self.mut("revenue-ban", until="2027-11-26"))
 
     def test_memory_cannot_be_checked(self):
-        self.assertTrue(self.mut("momentum-hold", verified_by="checked"))
+        # 실제 표에 대화 지시 원본 항목이 없어진 뒤(12-28)에도 규칙은 그대로: 파일이 아닌 원본은 checked 로 못 적음
+        self.assertTrue(self.mut("momentum-hold", source_repo="project-memory", source_path="대화 지시", verified_by="checked"))
+        self.assertEqual(self.mut("momentum-hold", source_repo="project-memory", source_path="대화 지시", verified_by="unchecked"), [])
 
     def test_extra_or_missing_key(self):
         self.assertTrue(self.mut("revenue-ban", 추가="x"))
@@ -102,7 +128,7 @@ class Breaks(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             for x in TBL["items"]:
-                if x["source_repo"] in ("ai-securities", "ai-hq-inbox"):
+                if x["source_repo"] != "ai-hq" and x["source_repo"] not in freezes.NO_FILE:  # 형제 저장소 원본 전부
                     p = Path(d) / x["source_repo"] / x["source_path"]
                     p.parent.mkdir(parents=True, exist_ok=True)
                     p.write_text(f"기간 {x['until']} 까지", encoding="utf-8")

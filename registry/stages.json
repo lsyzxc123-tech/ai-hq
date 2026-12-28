@@ -217,7 +217,7 @@
    "id": "A2",
    "track": "autonomy",
    "name": "그림자 (기록만, 실행 안 함)",
-   "state": "active",
+   "state": "blocked",
    "synthetic": false,
    "evidence": [
     "ai-hq#115"
@@ -227,10 +227,10 @@
     "independent": 4,
     "ci": "linux,windows"
    },
-   "note": "1차 시도 FAIL 확정(12-08, #128 고정 파일 변경, 기록 보존). 2차 시도 12-09 09:13 KST 부터(사용자 재시작 승인), 이르면 12-21 judge + 표본 확인. 시도·고정 registry/a2_freeze.json, 기준 docs/AUTONOMY_A2_BASELINE.md",
+   "note": "1차 FAIL(12-08, #128 고정 파일 변경) · 2차 FAIL(12-21 판정, 측정 불가 칸 2) · 3차 FAIL 조기 종료(사용자 12-28 승인: 오래 기다림 3건이 누적 조건이라 통과 불가, 못 채운 칸은 NOT_RUN). 기록은 전부 보존. 고정 해제(registry/a2_freeze.json active=false). 4차는 새 사전 등록 + 사용자 승인 뒤에만(자동 재개 없음), A3 보류. 기준 docs/AUTONOMY_A2_BASELINE.md",
    "completion": "IMPLEMENTED",
    "flags": [
-    "FROZEN",
+    "FAIL",
     "NOT_RUN"
    ]
   },
@@ -1177,7 +1177,7 @@
    "stage": "A2",
    "kind": "verify",
    "status": "open",
-   "title": "A2 2차 시도 기준선 판정 PASS (36회차·12일 간격, 사용자 표본 확인 포함)",
+   "title": "A2 기준선 판정 PASS (36회차·12일 간격, 사용자 표본 확인 포함) — 1~3차 FAIL, 다음 시도는 새 사전 등록·사용자 승인 뒤",
    "doc": "docs/AUTONOMY_A2_BASELINE.md",
    "checks": [],
    "evidence": [],
