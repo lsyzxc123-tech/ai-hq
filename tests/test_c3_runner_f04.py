@@ -312,7 +312,10 @@ class DiskFull(Base):
 
     def test_backup_out_of_space_is_a_halt_and_the_half_copy_is_kept_marked(self):
         self.run_n(1)
-        with mock.patch.object(R.shutil, "copy2", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+        real = R.backup_set
+        as_me = lambda root, out, **kw: real(root, out, key_owner_uid=os.getuid(), **kw)      # 시험 키 주인 = 이 계정(root 가 아니어도 CI 에서 돌게)
+        with mock.patch.object(R.shutil, "copy2", side_effect=OSError(errno.ENOSPC, "No space left on device")), \
+                mock.patch.object(R, "backup_set", as_me):
             code, err = self.cli("backup-set", "--dir", str(self.tmp / "bk"))
         self.assertEqual(code, R.HALT)
         self.assertIn("자리를 비운 뒤", err)
