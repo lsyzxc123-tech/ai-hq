@@ -171,7 +171,10 @@ def evaluate_a1(runs, jobs, drill_run, base, observed_at):
                             key=lambda r: r["created_at"], reverse=True)
             sched = before[:n + lead]
             note = "훈련 직전 예약 실행 %d회 (최소 %d+앞 구간 %d), 다른 저장소·워크플로 %d건" % (len(sched), n, lead, foreign)
-            if len(sched) >= n + lead:
+            titles = [r.get("display_title") for r in sched if _is_tick(r, base)]
+            if len(titles) != len(set(titles)):      # 같은 15분 칸 서명을 다시 보내 실행 수만 늘린 경우(공개 실행 화면에 입력이 보일 수 있음) → 칸은 한 번만 셈
+                note = "같은 칸(tick 이름)의 실행이 둘 이상 섞임 — 칸당 1회만 인정"
+            elif len(sched) >= n + lead:
                 if all(r.get("conclusion") == "success" and r.get("status") == "completed" for r in sched):
                     ts = sorted(_t(r["created_at"]) for r in sched) + [dt]
                     gaps = [(b - a).total_seconds() / 3600 for a, b in zip(ts, ts[1:])]

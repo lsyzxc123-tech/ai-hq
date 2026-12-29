@@ -37,11 +37,11 @@ class Verify(unittest.TestCase):
 
 
 def tick_runs(n=18, bad_title=None):
-    rs = good = T.good_runs(n)["workflow_runs"]
+    rs = T.good_runs(n)["workflow_runs"]
     for r in rs:
         if r["id"] != T.DRILL:
             r["event"] = "workflow_dispatch"
-            r["display_title"] = "tick 20261229T0000Z"
+            r["display_title"] = "tick 2026122%sT%s" % ("9", r["created_at"][11:13] + r["created_at"][14:16] + "Z")      # 칸마다 다른 이름
     return {"workflow_runs": rs}
 
 
@@ -104,6 +104,12 @@ class Evidence(unittest.TestCase):
             if r["id"] == T.DRILL:
                 r["display_title"] = "tick 20261229T0500Z"
         self.assertEqual(ids(rs, tick_jobs(rs))["drill_failed"], "FAIL")
+
+    def test_replayed_slot_cannot_add_runs(self):
+        rs = tick_runs()
+        a, b = [r for r in rs["workflow_runs"] if r["id"] != T.DRILL][:2]
+        b["display_title"] = a["display_title"]                                # 같은 칸 서명을 다시 보냄
+        self.assertEqual(ids(rs, tick_jobs(rs))["schedule_recent"], "FAIL")
 
     def test_gap_rule_still_applies(self):
         rs = tick_runs()
