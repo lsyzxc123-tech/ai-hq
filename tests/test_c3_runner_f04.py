@@ -242,6 +242,51 @@ class RecoveryCommandsTakeTheLock(Base):
         self.assertIn("잠금 보유", seen[0][1])
 
 
+class SettleBeforeTheHubTookTheJob(Base):
+    """F04-H: 원장 시작 줄을 쓴 직후·Hub 가 작업을 받기 전에 죽으면(쓰기 2번 사이) 열린 시도 + 대기 중 작업이 남는다.
+    실행기는 열린 시도 때문에 멈추고, settle 은 '멈춘 상태가 아님'으로 영영 거절했다(제자리 복구 길 없음)."""
+
+    def died_before_claim(self):
+        self.run_n(1)
+        r = self.started()
+        with mock.patch.object(r.hub, "claim", side_effect=KeyboardInterrupt("crash")):
+            with self.assertRaises(KeyboardInterrupt):
+                r.tick()
+        r.close(); self.runners.remove(r)
+        rows = R.ledger.read(self.root / F.LEDGER)
+        (attempt,) = [x["attempt"] for x in R.ShadowLedger.open_attempts(rows)]
+        return attempt
+
+    def test_settle_closes_it_and_the_job_can_never_run(self):
+        attempt = self.died_before_claim()
+        with self.assertRaisesRegex(R.Halt, "끝나지 않은 시도"):
+            self.started().tick()
+        code, err = self.cli("settle", "--attempt", attempt, "--reason", "시험: Hub 인수 전 멈춤 확인")
+        self.assertEqual((code, err), (0, ""))
+        q = next((self.root / F.QUEUE_DIR).glob("*.sqlite3"))
+        c = sqlite3.connect(str(q))
+        try:
+            self.assertEqual([x[0] for x in c.execute("SELECT state FROM jobs ORDER BY id")], ["succeeded", "cancelled"])
+        finally:
+            c.close()
+        rows = [x for x in R.ledger.read(self.root / F.LEDGER) if x.get("attempt") == attempt]
+        self.assertEqual([x["state"] for x in rows], ["RUNNING", "FAILED"])
+        r = self.started()
+        self.assertEqual(r.tick().status, "REPORTED")                          # 다음 작업은 새 이름으로 이어짐
+        done = [x["task"] for x in R.ledger.read(self.root / F.LEDGER) if x["state"] == "COMPLETED"]
+        self.assertEqual(len(done), len(set(done)))
+        self.assertEqual(F._trace(self.root)["violations"], [])
+
+    def test_settle_can_be_run_again_after_dying_between_its_two_steps(self):
+        attempt = self.died_before_claim()
+        with mock.patch.object(R.ledger, "finish", side_effect=KeyboardInterrupt("crash")):
+            with self.assertRaises(KeyboardInterrupt):
+                self.cli("settle", "--attempt", attempt, "--reason", "시험: 닫는 도중 멈춤")
+        code, err = self.cli("settle", "--attempt", attempt, "--reason", "시험: 다시 닫음")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.started().tick().status, "REPORTED")
+
+
 class DiskFull(Base):
     """F04-F: 디스크 가득은 어느 지점에서든 안 잡힌 오류(종료 1)였다. 다시 띄워도 같은 자리에서 또 죽는다 → 정지(3)와 안내."""
 

@@ -575,7 +575,16 @@ class ShadowRunner:
             # is stopped first), which blocks the job on the unknown cost, the state settle needs.
             hub.recover()
             st = hub.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()
-            if unit != self.policy["unit"] or st is None or st[0] not in ("blocked", "failed", "succeeded"):
+            if unit == self.policy["unit"] and st is not None and st[0] == "queued":
+                # The runner died after writing the RUNNING line and before the Hub took the job (two writes apart: a
+                # kill, a power cut or a full disk right there). The job never ran and never will under this attempt, but
+                # no other state follows 'queued' by itself, so the attempt could not be closed at all. Cancel the job
+                # with the Hub's signed revoke (audited; it can never be claimed later), then close the attempt below.
+                # Safe only with the service stopped: the CLI holds the run lock for settle.
+                n, args = _nonce(), {"job": job}
+                hub.admin(OWNER_ID, "revoke", args, n, self._sig(OWNER_ID, "revoke", args, n))
+                st = hub.db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()
+            if unit != self.policy["unit"] or st is None or st[0] not in ("blocked", "failed", "succeeded", "cancelled"):
                 raise Halt("시도 %s 의 작업이 멈춘 상태가 아님(서비스를 먼저 멈춤)" % attempt)
             # 'succeeded' = the Hub finished the job but the COMPLETED line could not be written (disk full, ...): the
             # attempt stays open in the ledger and only a person can close it (as FAILED: it is counted, never re-run).
