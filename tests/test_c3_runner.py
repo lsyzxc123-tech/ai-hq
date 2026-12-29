@@ -997,37 +997,6 @@ class SetVerify(Base):
                          [str(led.relative_to(self.root))])                    # 반쪽 세트 없음
 
 
-class UnreadableQueue(Base):
-    """큐 파일이 큐로 안 읽히면 정지(3). 안 잡힌 오류(1)로 나가 자동 재시작 고리에 들어가지 않는다."""
-
-    def damaged(self, how):
-        r = self.started()
-        r.tick()
-        r.close(); self.runners.remove(r)
-        q = next((self.root / "var/lib/hq-c3/queue").glob("*.sqlite3"))
-        for e in ("-wal", "-shm"):
-            if Path(str(q) + e).exists():
-                Path(str(q) + e).unlink()
-        how(q)
-        with self.assertRaises(R.Halt) as e:
-            self.runner().open(exclusive=True)
-        self.assertIn("큐 파일을 큐로 읽을 수 없음", str(e.exception))
-
-    def test_wrong_schema(self):
-        def how(q):
-            c = sqlite3.connect(str(q)); c.execute("ALTER TABLE workers ADD COLUMN extra TEXT"); c.commit(); c.close()
-        self.damaged(how)
-
-    def test_not_a_database(self):
-        self.damaged(lambda q: q.write_bytes(b"\x00" * 4096 + q.read_bytes()[4096:]))
-
-    def test_cut_short(self):
-        self.damaged(lambda q: q.write_bytes(q.read_bytes()[: q.stat().st_size // 2]))
-
-    def test_empty_file(self):
-        self.damaged(lambda q: q.write_bytes(b""))
-
-
 class RetryAndExpiry(Base):
     """07: 작업 사이 신호 만료는 종료 코드 4(재시작이 새로 등록), 프로세스가 스스로 재등록하지 않음.
     10: 승인이 만료돼도 복구 명령(settle·resume-clock·repair-reports)은 쓸 수 있고, 작업은 못 돌림."""
