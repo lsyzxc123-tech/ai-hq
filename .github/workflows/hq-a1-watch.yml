@@ -15,6 +15,17 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with: { persist-credentials: false }
+      - name: 임시 진단
+        id: diag
+        env:
+          GH_TOKEN: ${{ secrets.HQ_INBOX_TOKEN }}
+          CID: ${{ vars.A1_BEAT_COMMENT_ID }}
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/lsyzxc123-tech/ai-hq-inbox/issues/comments/$CID") || code=curlfail
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "len=${#CID}" >> "$GITHUB_OUTPUT"
+      - name: ${{ format('진단 읽기코드 {0} 변수길이 {1}', steps.diag.outputs.code, steps.diag.outputs.len) }}
+        run: echo diag
       - name: 박동 확인
         id: beat
         env:
