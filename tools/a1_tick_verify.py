@@ -11,6 +11,7 @@ import re
 import sys
 
 SLOT = re.compile(r"\d{8}T\d{4}Z")
+SIG = re.compile(r"[0-9a-f]{64}")      # 입력 길이·문자 제한(GPT 12-30): 서명은 소문자 16진 64자만
 
 
 def expected(key, slot):
@@ -33,7 +34,9 @@ def check(key, slot, sig, now=None):
     d = (now - t).total_seconds() / 60
     if not -5 <= d <= 20:
         return "SLOT_OUT_OF_RANGE"
-    if not isinstance(sig, str) or not hmac.compare_digest(expected(key, slot), sig.strip().lower()):
+    if not isinstance(sig, str) or not SIG.fullmatch(sig):
+        return "BAD_SIG"
+    if not hmac.compare_digest(expected(key, slot), sig):
         return "BAD_SIG"
     return ""
 

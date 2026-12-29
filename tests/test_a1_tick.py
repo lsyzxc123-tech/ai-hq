@@ -34,6 +34,11 @@ class Verify(unittest.TestCase):
         self.assertEqual(V.check(k, s, g, NOW + datetime.timedelta(minutes=30)), "SLOT_OUT_OF_RANGE")   # 오래된 서명 재사용
         self.assertEqual(V.check(k, s, g, NOW - datetime.timedelta(minutes=30)), "SLOT_OUT_OF_RANGE")
         self.assertEqual(V.check(k, s, None, NOW), "BAD_SIG")
+        self.assertEqual(V.check(k, s, g.upper(), NOW), "BAD_SIG")                # 대문자·공백·길이 초과는 일찍 거절(입력 제한)
+        self.assertEqual(V.check(k, s, g + "0", NOW), "BAD_SIG")
+        self.assertEqual(V.check(k, s, " " + g, NOW), "BAD_SIG")
+        self.assertEqual(V.check(k, s, "$(id)" * 20, NOW), "BAD_SIG")
+        self.assertEqual(V.check(k, "2026123" * 50, g, NOW), "BAD_SLOT")
 
 
 def tick_runs(n=18, bad_title=None):
