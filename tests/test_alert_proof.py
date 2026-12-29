@@ -225,7 +225,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(gates.structure_errors(gates.load()), [])
         ids = {x["id"]: x for x in gates.load()["gates"]}
         a1 = ids["G-P8-ALERT-A1"]
-        self.assertEqual(a1.get("accepts"), None)
+        self.assertEqual((a1.get("accepts"), a1.get("require")), ({"alert_a1": ["V7"]}, ["alert_a1"]))   # A1 경보는 kind alert_a1 만 받음(alert 종류는 못 씀)
         self.assertFalse(gates.gate_view(a1, NEVER, {})["met"]["real"])
         g = ids["G-P8-ALERT"]
         self.assertEqual((g["accepts"], g["require"]), ({"alert": ["V7"]}, ["alert"]))

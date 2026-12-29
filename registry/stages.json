@@ -1431,7 +1431,7 @@
    "stage": "P8",
    "kind": "verify",
    "status": "open",
-   "title": "A1 서버 경보 전달 훈련 (무인 시범 전 필요, 방법 미정)",
+   "title": "A1 서버 경보 전달 훈련 (박동 일부러 멈춤 → 감시 작업 실패 → 실패 메일, 대표 attest)",
    "doc": "docs/ALERT_DELIVERY_PLAN.md",
    "checks": [
     "V7"
@@ -1439,6 +1439,14 @@
    "evidence": [],
    "required_for": [
     "C3.entry/real"
+   ],
+   "accepts": {
+    "alert_a1": [
+     "V7"
+    ]
+   },
+   "require": [
+    "alert_a1"
    ]
   },
   {

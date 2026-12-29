@@ -1,0 +1,19 @@
+{
+ "about": "G-P8-ALERT-A1(A1 서버 경보) 기준선. tools/alert_proof.py 가 읽는다(kind alert_a1). 결과를 보고 바꾸지 않는다 (바꾸면 PR 검토). 훈련 = 서버 박동을 일부러 멈춘 뒤 대표가 감시 작업(hq-a1-watch)을 직접 실행(workflow_dispatch)해 실패로 끝남(임의 자연 장애·예약 실행은 훈련으로 못 씀). 정상 구간 = 훈련 직전 예약 실행 min_runs 회 + 그 앞 quiet_lead 회가 전부 성공이고 각 실행의 작업 목록에서 박동 확인 성공·실패/장애 계속 중 단계 전부 건너뜀을 확인(앞 구간에 실패가 있으면 '메일 줄임' 초록 실행이 정상으로 셈될 수 있어 거부). 15분 예약이라 간격 허용은 2시간(GitHub 지연 여유). effective_at = 감시 작업 설치가 끝난 시각(UTC)으로 고정하는 후속 PR 전까지 먼 미래 값이라 증거가 인정되지 않는다(의도). evidence_ttl_hours = 관측 뒤 이 시간이 지나면 gate 가 인정하지 않음.",
+ "mode": "a1",
+ "repo": "lsyzxc123-tech/ai-hq",
+ "workflow_path": ".github/workflows/hq-a1-watch.yml",
+ "owner_login": "lsyzxc123-tech",
+ "owner_id": 345356654,
+ "min_runs": 6,
+ "quiet_lead": 12,
+ "max_gap_hours": 2,
+ "max_age_hours": 12,
+ "effective_at": "2099-01-01T00:00:00Z",
+ "ok_step": "박동 확인",
+ "drill_step": "실패 — 박동 오래됨",
+ "fail_prefix": "실패",
+ "quiet_prefix": "장애 계속 중",
+ "branch": "main",
+ "evidence_ttl_hours": 24
+}
