@@ -1,0 +1,12 @@
+# A1 박동 감시 외부 호출기. 배포·토큰·시크릿은 S등급 = 대표 승인 뒤에만 (README.md). 비밀값은 여기 적지 않는다 → Worker 시크릿: GH_TOKEN, TICK_KEY
+name = "hq-a1-tick"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false      # 웹 요청 핸들러가 없고 주소도 만들지 않음
+preview_urls = false
+
+[triggers]
+crons = ["7,22,37,52 * * * *"]    # 감시 워크플로 예약과 같은 칸(UTC)
+
+[observability]
+enabled = false

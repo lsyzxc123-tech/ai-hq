@@ -181,7 +181,8 @@ class EvaluateA1(unittest.TestCase):
     def test_real_baseline_is_a1_mode_and_pinned_to_the_future(self):
         b = json.loads((ROOT / "registry" / "alert_a1_baseline.json").read_text("utf-8"))
         self.assertEqual((b["mode"], b["workflow_path"], b["min_runs"], b["quiet_lead"]), ("a1", ".github/workflows/hq-a1-watch.yml", 6, 12))
-        self.assertGreater(b["effective_at"], "2090")        # 설치 시각 고정 PR 전에는 어떤 실행도 인정되지 않음
+        self.assertGreaterEqual(b["effective_at"], "2026-12-29T15:31:00Z")        # 감시를 켠 시각(#500 머지·수동 200 확인 직후)으로 고정됨. 이보다 이른 실행은 인정 안 됨
+        self.assertRegex(b["effective_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual({k: b[k] for k in ("repo", "owner_login", "owner_id")},
                          {k: json.loads((ROOT / "registry" / "alert_baseline.json").read_text("utf-8"))[k] for k in ("repo", "owner_login", "owner_id")})
 
