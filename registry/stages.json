@@ -445,6 +445,23 @@
       "V5"
      ],
      "replaces": null
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "bc8ed26ba468cbfaea336046038b2dfa4bfa48ce",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-27/e-sidefx-e4.json#2cebbdd75afef4e29ee8ab61e61cf36a3d181e71cfa3f5a32dfd57cd74efb91e",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V5"
+     ],
+     "replaces": null
     }
    ],
    "required_for": [
@@ -891,6 +908,23 @@
       "V1"
      ],
      "replaces": null
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "bc8ed26ba468cbfaea336046038b2dfa4bfa48ce",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-27/e-single-e4.json#17d10ea572e72d2469ffbbfb1b1eead9554025c81e1d8206fd9c930fdca3a0d1",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [
+      "V1"
+     ],
+     "replaces": null
     }
    ],
    "required_for": [
@@ -1032,7 +1066,23 @@
    "title": "장부 정정·수기 승인을 서명·감사 사슬에 묶고 덧붙이기 전용 저장",
    "doc": "docs/PHASE_6_FINANCE.md",
    "checks": [],
-   "evidence": [],
+   "evidence": [
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "bc8ed26ba468cbfaea336046038b2dfa4bfa48ce",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-27/e-sign-e4.json#a3124c88069b62382c27e74bbabf9fd49fb1dc08c3b99fd3489fa0eff2b173db",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
+     ],
+     "covers": [],
+     "replaces": null
+    }
+   ],
    "required_for": [
     "C3.entry/real"
    ],
@@ -1113,6 +1163,23 @@
      "verifier": "claude 개발 + 독립 검증 에이전트",
      "recheck": [
       "hq_core/memory.py"
+     ],
+     "covers": [
+      "V8"
+     ],
+     "replaces": null
+    },
+    {
+     "level": "real",
+     "result": "PASS",
+     "commit": "bc8ed26ba468cbfaea336046038b2dfa4bfa48ce",
+     "env": "c2-oci-osaka@700594c3f745b25923934f6e104dfca1d75bc68af772b951cc6e72dffd384c51",
+     "method": "tools/c2_host.py",
+     "basis": "ai-hq-inbox:c2/2026-12-27/e-store-e4.json#ccc86395748151b418625494b7a5a06ad4bc3095f7e6812f8f96d19bcba0c8c3",
+     "verifier": "claude + 사용자 호스트",
+     "recheck": [
+      "hq_core/*.py",
+      "tools/c2_host.py"
      ],
      "covers": [
       "V8"
