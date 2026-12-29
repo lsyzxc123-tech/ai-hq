@@ -404,10 +404,7 @@ def _take_lock(queue_dir):
     and the first would stop with UNVERIFIED mid-job. A kernel lock dies with its process, so a crash never leaves it
     stuck. check/settle/resume-clock never take it."""
     import fcntl
-    try:
-        fd = os.open(str(Path(queue_dir) / "runner.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    except OSError as error:      # 다른 계정이 만든 잠금 파일·없는 폴더: 안 잡힌 오류(1, 자동 재시작) 대신 정지
-        raise Halt("잠금 파일을 열 수 없음(%s) — 큐 폴더와 runner.lock 의 주인·권한 확인" % type(error).__name__)
+    fd = os.open(str(Path(queue_dir) / "runner.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -835,7 +832,6 @@ def backup_set(root, out, key_owner_uid=0, require_keys=False):
     if out.exists():
         raise Halt("백업 폴더가 이미 있음(덮어쓰지 않음): %s" % out)
     qdir = Paths(root).queue
-    keys = _set_keys(root, key_owner_uid, require_keys)  # 잠금·폴더를 만들기 전에: 다른 계정(root)으로 돌리면 여기서 끝남
     lockfd = _take_lock(qdir)                           # 돌고 있는 실행기가 있으면 거절(서비스 멈춘 뒤)
     try:
         out.mkdir(parents=True, mode=0o700)
@@ -866,7 +862,7 @@ def backup_set(root, out, key_owner_uid=0, require_keys=False):
         if not counts["ok"]:
             raise Halt("백업본의 개수가 서로 안 맞음(%s) — 백업 실패, 쓰지 않음" % counts)
         (out / "COUNTS.json").write_text(json.dumps(counts, sort_keys=True), encoding="utf-8")
-        verify = _set_verify(out, keys)
+        verify = _set_verify(out, _set_keys(root, key_owner_uid, require_keys))
         # 시점·해시·크기 기록: 세트 해시(= 목록 전체의 sha256)를 사람이 서명 기록에 옮겨 적을 수 있게 화면에도 찍는다
         meta = {"created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "files": {rel: {"sha256": d, "size": (out / rel).stat().st_size} for rel, d in sorted(manifest.items())},
@@ -991,12 +987,11 @@ def restore_set(root, src, reason=None, expect_sha=None, evidence=None, key_owne
     wrote down at backup time. `evidence` = where the live set was moved: a backup that is behind it (jobs the evidence
     shows COMPLETED would run again under the same names) is refused unless `accept_rewind`."""
     src, r = Path(src), Path(root)
-    keys = _set_keys(root, key_owner_uid, require_keys)  # 폴더·잠금 파일을 만들기 전에(다른 계정으로 돌리면 아무것도 안 남김)
     qdir = Paths(root).queue
     qdir.mkdir(parents=True, exist_ok=True, mode=0o700)
     lockfd = _take_lock(qdir)
     try:
-        return _restore_set(r, src, reason, expect_sha, evidence, keys, accept_rewind)
+        return _restore_set(r, src, reason, expect_sha, evidence, key_owner_uid, require_keys, accept_rewind)
     finally:
         os.close(lockfd)
 
@@ -1016,15 +1011,14 @@ def _evidence_gap(evidence, src):
     cand = [Paths(e).ledger, e / "ledger" / "ledger.jsonl", e / "ledger.jsonl"] if e.is_dir() else [e]
     f = next((c for c in cand if c.is_file()), None)
     have, back = (_completed(f) if f is not None else None), _completed(Paths(src).ledger) or []
-    if have is None:              # 경로를 잘못 적은 채 대조 없이 지나가지 않게
-        raise Halt("증거 폴더에서 원장(ledger.jsonl)을 찾을 수 없음: %s — 옮겨 둔 원장 파일이나 그 폴더를 적음" % evidence)
-    in_back, in_have = set(back), set(have)
-    behind = [k for k in have if k not in in_back]
-    return {"evidence": str(evidence), "evidence_completed": len(have), "backup_completed": len(back),
-            "behind": len(behind), "behind_first": behind[:20], "not_in_evidence": len([k for k in back if k not in in_have])}
+    if have is None:
+        return {"evidence": str(evidence), "readable": False}
+    behind = [k for k in have if k not in set(back)]
+    return {"evidence": str(evidence), "readable": True, "evidence_completed": len(have), "backup_completed": len(back),
+            "behind": len(behind), "behind_first": behind[:20], "not_in_evidence": len([k for k in back if k not in set(have)])}
 
 
-def _restore_set(r, src, reason, expect_sha, evidence, keys, accept_rewind):
+def _restore_set(r, src, reason, expect_sha, evidence, key_owner_uid, require_keys, accept_rewind):
     root = r
     try:
         manifest = json.loads((src / "MANIFEST.json").read_text(encoding="utf-8"))
@@ -1047,7 +1041,7 @@ def _restore_set(r, src, reason, expect_sha, evidence, keys, accept_rewind):
     pre = _set_counts(src)
     if not pre["ok"]:
         raise Halt("백업 자체의 개수가 서로 안 맞음(%s) — 복원하지 않음" % pre)
-    level = _set_verify(src, keys)
+    level = _set_verify(src, _set_keys(root, key_owner_uid, require_keys))
     gap = _evidence_gap(evidence, src)
     if gap.get("behind") and not accept_rewind:
         raise Halt("백업이 증거로 옮긴 세트보다 %d건 뒤처짐(같은 시점 세트가 아님: %s … 가 같은 이름으로 다시 실행됨) — 복원하지 않음. "
