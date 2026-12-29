@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import stat
 import sys
 import tempfile
@@ -351,6 +352,9 @@ class Runs(Base):
                 def heartbeat(w):
                     beats.append(clock[0])
                     return True
+                @staticmethod
+                def clock_status():
+                    return {"halted": None}
             def tick(self):
                 return None
 
@@ -508,8 +512,10 @@ class Consistency(Base):
         r.tick(); r.tick()
         r.close(); self.runners.remove(r)
         shutil.copy(old, self.root / F.LEDGER)
-        with self.assertRaisesRegex(R.Halt, "개수가 서로 다름"):
+        with self.assertRaisesRegex(R.Halt, "개수가 서로 다름") as ctx:
             self.started()
+        for must in ("증거 폴더에 옮겨", "restore-set", "지우지 않음"):     # 복구 문구: 증거 보관 → 같은 시점 세트 복원 → 삭제 금지
+            self.assertIn(must, str(ctx.exception))
 
     def test_open_attempt_is_not_a_count_mismatch(self):
         r = self.started()
@@ -541,3 +547,611 @@ class Consistency(Base):
         r.close(); self.runners.remove(r)
         r2 = self.started()                            # 거짓 정지 없이 열림
         self.assertEqual(r2.tick().status, "REPORTED")
+
+
+class SingleRunner(Base):
+    """05: 실행기(run/once)는 한 번에 하나만. check·settle 은 잠금 없이 무해."""
+
+    def test_second_exclusive_open_is_refused_and_released_on_close(self):
+        a = self.runner()
+        a.open(exclusive=True)
+        b = self.runner()
+        with self.assertRaisesRegex(R.Halt, "이미 이 큐를 쓰는 중"):
+            b.open(exclusive=True)
+        a.close()
+        self.runners.remove(a)
+        c = self.runner()
+        c.open(exclusive=True)            # 첫째가 닫히면 풀림
+
+    def test_non_exclusive_open_is_still_allowed_for_check_and_settle(self):
+        a = self.runner()
+        a.open(exclusive=True)
+        b = self.runner()
+        b.open()                          # 잠금 안 씀(점검용)
+
+    def test_the_lock_dies_with_a_killed_process(self):
+        import subprocess
+        code = ("import sys,os;sys.path[:0]=[%r,%r];import c3_runner as R;"
+                "r=R.ShadowRunner(%r,key_owner_uid=os.getuid(),policy_path=%r,key_path=%r,out=lambda *_:None);"
+                "r.open(exclusive=True);os._exit(9)") % (str(R.__file__).rsplit('/',1)[0], str(Path(R.__file__).resolve().parents[1]),
+                                                         str(self.root), str(self.policy_path), str(self.pub))
+        self.assertEqual(subprocess.run([sys.executable, "-c", code]).returncode, 9)
+        self.runner().open(exclusive=True)   # 죽은 프로세스의 잠금은 남지 않음
+
+
+class RepairReports(Base):
+    """02/04: 완료 줄은 있는데 저장 줄·머리가 덜 쓰인 채 죽음 → 정지 → repair_reports 로만 마무리. 억지 맞춤 금지."""
+
+    def crash_in_report(self, where):
+        r = self.started()
+        r.tick()
+        if where == "head1":      # 재무 줄 뒤, 재무 머리 전
+            patch = mock.patch.object(R.ShadowRunner, "_write_head", side_effect=KeyboardInterrupt("crash"))
+        elif where == "mem":      # 재무 줄·머리 뒤, 교훈 줄 전
+            patch = mock.patch.object(r.mem, "add", side_effect=KeyboardInterrupt("crash"))
+        else:                     # 완료 줄 뒤, 저장 전부 전
+            patch = mock.patch.object(R.ShadowRunner, "_report", side_effect=KeyboardInterrupt("crash"))
+        with patch:
+            with self.assertRaises(KeyboardInterrupt):
+                r.tick()
+        r.close()
+        self.runners.remove(r)
+
+    def check_repair(self, where):
+        self.crash_in_report(where)
+        with self.assertRaises(R.Halt):
+            self.started()                           # 재시작은 멈춤(조용히 안 돎)
+        r = self.runner()
+        after = r.repair_reports("시험: 저장 도중 종료 확인")
+        self.assertEqual(after["finance"], [2, 2])
+        self.assertEqual(after["memory"], [2, 2])
+        r.close()
+        self.runners.remove(r)
+        r2 = self.started()                          # 이제 열림
+        self.assertEqual(r2.tick().status, "REPORTED")
+        t = F._trace(self.root)
+        self.assertEqual(t["violations"], [])
+        log = (self.root / F.LEDGER).with_name("recover.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(log), 1)
+        self.assertIn("저장 도중", log[0])
+
+    def test_killed_between_finance_line_and_its_head(self):
+        self.check_repair("head1")
+
+    def test_killed_between_finance_and_lesson(self):
+        self.check_repair("mem")
+
+    def test_killed_after_completed_line_before_any_store_line(self):
+        self.check_repair("none")
+
+    def test_ledger_rolled_back_cannot_be_forced_to_match(self):
+        r = self.started()
+        for _ in range(4):
+            r.tick()
+        r.close(); self.runners.remove(r)
+        rows = (self.root / F.LEDGER).read_text(encoding="utf-8").splitlines(True)
+        (self.root / F.LEDGER).write_text("".join(rows[:4]), encoding="utf-8")     # 원장만 2건으로 되돌림
+        r = self.runner()
+        with self.assertRaisesRegex(R.Halt, "한 줄 넘게 다름"):
+            r.repair_reports("시험: 억지로 맞추면 안 됨")
+        self.assertEqual(len((self.root / F.LEDGER).read_text(encoding="utf-8").splitlines()), 4)
+
+    def test_open_attempt_must_be_settled_first(self):
+        r = self.started()
+        r.tick()
+        with mock.patch.object(R, "replay", side_effect=[123, RuntimeError("crash mid run")]):
+            with self.assertRaisesRegex(R.Halt, "UNKNOWN_OUTCOME"):
+                r.tick()
+        r.close(); self.runners.remove(r)
+        r2 = self.runner()
+        with self.assertRaisesRegex(R.Halt, "열린 시도"):
+            r2.repair_reports("시험: 열린 시도 있음")
+
+
+class ClockRecovery(Base):
+    """01: 시계가 튀어 멈춘 뒤 사람이 풀 수 있다(서명·안정 5초 필요, 이유 기록). restore 는 못 푼다."""
+
+    def test_clock_jump_halt_can_be_lifted_by_a_person_with_a_reason(self):
+        import time as _t
+        real = _t.time_ns
+        off = [0]
+        with mock.patch("time.time_ns", lambda: real() + off[0]):
+            r = self.started()
+            r.tick()
+            off[0] = 3_000_000_000                                  # 벽시계 +3초 (이후 유지)
+            with self.assertRaises(R.Halt):
+                r.tick()
+            r.close(); self.runners.remove(r)
+            with self.assertRaisesRegex(R.Halt, "clock jump"):
+                self.started()
+            r2 = self.runner()
+            with self.assertRaisesRegex(R.Halt, "--reason"):
+                r2.resume_restart("clock")                          # 이유 없으면 안 풂
+            with self.assertRaisesRegex(R.Halt, "--confirm clock"):
+                r2.resume_restart("restart", reason="x" * 5)        # 종류가 다르면 안 풂
+            _t.sleep(6)                                            # 안정 5초
+            self.assertTrue(r2.resume_restart("clock", reason="시험: 시계 단계 확인"))
+            r2.close(); self.runners.remove(r2)
+            log = (self.root / F.LEDGER).with_name("recover.jsonl").read_text(encoding="utf-8")
+            self.assertIn("시계 단계 확인", log)
+            r3 = self.started()                                     # 이제 열림 (열린 시도가 있으면 settle 이 먼저)
+            rows = R.ledger.read(self.root / F.LEDGER)
+            for o in R.ShadowLedger.open_attempts(rows):
+                r3.settle(o["attempt"], "시험: 시계 점프로 못 시작한 작업")
+            self.assertEqual(r3.tick().status, "REPORTED")
+
+    def test_restore_halt_is_not_lifted_by_this_command(self):
+        r = self.runner()
+        r._open_hub()
+        r.hub.db.execute("UPDATE clock_guard SET halted='restore', stable_since=1 WHERE id=1")
+        r.hub.db.commit()
+        with self.assertRaisesRegex(R.Halt, "restore"):
+            r.resume_restart("restart")
+
+
+class BackupSet(Base):
+    """03: 큐·원장·저장·머리는 한 세트로 백업·복원한다. 큐만 되돌린 상태는 억지로 못 푼다(설계). 덮어쓰기·삭제 없음."""
+
+    def run_n(self, n):
+        r = self.started()
+        for _ in range(n):
+            r.tick()
+        r.close(); self.runners.remove(r)
+
+    def move_live_aside(self):
+        ev = self.tmp / "evidence"
+        ev.mkdir()
+        for rel in ("var/lib/hq-c3", "var/lib/hq-c3-heads"):
+            shutil.move(str(self.root / rel), str(ev / rel.replace("/", "_")))
+        return ev
+
+    def test_backup_then_restore_set_continues_without_duplicates(self):
+        self.run_n(3)
+        bk = self.tmp / "bk"
+        counts = R.backup_set(self.root, bk)
+        self.assertEqual((counts["completed"], counts["ok"]), (3, True))
+        self.run_n(2)                                        # 백업 뒤 2건 = 허용 손실 범위
+        self.move_live_aside()
+        self.assertEqual(R.restore_set(self.root, bk)["completed"], 3)
+        r = self.started()
+        self.assertEqual(r.tick().status, "REPORTED")
+        done = [x["task"] for x in R.ledger.read(self.root / F.LEDGER) if x["state"] == "COMPLETED"]
+        self.assertEqual(len(done), len(set(done)))
+        self.assertEqual(done[-1], "c3s-r-4")
+        self.assertEqual(F._trace(self.root)["violations"], [])
+
+    def test_queue_only_restore_stays_halted_and_the_set_restore_is_the_way_out(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        self.run_n(2)
+        q = next((self.root / "var/lib/hq-c3/queue").glob("*.sqlite3"))
+        for e in ("-wal", "-shm"):
+            if Path(str(q) + e).exists():
+                Path(str(q) + e).unlink()
+        shutil.copy(next((bk / "var/lib/hq-c3/queue").glob("*.sqlite3")), q)
+        with self.assertRaisesRegex(R.Halt, "restore"):
+            self.started()
+        self.move_live_aside()
+        R.restore_set(self.root, bk)
+        self.assertEqual(self.started().tick().status, "REPORTED")
+
+    def test_restore_refuses_a_non_empty_target_and_a_tampered_backup(self):
+        self.run_n(1)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        with self.assertRaisesRegex(R.Halt, "비어 있지 않음"):
+            R.restore_set(self.root, bk)
+        with self.assertRaisesRegex(R.Halt, "이미 있음"):
+            R.backup_set(self.root, bk)                      # 덮어쓰기 없음
+        (bk / "var/lib/hq-c3/ledger/ledger.jsonl").write_text("x\n", encoding="utf-8")
+        self.move_live_aside()
+        with self.assertRaisesRegex(R.Halt, "목록과 다름"):
+            R.restore_set(self.root, bk)
+
+    def test_backup_records_time_hashes_and_every_component(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        c = R.backup_set(self.root, bk)
+        meta = json.loads((bk / "META.json").read_text(encoding="utf-8"))
+        names = set(meta["files"])
+        for must in ("sqlite3", "ledger.jsonl", "finance.jsonl", "memory.jsonl", "finance.head", "memory.head", "queue.anchor"):
+            self.assertTrue(any(n.endswith(must) for n in names), must)          # 큐·장부·저장·머리·anchor 전부
+        self.assertRegex(meta["created_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(meta["set_sha256"], c["set_sha256"])
+        self.assertTrue(all(len(v["sha256"]) == 64 and v["size"] > 0 or v["size"] == 0 for v in meta["files"].values()))
+        (bk / "META.json").write_text(json.dumps(dict(meta, set_sha256="0" * 64)), encoding="utf-8")
+        self.move_live_aside()
+        with self.assertRaisesRegex(R.Halt, "세트 해시"):
+            R.restore_set(self.root, bk)
+
+    def tree(self):
+        return sorted((str(p.relative_to(self.root)), p.stat().st_size) for p in (self.root / "var").rglob("*") if p.is_file())
+
+    def test_restore_failing_midway_leaves_no_half_set_and_deletes_nothing(self):
+        self.run_n(3)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        ev = self.move_live_aside()
+        before_ev = sorted((str(p.relative_to(ev)), p.stat().st_size) for p in ev.rglob("*") if p.is_file())
+        real = os.rename
+        calls = {"n": 0}
+        def flaky(a, b, *x, **k):
+            if ".restoring-" in str(a):
+                calls["n"] += 1
+                if calls["n"] == 4:
+                    raise OSError("disk full (simulated)")
+            return real(a, b, *x, **k)
+        with mock.patch.object(R.os, "rename", flaky):
+            with self.assertRaises(OSError):
+                R.restore_set(self.root, bk)
+        live = [n for n, _ in self.tree() if ".restoring-" not in n and ".restore-failed-" not in n]
+        self.assertEqual(live, [], live)                     # 정식 이름으로는 아무것도 없음(반쪽 세트 없음)
+        kept = [n for n, _ in self.tree() if ".restore-failed-" in n or ".restoring-" in n]
+        self.assertTrue(kept)                                # 지우지 않고 이름만 바뀜
+        self.assertEqual(sorted((str(p.relative_to(ev)), p.stat().st_size) for p in ev.rglob("*") if p.is_file()), before_ev)
+        self.assertTrue(all((bk / n).is_file() for n in json.loads((bk / "MANIFEST.json").read_text(encoding="utf-8"))))   # 백업 그대로
+        # 실패 잔여물만 다른 곳으로 옮기면 다시 복원이 된다
+        junk = self.tmp / "junk"
+        junk.mkdir()
+        for n, _ in self.tree():
+            shutil.move(str(self.root / n), str(junk / n.replace("/", "_")))
+        self.assertEqual(R.restore_set(self.root, bk)["completed"], 3)
+        self.assertEqual(self.started().tick().status, "REPORTED")
+
+    def test_failed_backup_is_renamed_not_deleted(self):
+        self.run_n(1)
+        bk = self.tmp / "bk"
+        with mock.patch.object(R, "_set_counts", return_value={"ok": False}):
+            with self.assertRaises(R.Halt):
+                R.backup_set(self.root, bk)
+        self.assertFalse(bk.exists())
+        left = [p for p in self.tmp.iterdir() if p.name.startswith("bk.FAILED-")]
+        self.assertEqual(len(left), 1)
+        self.assertTrue((left[0] / "MANIFEST.json").exists())
+
+    def test_backup_refuses_while_a_runner_is_running(self):
+        r = self.runner()
+        r.open(exclusive=True)
+        with self.assertRaisesRegex(R.Halt, "이미 이 큐를 쓰는 중"):
+            R.backup_set(self.root, self.tmp / "bk")
+        self.assertFalse((self.tmp / "bk").exists())
+
+
+class SetVerify(Base):
+    """백업·복원은 개수뿐 아니라 사슬·서명까지 본다. 복원은 잠금을 잡고, 덮어쓰지 않고, 기록을 남긴다."""
+
+    def run_n(self, n):
+        r = self.started()
+        for _ in range(n):
+            r.tick()
+        r.close(); self.runners.remove(r)
+
+    def aside(self, name="evidence"):
+        ev = self.tmp / name
+        ev.mkdir()
+        for rel in ("var/lib/hq-c3", "var/lib/hq-c3-heads"):
+            shutil.move(str(self.root / rel), str(ev / rel.replace("/", "_")))
+        return ev
+
+    def live(self):
+        return sorted(str(p.relative_to(self.root)) for p in (self.root / "var").rglob("*") if p.is_file())
+
+    def flip_ledger(self):
+        p = self.root / F.LEDGER
+        rows = p.read_text(encoding="utf-8").splitlines()
+        row = json.loads(rows[1]); row["target"] = row["target"] + "9"
+        rows[1] = json.dumps(row, ensure_ascii=False, sort_keys=True)
+        p.write_text("\n".join(rows) + "\n", encoding="utf-8")                # 줄 수는 그대로
+
+    def flip_store(self):
+        p = self.root / "var/lib/hq-c3/stores/finance.jsonl"
+        rows = p.read_text(encoding="utf-8").splitlines()
+        rows[1] = rows[1].replace("C3-0", "C3-9", 1)
+        p.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    def flip_audit(self):
+        q = next((self.root / "var/lib/hq-c3/queue").glob("*.sqlite3"))
+        c = sqlite3.connect(str(q))
+        trgs = c.execute("select name, sql from sqlite_master where type='trigger' and tbl_name='audit'").fetchall()
+        for name, _ in trgs:                                                  # 파일을 직접 고친 손상·변조 흉내
+            c.execute("drop trigger %s" % name)
+        rid = c.execute("select min(id)+2 from audit").fetchone()[0]
+        c.execute("update audit set decision=decision||'x' where id=?", (rid,))
+        for _, sql in trgs:
+            c.execute(sql)
+        c.commit(); c.close()
+
+    def assert_backup_refused(self, word):
+        bk = self.tmp / "bk"
+        with self.assertRaises(R.Halt) as e:
+            R.backup_set(self.root, bk, key_owner_uid=os.getuid())
+        self.assertIn(word, str(e.exception))
+        self.assertFalse(bk.exists())                                         # 정상 이름으로 안 남음
+        self.assertTrue(list(self.tmp.glob("bk.FAILED-*")))                   # 지우지 않고 표시만
+
+    def test_backup_refuses_a_broken_ledger_chain_even_when_counts_agree(self):
+        self.run_n(4); self.flip_ledger()
+        self.assertTrue(R._set_counts(self.root)["ok"])                       # 개수만으로는 못 잡는 손상
+        self.assert_backup_refused("원장 사슬")
+
+    def test_backup_refuses_a_tampered_signed_store(self):
+        self.run_n(4); self.flip_store()
+        self.assertTrue(R._set_counts(self.root)["ok"])
+        self.assert_backup_refused("서명 저장")
+
+    def test_backup_refuses_a_broken_queue_audit_chain(self):
+        self.run_n(4); self.flip_audit()
+        self.assertTrue(R._set_counts(self.root)["ok"])
+        self.assert_backup_refused("감사 사슬")
+
+    def test_backup_says_what_it_checked_and_never_claims_stores_without_keys(self):
+        self.run_n(2)
+        full = R.backup_set(self.root, self.tmp / "bk1", key_owner_uid=os.getuid())
+        self.assertEqual(full["verify"], {"ledger_chain": "ok", "queue_quick_check": "ok", "queue_audit_chain": "ok",
+                                          "stores": "ok(strict)"})
+        self.assertEqual(json.loads((self.tmp / "bk1" / "META.json").read_text(encoding="utf-8"))["verify"], full["verify"])
+        nokey = R.backup_set(self.root, self.tmp / "bk2", key_owner_uid=os.getuid() + 1)      # 키를 못 읽는 계정
+        self.assertTrue(nokey["verify"]["stores"].startswith("NOT_CHECKED"))
+        with self.assertRaises(R.Halt):                                       # 명령줄은 키 없으면 백업 안 함
+            R.backup_set(self.root, self.tmp / "bk3", key_owner_uid=os.getuid() + 1, require_keys=True)
+        for bk in ("bk1", "bk2"):                                             # 백업 폴더엔 목록의 파일과 기록 3개뿐
+            have = sorted(str(p.relative_to(self.tmp / bk)) for p in (self.tmp / bk).rglob("*") if p.is_file())
+            want = sorted(list(json.loads((self.tmp / bk / "MANIFEST.json").read_text(encoding="utf-8")))
+                          + ["MANIFEST.json", "COUNTS.json", "META.json"])
+            self.assertEqual(have, want)                                      # -wal/-shm 같은 뒤늦은 파일 없음
+
+    def test_a_wrong_account_leaves_nothing_behind(self):
+        self.run_n(1)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        ev = self.aside()
+        with self.assertRaises(R.Halt):                                       # 키를 못 읽는 계정(root 로 잘못 돌린 경우)
+            R.restore_set(self.root, bk, reason="시험", key_owner_uid=os.getuid() + 1, require_keys=True)
+        self.assertFalse((self.root / "var/lib/hq-c3").exists())              # 폴더·잠금 파일도 안 만듦
+        self.assertTrue((ev / "var_lib_hq-c3").is_dir())
+
+    def test_restore_reads_a_backup_without_writing_into_it(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        before = sorted((str(p.relative_to(bk)), p.stat().st_size, p.stat().st_mtime_ns) for p in bk.rglob("*") if p.is_file())
+        self.aside()
+        self.assertEqual(R.restore_set(self.root, bk, reason="시험")["completed"], 2)
+        after = sorted((str(p.relative_to(bk)), p.stat().st_size, p.stat().st_mtime_ns) for p in bk.rglob("*") if p.is_file())
+        self.assertEqual(after, before)                                       # 쓰기 금지 매체의 백업도 복원 가능
+
+    def test_restore_refuses_a_set_that_open_would_refuse(self):
+        self.run_n(3); self.flip_ledger()
+        bk = self.tmp / "bk"
+        with mock.patch.object(R, "_set_verify", lambda *a, **k: {"skipped": "old tool"}):    # 검증 없던 때 만든 백업
+            R.backup_set(self.root, bk)
+        self.aside()
+        with self.assertRaises(R.Halt) as e:
+            R.restore_set(self.root, bk, key_owner_uid=os.getuid())
+        self.assertIn("원장 사슬", str(e.exception))
+        self.assertFalse((self.root / "var/lib/hq-c3").exists())              # 자리는 빈 채(폴더·잠금 파일도 안 만듦)
+
+    def test_restore_leaves_a_record_and_checks_the_expected_set_hash(self):
+        self.run_n(3)
+        bk = self.tmp / "bk"
+        sha = R.backup_set(self.root, bk, key_owner_uid=os.getuid())["set_sha256"]
+        self.aside()
+        with self.assertRaises(R.Halt):
+            R.restore_set(self.root, bk, reason="시험", expect_sha="0" * 64, key_owner_uid=os.getuid())
+        self.assertEqual(self.live(), [])
+        out = R.restore_set(self.root, bk, reason="시험: 같은 시점 복원", expect_sha=sha, key_owner_uid=os.getuid())
+        self.assertEqual(out["completed"], 3)
+        row = json.loads((self.root / "var/lib/hq-c3/ledger/recover.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((row["kind"], row["reason"], row["after"]["set_sha256"], row["after"]["expect_sha"]),
+                         ("restore-set", "시험: 같은 시점 복원", sha, "matched"))
+        self.assertEqual(row["before"], {"evidence": "NOT_GIVEN"})
+        self.assertEqual(self.started().tick().status, "REPORTED")            # 기록 줄이 실행을 막지 않음
+
+    def test_restore_refuses_a_backup_behind_the_evidence_unless_accepted(self):
+        self.run_n(3)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        self.run_n(2)                                                         # 백업 뒤 2건 더
+        ev = self.aside()
+        with self.assertRaises(R.Halt) as e:
+            R.restore_set(self.root, bk, reason="시험", evidence=ev / "var_lib_hq-c3")
+        self.assertIn("2건 뒤처짐", str(e.exception))
+        self.assertEqual(self.live(), [])
+        with self.assertRaises(R.Halt) as e:                                  # 경로를 잘못 적으면 대조 없이 지나가지 않음
+            R.restore_set(self.root, bk, reason="시험", evidence=ev / "no-such-folder")
+        self.assertIn("찾을 수 없음", str(e.exception))
+        R.restore_set(self.root, bk, reason="시험: 2건 손실을 알고 되감음", evidence=ev / "var_lib_hq-c3", accept_rewind=True)
+        row = json.loads((self.root / "var/lib/hq-c3/ledger/recover.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((row["before"]["behind"], row["before"]["behind_first"]), (2, ["c3s-r-4", "c3s-q-5"]))
+
+    def test_a_runner_cannot_start_under_a_restore(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        self.aside()
+        real, seen = shutil.copy2, []
+        def copy(src, dst, **k):
+            if not seen:                                                      # 복원 도중 자동 재시작된 실행기
+                r = self.runner()
+                try:
+                    r.open(exclusive=True)
+                    seen.append("started")
+                except R.Halt as why:
+                    seen.append(str(why))
+            return real(src, dst, **k)
+        with mock.patch.object(R.shutil, "copy2", copy):
+            self.assertEqual(R.restore_set(self.root, bk, reason="시험")["completed"], 2)
+        self.assertIn("잠금", seen[0])
+        self.assertEqual(self.started().tick().status, "REPORTED")
+
+    def test_restore_never_overwrites_a_file_that_appeared_meanwhile(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        self.aside()
+        led = self.root / F.LEDGER
+        real, seen = shutil.copy2, []
+        def copy(src, dst, **k):
+            out = real(src, dst, **k)
+            if not seen:                                                      # 잠금을 안 쥐는 옛 실행기가 새 원장을 씀
+                seen.append(1)
+                led.parent.mkdir(parents=True, exist_ok=True)
+                led.write_text("someone else's new ledger\n", encoding="utf-8")
+            return out
+        with mock.patch.object(R.shutil, "copy2", copy):
+            with self.assertRaises(R.Halt) as e:
+                R.restore_set(self.root, bk, reason="시험")
+        self.assertIn("덮어쓰지 않음", str(e.exception))
+        self.assertEqual(led.read_text(encoding="utf-8"), "someone else's new ledger\n")       # 남의 파일 그대로
+        self.assertEqual([n for n in self.live() if ".restoring-" not in n and ".restore-failed-" not in n],
+                         [str(led.relative_to(self.root))])                    # 반쪽 세트 없음, 잠금 파일도 안 남김
+
+    def test_a_bare_folder_without_a_key_file_restores_and_says_stores_were_not_checked(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        bare = self.tmp / "bare"
+        bare.mkdir()
+        out = R.restore_set(bare, bk, reason="시험: 훈련용 빈 폴더", require_keys=True)
+        self.assertTrue(out["verify"]["stores"].startswith("NOT_CHECKED"))
+        row = json.loads((bare / "var/lib/hq-c3/ledger/recover.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertTrue(row["after"]["verify"]["stores"].startswith("NOT_CHECKED"))
+
+
+class LockFile(Base):
+    def test_a_lock_file_that_cannot_be_opened_halts(self):
+        with mock.patch.object(R.os, "open", side_effect=PermissionError("runner.lock")):
+            with self.assertRaises(R.Halt) as e:
+                R._take_lock(self.root / "var/lib/hq-c3/queue")
+        self.assertIn("잠금 파일을 열 수 없음", str(e.exception))
+
+
+class UnreadableQueue(Base):
+    """큐 파일이 큐로 안 읽히면 정지(3). 안 잡힌 오류(1)로 나가 자동 재시작 고리에 들어가지 않는다."""
+
+    def damaged(self, how):
+        r = self.started()
+        r.tick()
+        r.close(); self.runners.remove(r)
+        q = next((self.root / "var/lib/hq-c3/queue").glob("*.sqlite3"))
+        for e in ("-wal", "-shm"):
+            if Path(str(q) + e).exists():
+                Path(str(q) + e).unlink()
+        how(q)
+        with self.assertRaises(R.Halt) as e:
+            self.runner().open(exclusive=True)
+        self.assertIn("큐 파일을 큐로 읽을 수 없음", str(e.exception))
+
+    def test_wrong_schema(self):
+        def how(q):
+            c = sqlite3.connect(str(q)); c.execute("ALTER TABLE workers ADD COLUMN extra TEXT"); c.commit(); c.close()
+        self.damaged(how)
+
+    def test_not_a_database(self):
+        self.damaged(lambda q: q.write_bytes(b"\x00" * 4096 + q.read_bytes()[4096:]))
+
+    def test_cut_short(self):
+        self.damaged(lambda q: q.write_bytes(q.read_bytes()[: q.stat().st_size // 2]))
+
+    def test_empty_file(self):
+        self.damaged(lambda q: q.write_bytes(b""))
+
+
+class ApprovalFileChange(Base):
+    """승인 줄은 청구의 근거: 도는 중에 치우면 다음 작업은 안 돌고, 미리 넣은 갱신 줄은 옛 만료일에 멈추지 않고 읽힌다."""
+
+    def test_a_removed_approval_stops_the_next_job_and_the_restart_halts(self):
+        r = self.started()
+        self.assertEqual(r.tick().status, "REPORTED")
+        os.rename(self.root / F.APPROVAL, str(self.root / F.APPROVAL) + ".revoked")
+        with self.assertRaises(R.Retry):
+            r.tick()
+        self.assertEqual(len([x for x in R.ledger.read(self.root / F.LEDGER) if x["state"] == "RUNNING"]), 1)   # 새 청구 없음
+        r.close(); self.runners.remove(r)
+        with self.assertRaises(R.Halt) as e:                                  # 다시 뜨면 정지(3): 승인 파일 없음
+            self.runner()
+        self.assertNotIsInstance(e.exception, R.Retry)
+
+    def test_a_renewed_approval_is_picked_up_by_the_restart(self):
+        r = self.started()
+        r.tick()
+        self.approve(self.line(seq=2, ref="cmsg_C3RUNNERAPPROVE02", until=(TODAY + datetime.timedelta(days=60)).isoformat()))
+        with self.assertRaises(R.Retry):
+            r.tick()
+        old = r.approval_id
+        r.close(); self.runners.remove(r)
+        r2 = self.started()
+        self.assertNotEqual(r2.approval_id, old)
+        self.assertEqual(r2.tick().status, "REPORTED")
+        self.assertEqual(r2.glue.ledger.used(R.ledger.read(self.root / F.LEDGER)), 1)          # 새 승인으로 센 첫 청구
+
+    def test_an_unchanged_approval_is_not_a_reason_to_stop(self):
+        r = self.started()
+        self.approve()                                                        # 같은 줄을 다시 씀(내용 동일)
+        self.assertEqual(r.tick().status, "REPORTED")
+
+
+class RetryAndExpiry(Base):
+    """07: 작업 사이 신호 만료는 종료 코드 4(재시작이 새로 등록), 프로세스가 스스로 재등록하지 않음.
+    10: 승인이 만료돼도 복구 명령(settle·resume-clock·repair-reports)은 쓸 수 있고, 작업은 못 돌림."""
+
+    def test_idle_heartbeat_loss_exits_with_retry_code_and_a_restart_registers_a_new_worker(self):
+        r = self.started()
+        r.tick()
+        with mock.patch.object(r.hub, "heartbeat", return_value=False):
+            with self.assertRaises(R.Retry):
+                R._beat(r)
+        log = (self.root / F.LEDGER).with_name("recover.jsonl").read_text(encoding="utf-8")
+        self.assertIn("worker-expired", log)
+        r.close(); self.runners.remove(r)
+        r2 = self.started()                                   # 재시작 = 열기 검사 전부 다시 + 새 작업자
+        self.assertEqual(r2.tick().status, "REPORTED")
+        done = [x["task"] for x in R.ledger.read(self.root / F.LEDGER) if x["state"] == "COMPLETED"]
+        self.assertEqual(done, ["c3s-q-1", "c3s-r-2"])        # 중복·유실 없음
+
+    def test_retry_is_not_the_halt_exit_code(self):
+        self.assertEqual((R.HALT, R.RETRY), (3, 4))
+        self.assertTrue(issubclass(R.Retry, R.Halt))
+
+    def test_expired_approval_still_allows_recovery_commands_but_never_a_job(self):
+        r = self.started()
+        r.tick()
+        r.close(); self.runners.remove(r)
+        far = (TODAY + datetime.timedelta(days=400)).isoformat()
+        with self.assertRaises(R.Halt):
+            R.ShadowRunner(self.root, key_owner_uid=os.getuid(), policy_path=self.policy_path, key_path=self.pub,
+                           today=lambda: far, out=lambda *_: None)
+        rec = R.ShadowRunner(self.root, key_owner_uid=os.getuid(), policy_path=self.policy_path, key_path=self.pub,
+                             today=lambda: far, out=lambda *_: None, recovery=True)
+        self.runners.append(rec)
+        self.assertEqual(rec.repair_reports("시험: 승인 만료 뒤 복구 명령"), {"finance": [1, 1], "memory": [1, 1]})
+        with self.assertRaisesRegex(R.Halt, "복구 전용"):
+            rec.tick()
+
+    def test_a_bad_signature_is_still_refused_in_recovery_mode(self):
+        self.approve(self.line(ref="cmsg_C3RUNNERAPPROVE01").replace('"seq": 1', '"seq": 2'))
+        with self.assertRaises(R.Halt):
+            R.ShadowRunner(self.root, key_owner_uid=os.getuid(), policy_path=self.policy_path, key_path=self.pub,
+                           today=lambda: TODAY.isoformat(), out=lambda *_: None, recovery=True)
+
+
+class BeatClockHalt(unittest.TestCase):
+    """_beat 는 시계 가드가 멈췄으면 다음 작업 전에도 Halt(재시작이 풀지 못함, resume-clock 필요)."""
+
+    def test_halted_clock_stops_at_the_beat(self):
+        class Hub:
+            @staticmethod
+            def heartbeat(*a, **k):
+                return True
+            @staticmethod
+            def clock_status():
+                return {"halted": "clock jump"}
+        class FakeRunner:
+            hub = Hub()
+            worker = "w"
+            def _recover_log(self, *a, **k):
+                pass
+        with self.assertRaises(R.Halt) as ctx:
+            R._beat(FakeRunner())
+        self.assertNotIsInstance(ctx.exception, R.Retry)
