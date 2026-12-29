@@ -21,6 +21,7 @@ NOW = datetime(2026, 12, 16, 3, 0, tzinfo=UTC)
 def req(bid, expires="2026-12-17T21:00+09:00", to="gpt", kind="task"):
     return ("# 요청\n\n```hq-bridge\nschema: hq.bridge.v1\n"
             f"id: {bid}\nkind: {kind}\nfrom: claude\nto: {to}\ncategory: review\nround: 1\nexpires: {expires}\n"
+            f"targets: o/r#1@{'a' * 40}\n"
             "sender_identity: unverified\nauthority: ai_recommendation\ncost: 0\n```\n")
 
 
@@ -479,3 +480,19 @@ class Regress1218Pure(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class F06Precheck(unittest.TestCase):
+    """ORBIT F-06 D6: 검토 요청은 고정 대상(targets) 없이는 올리지 않는다(S3 6~14회차 9번이 targets 없이 나감)."""
+
+    def test_review_request_without_targets_refused(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "reports").mkdir()
+            no_tg = req("T-F06").replace(f"targets: o/r#1@{'a' * 40}\n", "")
+            ok, why = gw.precheck(d, "reports/2026-12-16-claude-f06.md", no_tg, now=NOW)
+            self.assertFalse(ok)
+            self.assertIn("targets", why)
+            bad = req("T-F06").replace(f"o/r#1@{'a' * 40}", "o/r@abc1234")
+            self.assertFalse(gw.precheck(d, "reports/2026-12-16-claude-f06.md", bad, now=NOW)[0])
+            self.assertTrue(gw.precheck(d, "reports/2026-12-16-claude-f06.md", req("T-F06"), now=NOW)[0])

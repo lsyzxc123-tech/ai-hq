@@ -160,7 +160,9 @@ def judge(text, path, *, seen=None, now=None, heads=None, today_count=0, round_c
         if t <= now + timedelta(seconds=CLOCK_SKEW_SEC):  # 시계가 느려도 기한 지난 건을 통과시키지 않게 오차만큼 보수적으로
             return REJECTED, ["기한 지남"]
     if kind in ("report", "result", "ack", "reply"):
-        return RECORD_ONLY, ["사실 기록 — 실행 없음"]
+        # F-06 D3·D4: 판정은 그대로 기록만. 자동 모드면 부모 요청과의 연결·검토 HEAD 를 따져 경고만 덧붙인다
+        # (실제 GPT 회신 다수가 kind=reply·targets 없음이라 연결·HEAD 검사가 한 번도 안 돌았음).
+        return RECORD_ONLY, ["사실 기록 — 실행 없음"] + (_record_warnings(m, frm, heads, known) if auto else [])
     if kind == "approval_request":
         return NEED_USER, ["사용자에게만 보이는 승인 요청"]
     # task · review · correction
@@ -250,6 +252,77 @@ def _check_links(m, kind, frm, targets, known):
         if otg and not {_tkey(t) for t in targets} <= otg:
             return HOLD, ["정정이 부모 대상 밖으로 넓힘"]
     return None
+
+
+def _record_warnings(m, frm, heads, known):
+    """기록용 회신의 경고(판정은 안 바꿈). LINK: 부모 요청 모름·@blob 핀 다름·방향 틀림. STALE_HEAD: 부모 요청이 고정한 버전이 지금과 다름."""
+    rt = m.get("reply_to", "")
+    if not rt or rt == "none":
+        return []
+    orig = known.get(rt)
+    if not orig:
+        return [f"LINK: reply_to {rt} 를 모름 — 회신이 먼저 왔거나 다른 업무"]
+    out = []
+    pin = PIN_RE.search(m.get("reply_to_ref", ""))
+    if not pin or pin.group(1) != orig.get("blob"):
+        out.append("LINK: reply_to_ref @blob40 이 요청 원문과 다름·없음 — 다른 버전의 요청에 대한 회신일 수 있음")
+    if not (orig.get("from") == m.get("to") and orig.get("to") == frm):
+        out.append("LINK: 방향 틀림")
+    for t in [t.strip() for t in m.get("targets", "").split(",") if t.strip()] or orig.get("targets", ()):
+        if "@" not in t:
+            continue
+        key, ver = t.rsplit("@", 1)
+        if key not in heads:
+            out.append(f"STALE_HEAD?: {key} 지금 버전 확인 못 함")
+        elif heads[key] != ver:
+            out.append(f"STALE_HEAD: {key} 검토 {ver[:7]} ≠ 지금 {heads[key][:7]} — 이 판정을 지금 HEAD 머지 근거로 쓰지 말 것")
+    return out
+
+
+VERDICT_RE = re.compile(r"(?:판정|결과|verdict)\s*[:：]?\s*\**\s*(CONDITIONAL[_ ]GO|COND[_ ]GO|NO[_ ]GO|STALE_HEAD|HOLD|GO)\b", re.I)
+
+
+def _verdict(text):
+    """회신 본문의 판정 낱말들 → 정규화 집합(GO·COND_GO·HOLD·NO_GO·STALE_HEAD)."""
+    body = text.split("```", 2)[-1]
+    return {v.upper().replace(" ", "_").replace("CONDITIONAL_GO", "COND_GO") for v in VERDICT_RE.findall(body)}
+
+
+def reviewed(folder, key, sha):
+    """머지 직전 기계 검사: 대상 key(저장소#PR·저장소:경로)의 정확한 버전 sha 에 대한 GPT 회신 판정.
+    → (판정, 근거 경로). 판정 = GO·COND_GO(머지 근거 가능) / HOLD / AMBIGUOUS(여러 대상 묶음에 판정이 섞임 — 사람 확인)
+    / NONE(그 버전에 대한 회신 없음 = 지난 HEAD 의 GO 는 근거 아님) / LINK(회신이 요청 원문 @blob 에 안 묶임)."""
+    known, _ = known_from(folder)
+    want = f"{key}@{sha}"
+    reqs = {i: k for i, k in known.items() if k.get("from") == "claude" and want in k.get("targets", ())}
+    best = ("NONE", "")
+    for f in sorted((Path(folder) / "reports").glob("*-gpt-*.md")):
+        data = f.read_bytes()
+        text = data.decode("utf-8", "replace")
+        m = parse(text) or {}
+        rt = m.get("reply_to", "")
+        own = [t.strip() for t in m.get("targets", "").split(",") if t.strip()]
+        if m.get("from") != "gpt" or (rt not in reqs and want not in own):
+            continue
+        rel = f"reports/{f.name}"
+        if want in own:                                    # GPT 가 그 버전을 자기 targets 에 직접 적음 = 그 버전을 본 회신
+            n = len(own)
+        else:
+            pin = PIN_RE.search(m.get("reply_to_ref", ""))
+            if not pin or pin.group(1) != reqs[rt].get("blob"):
+                best = ("LINK", rel)
+                continue
+            n = len(reqs[rt].get("targets", ()))
+        vs = _verdict(text)
+        if n > 1 and len(vs) > 1:
+            best = ("AMBIGUOUS", rel)
+        elif vs == {"GO"} or vs == {"COND_GO"}:
+            best = (vs.pop(), rel)
+        elif not vs:
+            best = ("AMBIGUOUS", rel)                      # 그 버전을 본 회신은 있는데 판정 낱말을 못 읽음 — 사람 확인
+        else:
+            best = ("HOLD" if "HOLD" in vs or "NO_GO" in vs or "STALE_HEAD" in vs else "AMBIGUOUS", rel)
+    return best
 
 
 def _tkey(t):
@@ -427,6 +500,8 @@ def auto_judge(folder, path, now=None, heads_fn=heads_from_gh, data=None, only_i
     if bid and bid in seen_ids:
         return DUPLICATE, [f"id {bid} 이미 claim 됨(다른 경로·내용이어도 다시 처리 안 함)"]
     targets = [t.strip() for t in m.get("targets", "").split(",") if t.strip()]
+    if not targets and m.get("kind") in ("report", "result", "ack", "reply") and m.get("reply_to") in known:
+        targets = known[m["reply_to"]].get("targets", [])  # F-06 D3: targets 없는 회신은 부모 요청 대상의 지금 HEAD 로 경고
     heads = heads_fn(targets)
     return judge(text, path, seen={}, now=now, heads=heads, today_count=today, round_count=recent, auto=True,
                  known={k: v for k, v in known.items() if k != bid}, only_id=only_id)
@@ -444,7 +519,18 @@ def main(argv=None):
         x.add_argument("--path", required=True)
         x.add_argument("--only-id", default=None, help="시범: 이 id 하나만 처리")
     sub.add_parser("pending").add_argument("folder")
+    r_ = sub.add_parser("reviewed", help="머지 직전: 이 대상의 이 버전에 대한 GPT 판정(GO·COND_GO 만 종료 코드 0)")
+    r_.add_argument("folder")
+    r_.add_argument("target", help="저장소#PR 또는 저장소:경로")
+    r_.add_argument("sha", help="머지할 버전 40자")
     a = ap.parse_args(argv)
+    if a.cmd == "reviewed":
+        if not re.fullmatch(r"[0-9a-f]{40}", a.sha):
+            print(json.dumps({"verdict": "NONE", "why": ["sha 는 40자"]}, ensure_ascii=False))
+            return 1
+        v, ev = reviewed(a.folder, a.target, a.sha)
+        print(json.dumps({"verdict": v, "evidence": ev}, ensure_ascii=False))
+        return 0 if v in ("GO", "COND_GO") else 1
     if a.cmd == "pending":
         r = pending_from(a.folder, datetime.now(timezone.utc))
         if r is None:

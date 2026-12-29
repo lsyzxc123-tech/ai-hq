@@ -356,6 +356,14 @@ def precheck(folder, rel, text, now=None):
             return False, "expires 없음·형식 틀림(시간대 필수) — 없으면 자동 깨우기·미회신 알림 대상에서 빠짐"
         if exp <= (now or datetime.now(timezone.utc)) + timedelta(minutes=2 * WAIT_MIN):
             return False, "expires 가 이미 지났거나 너무 가까움 — 깨우기(20분)+알림(20분) 전에 만료됨"
+        if m.get("kind") == "review" or m.get("category") == "review":
+            # F-06 D6: 검토 요청에 고정 대상이 없으면 GPT 가 어느 버전을 봤는지 기계로 못 묶는다(S3 6~14회차 9번 targets 없음).
+            tg = [t.strip() for t in m.get("targets", "").split(",") if t.strip()]
+            if not tg:
+                return False, "검토 요청은 targets 필수(저장소#PR@sha40 또는 저장소:경로@blob40) — 없으면 검토한 버전을 못 묶음"
+            bad = [t for t in tg if not bridge.TARGET_RE.match(t)]
+            if bad:
+                return False, f"targets 모양 틀림: {bad[0]} (저장소#PR@sha40 또는 저장소:경로@blob40)"
     for f in sorted((Path(folder) / "reports").glob("*.md")):
         try:
             o = bridge.parse(f.read_text(encoding="utf-8"))

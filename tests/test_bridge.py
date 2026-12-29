@@ -494,3 +494,90 @@ class RoundChain(unittest.TestCase):
         t = auto(doc(kind="task", round="1", reply_to="P-1", reply_to_ref="x@" + REQ_BLOB,
                      expires="2026-12-20T00:00+00:00", targets="o/r#1@" + HEAD), known=k)
         self.assertEqual(t, b.HOLD)
+
+
+class F06RecordWarnings(unittest.TestCase):
+    """ORBIT F-06 D3·D4: 기록용 GPT 회신(kind=reply·targets 없음)도 부모 요청 연결·검토 HEAD 를 경고로 남기고, 머지 직전 reviewed 로 정확한 HEAD 의 판정을 묻는다."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        (self.dir / "reports").mkdir()
+        (self.dir / "reports_seen.jsonl").write_bytes(b"")
+        req = doc(id="F0-CLAUDE-TASK-20261214-01", **{"from": "claude", "to": "gpt"}, kind="task",
+                  targets="o/r#1@" + HEAD, round="1", expires="2026-12-20T00:00+00:00")
+        (self.dir / "reports/2026-12-14-claude-req.md").write_text(req, encoding="utf-8")
+        self.rb = b.blob_sha(req.encode("utf-8"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def put_reply(self, pin, verdict="GO", name="rep"):
+        t = doc(id=f"F0-GPT-REPLY-20261214-{name.upper()}", kind="reply", category="review",
+                reply_to="F0-CLAUDE-TASK-20261214-01", reply_to_ref="x:reports/r.md@" + pin) + f"\n판정: **{verdict}**\n"
+        p = f"reports/2026-12-14-gpt-{name}.md"
+        (self.dir / p).write_text(t, encoding="utf-8")
+        return p
+
+    def aj(self, p, head):
+        return b.auto_judge(self.dir, p, NOW, lambda t: {"o/r#1": head} if "o/r#1@" + HEAD in t else {})
+
+    def test_fresh_reply_no_warning(self):
+        v, why = self.aj(self.put_reply(self.rb), HEAD)
+        self.assertEqual((v, why), (b.RECORD_ONLY, ["사실 기록 — 실행 없음"]))
+
+    def test_reply_after_new_push_warns_stale(self):
+        v, why = self.aj(self.put_reply(self.rb), "b" * 40)
+        self.assertEqual(v, b.RECORD_ONLY)  # 판정은 그대로(기록 손실 X)
+        self.assertTrue(any(x.startswith("STALE_HEAD:") for x in why), why)
+
+    def test_reply_pinned_to_other_request_version_warns_link(self):
+        v, why = self.aj(self.put_reply("9" * 40), HEAD)
+        self.assertEqual(v, b.RECORD_ONLY)
+        self.assertTrue(any(x.startswith("LINK:") for x in why), why)
+
+    def test_format_mode_unchanged(self):
+        t = (self.dir / self.put_reply(self.rb)).read_text(encoding="utf-8")
+        self.assertEqual(b.judge(t, "reports/2026-12-14-gpt-rep.md", now=NOW), (b.RECORD_ONLY, ["사실 기록 — 실행 없음"]))
+
+    def test_reviewed_exact_head_only(self):
+        self.put_reply(self.rb, "GO")
+        self.assertEqual(b.reviewed(self.dir, "o/r#1", HEAD)[0], "GO")
+        self.assertEqual(b.reviewed(self.dir, "o/r#1", "b" * 40)[0], "NONE")
+
+    def test_reviewed_hold_and_link(self):
+        self.put_reply(self.rb, "HOLD")
+        self.assertEqual(b.reviewed(self.dir, "o/r#1", HEAD)[0], "HOLD")
+        self.put_reply("9" * 40, "GO", name="rep2")
+        self.assertIn(b.reviewed(self.dir, "o/r#1", HEAD)[0], ("HOLD", "LINK"))  # 핀 틀린 GO 는 근거가 못 됨
+
+    def test_reviewed_mixed_bundle_is_ambiguous(self):
+        req = doc(id="F0-CLAUDE-TASK-20261214-02", **{"from": "claude", "to": "gpt"}, kind="task",
+                  targets=f"o/r#1@{HEAD}, o/r#2@{HEAD}", round="1", expires="2026-12-20T00:00+00:00")
+        (self.dir / "reports/2026-12-14-claude-req2.md").write_text(req, encoding="utf-8")
+        rb = b.blob_sha(req.encode("utf-8"))
+        t = doc(id="F0-GPT-REPLY-20261214-MIX", kind="reply", category="review", reply_to="F0-CLAUDE-TASK-20261214-02",
+                reply_to_ref="x:reports/r2.md@" + rb) + "\n#1 판정: GO\n#2 판정: HOLD\n"
+        (self.dir / "reports/2026-12-14-gpt-mix.md").write_text(t, encoding="utf-8")
+        self.assertEqual(b.reviewed(self.dir, "o/r#2", HEAD)[0], "AMBIGUOUS")
+
+    def test_reviewed_gpt_own_targets_newer_head(self):
+        # 요청은 옛 HEAD 를 걸었고, GPT 가 새 HEAD 를 자기 targets 에 적어 GO (실제 #252 b9d5088 형태) → 새 HEAD 도 GO
+        new = "c" * 40
+        t = doc(id="F0-GPT-REVIEW-20261214-OWN", kind="review", category="review", reply_to="F0-CLAUDE-TASK-20261214-01",
+                targets="o/r#1@" + new) + "\n판정: **GO**\n"
+        (self.dir / "reports/2026-12-14-gpt-own.md").write_text(t, encoding="utf-8")
+        self.assertEqual(b.reviewed(self.dir, "o/r#1", new)[0], "GO")
+
+    def test_reviewed_matched_but_unreadable_is_ambiguous_not_none(self):
+        new = "d" * 40
+        t = doc(id="F0-GPT-REVIEW-20261214-UNR", kind="review", category="review", reply_to="F0-CLAUDE-TASK-20261214-01",
+                targets="o/r#1@" + new) + "\n전반적으로 괜찮다.\n"
+        (self.dir / "reports/2026-12-14-gpt-unr.md").write_text(t, encoding="utf-8")
+        self.assertEqual(b.reviewed(self.dir, "o/r#1", new)[0], "AMBIGUOUS")
+
+    def test_reviewed_cli_exit_code(self):
+        self.put_reply(self.rb, "GO")
+        self.assertEqual(b.main(["reviewed", str(self.dir), "o/r#1", HEAD]), 0)
+        self.assertEqual(b.main(["reviewed", str(self.dir), "o/r#1", "b" * 40]), 1)
