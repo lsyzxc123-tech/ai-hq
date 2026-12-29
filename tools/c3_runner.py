@@ -400,9 +400,10 @@ def _recover_append(ledger_path, kind, reason, before, after):
 
 
 def _take_lock(queue_dir):
-    """Only one process may run jobs (`run`/`once`) or take a backup set: a second runner would register a second worker
-    and the first would stop with UNVERIFIED mid-job. A kernel lock dies with its process, so a crash never leaves it
-    stuck. check/settle/resume-clock never take it."""
+    """Only one process may run jobs (`run`/`once`), take or restore a backup set, or run a recovery command
+    (settle/repair-reports/resume-clock, from the CLI): a second runner would register a second worker and the first
+    would stop with UNVERIFIED mid-job; a settle beside a live runner could close a job that just completed.
+    A kernel lock dies with its process, so a crash never leaves it stuck. check never takes it."""
     import fcntl
     try:
         fd = os.open(str(Path(queue_dir) / "runner.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -1190,6 +1191,10 @@ def main(argv=None):
         if a.cmd == "check":
             print("점검 정상: 승인 %s(~%s) · 정책 %s" % (runner.approval_id, runner.until, runner.version))
             return 0
+        if a.cmd in ("settle", "repair-reports", "resume-clock"):
+            # 복구 명령도 실행 잠금을 쥔다: 도는 실행기·백업·다른 복구 명령과 겹치면 여기서 거절(종료 3).
+            # (겹치면 완료된 작업이 FAILED 로 닫히거나, 실행기·복구 명령이 안 잡힌 오류로 나감 — F04-E)
+            runner._exclusive()
         if a.cmd == "settle":
             print("닫음(FAILED, 다시 안 돌림): %s" % runner.settle(a.attempt, a.reason))
             return 0
