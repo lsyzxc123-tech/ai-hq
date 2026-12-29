@@ -9,7 +9,7 @@
  "quiet_lead": 12,
  "max_gap_hours": 2,
  "max_age_hours": 12,
- "effective_at": "2099-01-01T00:00:00Z",
+ "effective_at": "2026-12-29T15:31:00Z",
  "ok_step": "박동 확인",
  "drill_step": "실패 — 박동 오래됨",
  "fail_prefix": "실패",

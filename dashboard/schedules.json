@@ -6,6 +6,8 @@
    "output": {"repo": "ai-hq-dashboard", "within_min": 15, "mode": "latest"}, "stale_h": 18},
   {"id": "hq-precheck", "name": "본사 사전 점검", "kind": "fresh", "repo": "ai-hq", "workflow": "hq-precheck.yml",
    "stale_h": 14, "role": "watcher"},
+  {"id": "hq-a1-watch", "name": "A1 박동 감시(Actions, 15분)", "kind": "fresh", "repo": "ai-hq", "workflow": "hq-a1-watch.yml",
+   "stale_h": 14, "role": "watcher", "active_from": "2026-12-29T15:31:00Z"},
   {"id": "hq-routine", "name": "본사 하루 3번 예약 작업(Claude)", "kind": "commits", "repo": "ai-hq-inbox",
    "commit_prefix": "agenda: 그림자 회차", "cron": "13 0,6,12 * * *", "on_time_min": 30, "deadline_min": 120,
    "stale_h": 14, "role": "watcher"},
