@@ -507,7 +507,7 @@ class F06RecordWarnings(unittest.TestCase):
         (self.dir / "reports_seen.jsonl").write_bytes(b"")
         req = doc(id="F0-CLAUDE-TASK-20261214-01", **{"from": "claude", "to": "gpt"}, kind="task",
                   targets="o/r#1@" + HEAD, round="1", expires="2026-12-20T00:00+00:00")
-        (self.dir / "reports/2026-12-14-claude-req.md").write_text(req, encoding="utf-8")
+        (self.dir / "reports/2026-12-14-claude-req.md").write_bytes(req.encode("utf-8"))
         self.rb = b.blob_sha(req.encode("utf-8"))
 
     def tearDown(self):
@@ -517,7 +517,7 @@ class F06RecordWarnings(unittest.TestCase):
         t = doc(id=f"F0-GPT-REPLY-20261214-{name.upper()}", kind="reply", category="review",
                 reply_to="F0-CLAUDE-TASK-20261214-01", reply_to_ref="x:reports/r.md@" + pin) + f"\n판정: **{verdict}**\n"
         p = f"reports/2026-12-14-gpt-{name}.md"
-        (self.dir / p).write_text(t, encoding="utf-8")
+        (self.dir / p).write_bytes(t.encode("utf-8"))
         return p
 
     def aj(self, p, head):
@@ -555,11 +555,11 @@ class F06RecordWarnings(unittest.TestCase):
     def test_reviewed_mixed_bundle_is_ambiguous(self):
         req = doc(id="F0-CLAUDE-TASK-20261214-02", **{"from": "claude", "to": "gpt"}, kind="task",
                   targets=f"o/r#1@{HEAD}, o/r#2@{HEAD}", round="1", expires="2026-12-20T00:00+00:00")
-        (self.dir / "reports/2026-12-14-claude-req2.md").write_text(req, encoding="utf-8")
+        (self.dir / "reports/2026-12-14-claude-req2.md").write_bytes(req.encode("utf-8"))
         rb = b.blob_sha(req.encode("utf-8"))
         t = doc(id="F0-GPT-REPLY-20261214-MIX", kind="reply", category="review", reply_to="F0-CLAUDE-TASK-20261214-02",
                 reply_to_ref="x:reports/r2.md@" + rb) + "\n#1 판정: GO\n#2 판정: HOLD\n"
-        (self.dir / "reports/2026-12-14-gpt-mix.md").write_text(t, encoding="utf-8")
+        (self.dir / "reports/2026-12-14-gpt-mix.md").write_bytes(t.encode("utf-8"))
         self.assertEqual(b.reviewed(self.dir, "o/r#2", HEAD)[0], "AMBIGUOUS")
 
     def test_reviewed_gpt_own_targets_newer_head(self):
@@ -567,14 +567,14 @@ class F06RecordWarnings(unittest.TestCase):
         new = "c" * 40
         t = doc(id="F0-GPT-REVIEW-20261214-OWN", kind="review", category="review", reply_to="F0-CLAUDE-TASK-20261214-01",
                 targets="o/r#1@" + new) + "\n판정: **GO**\n"
-        (self.dir / "reports/2026-12-14-gpt-own.md").write_text(t, encoding="utf-8")
+        (self.dir / "reports/2026-12-14-gpt-own.md").write_bytes(t.encode("utf-8"))
         self.assertEqual(b.reviewed(self.dir, "o/r#1", new)[0], "GO")
 
     def test_reviewed_matched_but_unreadable_is_ambiguous_not_none(self):
         new = "d" * 40
         t = doc(id="F0-GPT-REVIEW-20261214-UNR", kind="review", category="review", reply_to="F0-CLAUDE-TASK-20261214-01",
                 targets="o/r#1@" + new) + "\n전반적으로 괜찮다.\n"
-        (self.dir / "reports/2026-12-14-gpt-unr.md").write_text(t, encoding="utf-8")
+        (self.dir / "reports/2026-12-14-gpt-unr.md").write_bytes(t.encode("utf-8"))
         self.assertEqual(b.reviewed(self.dir, "o/r#1", new)[0], "AMBIGUOUS")
 
     def test_reviewed_cli_exit_code(self):
