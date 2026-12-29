@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import stat
 import sys
 import tempfile
@@ -815,6 +816,215 @@ class BackupSet(Base):
         with self.assertRaisesRegex(R.Halt, "이미 이 큐를 쓰는 중"):
             R.backup_set(self.root, self.tmp / "bk")
         self.assertFalse((self.tmp / "bk").exists())
+
+
+class SetVerify(Base):
+    """백업·복원은 개수뿐 아니라 사슬·서명까지 본다. 복원은 잠금을 잡고, 덮어쓰지 않고, 기록을 남긴다."""
+
+    def run_n(self, n):
+        r = self.started()
+        for _ in range(n):
+            r.tick()
+        r.close(); self.runners.remove(r)
+
+    def aside(self, name="evidence"):
+        ev = self.tmp / name
+        ev.mkdir()
+        for rel in ("var/lib/hq-c3", "var/lib/hq-c3-heads"):
+            shutil.move(str(self.root / rel), str(ev / rel.replace("/", "_")))
+        return ev
+
+    def live(self):
+        return sorted(str(p.relative_to(self.root)) for p in (self.root / "var").rglob("*") if p.is_file())
+
+    def flip_ledger(self):
+        p = self.root / F.LEDGER
+        rows = p.read_text(encoding="utf-8").splitlines()
+        row = json.loads(rows[1]); row["target"] = row["target"] + "9"
+        rows[1] = json.dumps(row, ensure_ascii=False, sort_keys=True)
+        p.write_text("\n".join(rows) + "\n", encoding="utf-8")                # 줄 수는 그대로
+
+    def flip_store(self):
+        p = self.root / "var/lib/hq-c3/stores/finance.jsonl"
+        rows = p.read_text(encoding="utf-8").splitlines()
+        rows[1] = rows[1].replace("C3-0", "C3-9", 1)
+        p.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    def flip_audit(self):
+        q = next((self.root / "var/lib/hq-c3/queue").glob("*.sqlite3"))
+        c = sqlite3.connect(str(q))
+        trgs = c.execute("select name, sql from sqlite_master where type='trigger' and tbl_name='audit'").fetchall()
+        for name, _ in trgs:                                                  # 파일을 직접 고친 손상·변조 흉내
+            c.execute("drop trigger %s" % name)
+        rid = c.execute("select min(id)+2 from audit").fetchone()[0]
+        c.execute("update audit set decision=decision||'x' where id=?", (rid,))
+        for _, sql in trgs:
+            c.execute(sql)
+        c.commit(); c.close()
+
+    def assert_backup_refused(self, word):
+        bk = self.tmp / "bk"
+        with self.assertRaises(R.Halt) as e:
+            R.backup_set(self.root, bk, key_owner_uid=os.getuid())
+        self.assertIn(word, str(e.exception))
+        self.assertFalse(bk.exists())                                         # 정상 이름으로 안 남음
+        self.assertTrue(list(self.tmp.glob("bk.FAILED-*")))                   # 지우지 않고 표시만
+
+    def test_backup_refuses_a_broken_ledger_chain_even_when_counts_agree(self):
+        self.run_n(4); self.flip_ledger()
+        self.assertTrue(R._set_counts(self.root)["ok"])                       # 개수만으로는 못 잡는 손상
+        self.assert_backup_refused("원장 사슬")
+
+    def test_backup_refuses_a_tampered_signed_store(self):
+        self.run_n(4); self.flip_store()
+        self.assertTrue(R._set_counts(self.root)["ok"])
+        self.assert_backup_refused("서명 저장")
+
+    def test_backup_refuses_a_broken_queue_audit_chain(self):
+        self.run_n(4); self.flip_audit()
+        self.assertTrue(R._set_counts(self.root)["ok"])
+        self.assert_backup_refused("감사 사슬")
+
+    def test_backup_says_what_it_checked_and_never_claims_stores_without_keys(self):
+        self.run_n(2)
+        full = R.backup_set(self.root, self.tmp / "bk1", key_owner_uid=os.getuid())
+        self.assertEqual(full["verify"], {"ledger_chain": "ok", "queue_quick_check": "ok", "queue_audit_chain": "ok",
+                                          "stores": "ok(strict)"})
+        self.assertEqual(json.loads((self.tmp / "bk1" / "META.json").read_text(encoding="utf-8"))["verify"], full["verify"])
+        nokey = R.backup_set(self.root, self.tmp / "bk2", key_owner_uid=os.getuid() + 1)      # 키를 못 읽는 계정
+        self.assertTrue(nokey["verify"]["stores"].startswith("NOT_CHECKED"))
+        with self.assertRaises(R.Halt):                                       # 명령줄은 키 없으면 백업 안 함
+            R.backup_set(self.root, self.tmp / "bk3", key_owner_uid=os.getuid() + 1, require_keys=True)
+        for bk in ("bk1", "bk2"):                                             # 백업 폴더엔 목록의 파일과 기록 3개뿐
+            have = sorted(str(p.relative_to(self.tmp / bk)) for p in (self.tmp / bk).rglob("*") if p.is_file())
+            want = sorted(list(json.loads((self.tmp / bk / "MANIFEST.json").read_text(encoding="utf-8")))
+                          + ["MANIFEST.json", "COUNTS.json", "META.json"])
+            self.assertEqual(have, want)                                      # -wal/-shm 같은 뒤늦은 파일 없음
+
+    def test_a_wrong_account_leaves_nothing_behind(self):
+        self.run_n(1)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        ev = self.aside()
+        with self.assertRaises(R.Halt):                                       # 키를 못 읽는 계정(root 로 잘못 돌린 경우)
+            R.restore_set(self.root, bk, reason="시험", key_owner_uid=os.getuid() + 1, require_keys=True)
+        self.assertFalse((self.root / "var/lib/hq-c3").exists())              # 폴더·잠금 파일도 안 만듦
+        self.assertTrue((ev / "var_lib_hq-c3").is_dir())
+
+    def test_restore_reads_a_backup_without_writing_into_it(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        before = sorted((str(p.relative_to(bk)), p.stat().st_size, p.stat().st_mtime_ns) for p in bk.rglob("*") if p.is_file())
+        self.aside()
+        self.assertEqual(R.restore_set(self.root, bk, reason="시험")["completed"], 2)
+        after = sorted((str(p.relative_to(bk)), p.stat().st_size, p.stat().st_mtime_ns) for p in bk.rglob("*") if p.is_file())
+        self.assertEqual(after, before)                                       # 쓰기 금지 매체의 백업도 복원 가능
+
+    def test_restore_refuses_a_set_that_open_would_refuse(self):
+        self.run_n(3); self.flip_ledger()
+        bk = self.tmp / "bk"
+        with mock.patch.object(R, "_set_verify", lambda *a, **k: {"skipped": "old tool"}):    # 검증 없던 때 만든 백업
+            R.backup_set(self.root, bk)
+        self.aside()
+        with self.assertRaises(R.Halt) as e:
+            R.restore_set(self.root, bk, key_owner_uid=os.getuid())
+        self.assertIn("원장 사슬", str(e.exception))
+        self.assertFalse((self.root / "var/lib/hq-c3").exists())              # 자리는 빈 채(폴더·잠금 파일도 안 만듦)
+
+    def test_restore_leaves_a_record_and_checks_the_expected_set_hash(self):
+        self.run_n(3)
+        bk = self.tmp / "bk"
+        sha = R.backup_set(self.root, bk, key_owner_uid=os.getuid())["set_sha256"]
+        self.aside()
+        with self.assertRaises(R.Halt):
+            R.restore_set(self.root, bk, reason="시험", expect_sha="0" * 64, key_owner_uid=os.getuid())
+        self.assertEqual(self.live(), [])
+        out = R.restore_set(self.root, bk, reason="시험: 같은 시점 복원", expect_sha=sha, key_owner_uid=os.getuid())
+        self.assertEqual(out["completed"], 3)
+        row = json.loads((self.root / "var/lib/hq-c3/ledger/recover.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((row["kind"], row["reason"], row["after"]["set_sha256"], row["after"]["expect_sha"]),
+                         ("restore-set", "시험: 같은 시점 복원", sha, "matched"))
+        self.assertEqual(row["before"], {"evidence": "NOT_GIVEN"})
+        self.assertEqual(self.started().tick().status, "REPORTED")            # 기록 줄이 실행을 막지 않음
+
+    def test_restore_refuses_a_backup_behind_the_evidence_unless_accepted(self):
+        self.run_n(3)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        self.run_n(2)                                                         # 백업 뒤 2건 더
+        ev = self.aside()
+        with self.assertRaises(R.Halt) as e:
+            R.restore_set(self.root, bk, reason="시험", evidence=ev / "var_lib_hq-c3")
+        self.assertIn("2건 뒤처짐", str(e.exception))
+        self.assertEqual(self.live(), [])
+        with self.assertRaises(R.Halt) as e:                                  # 경로를 잘못 적으면 대조 없이 지나가지 않음
+            R.restore_set(self.root, bk, reason="시험", evidence=ev / "no-such-folder")
+        self.assertIn("찾을 수 없음", str(e.exception))
+        R.restore_set(self.root, bk, reason="시험: 2건 손실을 알고 되감음", evidence=ev / "var_lib_hq-c3", accept_rewind=True)
+        row = json.loads((self.root / "var/lib/hq-c3/ledger/recover.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((row["before"]["behind"], row["before"]["behind_first"]), (2, ["c3s-r-4", "c3s-q-5"]))
+
+    def test_a_runner_cannot_start_under_a_restore(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        self.aside()
+        real, seen = shutil.copy2, []
+        def copy(src, dst, **k):
+            if not seen:                                                      # 복원 도중 자동 재시작된 실행기
+                r = self.runner()
+                try:
+                    r.open(exclusive=True)
+                    seen.append("started")
+                except R.Halt as why:
+                    seen.append(str(why))
+            return real(src, dst, **k)
+        with mock.patch.object(R.shutil, "copy2", copy):
+            self.assertEqual(R.restore_set(self.root, bk, reason="시험")["completed"], 2)
+        self.assertIn("잠금", seen[0])
+        self.assertEqual(self.started().tick().status, "REPORTED")
+
+    def test_restore_never_overwrites_a_file_that_appeared_meanwhile(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        self.aside()
+        led = self.root / F.LEDGER
+        real, seen = shutil.copy2, []
+        def copy(src, dst, **k):
+            out = real(src, dst, **k)
+            if not seen:                                                      # 잠금을 안 쥐는 옛 실행기가 새 원장을 씀
+                seen.append(1)
+                led.parent.mkdir(parents=True, exist_ok=True)
+                led.write_text("someone else's new ledger\n", encoding="utf-8")
+            return out
+        with mock.patch.object(R.shutil, "copy2", copy):
+            with self.assertRaises(R.Halt) as e:
+                R.restore_set(self.root, bk, reason="시험")
+        self.assertIn("덮어쓰지 않음", str(e.exception))
+        self.assertEqual(led.read_text(encoding="utf-8"), "someone else's new ledger\n")       # 남의 파일 그대로
+        self.assertEqual([n for n in self.live() if ".restoring-" not in n and ".restore-failed-" not in n],
+                         [str(led.relative_to(self.root))])                    # 반쪽 세트 없음, 잠금 파일도 안 남김
+
+    def test_a_bare_folder_without_a_key_file_restores_and_says_stores_were_not_checked(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        bare = self.tmp / "bare"
+        bare.mkdir()
+        out = R.restore_set(bare, bk, reason="시험: 훈련용 빈 폴더", require_keys=True)
+        self.assertTrue(out["verify"]["stores"].startswith("NOT_CHECKED"))
+        row = json.loads((bare / "var/lib/hq-c3/ledger/recover.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertTrue(row["after"]["verify"]["stores"].startswith("NOT_CHECKED"))
+
+
+class LockFile(Base):
+    def test_a_lock_file_that_cannot_be_opened_halts(self):
+        with mock.patch.object(R.os, "open", side_effect=PermissionError("runner.lock")):
+            with self.assertRaises(R.Halt) as e:
+                R._take_lock(self.root / "var/lib/hq-c3/queue")
+        self.assertIn("잠금 파일을 열 수 없음", str(e.exception))
 
 
 class RetryAndExpiry(Base):
