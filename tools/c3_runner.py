@@ -431,6 +431,7 @@ class ShadowRunner:
         except OSError:
             raise Halt("그림자 승인 파일 없음")
         self.approval_id, self.until = check_approval(text, self.policy, self.version, self.today(), key_path, window=not recovery)
+        self._approval_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
         self.keys = load_keys(self.p.keys, key_owner_uid)
         load_owners(self.p.owners, self.policy, key_owner_uid)
         try:
@@ -697,9 +698,20 @@ class ShadowRunner:
     def jobs_done(self):
         return self.hub.db.execute("SELECT count(*) FROM jobs").fetchone()[0]
 
+    def _approval_changed(self):
+        try:
+            return hashlib.sha256(self.p.approval.read_text(encoding="utf-8").encode("utf-8")).hexdigest() != self._approval_sha
+        except (OSError, UnicodeDecodeError):
+            return True
+
     def tick(self):
         if self.recovery:
             raise Halt("복구 전용 실행기는 작업을 돌리지 않음")
+        if self._approval_changed():
+            # The approval is the claim basis: a line that was taken away must stop the next job, and a renewed line put
+            # in place early must be picked up instead of halting at the old expiry. No job is in flight here, so leave
+            # with the retry code: the restart re-verifies the file from scratch (missing or invalid -> Halt, exit 3).
+            raise Retry("승인 파일이 시작 때와 다름(갱신·철회) — 다시 시작해 지금 파일로 확인")
         from hq_core.glue import Run
         from hq_core.router import Router
         pol = self.policy

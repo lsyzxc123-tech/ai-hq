@@ -1058,6 +1058,40 @@ class UnreadableQueue(Base):
         self.damaged(lambda q: q.write_bytes(b""))
 
 
+class ApprovalFileChange(Base):
+    """승인 줄은 청구의 근거: 도는 중에 치우면 다음 작업은 안 돌고, 미리 넣은 갱신 줄은 옛 만료일에 멈추지 않고 읽힌다."""
+
+    def test_a_removed_approval_stops_the_next_job_and_the_restart_halts(self):
+        r = self.started()
+        self.assertEqual(r.tick().status, "REPORTED")
+        os.rename(self.root / F.APPROVAL, str(self.root / F.APPROVAL) + ".revoked")
+        with self.assertRaises(R.Retry):
+            r.tick()
+        self.assertEqual(len([x for x in R.ledger.read(self.root / F.LEDGER) if x["state"] == "RUNNING"]), 1)   # 새 청구 없음
+        r.close(); self.runners.remove(r)
+        with self.assertRaises(R.Halt) as e:                                  # 다시 뜨면 정지(3): 승인 파일 없음
+            self.runner()
+        self.assertNotIsInstance(e.exception, R.Retry)
+
+    def test_a_renewed_approval_is_picked_up_by_the_restart(self):
+        r = self.started()
+        r.tick()
+        self.approve(self.line(seq=2, ref="cmsg_C3RUNNERAPPROVE02", until=(TODAY + datetime.timedelta(days=60)).isoformat()))
+        with self.assertRaises(R.Retry):
+            r.tick()
+        old = r.approval_id
+        r.close(); self.runners.remove(r)
+        r2 = self.started()
+        self.assertNotEqual(r2.approval_id, old)
+        self.assertEqual(r2.tick().status, "REPORTED")
+        self.assertEqual(r2.glue.ledger.used(R.ledger.read(self.root / F.LEDGER)), 1)          # 새 승인으로 센 첫 청구
+
+    def test_an_unchanged_approval_is_not_a_reason_to_stop(self):
+        r = self.started()
+        self.approve()                                                        # 같은 줄을 다시 씀(내용 동일)
+        self.assertEqual(r.tick().status, "REPORTED")
+
+
 class RetryAndExpiry(Base):
     """07: 작업 사이 신호 만료는 종료 코드 4(재시작이 새로 등록), 프로세스가 스스로 재등록하지 않음.
     10: 승인이 만료돼도 복구 명령(settle·resume-clock·repair-reports)은 쓸 수 있고, 작업은 못 돌림."""
