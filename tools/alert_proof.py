@@ -136,6 +136,17 @@ def evaluate(runs, jobs, drill_run, base, observed_at):
             chk("drill_failed", drill, "훈련 실행이 일부러 실패로 끝남(작업 목록이 이 실행의 것)" if drill else "훈련 실행 조건 불충분 또는 작업 목록이 이 실행의 것이 아님")], sel
 
 
+def _is_tick(r, base):
+    """외부 호출기(서명 붙은 dispatch)가 깨운 실행인지 — 실행 이름이 tick_title_prefix 로 시작. 기준선에 tick_step 이 없으면 쓰지 않는다(예약만)."""
+    pre = base.get("tick_title_prefix")
+    return bool(base.get("tick_step")) and isinstance(pre, str) and bool(pre) and r.get("event") == "workflow_dispatch" \
+        and isinstance(r.get("display_title"), str) and r["display_title"].startswith(pre)
+
+
+def _normal_candidate(r, base):
+    return r.get("event") == "schedule" or _is_tick(r, base)
+
+
 def evaluate_a1(runs, jobs, drill_run, base, observed_at):
     """kind alert_a1 (A1 server alert, detector workflow hq-a1-watch): the drill is a detector run that FAILED on purpose
     because the heartbeat was stopped. Normal runs = the min_runs scheduled green runs right before it, preceded by
@@ -156,11 +167,14 @@ def evaluate_a1(runs, jobs, drill_run, base, observed_at):
     try:
         if d is not None and d.get("event") == "workflow_dispatch":
             dt = _t(d["created_at"])
-            before = sorted((r for r in mine if r.get("event") == "schedule" and r is not d and _t(r["created_at"]) < dt),
+            before = sorted((r for r in mine if _normal_candidate(r, base) and r is not d and _t(r["created_at"]) < dt),
                             key=lambda r: r["created_at"], reverse=True)
             sched = before[:n + lead]
             note = "훈련 직전 예약 실행 %d회 (최소 %d+앞 구간 %d), 다른 저장소·워크플로 %d건" % (len(sched), n, lead, foreign)
-            if len(sched) >= n + lead:
+            titles = [r.get("display_title") for r in sched if _is_tick(r, base)]
+            if len(titles) != len(set(titles)):      # 같은 15분 칸 서명을 다시 보내 실행 수만 늘린 경우(공개 실행 화면에 입력이 보일 수 있음) → 칸은 한 번만 셈
+                note = "같은 칸(tick 이름)의 실행이 둘 이상 섞임 — 칸당 1회만 인정"
+            elif len(sched) >= n + lead:
                 if all(r.get("conclusion") == "success" and r.get("status") == "completed" for r in sched):
                     ts = sorted(_t(r["created_at"]) for r in sched) + [dt]
                     gaps = [(b - a).total_seconds() / 3600 for a, b in zip(ts, ts[1:])]
@@ -187,16 +201,24 @@ def evaluate_a1(runs, jobs, drill_run, base, observed_at):
         return out
     # 선택한 모든 정상 실행의 작업 목록을 읽어 정확한 정상만 인정: 박동 확인 성공 1회, 실패·'장애 계속 중' 단계는 전부 건너뜀.
     # (억제되어 초록으로 끝난 실행은 '장애 계속 중' 단계가 success 라 여기서 걸러진다)
+    tick_ids = {r.get("id") for r in sched if _is_tick(r, base)}
+    tick_name = base.get("tick_step") or "\0"
+
     def normal_job(rid):
         st = steps_of(rid)
         if not st or [c for n, c in st if n.startswith(base["ok_step"])] != ["success"]:
+            return False
+        # 외부 호출 실행은 서명 확인 단계가 성공이어야 하고, 예약 실행은 그 단계가 건너뜀이어야 한다(이름만 tick 인 가짜·서명 틀린 실행 배제)
+        if rid in tick_ids and [c for n, c in st if n.startswith(tick_name)] != ["success"]:
+            return False
+        if rid not in tick_ids and any(n.startswith(tick_name) and c != "skipped" for n, c in st):
             return False
         if any(n.startswith(base["quiet_prefix"]) and c != "skipped" for n, c in st):
             return False
         if any(n.startswith(base["fail_prefix"]) and c != "skipped" for n, c in st):
             return False
         # 허용 목록: 성공한 단계는 박동 확인과 GitHub 가 붙이는 준비·정리·체크아웃 단계뿐. 그 밖의 이름(원문 식으로 기록된 억제 단계 포함)이 성공이면 정상으로 안 센다
-        return all(n.startswith(base["ok_step"]) or n in ("Set up job", "Complete job")
+        return all(n.startswith(base["ok_step"]) or (rid in tick_ids and n.startswith(tick_name)) or n in ("Set up job", "Complete job")
                    or n.startswith("Run actions/checkout") or n.startswith("Post Run actions/checkout") for n, c in st if c != "skipped")
     def on_main_first(r):      # 기본 가지에서 첫 시도로 돈 실행만(다른 가지의 변조 워크플로·재실행으로 초록이 된 실행 배제)
         return r.get("head_branch") == base["branch"] and r.get("run_attempt") == 1
@@ -209,7 +231,7 @@ def evaluate_a1(runs, jobs, drill_run, base, observed_at):
     bound = bool(jl) and set(by_run) == {r.get("id") for r in sched} | {drill_run}
     okk = [c for n, c in dst if n.startswith(base["ok_step"])]
     drl = [c for n, c in dst if n.startswith(base["drill_step"])]
-    drill = bool(d) and bound and on_main_first(d) and d.get("event") == "workflow_dispatch" and d.get("conclusion") == "failure" \
+    drill = bool(d) and bound and on_main_first(d) and not _is_tick(d, base) and d.get("event") == "workflow_dispatch" and d.get("conclusion") == "failure" \
         and (d.get("actor") or {}).get("login") == base["owner_login"] and (d.get("actor") or {}).get("id") == base["owner_id"] \
         and okk == ["success"] and drl == ["failure"]
     sel = [{"id": r.get("id"), "created_at": r.get("created_at"), "head_sha": r.get("head_sha"), "event": r.get("event"),
@@ -229,7 +251,7 @@ def evaluate_a1(runs, jobs, drill_run, base, observed_at):
 RAW_RUNS, RAW_JOBS = ".runs.json", ".jobs.json"
 ON_RECEIPT, ON_RUNS, ON_JOBS = ".online.json", ".online.runs.json", ".online.jobs.json"
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
-RUN_KEYS = ("id", "path", "head_sha", "event", "conclusion", "status", "created_at", "head_branch", "run_attempt")      # 원자료는 결과 파일 옆에 <결과 이름>.runs.json / .jobs.json 으로 보존
+RUN_KEYS = ("id", "path", "head_sha", "event", "conclusion", "status", "created_at", "head_branch", "run_attempt", "display_title")      # 원자료는 결과 파일 옆에 <결과 이름>.runs.json / .jobs.json 으로 보존
 
 
 class OnlineUnavailable(Exception):
