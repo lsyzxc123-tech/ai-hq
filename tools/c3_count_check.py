@@ -70,7 +70,128 @@ def _ro(path):
     return c
 
 
-def collect(root="/"):
+def _iso_s(x):
+    import datetime
+    try:
+        return int(datetime.datetime.strptime(x, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp())
+    except (TypeError, ValueError):
+        return None
+
+
+def deep_reconcile(rows, c, store_paths):
+    """개수가 아니라 '같은 작업이 같은 모양으로 남았는지'를 작업(task)마다 대조한다. 읽기 전용(서명·사슬 검증은 안 함).
+    원장(작업·시도 ID·상태·시각) ↔ Hub 큐(작업 상태·결과·시도 번호·이벤트·정산 감사) ↔ 장부 저장(ref·금액·시각) ↔ 교훈 저장(증거 ref).
+    돌려주는 것: 어긋난 항목 목록(비어 있으면 일치)과 대조한 작업 수."""
+    bad = []
+    led = {}
+    for x in rows:
+        if x.get("kind") == "실행":
+            led.setdefault(x.get("task"), []).append(x)
+    jobs = {j["request_key"]: j for j in c.execute("SELECT * FROM jobs")}
+    results = {r["job"] for r in c.execute("SELECT job FROM results")}
+    outcomes = {}
+    for o in c.execute("SELECT job, ok FROM unit_outcomes"):
+        outcomes.setdefault(o["job"], []).append(o["ok"])
+    aud = {}
+    for a in c.execute("SELECT id, at, op, job, decision, detail FROM audit WHERE job IS NOT NULL ORDER BY id"):
+        aud.setdefault(a["job"], []).append(a)
+    ev = {}
+    for e in c.execute("SELECT job, state, generation FROM events ORDER BY id"):
+        ev.setdefault(e["job"], []).append((e["state"], e["generation"]))
+    reserv = {(r["job"], r["generation"]): r["actual"] for r in c.execute("SELECT job, generation, actual FROM reservations")}
+
+    def lines(path):
+        out = []
+        if Path(path).exists():
+            for t in Path(path).read_text(encoding="utf-8").splitlines():
+                try:
+                    out.append(json.loads(t))
+                except ValueError:
+                    bad.append("%s: JSON 아닌 줄" % Path(path).name)
+        return out
+    fin = lines(store_paths["finance"])
+    mem = lines(store_paths["memory"])
+    fin_by_ref, mem_by_ref = {}, {}
+    for l in fin:
+        fin_by_ref.setdefault((l.get("entry") or {}).get("ref"), []).append(l["entry"])
+    for l in mem:
+        les = ((l.get("entry") or {}).get("lesson") or {})
+        for ref in les.get("evidence") or []:
+            mem_by_ref.setdefault(ref, []).append(les)
+    checked, refs_used = 0, set()
+    for task, rs in led.items():
+        j = jobs.get(task)
+        states = [r.get("state") for r in rs]
+        if j is None:
+            bad.append("%s: 원장에는 있는데 Hub 큐에 작업이 없음" % task)
+            continue
+        if states.count("COMPLETED") > 1:
+            bad.append("%s: COMPLETED 가 %d번(같은 작업 중복 완료)" % (task, states.count("COMPLETED")))
+        run_at = next((_iso_s(r.get("at")) for r in rs if r.get("state") == "RUNNING"), None)
+        end = next((r for r in rs if r.get("state") in ("COMPLETED", "FAILED")), None)
+        if run_at is not None and end is not None and _iso_s(end.get("at")) is not None and _iso_s(end.get("at")) < run_at:
+            bad.append("%s: 원장 시각 거꾸로(끝이 시작보다 앞)" % task)
+        done = "COMPLETED" in states
+        if not done:
+            if j["state"] == "succeeded":
+                bad.append("%s: Hub 는 succeeded 인데 원장에 COMPLETED 없음(settle 대상)" % task)
+            continue
+        checked += 1
+        jid = j["id"]
+        if j["state"] != "succeeded":
+            bad.append("%s: 원장 COMPLETED 인데 Hub 작업 상태 %s" % (task, j["state"]))
+        if jid not in results:
+            bad.append("%s: Hub 결과(results) 행 없음" % task)
+        if outcomes.get(jid) != [1]:
+            bad.append("%s: Hub 결과 기록(unit_outcomes) 이 성공 1건이 아님: %s" % (task, outcomes.get(jid)))
+        a = aud.get(jid, [])
+        ops = [x["op"] for x in a]
+        for need in ("route", "request", "claim"):
+            if need not in ops:
+                bad.append("%s: 감사 기록에 %s 없음" % (task, need))
+        if ops.count("settle") != 1:
+            bad.append("%s: 감사 정산(settle)이 %d건(1건이어야)" % (task, ops.count("settle")))
+        claim = next((x for x in a if x["op"] == "claim"), None)
+        settle = next((x for x in a if x["op"] == "settle"), None)
+        if claim is not None and settle is not None and settle["at"] < claim["at"]:
+            bad.append("%s: 감사 시각 거꾸로(정산이 청구보다 앞)" % task)
+        gen = None
+        if claim is not None:
+            try:
+                gen = json.loads(claim["detail"]).get("generation")
+            except ValueError:
+                pass
+        end_attempt = (end or {}).get("attempt")
+        if gen is None or end_attempt != "%s-a%s" % (task, j["attempt"]) or gen != j["attempt"]:
+            bad.append("%s: 시도 번호 불일치(원장 %s · Hub 시도 %s · 감사 청구 세대 %s)" % (task, end_attempt, j["attempt"], gen))
+        if [x[0] for x in ev.get(jid, [])][:1] != ["queued"] or ev.get(jid, [(None,)])[-1][0] != "succeeded":
+            bad.append("%s: Hub 이벤트 흐름이 queued→…→succeeded 가 아님: %s" % (task, [x[0] for x in ev.get(jid, [])]))
+        ref = "job:%s:%s" % (jid, j["attempt"])
+        refs_used.add(ref)
+        f, m = fin_by_ref.get(ref, []), mem_by_ref.get(ref, [])
+        if len(f) != 1:
+            bad.append("%s: 장부 저장에 %s 가 %d줄(1줄이어야)" % (task, ref, len(f)))
+        elif f[0].get("amount") != reserv.get((jid, j["attempt"])) or f[0].get("entry_id") != "c3s-fin-%s-%s" % (jid, j["attempt"]):
+            bad.append("%s: 장부 금액·항목 ID 가 Hub 정산(%s)과 다름" % (task, reserv.get((jid, j["attempt"]))))
+        if len(m) != 1:
+            bad.append("%s: 교훈 저장에 %s 가 %d줄(1줄이어야)" % (task, ref, len(m)))
+        elif m[0].get("lesson_id") != "c3s-%s" % jid:
+            bad.append("%s: 교훈 ID 가 작업과 다름" % task)
+        if f and settle is not None:
+            if not (settle["at"] - 2000 <= f[0].get("at", 0) <= settle["at"] + 600_000):
+                bad.append("%s: 장부 저장 시각이 Hub 정산 시각과 10분 넘게 어긋남" % task)
+        if run_at is not None and f and f[0].get("at", 0) < run_at * 1000 - 2000:
+            bad.append("%s: 장부 저장 시각이 원장 시작보다 앞" % task)
+    for ref in list(fin_by_ref) + list(mem_by_ref):
+        if ref not in refs_used:
+            bad.append("저장에 있는 %s 가 완료된 원장 작업에 없음(주인 없는 줄)" % ref)
+    for key, j in jobs.items():
+        if j["state"] not in ("queued", "authorized") and key not in led:
+            bad.append("%s: Hub 큐에서 시작됐는데 원장에 없음" % key)
+    return bad, checked
+
+
+def collect(root="/", deep=False):
     r = Path(root)
     qdir, led = r / c3_facts.QUEUE_DIR, r / c3_facts.LEDGER
     stores = {n: r / c3_facts.BASE / "stores" / (n + ".jsonl") for n in c3_facts.STORES}
@@ -103,6 +224,8 @@ def collect(root="/"):
                 started = c.execute("SELECT count(*) FROM jobs WHERE state NOT IN ('queued','authorized')").fetchone()[0]
                 ops = {x[0]: x[1] for x in c.execute("SELECT op, count(*) FROM audit GROUP BY op")}
                 halted = c.execute("SELECT halted FROM clock_guard WHERE id=1").fetchone()
+                if deep:
+                    out["deep"] = dict(zip(("mismatches", "checked_tasks"), deep_reconcile(rows, c, stores)))
                 out["queue"].update({"jobs_by_state": by, "started": started, "orphan_pre_start": by.get("queued", 0) + by.get("authorized", 0),
                                      "audit_ops": ops, "clock_halted": (halted[0] if halted else None)})
             finally:
@@ -150,8 +273,9 @@ def main(argv=None):
     ap.add_argument("--root", default="/")
     ap.add_argument("--repo", help="ai-hq 작업 트리(기본: 이 파일이 있는 저장소)")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--deep", action="store_true", help="개수뿐 아니라 작업·시도 ID·상태·결과·저장 시각·감사 기록을 작업마다 대조")
     a = ap.parse_args(argv)
-    o = collect(a.root)
+    o = collect(a.root, deep=a.deep)
     if a.json:
         print(json.dumps(o, ensure_ascii=False, indent=1, sort_keys=True))
     else:
@@ -167,7 +291,14 @@ def main(argv=None):
         print("정책 상한: 완료 %d / %d (여유 %d)" % (o["limit"]["completed"], o["limit"]["max_jobs"], o["limit"]["headroom"]))
         if "margins" in o:
             print("경계 여유: 시작-완료=%d (0 이상이어야) · 끝난+열린-시작=%d (0 이상이어야)" % (o["margins"]["started_minus_done"], o["margins"]["ended_plus_open_minus_started"]))
+        if "deep" in o:
+            d = o["deep"]
+            print("심층 대조(작업 %d건): %s" % (d["checked_tasks"], "일치" if not d["mismatches"] else "어긋남 %d건" % len(d["mismatches"])))
+            for m in d["mismatches"][:20]:
+                print("  - %s" % m)
         print("이 점검은 쓰기 0. 큐 감사 사슬·저장 서명·승인은 실행기가 시작 때 따로 확인함.")
+    if o["verdict"] == "OK" and o.get("deep", {}).get("mismatches"):
+        return 1                      # 개수는 맞지만 작업별 대조가 어긋남(실행기는 멈추지 않지만 사람이 봐야 함)
     return {"OK": 0, "WOULD_HALT": 1, "UNKNOWN": 2}[o["verdict"]]
 
 
