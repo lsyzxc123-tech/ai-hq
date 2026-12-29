@@ -25,7 +25,7 @@ AI Enterprise OS: 본사가 여러 AI·계열사를 한 곳에서 목표 중심�
 | 2 이후 | 시작 전 | 1B 완료·승인 뒤 |
 | 2 합성 통제 · 3 모델 라우터 | 머지 (합성, 운영 연결 없음) | #109 `a89d673` · #110 `e4a3d9c` |
 | 4 통합 콘솔·대시보드 | 합성 구현 + 독립 검증 2회 + 디자인 시스템 v1, PR 진행 | [#114](https://github.com/lsyzxc123-tech/ai-hq/pull/114), `docs/PHASE_4_CONSOLE.md`, `docs/DESIGN_SYSTEM.md` |
-| 자율 운영 루프 | A1 합성·독립 검증 3회 끝. **A2 그림자 기준선 진행 중** (사용자 조건부 승인 12-07, 기존 하루 3회 예약의 그림자 단계 `discover.py shadow`, 실행 없음) | docs/AUTONOMY_LOOP.md 13절, `hq_core/agenda.py`, `dashboard/discover.py`, `tests/test_agenda.py` |
+| 자율 운영 루프 | A1 합성·독립 검증 3회 끝. **A2 그림자 기준선 1~3차 FAIL, 12-28 3차 조기 종료·고정 해제** (4차는 새 사전 등록 + 사용자 승인 뒤에만, A3 보류. 그림자 단계 `discover.py shadow` 는 기록만 계속, 실행 없음) | docs/AUTONOMY_LOOP.md 13절, `hq_core/agenda.py`, `dashboard/discover.py`, `tests/test_agenda.py` |
 
 ### 보안 조치 (사용자가 직접, 12-06 확인)
 - 예전 승인 토큰 폐기, `HQ_DECISION_TOKEN` 시크릿 삭제, 대시보드 비밀번호 교체.
@@ -43,7 +43,7 @@ AI Enterprise OS: 본사가 여러 AI·계열사를 한 곳에서 목표 중심�
 2. (끝) Phase 2 합성 통제 구현 + 독립 검증 3회 + CI Linux·Windows PASS — [#109](https://github.com/lsyzxc123-tech/ai-hq/pull/109), 설계·차단 조건 `docs/PHASE_2_CONTROL.md`.
 3. (끝) #109 머지 `a89d673` (사용자 승인, 12-06).
 4. (끝) Phase 3 모델 라우터 합성 — [#110](https://github.com/lsyzxc123-tech/ai-hq/pull/110) 머지 `e4a3d9c`, 설계 `docs/PHASE_3_ROUTER.md`. 다음 = Phase 4 설계. 실제 모델 호출·유료 API·비용은 미승인.
-4-1. **자율 운영 루프** ([AUTONOMY_LOOP](AUTONOMY_LOOP.md)): A1 합성 끝(독립 검증 3회). **A2 그림자 기준선 진행 중** — 기준·라벨 절차 [AUTONOMY_A2_BASELINE](AUTONOMY_A2_BASELINE.md). 회차마다 보관함 `agenda.jsonl`(감지 줄만)·`agenda_shadow.jsonl`. 36회차·12일 뒤 `agenda.judge`. A3 전환은 별도 승인, 차단 조건 = TOCTOU(원장 push 를 부작용 조건으로)·원장 서명(A4).
+4-1. **자율 운영 루프** ([AUTONOMY_LOOP](AUTONOMY_LOOP.md)): A1 합성 끝(독립 검증 3회). **A2 그림자 기준선 1~3차 FAIL(12-28 3차 조기 종료, 고정 해제, 4차 자동 재개 없음)** — 기준·라벨 절차 [AUTONOMY_A2_BASELINE](AUTONOMY_A2_BASELINE.md). 회차마다 보관함 `agenda.jsonl`(감지 줄만)·`agenda_shadow.jsonl`. 36회차·12일 뒤 `agenda.judge`. A3 전환은 별도 승인, 차단 조건 = TOCTOU(원장 push 를 부작용 조건으로)·원장 서명(A4).
 4-2. **Phase 4** ([PHASE_4_CONSOLE](PHASE_4_CONSOLE.md)): 콘솔·실행기 결합·호출 한도·무료→유료 통제·대시보드 디자인 시스템 v1 — [#114](https://github.com/lsyzxc123-tech/ai-hq/pull/114). 다음 = 콘솔 화면 토큰 맞추기, Phase 5 연결 인터페이스. 실제 인증·호스팅·모델 연결은 미승인.
 4-3. **Phase 5** ([PHASE_5_CONNECT](PHASE_5_CONNECT.md)): 명부 기반 연결(Hub)·보고 계약 hq.report.v1·격리·해제 — [#116](https://github.com/lsyzxc123-tech/ai-hq/pull/116). 다음 = Phase 6 통합 재무·사업 관리(합성). 실제 계열사 연결은 G-P5-REAL(승인), 공용 자원 장애 책임은 G-P5-BLAME. **A2 기준선 동안 dashboard/build.py·discover.py·alerts.py·runs.py·usage.py·expiry.py·status.py·scorecard.py·registry.py·hq_core/agenda.py 는 건드리지 않음** (바꿔야 하면 기준선 영향 먼저 평가, 보안 수정은 예외).
 4-4. **G-P5-BLAME** 귀책 분류 합성 [#118](https://github.com/lsyzxc123-tech/ai-hq/pull/118) 머지 `eb8cb95` (PHASE_5_CONNECT 7절). 운영 차단 조건은 유지.

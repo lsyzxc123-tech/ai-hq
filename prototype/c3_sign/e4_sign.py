@@ -56,6 +56,9 @@ def main(argv=None):
         at = datetime.date.fromisoformat(a.at)
     except ValueError:
         die("--at 은 YYYY-MM-DD")
+    utc_today = datetime.datetime.now(datetime.timezone.utc).date()
+    if at > utc_today:      # 게이트는 UTC 날짜로 '오늘'을 센다: 한국 날짜가 더 앞서는 새벽(KST 00~09시)에 쓰면 서명이 몇 시간 동안 아직 유효하지 않다고 읽힘
+        die("--at %s 은 UTC 오늘(%s)보다 미래 — 게이트가 아직 유효하지 않다고 봄. --at %s (UTC 날짜)로 다시 실행" % (at, utc_today, utc_today))
     until = (at + datetime.timedelta(days=84)).isoformat()      # 최대 90일 안
     man = HERE / "MANIFEST.sha256"
     if not man.is_file():

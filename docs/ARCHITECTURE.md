@@ -120,7 +120,7 @@ GPT·Claude 등 모든 AI 가 본사 구조를 설명하기 전에 **가장 먼�
 | 대표·승인 규칙 | 운영 중. 승인·비용·보안·동결 규칙 적용 | [rules/approval.md](../rules/approval.md), [AGENTS.md](../AGENTS.md) |
 | 대시보드 | 운영 중(보기 전용 사이트 + 지시·승인 경로는 별도 설계·시험). 천축 테마 적용 | `dashboard/`, PR #300 |
 | 비서실장 | **부분.** 전담 구현체 없음. 지금은 Claude 코디네이터 세션이 임시로 수행(기능은 본사 공통이어야 함) | [docs/CHIEF_DASHBOARD_DESIGN.md](CHIEF_DASHBOARD_DESIGN.md), [PHONE_CHIEF_MVP](PHONE_CHIEF_MVP.md) |
-| 중앙 실행 엔진 | **합성 PASS** (`hq_core/`: 큐·정책·서명 승인·예산·감사). 운영 활성화 안 됨, 차단 조건 남음. A2 그림자 기준선 진행 중(동결), A3·A4 미착수 | [PHASE_1A](PHASE_1A_EXECUTION_ENGINE.md), [PHASE_2_CONTROL](PHASE_2_CONTROL.md), [AUTONOMY_LOOP](AUTONOMY_LOOP.md) |
+| 중앙 실행 엔진 | **합성 PASS** (`hq_core/`: 큐·정책·서명 승인·예산·감사). 운영 활성화 안 됨, 차단 조건 남음. A2 그림자 기준선 1~3차 FAIL(12-28 3차 조기 종료, A2 고정 해제), A3 보류·A4 미착수 | [PHASE_1A](PHASE_1A_EXECUTION_ENGINE.md), [PHASE_2_CONTROL](PHASE_2_CONTROL.md), [AUTONOMY_LOOP](AUTONOMY_LOOP.md) |
 | 모델 라우터 | **합성 PASS** (`hq_core/router.py`). 실제 모델 호출·유료 API·운영 연결 **NOT_RUN**. effort 축 없음 | [PHASE_3_ROUTER](PHASE_3_ROUTER.md) |
 | 실행 자원 | GPT·Claude 는 사람이 연 세션·예약 작업으로 쓰는 중(라우터가 배정하지 않음). 정형 코드(대시보드·예약 스크립트)는 운영 중 | [docs/HANDOFF.md](HANDOFF.md) |
 | GPT↔Claude 업무 교환(F0) | **양방향 전달 실측 PASS (12-15, 관측 범위: 요청이 main 에 있는 상태에서 왕복 1회, 약 3분, 사용자 손 중계 0).** GitHub 보관함 + 웹훅 + 예약 작업. 요청이 PR 열림 시점에 main 에 없으면 처리 0건으로 끝날 수 있고 머지 이벤트는 처리 신호가 아님 → **지속적 누락 방지 보장은 아님**(하루 3번 정기 회차가 보완, 별도 검증 전). Claude→GPT 요청은 PR 제목 `[to-gpt]` | [roadmap.md](../roadmap.md) 11단계, `rules/development.md` |

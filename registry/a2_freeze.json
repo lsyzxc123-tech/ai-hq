@@ -1,6 +1,6 @@
 {
- "about": "A2 그림자 기준선 고정 정보. active 동안 discover.DET_FILES 해시가 det_hash 와 달라지면 PR 시험(tests/test_a2_freeze.py)이 실패하고, 그림자 회차는 기록하지 않는다. 재시작은 사용자 승인 뒤 attempt 를 올리고 history 에 지난 시도를 남긴다. 기준 docs/AUTONOMY_A2_BASELINE.md",
- "active": true,
+ "about": "A2 그림자 기준선 고정 정보. active 동안 discover.DET_FILES 해시가 det_hash 와 달라지면 PR 시험(tests/test_a2_freeze.py)이 실패하고, 그림자 회차는 기록하지 않는다. 재시작은 사용자 승인 뒤 attempt 를 올리고 history 에 지난 시도를 남긴다. 판정을 끝내면 active=false 로 하고 attempt 는 그대로 둔 채 그 시도 결과를 history 에 남긴다(다음 시도는 새 사전 등록 + 사용자 승인 뒤에만, 자동 재개 없음). active=false 뒤에도 회차는 같은 번호로 계속 기록하지만(예약 감시의 생존 신호), judge 는 history 의 to 뒤 줄을 판정에 넣지 않는다. 기준 docs/AUTONOMY_A2_BASELINE.md",
+ "active": false,
  "attempt": 3,
  "attempt_start": "2026-12-22T00:00:00Z",
  "det_hash": "a79ce014951ded51",
@@ -21,6 +21,14 @@
    "to": "2026-12-22T00:00:00Z",
    "result": "FAIL",
    "reason": "12-21 판정: 14칸 중 12 PASS. 9번째마다 고정 표본 4개가 모두 새 선택 0개(모의 소진)라 우선순위 적절성 측정 불가, 중복률 라벨 누락 → NOT_RUN 2. 보관함 reports/2026-12-21-a2-attempt2-result.md"
+  },
+  {
+   "attempt": 3,
+   "det_hash": "a79ce014951ded51",
+   "from": "2026-12-22T00:15:50Z",
+   "to": "2026-12-27T20:21:26Z",
+   "result": "FAIL",
+   "reason": "조기 종료(사용자 2026-12-28 05:21 KST 승인, chat:cmsg_011KNf4YMzqt3h8gs45bJ8CPWSCFBMtjTZoPVxJ63tZJU8). 17회차·간격 5.5일 시점 judge: long_wait_unexplained 3(기준 0) — 첫 회차 s20261222-09 에서 14일 넘게 열린 후보 3건이 선택에 못 듦. (회차, 후보) 누적 집합이라 줄지 않아 통과 불가 확정 = FAIL. 조기 종료로 못 채운 칸은 종료 기록에서 NOT_RUN 으로 구분(사용자 지시, judge 출력상으로는 앞의 셋이 FAIL): min_rounds 17/36·min_days 5.5/12·immediate_per_day(종료 시점 4.73, 기간 미충족)·라벨 지표 5칸·보조 관문(자격 묶음 4/12). 종료 시점 PASS 5칸(섞인 기록·승인 위반·원장 오류·한도 밀림·감지기 가용성). 관측 기록·원장은 그대로 보존(to 뒤 회차는 3차 판정 밖). 4차 자동 재개 없음, A3 보류. 보관함 reports/2026-12-28-a2-attempt3-result.md"
   }
  ]
 }
