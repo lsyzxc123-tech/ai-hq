@@ -1015,6 +1015,69 @@ class Discover(unittest.TestCase):
         finally:
             discover.freeze = orig
 
+    def test_shadow_keeps_recording_when_freeze_off(self):
+        """고정이 꺼져도(판정 끝) 회차는 같은 시도 번호로 계속 기록한다 — 보관함의 그림자 커밋이 예약 감시(schedules.json hq-routine)의
+        생존 신호라서 멈추면 감시가 거짓 실패한다. 종료 뒤 줄은 judge 가 판정에서 뺀다(test_judge_closed_attempt_uses_frozen_hash)."""
+        import tempfile, io, contextlib
+        with tempfile.TemporaryDirectory() as d:
+            inbox = Path(d)
+            (inbox / "CLAUDE.md").write_text("x", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                discover.freeze = lambda: {"active": False, "attempt": 3, "det_hash": "0" * 16}  # 꺼진 뒤엔 해시가 달라도 3(알림) 아님
+                self.assertEqual(discover.shadow(inbox, NOW, [cand()], {"t"}, [], "s1"), 0)
+            recs = [json.loads(x) for x in (inbox / "agenda_shadow.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([(r["round"], r["attempt"]) for r in recs], [("s1", 3)])
+        sched = json.loads((Path(discover.__file__).parent / "schedules.json").read_text(encoding="utf-8"))
+        routine = next(t for t in sched["tasks"] if t["id"] == "hq-routine")
+        self.assertEqual(routine["commit_prefix"], "agenda: 그림자 회차")  # 이 값이 바뀌면 위 설명도 다시 볼 것
+
+    def test_judge_closed_attempt_uses_frozen_hash(self):
+        """끝난 시도는 그때 고정한 해시로 다시 잰다: 감지 코드가 바뀌어도 숫자가 그대로이고, 종료 뒤 줄은 판정 밖(개수는 표시)."""
+        import tempfile, io, contextlib
+        with tempfile.TemporaryDirectory() as d:
+            inbox = Path(d)
+            (inbox / "CLAUDE.md").write_text("x", encoding="utf-8")
+            cur, start = discover.det_hash(), agenda.iso(NOW - H)
+            live = {"active": True, "attempt": 3, "attempt_start": start, "det_hash": cur, "history": []}
+            with contextlib.redirect_stdout(io.StringIO()):
+                discover.freeze = lambda: live
+                discover.shadow(inbox, NOW, [cand()], {"t"}, [], "s1")
+                discover.shadow(inbox, NOW + 8 * H, [cand()], {"t"}, [], "s2")
+
+            def run(fz):
+                discover.freeze = lambda: fz
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    discover.judge(inbox)
+                return json.loads(out.getvalue())
+            a = run(live)
+            self.assertEqual((a["metrics"]["rounds"], a["metrics"]["mixed_records"]), (2, 0))
+            done = {"attempt": 3, "det_hash": cur, "from": agenda.iso(NOW), "to": agenda.iso(NOW + 12 * H), "result": "FAIL", "reason": "x"}
+            closed = dict(live, active=False, history=[done])
+            orig_hash = discover.det_hash
+            try:
+                discover.det_hash = lambda: "f" * 16          # 고정이 풀린 뒤 감지 코드가 바뀐 상황
+                b = run(closed)
+                self.assertEqual(b["metrics"], a["metrics"])   # 끝난 판정 숫자는 그대로
+                self.assertNotIn("after_close_ignored", b)
+                with (inbox / "agenda_shadow.jsonl").open("a", encoding="utf-8", newline="\n") as f:  # 종료 뒤 같은 번호로 붙은 줄
+                    late = dict(json.loads((inbox / "agenda_shadow.jsonl").read_text(encoding="utf-8").splitlines()[-1]),
+                                round="s9", at=agenda.iso(NOW + 16 * H))
+                    f.write(json.dumps(late, ensure_ascii=False, sort_keys=True) + "\n")
+                c = run(closed)
+                self.assertEqual(c["metrics"], a["metrics"])
+                self.assertEqual(c["after_close_ignored"], 1)
+                self.assertEqual(run(dict(live, history=[]))["metrics"]["mixed_records"], 3)  # 돌고 있는 시도는 지금 해시 기준 그대로
+                nxt = dict(live, attempt=4, attempt_start=agenda.iso(NOW + 24 * H), history=[done])   # 다음 시도가 열린 뒤 지난 시도로 다시 봄
+                discover.freeze = lambda: nxt
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    discover.judge(inbox, 3)
+                e = json.loads(out.getvalue())
+                self.assertEqual((e["metrics"]["rounds"], e["metrics"]["mixed_records"], e["after_close_ignored"]), (2, 0, 1))
+            finally:
+                discover.det_hash = orig_hash
+
     def setUp(self):
         self._freeze = discover.freeze
         discover.freeze = lambda: {"active": True, "attempt": 2, "det_hash": discover.det_hash()}  # 실제 시작 시각과 분리
