@@ -116,5 +116,38 @@ class RecoveryCommandsTakeTheLock(Base):
         self.assertIn("잠금 보유", seen[0][1])
 
 
+class DiskFull(Base):
+    """F04-F: 디스크 가득은 어느 지점에서든 안 잡힌 오류(종료 1)였다. 다시 띄워도 같은 자리에서 또 죽는다 → 정지(3)와 안내."""
+
+    def leave(self, error):
+        self.run_n(1)
+        with mock.patch.object(R.ShadowRunner, "tick", side_effect=error):
+            return self.cli("once")
+
+    def test_no_space_is_a_halt_with_what_to_do(self):
+        for error in (OSError(errno.ENOSPC, "No space left on device"), sqlite3.OperationalError("database or disk is full"),
+                      sqlite3.OperationalError("disk I/O error")):
+            code, err = self.leave(error)
+            self.assertEqual(code, R.HALT, error)
+            self.assertIn("자리를 비운 뒤", err)
+            shutil.rmtree(self.root / "var"); self.empty_places()
+
+    def test_other_errors_keep_their_old_path(self):
+        with self.assertRaises(PermissionError):
+            self.leave(PermissionError(errno.EACCES, "Permission denied"))
+        shutil.rmtree(self.root / "var"); self.empty_places()
+        with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+            self.leave(sqlite3.OperationalError("database is locked"))
+
+    def test_backup_out_of_space_is_a_halt_and_the_half_copy_is_kept_marked(self):
+        self.run_n(1)
+        with mock.patch.object(R.shutil, "copy2", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            code, err = self.cli("backup-set", "--dir", str(self.tmp / "bk"))
+        self.assertEqual(code, R.HALT)
+        self.assertIn("자리를 비운 뒤", err)
+        self.assertFalse((self.tmp / "bk").exists())
+        self.assertTrue(list(self.tmp.glob("bk.FAILED-*")))
+
+
 if __name__ == "__main__":
     unittest.main()

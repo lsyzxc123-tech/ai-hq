@@ -1137,6 +1137,20 @@ def _restore_set(r, src, reason, expect_sha, evidence, keys, accept_rewind):
         os.close(lockfd)
 
 
+def _disk_full(error):
+    """Out of space (ENOSPC/EDQUOT, SQLite 'database or disk is full') or a failed disk write under it ('disk I/O error').
+    Restarting cannot help until a person frees space, so the CLI leaves with Halt (3) and says what to do, instead of a
+    traceback (1) that systemd restarts into the same full disk."""
+    import errno
+    if isinstance(error, OSError) and error.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
+        return True
+    return isinstance(error, sqlite3.OperationalError) and ("is full" in str(error) or "disk I/O error" in str(error))
+
+
+DISK_FULL = ("디스크에 쓸 수 없음(가득 참 의심: %s) — 자동 재시작 안 함. 자리를 비운 뒤 다시 시작하면 실행기가 스스로 대조함"
+             "(열린 시도는 settle, 저장 한 줄 차이는 repair-reports, 그 밖은 화면 안내대로). 파일을 지워서 맞추지 않음")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="c3_runner")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1181,6 +1195,11 @@ def main(argv=None):
         except Halt as why:
             print("C3-0 멈춤: %s" % why, file=sys.stderr)
             return HALT
+        except (OSError, sqlite3.OperationalError) as error:
+            if not _disk_full(error):
+                raise
+            print("C3-0 멈춤: " + DISK_FULL % type(error).__name__, file=sys.stderr)
+            return HALT
         print("%s 완료: %s" % (a.cmd, c))
         return 0
     stop = []
@@ -1217,9 +1236,18 @@ def main(argv=None):
     except Halt as why:
         print("C3-0 멈춤: %s" % why, file=sys.stderr)
         return HALT
+    except (OSError, sqlite3.OperationalError) as error:
+        if not _disk_full(error):
+            raise
+        print("C3-0 멈춤: " + DISK_FULL % type(error).__name__, file=sys.stderr)
+        return HALT
     finally:
         if runner is not None:
-            runner.close()
+            try:
+                runner.close()
+            except (OSError, sqlite3.OperationalError) as error:     # 가득 찬 디스크에서는 닫기(정리 쓰기)도 실패할 수 있음
+                if not _disk_full(error):
+                    raise
 
 
 if __name__ == "__main__":
