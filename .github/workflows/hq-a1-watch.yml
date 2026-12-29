@@ -18,7 +18,7 @@ jobs:
       - name: 박동 확인
         id: beat
         env:
-          GH_TOKEN: ${{ secrets.HQ_INBOX_TOKEN }}
+          GH_TOKEN: ${{ secrets.HQ_A1_READ }}
           GITHUB_TOKEN: ${{ github.token }}
           A1_API: https://api.github.com/repos/lsyzxc123-tech/ai-hq-inbox
           A1_COMMENT_ID: ${{ vars.A1_BEAT_COMMENT_ID }}
