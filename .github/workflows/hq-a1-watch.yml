@@ -1,9 +1,14 @@
 # A1 서버 박동 감시(15분 예약). 비공개 보관함 이슈 박동 댓글을 읽어 오래됐거나 이상이면 일부러 실패로 끝남 → Actions 실패 메일. 공개 로그에는 정상/실패 한 줄만.
 name: hq-a1-watch
+# 외부 호출기(edge/a1-tick)가 15분마다 서명 붙여 깨운 실행은 이름이 'tick <칸>'. 서명 없는 수동 실행(훈련 등)은 이름이 평소대로라 정상 구간에 안 셈.
+run-name: ${{ (github.event_name == 'workflow_dispatch' && inputs.sig != '') && format('tick {0}', inputs.slot) || 'hq-a1-watch' }}
 on:
   schedule:
     - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
+    inputs:
+      slot: { description: "외부 호출기 15분 칸(UTC, YYYYMMDDTHHMMZ)", required: false, default: "", type: string }
+      sig: { description: "HMAC 서명(외부 호출기만 만들 수 있음)", required: false, default: "", type: string }
 permissions:
   contents: read
   actions: read          # 직전 실행 이력 읽기(같은 저장소) — 메일 줄임용
@@ -15,6 +20,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with: { persist-credentials: false }
+      - name: 외부 호출 확인
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.sig != '' }}
+        env:
+          TICK_KEY: ${{ secrets.HQ_A1_TICK_KEY }}
+          TICK_SLOT: ${{ inputs.slot }}
+          TICK_SIG: ${{ inputs.sig }}
+        run: python3 -I tools/a1_tick_verify.py
       - name: 박동 확인
         id: beat
         env:

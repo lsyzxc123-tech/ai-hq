@@ -10,6 +10,8 @@
  "max_gap_hours": 2,
  "max_age_hours": 12,
  "effective_at": "2026-12-29T15:31:00Z",
+ "tick_step": "외부 호출 확인",
+ "tick_title_prefix": "tick ",
  "ok_step": "박동 확인",
  "drill_step": "실패 — 박동 오래됨",
  "fail_prefix": "실패",
