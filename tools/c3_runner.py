@@ -374,6 +374,31 @@ def _nonce():
     return "n" + os.urandom(12).hex()
 
 
+def _evidence_ok(db, ref):
+    """A lesson's evidence: the Hub job it names succeeded and its reservation is settled."""
+    try:
+        _, job, gen = ref.split(":")
+        row = db.execute("SELECT state FROM jobs WHERE id=?", (int(job),)).fetchone()
+        r = db.execute("SELECT state FROM reservations WHERE job=? AND generation=?", (int(job), int(gen))).fetchone()
+    except (ValueError, sqlite3.Error):
+        return False
+    return bool(row and row[0] == "succeeded" and r and r[0] == "settled")
+
+
+def _recover_append(ledger_path, kind, reason, before, after):
+    """recover.jsonl beside the ledger. Append-only: who (the OS user and sudo origin), when, why, what changed."""
+    row = {"at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "kind": kind,
+           "reason": reason.strip(), "user": os.environ.get("SUDO_USER") or os.environ.get("USER") or str(os.getuid()),
+           "before": before, "after": after}
+    path = Path(ledger_path).with_name("recover.jsonl")
+    fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.write(fd, (json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _take_lock(queue_dir):
     """Only one process may run jobs (`run`/`once`) or take a backup set: a second runner would register a second worker
     and the first would stop with UNVERIFIED mid-job. A kernel lock dies with its process, so a crash never leaves it
@@ -509,16 +534,7 @@ class ShadowRunner:
 
     def _recover_log(self, kind, reason, before, after):
         """Append-only: who (the OS user and sudo origin), when, why, what changed. Never rewritten."""
-        row = {"at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "kind": kind,
-               "reason": reason.strip(), "user": os.environ.get("SUDO_USER") or os.environ.get("USER") or str(os.getuid()),
-               "before": before, "after": after}
-        path = self.p.ledger.with_name("recover.jsonl")
-        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        try:
-            os.write(fd, (json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8"))
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        _recover_append(self.p.ledger, kind, reason, before, after)
 
     RESUMABLE = {"restart": "restart", "clock jump": "clock", "clock drift": "clock"}   # 정지 종류 → --confirm 값
 
@@ -640,13 +656,7 @@ class ShadowRunner:
         os.replace(tmp, p)
 
     def _evidence(self, ref):
-        try:
-            _, job, gen = ref.split(":")
-            row = self.hub.db.execute("SELECT state FROM jobs WHERE id=?", (int(job),)).fetchone()
-            r = self.hub.db.execute("SELECT state FROM reservations WHERE job=? AND generation=?", (int(job), int(gen))).fetchone()
-        except (ValueError, sqlite3.Error):
-            return False
-        return bool(row and row[0] == "succeeded" and r and r[0] == "settled")
+        return _evidence_ok(self.hub.db, ref)
 
     def _stores(self):
         from hq_core.finance_store import SignedStore
@@ -802,9 +812,11 @@ def _set_members(root):
     return out
 
 
-def backup_set(root, out):
+def backup_set(root, out, key_owner_uid=0, require_keys=False):
     """One consistent set (service stopped: the run lock must be free). Refuses an existing target. Writes a manifest of
-    sha256 + counts and re-reads the copy as a runner would (counts must agree) before saying done."""
+    sha256 + counts and re-reads the copy as a runner would before saying done: counts must agree AND the chains must
+    verify (_set_verify: ledger chain, queue quick_check + audit chain, signed stores when the keys are readable).
+    A set open() would refuse is never left behind as a good backup. `require_keys` (the CLI sets it): no keys = no backup."""
     out = Path(out)
     if out.exists():
         raise Halt("백업 폴더가 이미 있음(덮어쓰지 않음): %s" % out)
@@ -839,12 +851,13 @@ def backup_set(root, out):
         if not counts["ok"]:
             raise Halt("백업본의 개수가 서로 안 맞음(%s) — 백업 실패, 쓰지 않음" % counts)
         (out / "COUNTS.json").write_text(json.dumps(counts, sort_keys=True), encoding="utf-8")
+        verify = _set_verify(out, _set_keys(root, key_owner_uid, require_keys))
         # 시점·해시·크기 기록: 세트 해시(= 목록 전체의 sha256)를 사람이 서명 기록에 옮겨 적을 수 있게 화면에도 찍는다
         meta = {"created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "files": {rel: {"sha256": d, "size": (out / rel).stat().st_size} for rel, d in sorted(manifest.items())},
-                "set_sha256": _set_sha(manifest), "counts": counts}
+                "set_sha256": _set_sha(manifest), "counts": counts, "verify": verify}
         (out / "META.json").write_text(json.dumps(meta, sort_keys=True, indent=1), encoding="utf-8")
-        counts = dict(counts, set_sha256=meta["set_sha256"], created_at=meta["created_at"], files=len(manifest))
+        counts = dict(counts, set_sha256=meta["set_sha256"], created_at=meta["created_at"], files=len(manifest), verify=verify)
         return counts
     except BaseException:
         # 반쯤 된 백업도 지우지 않고 이름만 바꿔 남긴다(쓸 수 없는 표시). 운영 자료는 안 건드림.
@@ -870,7 +883,9 @@ def _set_counts(root):
     q = next(iter(sorted(p.queue.glob("*.sqlite3"))), None)
     started = 0
     if q is not None:
-        c = sqlite3.connect("file:%s?mode=ro" % q, uri=True)
+        # immutable: 세는 동안 -wal/-shm 을 만들지 않는다(백업 폴더가 백업 뒤에 바뀌지 않고, 쓰기 금지된 백업도 읽힘).
+        # 세는 대상은 늘 멈춘 세트다(백업본, 또는 잠금을 쥔 채 방금 놓은 복원본).
+        c = sqlite3.connect("file:%s?mode=ro&immutable=1" % q, uri=True)
         try:
             started = c.execute("SELECT count(*) FROM jobs WHERE state NOT IN ('queued','authorized')").fetchone()[0]
         finally:
@@ -884,14 +899,116 @@ def _set_counts(root):
     return {"ok": ok, "completed": done, "jobs_started": started, "ended": ended, "open": opened, "store_lines": lines, "heads": heads}
 
 
-def restore_set(root, src):
+def _set_verify(setroot, keys=None):
+    """What open() would refuse, found at backup/restore time instead of at the next start. Read-only on `setroot`
+    (the queue copy is opened immutable, so not even a -wal/-shm appears beside it):
+    the ledger hash chain, SQLite quick_check, the queue audit chain (same code as the Hub: Controller.verify_audit) and,
+    when the runner keys are given, both signed stores opened strict against their heads (chain MAC + every signature +
+    lesson evidence). Without keys the stores are NOT checked and the result says so — never reported as verified."""
+    import types
+    from hq_core.policy import Controller
+    p = Paths(setroot)
+    ok, _, _, bad = ledger.verify(p.ledger) if p.ledger.exists() else (True, 0, None, 0)
+    if not ok:
+        raise Halt("세트의 원장 사슬이 %d번째 줄에서 깨짐" % bad)
+    q = next(iter(sorted(p.queue.glob("*.sqlite3"))), None)
+    if q is None:
+        raise Halt("세트에 큐 파일 없음")
+    level = {"ledger_chain": "ok", "queue_quick_check": "ok", "queue_audit_chain": "ok", "stores": "NOT_CHECKED(키 없음)"}
+    try:
+        c = sqlite3.connect("file:%s?mode=ro&immutable=1" % q, uri=True)
+    except sqlite3.Error as error:
+        raise Halt("세트의 큐 파일을 열 수 없음: %s" % type(error).__name__)
+    try:
+        c.row_factory = sqlite3.Row
+        try:
+            if c.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise Halt("세트의 큐 파일 무결성 검사 실패")
+            if not Controller.verify_audit(types.SimpleNamespace(db=c)):
+                raise Halt("세트의 큐 감사 사슬 이상")
+            instance = c.execute("SELECT instance FROM control_state WHERE id=1").fetchone()[0]
+        except (sqlite3.Error, TypeError, KeyError, IndexError) as error:
+            raise Halt("세트의 큐 파일을 읽을 수 없음(형식·손상 의심): %s" % type(error).__name__)
+        if keys is not None:
+            from hq_core.finance_store import SignedStore
+            from hq_core.memory_store import MemoryStore
+            heads = {}
+            for n in p.stores:
+                hp = p.heads / (n + ".head")
+                try:
+                    heads[n] = tuple(json.loads(hp.read_text(encoding="utf-8"))) if hp.exists() else (0, ledger.GENESIS)
+                except (OSError, ValueError, TypeError):
+                    raise Halt("세트의 %s 머리 기록 형식 오류" % n)
+            try:
+                SignedStore(p.stores["finance"], instance, {STORE_ID: keys[STORE_ID]}, approvers=(),
+                            expected_head=heads["finance"], chain_key=keys["chain"], strict=True)
+                MemoryStore(p.stores["memory"], instance, {STORE_ID: keys[STORE_ID]}, approvers=(),
+                            verify=lambda ref: _evidence_ok(c, ref), expected_head=heads["memory"],
+                            chain_key=keys["chain"], strict=True)
+            except (ValueError, PermissionError) as error:
+                raise Halt("세트의 서명 저장을 열 수 없음(변조·잘림 의심): %s" % error)
+            level["stores"] = "ok(strict)"
+    finally:
+        c.close()
+    return level
+
+
+def _set_keys(root, key_owner_uid, require):
+    try:
+        return load_keys(Paths(root).keys, key_owner_uid)
+    except Halt:
+        if require:
+            raise Halt("실행기 키를 읽을 수 없어 저장 서명을 검증할 수 없음 — sudo -u hq-c3-run 으로 실행")
+        return None
+
+
+def restore_set(root, src, reason=None, expect_sha=None, evidence=None, key_owner_uid=0, require_keys=False,
+                accept_rewind=False):
     """Into EMPTY places only (a person has moved the live set aside as evidence first — nothing is deleted here).
     Order: verify hashes (+ the set hash in META.json when present) and counts of the backup itself -> stage every file beside
     its target under a temporary name and re-verify -> rename each into place. If any step fails (a rename, the re-count) the
     files already moved are renamed back to '*.restore-failed-<UTC>' (kept, never deleted) and the places are empty again, so
     a half-restored set never exists under the live names. A set from another boot may come up halted 'restart': that is
-    lifted with resume-clock, as after any reboot."""
+    lifted with resume-clock, as after any reboot.
+    Holds the run lock from start to end (a runner that starts meanwhile leaves with exit 3 instead of creating a fresh
+    queue under the restore), places each file with link() so a name that appeared meanwhile is never overwritten, checks
+    the chains like backup-set, and writes who/when/why/which set to recover.jsonl. `expect_sha` = the set hash a person
+    wrote down at backup time. `evidence` = where the live set was moved: a backup that is behind it (jobs the evidence
+    shows COMPLETED would run again under the same names) is refused unless `accept_rewind`."""
     src, r = Path(src), Path(root)
+    qdir = Paths(root).queue
+    qdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lockfd = _take_lock(qdir)
+    try:
+        return _restore_set(r, src, reason, expect_sha, evidence, key_owner_uid, require_keys, accept_rewind)
+    finally:
+        os.close(lockfd)
+
+
+def _completed(path):
+    try:
+        return [x.get("task") for x in ledger.read(Path(path)) if x.get("kind") == "실행" and x.get("state") == "COMPLETED"]
+    except (OSError, ValueError):
+        return None
+
+
+def _evidence_gap(evidence, src):
+    """Jobs the moved-aside live ledger shows COMPLETED that the backup does not have (they would run again)."""
+    if evidence is None:
+        return {"evidence": "NOT_GIVEN"}
+    e = Path(evidence)
+    cand = [Paths(e).ledger, e / "ledger" / "ledger.jsonl", e / "ledger.jsonl"] if e.is_dir() else [e]
+    f = next((c for c in cand if c.is_file()), None)
+    have, back = (_completed(f) if f is not None else None), _completed(Paths(src).ledger) or []
+    if have is None:
+        return {"evidence": str(evidence), "readable": False}
+    behind = [k for k in have if k not in set(back)]
+    return {"evidence": str(evidence), "readable": True, "evidence_completed": len(have), "backup_completed": len(back),
+            "behind": len(behind), "behind_first": behind[:20], "not_in_evidence": len([k for k in back if k not in set(have)])}
+
+
+def _restore_set(r, src, reason, expect_sha, evidence, key_owner_uid, require_keys, accept_rewind):
+    root = r
     try:
         manifest = json.loads((src / "MANIFEST.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -908,9 +1025,16 @@ def restore_set(root, src):
         raise Halt("백업 기록(META.json) 형식 오류")
     if meta is not None and meta.get("set_sha256") != _set_sha(manifest):
         raise Halt("백업 세트 해시가 기록과 다름(목록 변조 의심)")
+    if expect_sha is not None and (meta is None or meta.get("set_sha256") != expect_sha):
+        raise Halt("세트 해시가 적어 둔 값과 다름(다른 시점의 세트일 수 있음) — 복원하지 않음")
     pre = _set_counts(src)
     if not pre["ok"]:
         raise Halt("백업 자체의 개수가 서로 안 맞음(%s) — 복원하지 않음" % pre)
+    level = _set_verify(src, _set_keys(root, key_owner_uid, require_keys))
+    gap = _evidence_gap(evidence, src)
+    if gap.get("behind") and not accept_rewind:
+        raise Halt("백업이 증거로 옮긴 세트보다 %d건 뒤처짐(같은 시점 세트가 아님: %s … 가 같은 이름으로 다시 실행됨) — 복원하지 않음. "
+                   "같은 시점 백업을 쓰거나, 되감기를 알고 하는 것이면 --accept-rewind 와 사유" % (gap["behind"], ", ".join(gap["behind_first"][:3])))
     for rel in manifest:
         if (r / rel).exists():
             raise Halt("복원할 자리가 비어 있지 않음(덮어쓰지 않음): %s — 지금 자료를 증거 폴더로 옮긴 뒤" % rel)
@@ -936,12 +1060,20 @@ def restore_set(root, src):
                 raise Halt("복사 직후 해시가 다름: %s" % rel)
             staged.append((tmp, dst))
         for tmp, dst in staged:
-            os.rename(tmp, dst)                        # 같은 폴더 안 이름 바꾸기 = 원자적
+            try:
+                os.link(tmp, dst)                      # 이름 걸기: 그 사이 같은 이름이 생겼으면 실패(덮어쓰지 않음). 원자적
+            except FileExistsError:
+                raise Halt("복원 도중 그 자리에 새 파일이 생김(다른 실행기가 떴는지 확인) — 덮어쓰지 않음: %s" % dst.name)
             moved.append(dst)
+            os.unlink(tmp)                             # 방금 만든 임시 이름만 뗌(내용은 dst 로 남음)
         counts = _set_counts(root)
         if not counts["ok"]:
             raise Halt("복원 뒤 개수가 서로 안 맞음(%s) — 시작하지 말고 확인" % counts)
-        return counts
+        after = {"set_sha256": _set_sha(manifest), "created_at": (meta or {}).get("created_at"), "meta": meta is not None,
+                 "expect_sha": "matched" if expect_sha is not None else "NOT_GIVEN", "verify": level,
+                 "completed": counts["completed"], "jobs_started": counts["jobs_started"], "open": counts["open"]}
+        _recover_append(p.ledger, "restore-set", reason or "(사유 미기재)", gap, after)
+        return dict(counts, verify=level, evidence=gap)
     except BaseException:
         for dst in reversed(moved):                    # 살린 이름에서 내림 — 지우지 않고 이름만 바꿈
             try:
@@ -958,6 +1090,11 @@ def main(argv=None):
         sp = sub.add_parser(name)
         sp.add_argument("--root", default="/")
         sp.add_argument("--dir", required=True, help="백업 폴더(backup-set: 새로 만듦 / restore-set: 읽음)")
+        if name == "restore-set":
+            sp.add_argument("--reason", required=True, help="왜 복원하는지(recover.jsonl 에 남음)")
+            sp.add_argument("--expect-sha", default=None, help="백업 때 적어 둔 세트 해시(set_sha256)")
+            sp.add_argument("--evidence", default=None, help="지금 자료를 옮겨 둔 증거 폴더(백업이 뒤처졌는지 대조)")
+            sp.add_argument("--accept-rewind", action="store_true", help="백업이 증거보다 뒤처진 것을 알고 복원")
     k = sub.add_parser("keygen")
     k.add_argument("--out", required=True)
     sub.add_parser("version")
@@ -982,7 +1119,11 @@ def main(argv=None):
         return 0
     if a.cmd in ("backup-set", "restore-set"):
         try:
-            c = backup_set(a.root, a.dir) if a.cmd == "backup-set" else restore_set(a.root, a.dir)
+            if a.cmd == "backup-set":
+                c = backup_set(a.root, a.dir, require_keys=True)
+            else:
+                c = restore_set(a.root, a.dir, reason=a.reason, expect_sha=a.expect_sha, evidence=a.evidence,
+                                require_keys=True, accept_rewind=a.accept_rewind)
         except Halt as why:
             print("C3-0 멈춤: %s" % why, file=sys.stderr)
             return HALT
