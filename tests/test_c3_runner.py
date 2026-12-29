@@ -903,6 +903,16 @@ class SetVerify(Base):
                           + ["MANIFEST.json", "COUNTS.json", "META.json"])
             self.assertEqual(have, want)                                      # -wal/-shm 같은 뒤늦은 파일 없음
 
+    def test_a_wrong_account_leaves_nothing_behind(self):
+        self.run_n(1)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk)
+        ev = self.aside()
+        with self.assertRaises(R.Halt):                                       # 키를 못 읽는 계정(root 로 잘못 돌린 경우)
+            R.restore_set(self.root, bk, reason="시험", key_owner_uid=os.getuid() + 1, require_keys=True)
+        self.assertFalse((self.root / "var/lib/hq-c3").exists())              # 폴더·잠금 파일도 안 만듦
+        self.assertTrue((ev / "var_lib_hq-c3").is_dir())
+
     def test_restore_reads_a_backup_without_writing_into_it(self):
         self.run_n(2)
         bk = self.tmp / "bk"
@@ -950,6 +960,9 @@ class SetVerify(Base):
             R.restore_set(self.root, bk, reason="시험", evidence=ev / "var_lib_hq-c3")
         self.assertIn("2건 뒤처짐", str(e.exception))
         self.assertEqual(self.live(), [])
+        with self.assertRaises(R.Halt) as e:                                  # 경로를 잘못 적으면 대조 없이 지나가지 않음
+            R.restore_set(self.root, bk, reason="시험", evidence=ev / "no-such-folder")
+        self.assertIn("찾을 수 없음", str(e.exception))
         R.restore_set(self.root, bk, reason="시험: 2건 손실을 알고 되감음", evidence=ev / "var_lib_hq-c3", accept_rewind=True)
         row = json.loads((self.root / "var/lib/hq-c3/ledger/recover.jsonl").read_text(encoding="utf-8").splitlines()[-1])
         self.assertEqual((row["before"]["behind"], row["before"]["behind_first"]), (2, ["c3s-r-4", "c3s-q-5"]))
@@ -995,6 +1008,14 @@ class SetVerify(Base):
         self.assertEqual(led.read_text(encoding="utf-8"), "someone else's new ledger\n")       # 남의 파일 그대로
         self.assertEqual([n for n in self.live() if ".restoring-" not in n and ".restore-failed-" not in n],
                          [str(led.relative_to(self.root))])                    # 반쪽 세트 없음
+
+
+class LockFile(Base):
+    def test_a_lock_file_that_cannot_be_opened_halts(self):
+        with mock.patch.object(R.os, "open", side_effect=PermissionError("runner.lock")):
+            with self.assertRaises(R.Halt) as e:
+                R._take_lock(self.root / "var/lib/hq-c3/queue")
+        self.assertIn("잠금 파일을 열 수 없음", str(e.exception))
 
 
 class UnreadableQueue(Base):
