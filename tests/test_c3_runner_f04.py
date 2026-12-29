@@ -85,6 +85,132 @@ class Base(T.Base):
         return code, err.getvalue()
 
 
+class StopSurvivesRestore(Base):
+    """F04-A: 킬스위치는 큐 파일 안에만 있다. 증거로 옮기고 그 전 백업을 복원하면 서명 해제 없이 풀렸다."""
+
+    def test_restore_carries_the_emergency_stop(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk, key_owner_uid=os.getuid())      # 킬스위치 전의 백업(완료 수는 같음: 되감기 거절에 안 걸림)
+        self.kill()
+        self.refused_by_the_stop()
+        ev = self.aside()
+        out = R.restore_set(self.root, bk, reason="시험: 같은 시점 복원", evidence=ev / "var_lib_hq-c3", key_owner_uid=os.getuid())
+        self.assertTrue(out["kill_carried"])
+        row = self.recover_rows()[-1]
+        self.assertEqual((row["kind"], row["after"]["stop"]["kill_carried"]), ("restore-set", True))
+        self.assertTrue(row["after"]["stop"]["evidence"]["kill"])
+        self.assertFalse(row["after"]["stop"]["backup"]["kill"])
+        self.refused_by_the_stop()                                   # 복원 뒤에도 일이 나가지 않음
+        self.assertTrue(self.killed())
+        self.assertFalse((self.root / F.HEADS / R.KILL_CARRY).exists())          # 표식은 걸고 나서 이름만 바뀜(지우지 않음)
+        self.assertTrue(list((self.root / F.HEADS).glob(R.KILL_CARRY + ".applied-*")))
+        r = self.started()
+        r._admin("release_kill")                                     # Hub 의 서명 해제만이 푼다
+        self.assertEqual(r.tick().status, "REPORTED")
+        self.assertEqual(F._trace(self.root)["violations"], [])
+
+    def test_no_stop_in_the_evidence_carries_nothing(self):
+        self.run_n(2)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk, key_owner_uid=os.getuid())
+        ev = self.aside()
+        out = R.restore_set(self.root, bk, reason="시험", evidence=ev / "var_lib_hq-c3", key_owner_uid=os.getuid())
+        self.assertFalse(out["kill_carried"])
+        self.assertEqual(self.started().tick().status, "REPORTED")
+        self.assertFalse(self.killed())
+
+    def test_an_unreadable_evidence_queue_counts_as_stopped(self):
+        self.run_n(1)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk, key_owner_uid=os.getuid())
+        ev = self.aside()
+        q = next((ev / "var_lib_hq-c3/queue").glob("*.sqlite3"))
+        for e in ("-wal", "-shm"):
+            if Path(str(q) + e).exists():
+                Path(str(q) + e).unlink()
+        q.write_bytes(b"\x00" * 4096)                                # 킬스위치가 없었다고 말해 줄 수 있는 것이 없음
+        out = R.restore_set(self.root, bk, reason="시험", evidence=ev / "var_lib_hq-c3", key_owner_uid=os.getuid())
+        self.assertTrue(out["kill_carried"])
+        self.assertEqual(self.recover_rows()[-1]["after"]["stop"]["evidence"], "UNREADABLE")
+        self.refused_by_the_stop()
+
+    def test_the_evidence_folder_is_only_read(self):
+        self.run_n(1)
+        bk = self.tmp / "bk"
+        R.backup_set(self.root, bk, key_owner_uid=os.getuid())
+        self.kill()
+        ev = self.aside()
+        before = sorted((str(p.relative_to(ev)), p.stat().st_size, p.stat().st_mtime_ns) for p in ev.rglob("*") if p.is_file())
+        R.restore_set(self.root, bk, reason="시험", evidence=ev / "var_lib_hq-c3", key_owner_uid=os.getuid())
+        after = sorted((str(p.relative_to(ev)), p.stat().st_size, p.stat().st_mtime_ns) for p in ev.rglob("*") if p.is_file())
+        self.assertEqual(before, after)
+
+
+class FreshStartIsExplicit(Base):
+    """F04-A(가)·F01-13(나): 비워진 자리에서 서비스가 다시 뜨면 조용히 새 큐를 만들어 같은 작업 이름을 또 돌렸고,
+    킬스위치·정지도 사라졌다. 명령줄 실행(run/once)은 새 큐를 만들지 않고, 새 큐는 사람이 init 로만 만든다."""
+
+    def test_run_never_begins_a_new_queue_by_itself(self):
+        self.run_n(1)
+        self.aside()
+        self.empty_places()
+        code, err = self.cli("once")
+        self.assertEqual(code, R.HALT)
+        self.assertIn("큐가 비어 있음", err)
+        self.assertEqual(list((self.root / F.QUEUE_DIR).glob("*.sqlite3*")), [])   # 빈 큐 파일도 안 남김(복원 자리를 막지 않음)
+
+    def test_init_makes_the_queue_and_leaves_a_record(self):
+        code, err = self.cli("init", "--reason", "시험: 첫 설치")
+        self.assertEqual((code, err), (0, ""))
+        row = self.recover_rows()[-1]
+        self.assertEqual((row["kind"], row["before"]["evidence"], row["after"]["kill_carried"]), ("init", "NOT_GIVEN", False))
+        self.assertEqual(self.cli("once")[0], 0)
+        self.assertEqual(F._trace(self.root)["violations"], [])
+
+    def test_init_carries_the_emergency_stop_of_the_set_moved_aside(self):
+        self.run_n(1)
+        self.kill()
+        ev = self.aside()
+        self.empty_places()
+        code, err = self.cli("init", "--reason", "시험: 백업 없이 새로 시작", "--evidence", str(ev / "var_lib_hq-c3"))
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(self.recover_rows()[-1]["after"]["kill_carried"])
+        self.assertTrue(self.killed())
+        code, err = self.cli("once")
+        self.assertEqual(code, R.HALT)
+        self.assertIn("emergency stop", err)
+
+    def test_init_refuses_places_that_are_not_empty_and_a_wrong_evidence_path(self):
+        self.run_n(1)
+        code, err = self.cli("init", "--reason", "시험: 이미 도는 자리")
+        self.assertEqual(code, R.HALT)
+        self.assertIn("비어 있지 않음", err)
+        self.aside()
+        self.empty_places()
+        code, err = self.cli("init", "--reason", "시험: 경로 오기", "--evidence", str(self.tmp / "no-such-folder"))
+        self.assertEqual(code, R.HALT)
+        self.assertIn("찾을 수 없음", err)
+        self.assertEqual(list((self.root / F.QUEUE_DIR).glob("*.sqlite3*")), [])
+
+    def test_a_queue_left_half_made_stops_instead_of_crashing(self):
+        """F04-B: 초기 설정 도중 죽은 큐. 전에는 다음 시작마다 PermissionError(종료 1 → 자동 재시작 고리)."""
+        r = self.runner()
+        real, n = R.ShadowRunner._admin, [0]
+
+        def admin(me, op, **args):
+            n[0] += 1
+            if n[0] == 5:
+                raise KeyboardInterrupt("crash")
+            return real(me, op, **args)
+        with mock.patch.object(R.ShadowRunner, "_admin", admin):
+            with self.assertRaises(KeyboardInterrupt):
+                r.open()
+        r.close(); self.runners.remove(r)
+        with self.assertRaisesRegex(R.Halt, "초기 설정이 끝나지 않은 큐"):
+            self.runner().open(exclusive=True)
+
+
 class RecoveryCommandsTakeTheLock(Base):
     """F04-E: settle·repair-reports·resume-clock 은 잠금 없이 돌았다. 도는 실행기 옆에서 settle 하면 방금 끝난 작업이
     FAILED 로 닫히고, repair-reports 는 실행기(또는 서로)와 같은 임시 파일을 써 안 잡힌 오류로 나갔다."""

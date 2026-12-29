@@ -417,7 +417,70 @@ def _take_lock(queue_dir):
     return fd
 
 
+KILL_CARRY = "kill-carry.json"   # 머리 폴더 안: 복원·새 시작을 건너 이어받을 킬스위치(다음에 큐를 여는 쪽이 Hub 로 건다)
+
+
+def _queue_file(where):
+    """The queue file of a set: `where` is a root, the moved var/lib/hq-c3 folder, a queue folder or the ledger file."""
+    w = Path(where)
+    cand = [Paths(w).queue, w / "queue", w, w.parent.parent / "queue"] if w.is_dir() else [w.parent.parent / "queue"]
+    for d in cand:
+        if d.is_dir():
+            q = next(iter(sorted(d.glob("*.sqlite3"))), None)
+            if q is not None:
+                return q
+    return None
+
+
+def _stop_state(where):
+    """The stops a set carries in its queue: the emergency stop (kill), the queue's own halt, frozen budgets.
+    None = no queue file there. "UNREADABLE" = a file that cannot be read as a queue. The set itself is never opened:
+    the file (and its -wal, where a stop written just before a crash may still sit) is copied to a scratch folder first."""
+    import tempfile
+    q = _queue_file(where)
+    if q is None:
+        return None
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            for e in ("", "-wal"):
+                if Path(str(q) + e).is_file():
+                    shutil.copyfile(str(q) + e, str(Path(t) / (q.name + e)))
+            c = sqlite3.connect(str(Path(t) / q.name))
+            try:
+                k = c.execute("SELECT kill_reason,kill_by,kill_at FROM control_state WHERE id=1").fetchone()
+                h = c.execute("SELECT halted FROM clock_guard WHERE id=1").fetchone()
+                f = [r[0] for r in c.execute("SELECT DISTINCT unit FROM unit_budgets WHERE frozen IS NOT NULL ORDER BY unit")]
+            finally:
+                c.close()
+        return {"kill": k[2] is not None, "kill_reason": k[0], "kill_by": k[1], "halted": h[0] if h else None, "frozen": f}
+    except (sqlite3.Error, OSError, TypeError, IndexError):
+        return "UNREADABLE"
+
+
+def _must_carry(old, new=None):
+    """A restore or a fresh start must not lift an emergency stop: only the Hub's signed release does. Carry it when the
+    set that was moved aside had it (or cannot be read — then nobody can say it had none) and the incoming set has not."""
+    had = old == "UNREADABLE" or (isinstance(old, dict) and old["kill"])
+    return had and not (isinstance(new, dict) and new["kill"])
+
+
+def _write_carry(heads, source, old):
+    heads = Path(heads)
+    heads.mkdir(parents=True, exist_ok=True, mode=0o700)
+    row = {"at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "from": str(source), "stop": old}
+    tmp = heads / ("." + KILL_CARRY + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.write(fd, json.dumps(row, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(tmp, heads / KILL_CARRY)
+
+
 class ShadowRunner:
+    fresh_ok = True      # 빈 큐에서 새 큐를 만들어도 되는가. CLI 의 run/once 는 False(새 큐는 사람이 init 로만) — 시험·init 은 True
+
     def __init__(self, root="/", key_owner_uid=0, today=None, policy_path=POLICY, key_path=None, out=print, recovery=False):
         # recovery=True (settle/resume-clock/repair-reports): the signature and policy are still verified, only the
         # date window is skipped — a person must be able to close what an expired approval left open. Such a runner
@@ -449,7 +512,50 @@ class ShadowRunner:
         from hq_core.connect import Hub
         hub_keys = {k: self.keys[k] for k in (OWNER_ID, REQ_ID, EXEC_ID)}
         self.hub = Hub(self.p.queue, keys=hub_keys, owner=OWNER_ID, anchor=self.p.anchor, boot=self.boot)
+        self._carry_kill()
         return self.hub
+
+    def _carry_kill(self):
+        """An emergency stop carried over a restore or a fresh start (restore-set / init left the marker): engage it
+        through the Hub like any other, then keep the marker under another name (never deleted). After that only the
+        Hub's signed release lifts it — the restore itself never does."""
+        m = self.p.heads / KILL_CARRY
+        if not m.exists():
+            return False
+        if not self.hub.db.execute("SELECT count(*) FROM principals WHERE id=? AND active=1", (EXEC_ID,)).fetchone()[0]:
+            return False                                 # 아직 빈 큐: 초기 설정 직후 다시 부른다
+        if not self.hub.kill(EXEC_ID, "carried_over"):
+            raise Halt("이어받을 킬스위치를 걸 수 없음 — 시작하지 않음(사람이 확인)")
+        os.replace(m, m.with_name(KILL_CARRY + ".applied-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")))
+        return True
+
+    def init(self, reason, evidence=None):
+        """A person, once: make the control plane on EMPTY places (first install, or a start without a backup after the
+        live set was moved aside as evidence). `run`/`once` never do this by themselves from the CLI, so a service that
+        restarts over emptied places stops instead of quietly beginning a new queue (and re-running the same job names).
+        With `evidence` (where the old set went) an emergency stop it carried is engaged again here. Who/when/why goes to
+        recover.jsonl — written after the setup succeeded, never before."""
+        if not (isinstance(reason, str) and 3 <= len(reason.strip()) <= 100):
+            raise Halt("init 은 사유(--reason 3~100자) 필요")
+        old = "NOT_GIVEN"
+        if evidence is not None:
+            old = _stop_state(evidence)
+            if old is None:
+                raise Halt("증거 폴더에서 큐 파일을 찾을 수 없음: %s — 옮겨 둔 폴더를 적음(처음 설치면 --evidence 없이)" % evidence)
+        self._exclusive()
+        if any(self.p.queue.glob("*.sqlite3*")) or self.p.ledger.exists() or any(
+                f.exists() and f.stat().st_size for f in self.p.stores.values()) or any(
+                (self.p.heads / (n + ".head")).exists() for n in self.p.stores):
+            raise Halt("자리가 비어 있지 않음 — init 은 빈 자리에서만(지금 자료는 증거 폴더로 옮긴 뒤, 지우지 않음)")
+        carried = _must_carry(old)
+        if carried:
+            _write_carry(self.p.heads, evidence, old)
+        self.fresh_ok = True
+        self.open()
+        self.p.ledger.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._recover_log("init", reason, {"evidence": "NOT_GIVEN" if evidence is None else str(evidence), "stop": old},
+                          {"instance": self.hub.instance, "kill_carried": carried, "kill": self.hub._killed()})
+        return {"kill_carried": carried}
 
     def settle(self, attempt, reason):
         """A person checked an attempt whose outcome was unknown: close it FAILED in the shadow ledger (never re-run)."""
@@ -587,12 +693,21 @@ class ShadowRunner:
         from hq_core.glue import Glue, RunnerTable
         if exclusive:
             self._exclusive()
+        EMPTY = ("큐가 비어 있음(처음 설치이거나 자료를 증거로 옮긴 뒤) — 자동으로 새 큐를 만들지 않음. 복구 중이면 restore-set, "
+                 "처음이거나 백업 없이 새로 시작하는 것이면 init --reason <사유> [--evidence <옮겨 둔 폴더>]")
+        if not self.fresh_ok and not any(self.p.queue.glob("*.sqlite3")):
+            raise Halt(EMPTY)                            # 큐 파일을 만들기 전에(빈 파일이 복원 자리를 막지 않게)
         self._open_hub()
         halted = self.hub.clock_status()["halted"]
         if halted is not None:
             raise Halt("큐가 스스로 멈춘 상태: %s" % halted)
         if not self.hub.db.execute("SELECT count(*) FROM principals").fetchone()[0]:
+            if not self.fresh_ok:
+                raise Halt(EMPTY)
             self._setup()
+            self._carry_kill()
+        elif not self.hub.links():                        # 초기 설정의 마지막 걸음(연결 계획)이 없음 = 설정 도중 멈춘 큐
+            raise Halt("초기 설정이 끝나지 않은 큐(설정 도중 멈춤) — 이 자료를 증거 폴더로 옮긴 뒤 init 을 다시(지우지 않음)")
         if not self.hub.verify_audit():
             raise Halt("큐 감사 사슬 이상")
         ok, _, _, bad = ledger.verify(self.p.ledger) if self.p.ledger.exists() else (True, 0, None, 0)
@@ -1061,6 +1176,9 @@ def _restore_set(r, src, reason, expect_sha, evidence, keys, accept_rewind):
         raise Halt("백업 자체의 개수가 서로 안 맞음(%s) — 복원하지 않음" % pre)
     level = _set_verify(src, keys)
     gap = _evidence_gap(evidence, src)
+    stop_old = "NOT_GIVEN" if evidence is None else _stop_state(evidence)
+    stop_new = _stop_state(src)
+    carry = _must_carry(stop_old, stop_new)             # 옮겨 둔 세트의 킬스위치는 복원으로 풀리지 않는다
     if gap.get("behind") and not accept_rewind:
         raise Halt("백업이 증거로 옮긴 세트보다 %d건 뒤처짐(같은 시점 세트가 아님: %s … 가 같은 이름으로 다시 실행됨) — 복원하지 않음. "
                    "같은 시점 백업을 쓰거나, 되감기를 알고 하는 것이면 --accept-rewind 와 사유" % (gap["behind"], ", ".join(gap["behind_first"][:3])))
@@ -1107,6 +1225,8 @@ def _restore_set(r, src, reason, expect_sha, evidence, keys, accept_rewind):
             if hashlib.sha256(tmp.read_bytes()).hexdigest() != manifest[rel]:
                 raise Halt("복사 직후 해시가 다름: %s" % rel)
             staged.append((tmp, dst))
+        if carry:                                      # 이름을 살리기 전에: 도중에 끊겨도 표식이 먼저 남는다
+            _write_carry(p.heads, evidence, stop_old)
         for tmp, dst in staged:
             if os.path.lexists(dst):                   # 잠금을 안 쥐는 옛 실행기가 그 사이 만든 파일: 덮어쓰지 않음
                 raise Halt("복원 도중 그 자리에 새 파일이 생김(다른 실행기가 떴는지 확인) — 덮어쓰지 않음: %s" % dst.name)
@@ -1117,10 +1237,11 @@ def _restore_set(r, src, reason, expect_sha, evidence, keys, accept_rewind):
             raise Halt("복원 뒤 개수가 서로 안 맞음(%s) — 시작하지 말고 확인" % counts)
         after = {"set_sha256": _set_sha(manifest), "created_at": (meta or {}).get("created_at"), "meta": meta is not None,
                  "expect_sha": "matched" if expect_sha is not None else "NOT_GIVEN", "verify": level,
-                 "completed": counts["completed"], "jobs_started": counts["jobs_started"], "open": counts["open"]}
+                 "completed": counts["completed"], "jobs_started": counts["jobs_started"], "open": counts["open"],
+                 "stop": {"evidence": stop_old, "backup": stop_new, "kill_carried": carry}}
         _recover_append(p.ledger, "restore-set", reason or "(사유 미기재)", gap, after)
         done = True
-        return dict(counts, verify=level, evidence=gap)
+        return dict(counts, verify=level, evidence=gap, kill_carried=carry)
     except BaseException:
         for dst in reversed(moved):                    # 살린 이름에서 내림 — 지우지 않고 이름만 바꿈
             try:
@@ -1163,6 +1284,10 @@ def main(argv=None):
             sp.add_argument("--expect-sha", default=None, help="백업 때 적어 둔 세트 해시(set_sha256)")
             sp.add_argument("--evidence", default=None, help="지금 자료를 옮겨 둔 증거 폴더(백업이 뒤처졌는지 대조)")
             sp.add_argument("--accept-rewind", action="store_true", help="백업이 증거보다 뒤처진 것을 알고 복원")
+    sp = sub.add_parser("init")
+    sp.add_argument("--root", default="/")
+    sp.add_argument("--reason", required=True, help="왜 새 큐를 만드는지(recover.jsonl 에 남음)")
+    sp.add_argument("--evidence", default=None, help="지금까지의 자료를 옮겨 둔 증거 폴더(킬스위치가 걸려 있었으면 이어받음). 처음 설치면 생략")
     k = sub.add_parser("keygen")
     k.add_argument("--out", required=True)
     sub.add_parser("version")
@@ -1207,6 +1332,7 @@ def main(argv=None):
     runner = None
     try:
         runner = ShadowRunner(a.root, recovery=a.cmd in ("settle", "resume-clock", "repair-reports"))
+        runner.fresh_ok = False                          # 새 큐는 init 로만
         if a.cmd == "check":
             print("점검 정상: 승인 %s(~%s) · 정책 %s" % (runner.approval_id, runner.until, runner.version))
             return 0
@@ -1223,6 +1349,11 @@ def main(argv=None):
         if a.cmd == "resume-clock":
             runner.resume_restart(a.confirm, reason=a.reason)
             print("정지 풂 — 열린 시도가 있으면 settle, 없으면 systemctl start hq-c3-runner")
+            return 0
+        if a.cmd == "init":
+            c = runner.init(a.reason, a.evidence)
+            print("새 큐를 만듦(기록 남김)%s — systemctl start hq-c3-runner" % (
+                ". 옮겨 둔 세트의 킬스위치를 이어받음: 서명 해제 전에는 일이 나가지 않음" if c["kill_carried"] else ""))
             return 0
         runner.open(exclusive=True)
         if a.cmd == "once":
