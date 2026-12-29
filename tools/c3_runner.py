@@ -568,6 +568,17 @@ class ShadowRunner:
         self._lockfd = _take_lock(self.p.queue)
 
     def open(self, exclusive=False):
+        """A queue file that cannot be read as a queue (wrong schema, not a database, cut short) is a state a person has
+        to look at: leave with Halt (exit 3, no auto restart), not with a traceback (exit 1, which systemd restarts).
+        A busy or momentarily unreadable file (OperationalError) keeps its old path: restart and try again."""
+        try:
+            return self._open(exclusive)
+        except sqlite3.OperationalError:
+            raise
+        except (ValueError, sqlite3.DatabaseError) as error:
+            raise Halt("큐 파일을 큐로 읽을 수 없음(형식·손상 의심: %s) — 사람이 확인할 때까지 재시작 안 함" % str(error)[:80])
+
+    def _open(self, exclusive=False):
         from hq_core.glue import Glue, RunnerTable
         if exclusive:
             self._exclusive()
