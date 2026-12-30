@@ -279,50 +279,104 @@ def _record_warnings(m, frm, heads, known):
     return out
 
 
-VERDICT_RE = re.compile(r"(?:판정|결과|verdict)\s*[:：]?\s*\**\s*(CONDITIONAL[_ ]GO|COND[_ ]GO|NO[_ ]GO|STALE_HEAD|HOLD|GO)\b", re.I)
+VERDICT_RE = re.compile(r"(?:판정|결과|verdict)\s*[:：]?\s*\**\s*(CONDITIONAL[_ ]GO|COND[_ ]GO|NO[_ ]GO|STALE_HEAD|HOLD|GO)\b(?P<tail>[^\n]*)", re.I)
+_TAIL_OK = re.compile(r"\s*(?:\*\*)?\s*[.。!]?\s*(?:[—–-]\s.*)?$")  # 판정 낱말 뒤엔 꾸밈표·마침표, 또는 ' — 설명' 만 허용
+_TAIL_NEG = re.compile(r"불가|아님|아니|금지|못|않|없|not|n't", re.I)
+HDR_VERDICT = {"GO": "GO", "COND": "COND_GO", "COND_GO": "COND_GO", "HOLD": "HOLD", "NEED_USER": "HOLD"}
 
 
 def _verdict(text):
-    """회신 본문의 판정 낱말들 → 정규화 집합(GO·COND_GO·HOLD·NO_GO·STALE_HEAD)."""
-    body = text.split("```", 2)[-1]
-    return {v.upper().replace(" ", "_").replace("CONDITIONAL_GO", "COND_GO") for v in VERDICT_RE.findall(body)}
+    """회신 본문의 판정 낱말들 → 정규화 집합(GO·COND_GO·HOLD·NO_GO·STALE_HEAD, 못 읽는 부정형은 NEG).
+    hq-bridge 머리말 뒤 본문만 보고, 인용 줄(>)·코드블록 안은 지난 판정 인용일 수 있어 읽지 않는다(P0-B 04)."""
+    body = text.split("```", 2)[-1] if "```hq-bridge" in text else text
+    keep, fence = [], False
+    for line in body.splitlines():
+        if line.lstrip().startswith("```"):
+            fence = not fence
+            continue
+        if fence or line.lstrip().startswith(">"):
+            continue
+        keep.append(line)
+    out = set()
+    for m in VERDICT_RE.finditer("\n".join(keep)):
+        v = m.group(1).upper().replace(" ", "_").replace("CONDITIONAL_GO", "COND_GO")
+        tail = m.group("tail")
+        head_tail = re.split(r"\s[—–-]\s", tail, maxsplit=1)[0]
+        if v in ("GO", "COND_GO") and (not _TAIL_OK.match(tail) or _TAIL_NEG.search(head_tail)):
+            v = "NEG"                                      # 'GO 불가'·'GO로 볼 수 없음'·'GO (범위 한정)' 처럼 뒤에 말이 붙으면 GO 로 안 읽음(P0-B 08)
+        out.add(v)
+    return out
+
+
+def _header_verdict(m, key, want):
+    """#509 머리말 `verdict: 대상=값, …` 에서 이 대상의 값. 머리말 없으면 None, 이 대상이 없거나 두 번·모르는 값이면 AMBIGUOUS."""
+    raw = m.get("verdict")
+    if raw is None:
+        return None
+    got = []
+    for part in raw.split(","):
+        t, sep, v = part.strip().rpartition("=")
+        if sep and t.strip() in (key, want):
+            got.append(HDR_VERDICT.get(v.strip().upper(), "AMBIGUOUS"))
+    return got[0] if len(got) == 1 else "AMBIGUOUS"
 
 
 def reviewed(folder, key, sha):
     """머지 직전 기계 검사: 대상 key(저장소#PR·저장소:경로)의 정확한 버전 sha 에 대한 GPT 회신 판정.
-    → (판정, 근거 경로). 판정 = GO·COND_GO(머지 근거 가능) / HOLD / AMBIGUOUS(여러 대상 묶음에 판정이 섞임 — 사람 확인)
-    / NONE(그 버전에 대한 회신 없음 = 지난 HEAD 의 GO 는 근거 아님) / LINK(회신이 요청 원문 @blob 에 안 묶임)."""
+    → (판정, 근거 경로). 판정 = GO·COND_GO(머지 근거 가능) / HOLD / AMBIGUOUS(판정이 섞이거나 회신끼리 어긋남 — 사람 확인)
+    / NONE(그 버전에 대한 회신 없음 = 지난 HEAD 의 GO 는 근거 아님) / LINK(회신이 요청 원문 @blob 에 안 묶임).
+    회신이 여럿이면 파일 이름 순서로 고르지 않는다: 모두 같을 때만 그 값, 하나라도 다르면 AMBIGUOUS(P0-B 01·02·03·18)."""
     known, _ = known_from(folder)
     want = f"{key}@{sha}"
     reqs = {i: k for i, k in known.items() if k.get("from") == "claude" and want in k.get("targets", ())}
-    best = ("NONE", "")
+    seen = []                                              # (판정, 경로)
     for f in sorted((Path(folder) / "reports").glob("*-gpt-*.md")):
-        data = f.read_bytes()
-        text = data.decode("utf-8", "replace")
-        m = parse(text) or {}
+        rel = f"reports/{f.name}"
+        if not PATH_RE["gpt"].match(rel):
+            continue
+        text = f.read_bytes().decode("utf-8", "replace")
+        m = parse(text)
+        if m is None:                                      # 머리말이 깨졌거나 둘(지난 회신 인용) — 이 대상을 말하면 못 읽는 회신으로 센다(04d)
+            if want in text or any(i in text for i in reqs):
+                seen.append(("AMBIGUOUS", rel))
+            continue
         rt = m.get("reply_to", "")
         own = [t.strip() for t in m.get("targets", "").split(",") if t.strip()]
-        if m.get("from") != "gpt" or (rt not in reqs and want not in own):
+        parent = known.get(rt) if rt else None
+        same_key = parent and parent.get("from") == "claude" and any(_tkey(t) == key for t in parent.get("targets", ()))
+        if m.get("from") != "gpt" or not (rt in reqs or (want in own and same_key)):
+            continue                                       # 직접 targets 도 같은 대상을 건 알려진 Claude 요청에 묶여야 함(GPT r1 지적 2)
+        if (m.get("schema") != "hq.bridge.v1" or m.get("to") != "claude" or m.get("kind") not in ("reply", "review", "result")
+                or m.get("sender_identity") != "unverified" or m.get("authority") != "ai_recommendation"):
+            seen.append(("AMBIGUOUS", rel))                # 필수 머리말이 빠지거나 다르면 근거 못 됨 — 사람 확인(지적 3)
             continue
-        rel = f"reports/{f.name}"
-        if want in own:                                    # GPT 가 그 버전을 자기 targets 에 직접 적음 = 그 버전을 본 회신
-            n = len(own)
-        else:
-            pin = PIN_RE.search(m.get("reply_to_ref", ""))
-            if not pin or pin.group(1) != reqs[rt].get("blob"):
-                best = ("LINK", rel)
-                continue
-            n = len(reqs[rt].get("targets", ()))
+        pin = PIN_RE.search(m.get("reply_to_ref", ""))
+        if (pin and pin.group(1) != parent.get("blob")) or (not pin and want not in own):
+            seen.append(("LINK", rel))                     # 핀이 있으면 맞아야 하고, 없으면 그 버전을 자기 targets 에 적은 회신만
+            continue
+        head = parent.get("head")
+        if head and head not in (sha,) and rt in reqs:     # 요청 head: 가 targets 의 sha 와 다르면 무엇을 봤는지 모름
+            seen.append(("LINK", rel))
+            continue
+        n = len(own) if want in own else len(parent.get("targets", ()))
+        hv = _header_verdict(m, key, want)
+        if hv is not None:                                 # #509 머리말이 있으면 그것만 근거, 본문 낱말은 안 봄
+            seen.append((hv, rel))
+            continue
         vs = _verdict(text)
-        if n > 1 and len(vs) > 1:
-            best = ("AMBIGUOUS", rel)
-        elif vs == {"GO"} or vs == {"COND_GO"}:
-            best = (vs.pop(), rel)
-        elif not vs:
-            best = ("AMBIGUOUS", rel)                      # 그 버전을 본 회신은 있는데 판정 낱말을 못 읽음 — 사람 확인
+        if n > 1 or len(vs) != 1 or "NEG" in vs:
+            v = "HOLD" if vs & {"HOLD", "NO_GO", "STALE_HEAD"} and n == 1 else "AMBIGUOUS"
         else:
-            best = ("HOLD" if "HOLD" in vs or "NO_GO" in vs or "STALE_HEAD" in vs else "AMBIGUOUS", rel)
-    return best
+            v = next(iter(vs))
+        seen.append((v, rel))
+    if not seen:
+        return ("NONE", "")
+    vals = {v for v, _ in seen}
+    if len(vals) == 1:
+        return (seen[0][0], ", ".join(p for _, p in seen))
+    if not vals & {"GO", "COND_GO"} and "HOLD" in vals:      # 근거 될 GO 가 하나도 없으면 막는 쪽
+        return ("HOLD", ", ".join(p for v, p in seen if v == "HOLD"))
+    return ("AMBIGUOUS", ", ".join(p for _, p in seen))  # 명시적 대체 관계 없이 어긋남 → 순서로 고르지 않음
 
 
 def _tkey(t):
@@ -343,7 +397,7 @@ def known_from(folder):
         if i in out:
             dup.add(i)
         out[i] = {"from": m.get("from"), "to": m.get("to"), "blob": blob_sha(data), "path": f"reports/{f.name}",
-                  "kind": m.get("kind"), "round": m.get("round", ""),
+                  "kind": m.get("kind"), "round": m.get("round", ""), "head": m.get("head", ""),
                   "targets": [t.strip() for t in m.get("targets", "").split(",") if t.strip()]}
     for i in dup:
         out.pop(i, None)
@@ -519,7 +573,7 @@ def main(argv=None):
         x.add_argument("--path", required=True)
         x.add_argument("--only-id", default=None, help="시범: 이 id 하나만 처리")
     sub.add_parser("pending").add_argument("folder")
-    r_ = sub.add_parser("reviewed", help="머지 직전: 이 대상의 이 버전에 대한 GPT 판정(GO·COND_GO 만 종료 코드 0)")
+    r_ = sub.add_parser("reviewed", help="머지 직전: 이 대상의 이 버전에 대한 GPT 판정(GO 만 0, COND_GO 는 2, 그 밖 1)")
     r_.add_argument("folder")
     r_.add_argument("target", help="저장소#PR 또는 저장소:경로")
     r_.add_argument("sha", help="머지할 버전 40자")
@@ -530,7 +584,7 @@ def main(argv=None):
             return 1
         v, ev = reviewed(a.folder, a.target, a.sha)
         print(json.dumps({"verdict": v, "evidence": ev}, ensure_ascii=False))
-        return 0 if v in ("GO", "COND_GO") else 1
+        return 0 if v == "GO" else 2 if v == "COND_GO" else 1  # COND_GO 는 조건 확인 전엔 통과 아님(지적 5) — 호출자가 2 를 따로 처리
     if a.cmd == "pending":
         r = pending_from(a.folder, datetime.now(timezone.utc))
         if r is None:
