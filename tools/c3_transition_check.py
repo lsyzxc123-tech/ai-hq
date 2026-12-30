@@ -16,6 +16,8 @@
 ② 준비 폴더에서 `--stage staged` ③ `c3_runner.py backup-set --out <증거>/boundary` ④ 새 실행기 작업 3건 이상 뒤 `backup-set --out <증거>/post`
 ⑤ 그 뒤에 `--stage new --expected-runner <커밋>`(유닛 상태 수집 시각이 뒤 세트보다 늦어야 함·index.json) ⑥ E4CHK 사실·결과 5종을 e4/ 에 넣음.
 
+수집이 중간에 실패하면 이미 쓴 파일 때문에 재실행이 '이미 있음'으로 거절된다(증거 삭제 금지) → **새 폴더 이름으로 다시** 받는다.
+
 증거 폴더 (설계 7절):
   index.json            {"epoch": <경계 세트 B 의 set_sha256>, "expected_runner": <40hex>}
   old/unit.show  old/pgrep.txt  old/code.sha256  old/count_deep.json  old/stop_state.json
@@ -93,6 +95,21 @@ def _ts(s):
     if not m:
         return None
     return int(datetime.datetime(*map(int, m.groups()), tzinfo=datetime.timezone.utc).timestamp())
+
+
+def _is_date(v):
+    """YYYY-MM-DD 모양의 실제 날짜 문자열만(글자 비교로 'None' 같은 값이 통과하지 않게)."""
+    if not isinstance(v, str) or not re.fullmatch(r"\d{4}-\d\d-\d\d", v):
+        return False
+    try:
+        datetime.date.fromisoformat(v)
+    except ValueError:
+        return False
+    return True
+
+
+def _pos_int(v):
+    return isinstance(v, str) and v.isdigit() and int(v) > 0
 
 
 def _need_ts(kv, key, why, unknown, label):
@@ -380,7 +397,9 @@ def check(phase, evidence_dir, expected, repo=None, key_path=None, today=None, e
     approval = _json(ev / "approval" / "shadow.json")
     if approval is None:
         why.append("missing:approval")
-    elif not str(approval.get("until", "")) >= today:
+    elif not _is_date(approval.get("until")):
+        why.append("missing:approval_until")
+    elif str(approval["until"]) < today:
         why.append("approval_expired")
 
     if old_unit is not None and "SubState" not in old_unit:
@@ -405,6 +424,9 @@ def check(phase, evidence_dir, expected, repo=None, key_path=None, today=None, e
         deep = _json(ev / "old" / "count_deep.json")
         if deep is None:
             why.append("missing:old_count_deep")
+        elif not isinstance(deep.get("deep"), dict) or not isinstance(deep["deep"].get("checked_tasks"), int) \
+                or not isinstance(deep["deep"].get("mismatches"), list):
+            why.append("missing:old_count_deep")                 # 심층 없이 돌린 개수 점검은 증거가 아님
         else:
             mism = (deep.get("deep") or {}).get("mismatches", [])
             res["deep_reconciliation"] = {"verdict": deep.get("verdict"), "mismatches": len(mism), "checked_tasks": (deep.get("deep") or {}).get("checked_tasks")}
@@ -418,6 +440,8 @@ def check(phase, evidence_dir, expected, repo=None, key_path=None, today=None, e
         ss = _json(ev / "old" / "stop_state.json")
         if ss is None:
             why.append("missing:stop_state")
+        elif not {"kill", "halted", "frozen"} <= set(ss):
+            why.append("missing:stop_state")
         elif ss.get("kill") is not False or ss.get("halted") is not None or ss.get("frozen") != []:
             why.append("kill_state_not_clear")
         old_e4 = sorted(p.name for p in (ev / "e4").glob("e-*-e4.json")) if (ev / "e4").is_dir() else []
@@ -429,7 +453,7 @@ def check(phase, evidence_dir, expected, repo=None, key_path=None, today=None, e
         if why:
             return finish("PRECHECK_PENDING", "없는 증거(missing:*)를 모아서 다시 실행")
         stopped = bool(old_unit is not None and old_unit.get("ActiveState") in ("inactive", "failed")
-                       and old_unit.get("MainPID") in ("0", "")
+                       and old_unit.get("MainPID") == "0" and old_unit.get("SubState") in ("dead", "failed")
                        and (ev / "old" / "pgrep.txt").is_file() and not (ev / "old" / "pgrep.txt").read_text(encoding="utf-8").strip())
         if not stopped:
             why.append("old_runner_not_stopped")
@@ -470,13 +494,16 @@ def check(phase, evidence_dir, expected, repo=None, key_path=None, today=None, e
         why.append("missing:index")
     elif index.get("epoch") != b["set_sha"]:
         why.append("evidence_from_previous_epoch")
+    elif index.get("expected_runner") != expected:
+        why.append("evidence_from_previous_epoch")
     # 옛 실행기 정지 증거는 교체 뒤에도 필수(옛 실행기는 잠금을 안 쥐어서 살아 있으면 그 줄이 새 작업으로 세짐)
     pg = ev / "old" / "pgrep.txt"
     if old_unit is None:
         why.append("missing:old_unit")
     if not pg.is_file():
         why.append("missing:old_pgrep")
-    if (old_unit is not None and not (old_unit.get("ActiveState") in ("inactive", "failed") and old_unit.get("MainPID") in ("0", ""))) \
+    if (old_unit is not None and not (old_unit.get("ActiveState") in ("inactive", "failed") and old_unit.get("MainPID") == "0"
+                                      and old_unit.get("SubState") in ("dead", "failed"))) \
             or (pg.is_file() and pg.read_text(encoding="utf-8").strip()):
         why.append("old_runner_not_stopped")
     nu = _kv(ev / "new" / "unit.show")
@@ -495,7 +522,7 @@ def check(phase, evidence_dir, expected, repo=None, key_path=None, today=None, e
         why.append("missing:new_activation_time")
     if nu is not None and "SubState" not in nu:
         why.append("missing:new_substate")
-    active = bool(nu and nu.get("ActiveState") == "active" and nu.get("SubState") == "running" and nu.get("MainPID") not in (None, "", "0"))
+    active = bool(nu and nu.get("ActiveState") == "active" and nu.get("SubState") == "running" and _pos_int(nu.get("MainPID")))
     if nu is not None and not active:
         why.append("new_runner_not_active")
     if nu is not None:
@@ -550,8 +577,12 @@ def check(phase, evidence_dir, expected, repo=None, key_path=None, today=None, e
     heads = ev / "new" / "heads.ls"
     if not heads.is_file():
         why.append("missing:new_heads")
-    elif "kill-carry.json" in heads.read_text(encoding="utf-8"):
-        why.append("kill_carry_pending")
+    else:
+        names = set(heads.read_text(encoding="utf-8").split())
+        if not {"finance.head", "memory.head", "queue.anchor"} <= names:
+            why.append("missing:new_heads")                     # 빈·잘린 목록을 '킬 표식 없음'으로 읽지 않음
+        elif "kill-carry.json" in names:
+            why.append("kill_carry_pending")
 
     post = _set(ev / "post") if (ev / "post").is_dir() else None
     new_jobs = []
@@ -719,6 +750,8 @@ def collect_pgrep(run=_run, own_pid=None):
     import os
     own = str(own_pid or os.getpid())
     code, out = run(["pgrep", "-af", "tools/c3_runner[.]py"])      # [.] 로 이 명령 자신은 안 걸림
+    if code not in (0, 1):                                          # 0 = 있음, 1 = 없음. 그 밖은 오류라 '없음' 증거가 아님
+        raise SystemExit("pgrep 오류(종료 %s) — 증거로 쓰지 않음" % code)
     return "".join(l + "\n" for l in out.splitlines() if l.strip() and l.split()[0] != own and "c3_transition_check" not in l)
 
 
@@ -749,7 +782,9 @@ def collect_stage(stage, out, root="/", code_dir="/opt/hq/ai-hq", unit=None, exp
         put("new/unit.show", collect_unit(unit, run, now))
         put("new/code.sha256", collect_code(code_dir, run))
         heads = Path(root) / c3_facts.HEADS
-        put("new/heads.ls", "".join(n + "\n" for n in sorted(x.name for x in heads.iterdir())) if heads.is_dir() else "")
+        if not heads.is_dir():
+            raise SystemExit("머리 폴더 없음(--root 확인): %s" % heads)
+        put("new/heads.ls", "".join(n + "\n" for n in sorted(x.name for x in heads.iterdir())))
         meta = _json(out / "boundary" / "META.json")
         if meta and expected and not (out / "index.json").exists():
             put("index.json", json.dumps({"epoch": meta.get("set_sha256"), "expected_runner": expected}, sort_keys=True))

@@ -357,7 +357,7 @@ class Table(Fix):
 
     def test_16_kill_carry_marker_blocks(self):
         self.build()
-        (self.ev / "new" / "heads.ls").write_text("finance.head\nkill-carry.json\n", encoding="utf-8")
+        (self.ev / "new" / "heads.ls").write_text("finance.head\nmemory.head\nqueue.anchor\nkill-carry.json\n", encoding="utf-8")
         res, _ = self.post()
         self.assertEqual(res["phase"], "BLOCKED")
         self.assertIn("kill_carry_pending", res["blocking_reasons"])
@@ -717,6 +717,33 @@ class Omission(Fix):
         self.assertNotIn(res["phase"], GOOD)
         self.assertIn("missing:boundary_created_at", res["blocking_reasons"])
 
+    def test_r3_c1_approval_until_not_a_date(self):
+        self.build()
+        for bad in (None, "None", "내일", "2026-13-40"):
+            (self.ev / "approval" / "shadow.json").write_text(json.dumps({"until": bad}), encoding="utf-8")
+            self.assertNotIn(self.post()[0]["phase"], GOOD, bad)
+
+    def test_r3_c2_count_check_without_deep_is_not_evidence(self):
+        self.build()
+        p = self.ev / "old" / "count_deep.json"; j = json.loads(p.read_text(encoding="utf-8")); j.pop("deep", None)
+        p.write_text(json.dumps(j), encoding="utf-8")
+        res, _ = self.pre()
+        self.assertNotEqual(res["phase"], "STOP_CONFIRMED")
+        self.assertIn("missing:old_count_deep", res["blocking_reasons"])
+
+    def test_r3_c4_empty_heads_listing(self):
+        self.build()
+        (self.ev / "new" / "heads.ls").write_text("", encoding="utf-8")
+        res, _ = self.post()
+        self.assertNotIn(res["phase"], GOOD)
+        self.assertIn("missing:new_heads", res["blocking_reasons"])
+
+    def test_r3_c5_main_pid_not_a_number(self):
+        self.build()
+        p = self.ev / "new" / "unit.show"
+        p.write_text(p.read_text(encoding="utf-8").replace("MainPID=4242", "MainPID=n/a"), encoding="utf-8")
+        self.assertNotIn(self.post()[0]["phase"], GOOD)
+
     def test_binding_note_is_always_in_the_output(self):
         self.build()
         res, _ = self.post()
@@ -764,6 +791,13 @@ class Collect(Fix):
                 return 0, ""
             raise AssertionError("허용 안 된 외부 명령: %r" % argv)
         return run
+
+    def test_c6_pgrep_error_is_not_evidence_and_missing_heads_dir_refused(self):
+        with self.assertRaises(SystemExit):
+            X.collect_pgrep(lambda argv, env_extra=None: (2, ""))
+        self.assertEqual(X.collect_pgrep(lambda argv, env_extra=None: (1, "")), "")
+        with self.assertRaises(SystemExit):
+            X.collect_stage("new", self.tmp / "o2", root=self.tmp / "nothing", code_dir=self.tmp, run=self.fake_run([]))
 
     def test_unit_output_is_parseable_by_the_checker(self):
         out = X.collect_unit("hq-c3-runner.service", self.fake_run([]), now=lambda: "Wed 2026-12-30 10:05:00 UTC")
@@ -971,7 +1005,7 @@ class Rehearsal(Fix):
     def test_killswitch_marker_means_no_old_runner_start(self):
         """F6(다) 규칙을 지킨 경우: 표식이 있으면 도구가 차단 → 옛 실행기를 켜지 않으니 작업 0건. 어긴 경우(작업이 나감)는 repro/repK 의 MEASURED 기록 참조, 여기서 재현 안 함(NOT_RUN)."""
         self.build()
-        (self.ev / "new" / "heads.ls").write_text("kill-carry.json\n", encoding="utf-8")
+        (self.ev / "new" / "heads.ls").write_text("finance.head\nmemory.head\nqueue.anchor\nkill-carry.json\n", encoding="utf-8")
         res, _ = self.post()
         self.assertIn("kill_carry_pending", res["blocking_reasons"])
         self.assertEqual(res["phase"], "BLOCKED")
