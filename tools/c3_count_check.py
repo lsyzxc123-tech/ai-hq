@@ -79,10 +79,16 @@ def _iso_s(x):
 
 
 def deep_reconcile(rows, c, store_paths):
+    """(어긋난 항목, 대조한 작업 수). 사람이 settle 로 닫은 건은 deep_reconcile_full 의 closed_by_person 으로 따로 본다."""
+    bad, checked, _closed = deep_reconcile_full(rows, c, store_paths)
+    return bad, checked
+
+
+def deep_reconcile_full(rows, c, store_paths):
     """개수가 아니라 '같은 작업이 같은 모양으로 남았는지'를 작업(task)마다 대조한다. 읽기 전용(서명·사슬 검증은 안 함).
     원장(작업·시도 ID·상태·시각) ↔ Hub 큐(작업 상태·결과·시도 번호·이벤트·정산 감사) ↔ 장부 저장(ref·금액·시각) ↔ 교훈 저장(증거 ref).
     돌려주는 것: 어긋난 항목 목록(비어 있으면 일치)과 대조한 작업 수."""
-    bad = []
+    bad, closed = [], []
     led = {}
     for x in rows:
         if x.get("kind") == "실행":
@@ -134,7 +140,10 @@ def deep_reconcile(rows, c, store_paths):
         done = "COMPLETED" in states
         if not done:
             if j["state"] == "succeeded":
-                bad.append("%s: Hub 는 succeeded 인데 원장에 COMPLETED 없음(settle 대상)" % task)
+                if "FAILED" in states:       # 이미 사람이 settle 로 닫음: 일은 Hub 에서 끝났으나 원장엔 FAILED 로 남은 알려진 잔여(재실행 없음)
+                    closed.append("%s: Hub 는 succeeded 인데 원장은 settle 로 FAILED 닫힘(사람이 닫음: 끝난 일이 실패로 기록됨, 다시 안 돎)" % task)
+                else:
+                    bad.append("%s: Hub 는 succeeded 인데 원장에 COMPLETED 없음(settle 대상)" % task)
             continue
         checked += 1
         jid = j["id"]
@@ -153,6 +162,13 @@ def deep_reconcile(rows, c, store_paths):
             bad.append("%s: 감사 정산(settle)이 %d건(1건이어야)" % (task, ops.count("settle")))
         claim = next((x for x in a if x["op"] == "claim"), None)
         settle = next((x for x in a if x["op"] == "settle"), None)
+        # N3(시간선 섞기): 같은 백업에서 갈라진 두 기록을 손으로 섞으면 개수·ID 는 맞는다 → 시각 순서로 잡는다
+        comp = next((r for r in rs if r.get("state") == "COMPLETED"), None)
+        comp_s = _iso_s((comp or {}).get("at"))
+        if run_at is not None and claim is not None and not (run_at - 2 <= claim["at"] / 1000 <= run_at + 35):
+            bad.append("%s: 원장 시작(RUNNING)과 Hub 청구 시각이 35초 넘게 어긋남(다른 시간선 섞임 의심)" % task)
+        if comp_s is not None and settle is not None and comp_s < settle["at"] / 1000 - 2:
+            bad.append("%s: 원장 COMPLETED 가 Hub 정산보다 2초 넘게 앞(다른 시간선 섞임 의심)" % task)
         if claim is not None and settle is not None and settle["at"] < claim["at"]:
             bad.append("%s: 감사 시각 거꾸로(정산이 청구보다 앞)" % task)
         gen = None
@@ -188,7 +204,7 @@ def deep_reconcile(rows, c, store_paths):
     for key, j in jobs.items():
         if j["state"] not in ("queued", "authorized") and key not in led:
             bad.append("%s: Hub 큐에서 시작됐는데 원장에 없음" % key)
-    return bad, checked
+    return bad, checked, closed
 
 
 def collect(root="/", deep=False):
@@ -225,8 +241,9 @@ def collect(root="/", deep=False):
                 ops = {x[0]: x[1] for x in c.execute("SELECT op, count(*) FROM audit GROUP BY op")}
                 halted = c.execute("SELECT halted FROM clock_guard WHERE id=1").fetchone()
                 if deep:
-                    out["deep"] = dict(zip(("mismatches", "checked_tasks"), deep_reconcile(rows, c, stores)))
+                    out["deep"] = dict(zip(("mismatches", "checked_tasks", "closed_by_person"), deep_reconcile_full(rows, c, stores)))
                 out["queue"].update({"jobs_by_state": by, "started": started, "orphan_pre_start": by.get("queued", 0) + by.get("authorized", 0),
+                                     "orphan_ids": [x[0] for x in c.execute("SELECT request_key FROM jobs WHERE state IN ('queued','authorized') ORDER BY id LIMIT 20")],
                                      "audit_ops": ops, "clock_halted": (halted[0] if halted else None)})
             finally:
                 if c is not None:
@@ -296,6 +313,10 @@ def main(argv=None):
             print("심층 대조(작업 %d건): %s" % (d["checked_tasks"], "일치" if not d["mismatches"] else "어긋남 %d건" % len(d["mismatches"])))
             for m in d["mismatches"][:20]:
                 print("  - %s" % m)
+            for m in d.get("closed_by_person", [])[:20]:
+                print("  - [사람이 닫음, 어긋남 아님] %s" % m)
+        if Q.get("orphan_ids"):
+            print("  시작 전 고아 작업(Hub 에 queued): %s" % ", ".join(Q["orphan_ids"]))
         print("이 점검은 쓰기 0. 큐 감사 사슬·저장 서명·승인은 실행기가 시작 때 따로 확인함.")
     if o["verdict"] == "OK" and o.get("deep", {}).get("mismatches"):
         return 1                      # 개수는 맞지만 작업별 대조가 어긋남(실행기는 멈추지 않지만 사람이 봐야 함)
