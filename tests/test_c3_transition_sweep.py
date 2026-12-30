@@ -16,7 +16,7 @@ X = TT.X
 
 # (정규식 — "<파일> :: <변형>" 에 맞춤, 이유). 교체 뒤(post) 판정에 안 쓰이는 칸
 ALLOW_POST = [
-    (r"^(boundary|post)/(COUNTS|META)\.json", "세트 메타: 점검기가 세트 파일에서 개수·해시를 다시 셈(META 의 counts·files·verify 는 읽지 않음)"),
+    (r"^(boundary|post)/(COUNTS\.json|META\.json :: 키 (counts|files|verify) )", "세트 메타: 점검기가 세트 파일에서 개수·해시를 다시 셈(META 의 counts·files·verify 는 읽지 않음, created_at·set_sha256 은 검사됨)"),
     (r"^old/(code\.sha256|count_deep\.json|stop_state\.json)", "교체 전 점검 전용(교체 뒤 판정에 안 씀)"),
     (r"^staged/", "교체 전 점검 전용"),
     (r"^old/pgrep\.txt :: 빈 파일", "기준 파일이 이미 빈 파일"),
@@ -26,7 +26,7 @@ ALLOW_POST = [
 ALLOW_PRE = [
     (r"^(e4/|signed\.jsonl|post/|new/)", "교체 뒤 전용"),
     (r"^index\.json", "교체 뒤 전용"),
-    (r"^boundary/(COUNTS|META)\.json", "세트 메타: 세트 파일에서 다시 셈"),
+    (r"^boundary/(COUNTS\.json|META\.json :: 키 (counts|files|verify) )", "세트 메타: 세트 파일에서 다시 셈"),
     (r"^old/count_deep\.json :: 키 (root|unreadable|queue|stores|limit|margins|why) ", "심층 결과의 설명 칸(판정은 verdict·deep·ledger·anchor_present)"),
     (r"^old/pgrep\.txt :: 빈 파일", "기준 파일이 이미 빈 파일"),
     (r"^old/unit\.show :: .*\[(ExecMainStatus|DropInPaths|ActiveEnterTimestamp)", "교체 전엔 정지 시각만 씀"),
