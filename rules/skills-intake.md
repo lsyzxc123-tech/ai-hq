@@ -56,3 +56,30 @@ Agent Skills(addyosmani, MIT)·Context7·21st.dev MCP·Strix 를 읽기만 하�
 1. **공식 문서 근거 먼저**: 외부 도구·API·규칙을 정할 때 공식 문서를 읽고 출처를 적은 뒤 결정. 기억으로 쓰지 않는다 (source-driven).
 2. **새 맥락 반박 검토**: 판단이 큰 결정은 만든 쪽이 아닌 다른 세션이 "깨 보려고" 한 번 본다. 기존 GPT 독립 검토·위 F-1과 같은 뜻이며 B/C등급은 자체 세션으로 갈음 (doubt-driven).
 3. **디버깅 5단계**: 재현 → 좁히기 → 줄이기 → 수정 → 재발 방지 시험. 같은 오류 3번이면 명령 반복 대신 가설을 바꾸거나 막힌 점을 보고 (debugging-and-error-recovery).
+
+## H. 월별 신규 저장소 별 상위 10 분석 (12-30, 설치 없음)
+2026-01~12 각 달에 만들어진 저장소 중 별 상위 10(120칸)을 훑었다. 별은 '그 달 받은 별'이 아니라 12-30 누적이라 추정이고(월별 정확값은 네트워크 제한으로 못 구함), 표는 project-files `github-stars-1230/월별_상위10_2026.md`. 이미 판정한 것(humanizer·caveman·RTK·last30days·hallmark·BugHunter·free gateway 계열 등)은 다시 검토하지 않았다. 외부 코드는 읽기만 했고 설치·실행 0, 비용 $0.
+
+**수용(일부) H1. 작게 고치기** (andrej-karpathy-skills·ponytail 아이디어. 라이선스 확정이 안 돼 문장은 안 옮기고 다시 썼다)
+1. **시킨 것만 고친다.** 요청과 상관없는 정리·이름 바꾸기·기능 추가를 하지 않는다. 눈에 띈 다른 문제는 고치지 말고 보고에 한 줄. 내 변경 때문에 안 쓰게 된 것(import·함수)만 같이 치운다. 남의 변경·동결 파일을 건드리지 않는 기존 규칙과 같은 뜻.
+2. **단순한 쪽.** 요청에 없는 설정값·한 번 쓰는 추상화·일어날 수 없는 경우 처리를 넣지 않는다. 같은 일이 더 짧게 되면 짧은 쪽.
+3. **기존 문체·구조에 맞춘다.** 내 취향으로 바꾸지 않는다.
+4. **여러 단계 일은 시작 전에 단계마다 확인 방법(시험·명령) 한 줄.** 해석이 둘이면 조용히 고르지 않고 고른 쪽을 보고에 적는다(기존 '가장 그럴듯한 해석으로 시작'과 같음).
+- 한두 줄 고치는 사소한 일은 생략. 새 승인 단계 없음.
+
+**겹쳐서 새로 안 쓴 것**: mattpocock/skills(grill-me·handoff 이미 A·B, diagnosing-bugs·research는 G, pr 본문은 official H), google EGM(G 2), i-have-adhd(C), codegraph·graphify(devmap #237), unslop·taste-skill·diagram-design(E).
+**보류**: context-mode·headroom(토큰 압축 훅·프록시, RTK 와 같은 사유), 영상 도구(OpenMontage·lemo-opuscar·video-shotcraft, PTA 는 자체 엔진이라 새 의존성=승인 대상), daily_stock_analysis(증권사 평가 동결 01-06까지).
+**버림**: 무료 게이트웨이·구독 풀링·로그인 세션 내보내기류(free-claude-code·OmniRoute·freellmapi·magpie·codex-auth-helper: 약관·비밀값 위험), 탈옥·공격 도구(jailbreaks·reverse-skill·rea), 남의 영상 복제(hypit), AI 워터마크 제거(watermarks-remover, PTA 규칙 위반).
+**별 부풀림 의심 표시**: 포크/별 2% 미만+별 1만↑ 1곳(experiential), 포크/별 40% 초과 4곳(claw-code·daily_stock_analysis·awesome-dsh-plugin·HGhub), 만든 지 2주 만에 51만 별인 rea 는 수동 표시. 인기 순위는 근거로 쓰지 않는다.
+
+**승인 후보 H3. 위험 명령 차단 훅** (gstack 아이디어): Bash 실행 전에 `rm -rf`·강제 푸시·디스크 쓰기 같은 파괴 명령을 걸러 확인을 요구하는 훅. 훅은 설정·권한 변경이라 대표 승인 전에는 만들지 않는다. 효과 수치(재생 시험 254,322건 중 930/948 차단)는 원저자 자기 보고로 미검증. A1 서버 이전 뒤 실서버 작업이 늘 때 다시 올린다.
+
+## I. 부서별 스킬 후보 (12-30)
+| 부서 | 고른 것 | 판정 |
+|---|---|---|
+| 본사 | H1 작게 고치기 | 수용(규칙으로 반영, 초안 SKILL.md 는 project-files) |
+| 증권사·차트·실적·스윙 | 없음 | 분석 검수 F 이미 수용, 평가 동결 중 |
+| OCI·A1 서버 | H3 위험 명령 차단 훅 | 승인 후보 |
+| 유튜브 PTA | 없음 | 영상 도구 보류 유지, 새 근거 없음 |
+| 블로그 | marketingskills(SEO·카피, MIT) | 보류: 게시·수익화 승인 전, 읽지는 않음(설명만 확인) |
+| 모멘텀·신사업·공고브리프 | 해당 없음 | 중지·격리·종료 |

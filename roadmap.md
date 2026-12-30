@@ -776,6 +776,7 @@
 - [x] 화면 정리·PR 한 줄 설명 (PR #2, 11-29)
 - [x] 깃허브 월간 트렌딩 10개 분석 (12-08): 수용 1(cloudflare security-audit-skill 감사 규칙 → `rules/skills-intake.md` F)·버림 5·보류 3, 설치 없음
 - [x] Claude Code 도구 4개 검토 (12-15): 수용 1(Agent Skills 아이디어 3줄 → `rules/skills-intake.md` G)·보류 2(Context7·Strix)·버림 1(21st.dev), 설치 없음
+- [x] 깃허브 월별 신규 저장소 별 상위 10 분석·부서별 스킬 후보 (12-30): 수용 1(작게 고치기 → `rules/skills-intake.md` H1)·승인 후보 1(위험 명령 차단 훅 H3)·겹침·보류·버림 다수, 설치 없음. 별은 누적 추정(월별 정확값 못 구함)
 - [x] 외부 도구 5개 분석 (12-03): Playwright 수용(시험용 라이브러리만), Impeccable 규칙만 수용, HyperFrames 보류, Claudex·last30days 버림(OpenAI 의존)
 - [x] 대시보드 화면 시험(Playwright, 공개 저장소 Actions, 폰·PC 잠금 화면, SHA·러너 고정) @ai-hq-dashboard#1
 - [x] 토큰 만료 알림·날짜별 예약 승인 (PR #4, 11-30)
