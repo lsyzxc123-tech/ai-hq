@@ -13,9 +13,9 @@ sys.path.insert(0, str(HQ))
 import rehearsal as r  # noqa: E402
 from hq_core.queue import Queue  # noqa: E402
 
-# 목록 스크립트 출력(2026-12-26, 각 저장소 main)의 예약 워크플로 종류. 이름만 쓴다(값 0).
+# 목록 스크립트 출력(2026-12-30, 각 저장소 main)의 예약 워크플로 종류. 12-29 hq-a1-watch(#488) 추가로 21개. 이름만 쓴다(값 0).
 KINDS = ["swing/screener", "chart/watchdog", "earnings/watchdog", "swing/watchdog", "chart/chart-ai", "earnings/daily",
-         "hq/precheck", "hq/watcher", "hq/dashboard", "hq/billing", "sec/core-pr-tests", "sec/daily-watchdog", "sec/telegram-report",
+         "hq/a1-watch", "hq/precheck", "hq/watcher", "hq/dashboard", "hq/billing", "sec/core-pr-tests", "sec/daily-watchdog", "sec/telegram-report",
          "sec/weekly-summary", "sec/evolve", "sec/improve", "sec/score", "pta/watchdog", "pta/tests-full", "pta/daily"]
 RUNNERS = ("github", "a1")
 
@@ -216,7 +216,7 @@ class G8Gap(Rig, unittest.TestCase):
 
 class InventoryMatchesKinds(unittest.TestCase):
     def test_kind_list_is_exactly_the_scheduled_workflows(self):
-        """KINDS 20개가 목록 스크립트가 센 예약 워크플로 20개와 같은 수(저장소가 준비된 환경에서만)."""
+        """KINDS 21개가 목록 스크립트가 센 예약 워크플로 21개와 같은 수(저장소가 준비된 환경에서만)."""
         base = HQ.parent
         if not all((base / n).exists() for n in ("ai-securities-engine", "price-tag-atlas-pipeline", "chart-ai-engine", "earnings-ai-engine", "swing-lab-engine")):
             self.skipTest("다른 저장소 복제본이 없음")
