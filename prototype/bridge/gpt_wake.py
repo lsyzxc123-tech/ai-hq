@@ -150,8 +150,8 @@ def scan(folder, now, added_at=_added_at, upper_at=None):
             continue
         m = bridge.parse(text)
         if GPT_NAME.match(f.name):
-            if m and m.get("from") == "gpt" and m.get("reply_to"):
-                replied.add(m["reply_to"])
+            if m and m.get("from") == "gpt" and m.get("reply_to") and m.get("kind") != "ack":
+                replied.add(m["reply_to"])  # 받았다는 ack 만으로는 회신 온 것이 아님(P0-B 16)
             t = added_at(folder, rel)
             if t is not None:
                 gpt_times.append(t)
