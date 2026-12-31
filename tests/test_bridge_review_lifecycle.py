@@ -55,7 +55,7 @@ class Box:
         return f"reports/{name}"
 
     def req(self, rid=RID, targets="o/r#1@" + A, name="2026-12-14-claude-req.md", **kw):
-        t = doc(id=rid, **{"from": "claude", "to": "gpt"}, kind="task", targets=targets, round="1",
+        t = doc(id=rid, **{"from": "claude", "to": "gpt"}, kind="task", category="review", targets=targets, round="1",
                 expires="2026-12-20T00:00+00:00", **kw) + "검토 부탁\n"
         self.put(name, t)
         return b.blob_sha(t.encode("utf-8"))
@@ -272,7 +272,7 @@ class GptR1Findings(T):
         rb = self.x.req()
         self.x.rep("2026-12-14-gpt-a.md", "판정: GO\n", rb, kind="review", targets="o/r#1@" + B)
         self.assertEqual(self.x.rv("o/r#1", B), "NONE")
-        self.assertEqual(self.x.rv("o/r#1", A), "GO")        # 요청이 건 원래 HEAD 의 판정은 그대로
+        self.assertEqual(self.x.rv("o/r#1", A), "AMBIGUOUS")  # (v4 K22) 회신이 다른 HEAD 를 봤다고 적었으면 원래 HEAD 의 판정도 사람 확인
 
     def test_unrelated_commit_with_valid_pin_not_counted(self):
         """(v3, GPT r2 지적 2 재현) 핀이 맞아도 요청이 안 건 임의 커밋을 자기 targets 에 적어 GO 를 만드는 우회."""
@@ -398,6 +398,90 @@ class WakeLinks(unittest.TestCase):
             self.assertNotIn("T-A", s["due"])
             if "expired_unreplied" in s:                          # #437 이 함께 있으면: 회신 온 요청은 만료 알림 대상 아님
                 self.assertNotIn("T-A", s["expired_unreplied"])
+
+
+class IndependentReviewV4(T):
+    """독립 검토(12-31) 반례: 통과가 아닌데 GO 로 읽히던 입력 — v4 에서 GO 가 아니어야 한다."""
+    NOT_GO = ("GO", "COND_GO")
+    REALFMT = "# GPT 독립 검토\n\n## 판정\n\n- #1 `%s`: **HOLD**\n\n## 검토 결과\n\n1. 결함이 남아 있습니다.\n" % A
+
+    def one(self, body, **kw):
+        x = Box()
+        self.addCleanup(x.close)
+        rb = x.req()
+        x.rep("2026-12-14-gpt-a.md", body, rb, **kw)
+        return x.rv()
+
+    def test_K2_body_words_not_verdict(self):
+        for body in (self.REALFMT + "\n참고로 1회차 결과: GO\n", "시험 결과: GO\n\n" + self.REALFMT, "CI 결과 GO\n\n" + self.REALFMT):
+            self.assertNotIn(self.one(body), self.NOT_GO, body)
+
+    def test_K3_go_with_condition_tail_not_go(self):
+        for body in ("판정: **GO** — 조건부(아래 2건 수정 후 머지)\n", "판정: GO - 단, 차단 1건 해소 전 머지 금지\n"):
+            self.assertNotIn(self.one(body), ("GO",), body)
+
+    def test_K4_header_go_body_hold(self):
+        self.assertNotIn(self.one("판정: **HOLD**\n", verdict="o/r#1=GO"), self.NOT_GO)
+
+    def test_K22_reply_targets_other_head(self):
+        self.assertNotIn(self.one("판정: **GO**\n", targets="o/r#1@" + B), self.NOT_GO)
+
+    def test_K23_body_cites_other_sha(self):
+        self.assertNotIn(self.one("판정: **GO**\n검토 커밋은 `%s` 이다.\n" % B), self.NOT_GO)
+
+    def test_K1b_unreadable_hold_mentioning_sha_blocks_go(self):
+        x = Box()
+        self.addCleanup(x.close)
+        rb = x.req()
+        x.put("2026-12-14-gpt-free.md", "# 검토\n\n판정 HOLD. 대상 %s\n" % A)
+        x.rep("2026-12-14-gpt-g.md", "판정: **GO**\n", rb)
+        self.assertNotIn(x.rv(), self.NOT_GO)
+
+    def test_K5b_duplicate_request_id_blocks_go(self):
+        x = Box()
+        self.addCleanup(x.close)
+        r1 = x.req(rid="F0-CLAUDE-TASK-20261214-01", name="2026-12-14-claude-req1.md")
+        r2 = x.req(rid="F0-CLAUDE-TASK-20261214-02", name="2026-12-14-claude-req2.md")
+        x.rep("2026-12-14-gpt-h.md", "판정: **HOLD**\n", r1, rid="F0-CLAUDE-TASK-20261214-01")
+        x.rep("2026-12-14-gpt-g.md", "판정: **GO**\n", r2, rid="F0-CLAUDE-TASK-20261214-02")
+        x.put("2026-12-15-gpt-dup.md", doc(id="F0-CLAUDE-TASK-20261214-01", kind="report") + "무관한 글\n")
+        self.assertNotIn(x.rv(), self.NOT_GO)
+
+    def test_K6a_gpt_named_file_cannot_be_request(self):
+        x = Box()
+        self.addCleanup(x.close)
+        t = doc(id="F0-CLAUDE-TASK-20261214-09", **{"from": "claude", "to": "gpt"}, kind="task", category="review",
+                targets="o/r#1@" + A, round="1", expires="2026-12-20T00:00+00:00") + "검토 부탁\n"
+        x.put("2026-12-14-gpt-fakereq.md", t)
+        x.rep("2026-12-14-gpt-g.md", "판정: **GO**\n", b.blob_sha(t.encode()), rid="F0-CLAUDE-TASK-20261214-09")
+        self.assertNotIn(x.rv(), self.NOT_GO)
+
+    def test_K6b_non_review_report_is_not_request(self):
+        x = Box()
+        self.addCleanup(x.close)
+        t = doc(id="F0-CLAUDE-REPORT-20261214-09", **{"from": "claude", "to": "gpt"}, kind="report", targets="o/r#1@" + A) + "작업 보고\n"
+        x.put("2026-12-14-claude-report.md", t)
+        x.rep("2026-12-14-gpt-g.md", "확인 결과: GO\n", b.blob_sha(t.encode()), rid="F0-CLAUDE-REPORT-20261214-09")
+        self.assertNotIn(x.rv(), self.NOT_GO)
+
+    def test_K7_misnamed_gpt_hold_blocks_go(self):
+        x = Box()
+        self.addCleanup(x.close)
+        rb = x.req()
+        x.put("2026-12-14-gpt-Hold_R1.md", doc(id="F0-GPT-REPLY-20261214-H1", kind="reply", reply_to=RID, reply_to_ref="x:reports/r.md@" + rb) + "판정: **HOLD**\n")
+        x.rep("2026-12-14-gpt-g.md", "판정: **GO**\n", rb)
+        self.assertNotIn(x.rv(), self.NOT_GO)
+
+    def test_K8_wrong_reply_to_hold_naming_target_blocks_go(self):
+        x = Box()
+        self.addCleanup(x.close)
+        rb = x.req()
+        x.rep("2026-12-14-gpt-h.md", "판정: **HOLD**\n대상 o/r#1@%s\n" % A, rb, rid="F0-CLAUDE-TASK-20261214-99")
+        x.rep("2026-12-14-gpt-g.md", "판정: **GO**\n", rb)
+        self.assertNotIn(x.rv(), self.NOT_GO)
+
+    def test_clean_go_still_go(self):
+        self.assertEqual(self.one("# 검토 결과: GO\n\n차단 사항 없음.\n"), "GO")
 
 
 if __name__ == "__main__":

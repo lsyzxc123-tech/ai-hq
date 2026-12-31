@@ -505,7 +505,7 @@ class F06RecordWarnings(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         (self.dir / "reports").mkdir()
         (self.dir / "reports_seen.jsonl").write_bytes(b"")
-        req = doc(id="F0-CLAUDE-TASK-20261214-01", **{"from": "claude", "to": "gpt"}, kind="task",
+        req = doc(id="F0-CLAUDE-TASK-20261214-01", **{"from": "claude", "to": "gpt"}, kind="task", category="review",
                   targets="o/r#1@" + HEAD, round="1", expires="2026-12-20T00:00+00:00")
         (self.dir / "reports/2026-12-14-claude-req.md").write_bytes(req.encode("utf-8"))
         self.rb = b.blob_sha(req.encode("utf-8"))
@@ -553,7 +553,7 @@ class F06RecordWarnings(unittest.TestCase):
         self.assertIn(b.reviewed(self.dir, "o/r#1", HEAD)[0], ("HOLD", "LINK"))  # 핀 틀린 GO 는 근거가 못 됨
 
     def test_reviewed_mixed_bundle_is_ambiguous(self):
-        req = doc(id="F0-CLAUDE-TASK-20261214-02", **{"from": "claude", "to": "gpt"}, kind="task",
+        req = doc(id="F0-CLAUDE-TASK-20261214-02", **{"from": "claude", "to": "gpt"}, kind="task", category="review",
                   targets=f"o/r#1@{HEAD}, o/r#2@{HEAD}", round="1", expires="2026-12-20T00:00+00:00")
         (self.dir / "reports/2026-12-14-claude-req2.md").write_bytes(req.encode("utf-8"))
         rb = b.blob_sha(req.encode("utf-8"))

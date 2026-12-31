@@ -279,8 +279,9 @@ def _record_warnings(m, frm, heads, known):
     return out
 
 
-VERDICT_RE = re.compile(r"(?:판정|결과|verdict)\s*[:：]?\s*\**\s*(CONDITIONAL[_ ]GO|COND[_ ]GO|NO[_ ]GO|STALE_HEAD|HOLD|GO)\b(?P<tail>[^\n]*)", re.I)
+VERDICT_RE = re.compile(r"^[ \t]*(?:#{1,6}|[-*]+)?[ \t]*\**[ \t]*(?:검토[ \t]*)?(?:판정|결과|verdict)[ \t]*[:：]?[ \t]*\**[ \t]*(CONDITIONAL[_ ]GO|COND[_ ]GO|NO[_ ]GO|STALE_HEAD|HOLD|GO)\b(?P<tail>[^\n]*)", re.I | re.M)  # 라벨은 줄 머리에서만(v4: '시험 결과: GO'·'CI 결과 GO' 가 판정으로 읽히던 것 차단)
 _TAIL_OK = re.compile(r"\s*(?:\*\*)?\s*[.。!]?\s*(?:[—–-]\s.*)?$")  # 판정 낱말 뒤엔 꾸밈표·마침표, 또는 ' — 설명' 만 허용
+_TAIL_COND = re.compile(r"조건|(?<![가-힣])단[,，: ]|전제|수정 후|해소 전|해소 뒤|금지|only after|unless|except", re.I)  # 'GO — 조건부…'·'GO - 단, … 금지' 는 GO 가 아님(v4). COND_GO 에는 적용 안 함
 _TAIL_NEG = re.compile(r"불가|아님|아니|금지|못|않|없|not|n't", re.I)
 HDR_VERDICT = {"GO": "GO", "COND": "COND_GO", "COND_GO": "COND_GO", "HOLD": "HOLD", "NEED_USER": "HOLD"}
 
@@ -302,7 +303,7 @@ def _verdict(text):
         v = m.group(1).upper().replace(" ", "_").replace("CONDITIONAL_GO", "COND_GO")
         tail = m.group("tail")
         head_tail = re.split(r"\s[—–-]\s", tail, maxsplit=1)[0]
-        if v in ("GO", "COND_GO") and (not _TAIL_OK.match(tail) or _TAIL_NEG.search(head_tail)):
+        if v in ("GO", "COND_GO") and (not _TAIL_OK.match(tail) or _TAIL_NEG.search(head_tail) or (v == "GO" and _TAIL_COND.search(tail))):
             v = "NEG"                                      # 'GO 불가'·'GO로 볼 수 없음'·'GO (범위 한정)' 처럼 뒤에 말이 붙으면 GO 로 안 읽음(P0-B 08)
         out.add(v)
     return out
@@ -321,29 +322,73 @@ def _header_verdict(m, key, want):
     return got[0] if len(got) == 1 else "AMBIGUOUS"
 
 
+SHA40_RE = re.compile(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])")
+_HOLD_WORD = re.compile(r"\bHOLD\b|NO[ _-]?GO|보류", re.I)
+
+
+def _body_lines(text):
+    """hq-bridge 머리말 뒤 본문에서 인용 줄(>)·코드블록을 뺀 줄들(지난 판정 인용은 근거 아님)."""
+    body = text.split("```", 2)[-1] if "```hq-bridge" in text else text
+    keep, fence = [], False
+    for line in body.splitlines():
+        if line.lstrip().startswith("```"):
+            fence = not fence
+            continue
+        if fence or line.lstrip().startswith(">"):
+            continue
+        keep.append(line)
+    return "\n".join(keep)
+
+
+def _review_request(k):
+    """검토 요청 자격(v4 D): Claude 가 gpt 에게, claude 이름 규칙 파일로, 검토(kind 또는 category=review) 요청일 때만."""
+    return (k.get("from") == "claude" and k.get("to") == "gpt" and bool(PATH_RE["claude"].match(k.get("path", "")))
+            and "review" in (k.get("kind"), k.get("category")))
+
+
+def _body_only(text):
+    """hq-bridge 머리말 블록을 뺀 본문(머리말 안의 targets 는 '그 sha 를 말한 회신'으로 세지 않음)."""
+    return re.sub(r"```hq-bridge.*?```", "", text, count=1, flags=re.S)
+
+
 def reviewed(folder, key, sha):
     """머지 직전 기계 검사: 대상 key(저장소#PR·저장소:경로)의 정확한 버전 sha 에 대한 GPT 회신 판정.
     → (판정, 근거 경로). 판정 = GO·COND_GO(머지 근거 가능) / HOLD / AMBIGUOUS(판정이 섞이거나 회신끼리 어긋남 — 사람 확인)
     / NONE(그 버전에 대한 회신 없음 = 지난 HEAD 의 GO 는 근거 아님) / LINK(회신이 요청 원문 @blob 에 안 묶임).
     회신이 여럿이면 파일 이름 순서로 고르지 않는다: 모두 같을 때만 그 값, 하나라도 다르면 AMBIGUOUS(P0-B 01·02·03·18)."""
-    known, _ = known_from(folder)
+    known, dup = known_from(folder)
     want = f"{key}@{sha}"
-    reqs = {i: k for i, k in known.items() if k.get("from") == "claude" and want in k.get("targets", ())}
+    reqs = {i: k for i, k in known.items() if _review_request(k) and want in k.get("targets", ())}
     seen = []                                              # (판정, 경로)
+    for f in sorted((Path(folder) / "reports").glob("*.md")):   # 중복 id 로 known 에서 빠진 요청이 이 대상을 걸었으면 그 회신을 확정 못 함(K5b)
+        mm = parse(f.read_bytes().decode("utf-8", "replace"))
+        if mm and mm.get("id") in dup and mm.get("from") == "claude" and want in [t.strip() for t in mm.get("targets", "").split(",")]:
+            seen.append(("AMBIGUOUS", f"reports/{f.name}"))
     for f in sorted((Path(folder) / "reports").glob("*-gpt-*.md")):
         rel = f"reports/{f.name}"
-        if not PATH_RE["gpt"].match(rel):
-            continue
         text = f.read_bytes().decode("utf-8", "replace")
+        body_t = _body_only(text)
+
+        def mentions():                                    # 세지 못한 gpt 파일이 이 버전·요청을 본문에서 말하는가(숨은 HOLD 방지, K1b·K7·K8)
+            return want in body_t or sha in body_t or any(i in body_t for i in reqs)
+        if not PATH_RE["gpt"].match(rel):
+            if not re.match(r"^reports/\d{4}-\d{2}-\d{2}-gpt-", rel):
+                continue                                   # claude-gpt-wake 같은 Claude 쪽 파일은 GPT 회신이 아님
+            m0 = parse(text)                               # 이름 규칙 밖 파일이라도 머리말이 이 요청에 답하면(reply_to) 못 센 회신(K7)
+            if mentions() or (m0 and m0.get("reply_to") in reqs):
+                seen.append(("AMBIGUOUS", rel))
+            continue
         m = parse(text)
-        if m is None:                                      # 머리말이 깨졌거나 둘(지난 회신 인용) — 이 대상을 말하면 못 읽는 회신으로 센다(04d)
-            if want in text or any(i in text for i in reqs):
+        if m is None:                                      # 머리말이 깨졌거나 없거나 둘(지난 회신 인용) — 이 대상을 말하면 못 읽는 회신으로 센다(04d)
+            if want in text or sha in text or any(i in text for i in reqs):
                 seen.append(("AMBIGUOUS", rel))
             continue
         rt = m.get("reply_to", "")
         own = [t.strip() for t in m.get("targets", "").split(",") if t.strip()]
         parent = known.get(rt) if rt else None
         if m.get("from") != "gpt" or rt not in reqs:
+            if mentions():
+                seen.append(("AMBIGUOUS", rel))
             continue                                       # 이 버전(key@sha)을 직접 targets 로 건 알려진 Claude 요청에 묶인 회신만(GPT r1·r2 지적 2: GPT 가 자기 targets 에 적은 새 HEAD 는 근거 아님 — 새 HEAD 는 새 요청으로)
         if (m.get("schema") != "hq.bridge.v1" or m.get("to") != "claude" or m.get("kind") not in ("reply", "review", "result")
                 or m.get("sender_identity") != "unverified" or m.get("authority") != "ai_recommendation"):
@@ -357,16 +402,22 @@ def reviewed(folder, key, sha):
         if head and head not in (sha,) and rt in reqs:     # 요청 head: 가 targets 의 sha 와 다르면 무엇을 봤는지 모름
             seen.append(("LINK", rel))
             continue
-        n = len(parent.get("targets", ()))
-        hv = _header_verdict(m, key, want)
-        if hv is not None:                                 # #509 머리말이 있으면 그것만 근거, 본문 낱말은 안 봄
-            seen.append((hv, rel))
+        cited = set(SHA40_RE.findall(_body_lines(body_t)))
+        if (own and want not in own) or (cited and sha not in cited):
+            seen.append(("AMBIGUOUS", rel))                # 회신이 다른 HEAD 를 봤다고 적음(K22·K23)
             continue
-        vs = _verdict(text)
-        if n > 1 or len(vs) != 1 or "NEG" in vs:
+        n = len(parent.get("targets", ()))
+        vs = _verdict(body_t)
+        bad = bool(vs & {"HOLD", "NO_GO", "STALE_HEAD", "NEG"})
+        hv = _header_verdict(m, key, want)
+        if hv is not None:                                 # #509 머리말이 있으면 우선, 본문 판정과 어긋나면 사람 확인(K4)
+            v = "AMBIGUOUS" if bad and hv in ("GO", "COND_GO") else hv
+        elif n > 1 or len(vs) != 1 or "NEG" in vs:
             v = "HOLD" if vs & {"HOLD", "NO_GO", "STALE_HEAD"} and n == 1 else "AMBIGUOUS"
         else:
             v = next(iter(vs))
+        if v in ("GO", "COND_GO") and _HOLD_WORD.search(_body_lines(body_t)):
+            v = "AMBIGUOUS"                                # 본문 어디든 HOLD·NO-GO·보류 낱말이 있으면 GO 로 안 읽음(K2)
         seen.append((v, rel))
     if not seen:
         return ("NONE", "")
@@ -396,7 +447,7 @@ def known_from(folder):
         if i in out:
             dup.add(i)
         out[i] = {"from": m.get("from"), "to": m.get("to"), "blob": blob_sha(data), "path": f"reports/{f.name}",
-                  "kind": m.get("kind"), "round": m.get("round", ""), "head": m.get("head", ""),
+                  "kind": m.get("kind"), "category": m.get("category"), "round": m.get("round", ""), "head": m.get("head", ""),
                   "targets": [t.strip() for t in m.get("targets", "").split(",") if t.strip()]}
     for i in dup:
         out.pop(i, None)
