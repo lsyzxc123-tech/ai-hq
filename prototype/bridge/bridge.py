@@ -343,22 +343,21 @@ def reviewed(folder, key, sha):
         rt = m.get("reply_to", "")
         own = [t.strip() for t in m.get("targets", "").split(",") if t.strip()]
         parent = known.get(rt) if rt else None
-        same_key = parent and parent.get("from") == "claude" and any(_tkey(t) == key for t in parent.get("targets", ()))
-        if m.get("from") != "gpt" or not (rt in reqs or (want in own and same_key)):
-            continue                                       # 직접 targets 도 같은 대상을 건 알려진 Claude 요청에 묶여야 함(GPT r1 지적 2)
+        if m.get("from") != "gpt" or rt not in reqs:
+            continue                                       # 이 버전(key@sha)을 직접 targets 로 건 알려진 Claude 요청에 묶인 회신만(GPT r1·r2 지적 2: GPT 가 자기 targets 에 적은 새 HEAD 는 근거 아님 — 새 HEAD 는 새 요청으로)
         if (m.get("schema") != "hq.bridge.v1" or m.get("to") != "claude" or m.get("kind") not in ("reply", "review", "result")
                 or m.get("sender_identity") != "unverified" or m.get("authority") != "ai_recommendation"):
             seen.append(("AMBIGUOUS", rel))                # 필수 머리말이 빠지거나 다르면 근거 못 됨 — 사람 확인(지적 3)
             continue
         pin = PIN_RE.search(m.get("reply_to_ref", ""))
-        if (pin and pin.group(1) != parent.get("blob")) or (not pin and want not in own):
-            seen.append(("LINK", rel))                     # 핀이 있으면 맞아야 하고, 없으면 그 버전을 자기 targets 에 적은 회신만
+        if not pin or pin.group(1) != parent.get("blob"):
+            seen.append(("LINK", rel))                     # 요청 원문 blob 핀은 예외 없이 필수(GPT r2 지적 3)
             continue
         head = parent.get("head")
         if head and head not in (sha,) and rt in reqs:     # 요청 head: 가 targets 의 sha 와 다르면 무엇을 봤는지 모름
             seen.append(("LINK", rel))
             continue
-        n = len(own) if want in own else len(parent.get("targets", ()))
+        n = len(parent.get("targets", ()))
         hv = _header_verdict(m, key, want)
         if hv is not None:                                 # #509 머리말이 있으면 그것만 근거, 본문 낱말은 안 봄
             seen.append((hv, rel))

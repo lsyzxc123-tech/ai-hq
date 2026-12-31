@@ -267,11 +267,24 @@ class GptR1Findings(T):
         self.x.rep("2026-12-14-gpt-a.md", "판정: GO\n", rb, kind="review", targets="o/r#1@" + A)
         self.assertEqual(self.x.rv("o/r#1", A), "NONE")
 
-    def test_own_targets_linked_same_key_new_head_ok(self):
-        """회귀: 같은 대상을 건 요청에 묶인 회신이 새 HEAD 를 자기 targets 에 적으면 그 HEAD 근거(#252 형태)."""
+    def test_own_targets_linked_same_key_new_head_not_counted(self):
+        """(v3, GPT r2 지적 2) 같은 PR 키 요청에 묶여도 GPT 가 자기 targets 에 적은 다른 HEAD 는 근거 아님 — 새 HEAD 는 새 요청으로."""
+        rb = self.x.req()
+        self.x.rep("2026-12-14-gpt-a.md", "판정: GO\n", rb, kind="review", targets="o/r#1@" + B)
+        self.assertEqual(self.x.rv("o/r#1", B), "NONE")
+        self.assertEqual(self.x.rv("o/r#1", A), "GO")        # 요청이 건 원래 HEAD 의 판정은 그대로
+
+    def test_unrelated_commit_with_valid_pin_not_counted(self):
+        """(v3, GPT r2 지적 2 재현) 핀이 맞아도 요청이 안 건 임의 커밋을 자기 targets 에 적어 GO 를 만드는 우회."""
+        rb = self.x.req()
+        self.x.rep("2026-12-14-gpt-a.md", "판정: GO\n", rb, kind="review", targets="o/r#1@" + "9" * 40)
+        self.assertEqual(self.x.rv("o/r#1", "9" * 40), "NONE")
+
+    def test_reply_without_request_blob_pin_is_link_not_go(self):
+        """(v3, GPT r2 지적 3 재현) 원문 blob 핀(reply_to_ref)이 없으면 자기 targets 에 현재 대상을 적어도 GO 가 아니다."""
         self.x.req()
-        self.x.rep("2026-12-14-gpt-a.md", "판정: GO\n", "", kind="review", targets="o/r#1@" + B, reply_to_ref=None)
-        self.assertEqual(self.x.rv("o/r#1", B), "GO")
+        self.x.rep("2026-12-14-gpt-a.md", "판정: GO\n", "", kind="review", targets="o/r#1@" + A, reply_to_ref=None)
+        self.assertEqual(self.x.rv("o/r#1", A), "LINK")
 
     def test_missing_required_header_is_ambiguous(self):
         """지적 3: schema·to·kind·sender_identity·authority 가 빠지거나 다르면 근거 못 됨."""

@@ -563,19 +563,21 @@ class F06RecordWarnings(unittest.TestCase):
         self.assertEqual(b.reviewed(self.dir, "o/r#2", HEAD)[0], "AMBIGUOUS")
 
     def test_reviewed_gpt_own_targets_newer_head(self):
-        # 요청은 옛 HEAD 를 걸었고, GPT 가 새 HEAD 를 자기 targets 에 적어 GO (실제 #252 b9d5088 형태) → 새 HEAD 도 GO
+        # (v3, GPT r2 지적 2·3) 요청은 옛 HEAD 를 걸었고 GPT 가 새 HEAD 를 자기 targets 에 적어 GO(#252 b9d5088 형태)여도
+        # 새 HEAD 를 건 알려진 요청·원문 핀이 없으면 근거 아님(NONE). 새 HEAD 는 새 요청으로 검토받는다.
         new = "c" * 40
         t = doc(id="F0-GPT-REVIEW-20261214-OWN", kind="review", category="review", reply_to="F0-CLAUDE-TASK-20261214-01",
                 targets="o/r#1@" + new) + "\n판정: **GO**\n"
         (self.dir / "reports/2026-12-14-gpt-own.md").write_bytes(t.encode("utf-8"))
-        self.assertEqual(b.reviewed(self.dir, "o/r#1", new)[0], "GO")
+        self.assertEqual(b.reviewed(self.dir, "o/r#1", new)[0], "NONE")
 
     def test_reviewed_matched_but_unreadable_is_ambiguous_not_none(self):
         new = "d" * 40
         t = doc(id="F0-GPT-REVIEW-20261214-UNR", kind="review", category="review", reply_to="F0-CLAUDE-TASK-20261214-01",
                 targets="o/r#1@" + new) + "\n전반적으로 괜찮다.\n"
         (self.dir / "reports/2026-12-14-gpt-unr.md").write_bytes(t.encode("utf-8"))
-        self.assertEqual(b.reviewed(self.dir, "o/r#1", new)[0], "AMBIGUOUS")
+        # (v3) 이 버전을 건 알려진 요청이 없으면 자기 targets 만 적은 회신은 읽을 수 있든 없든 근거 아님
+        self.assertEqual(b.reviewed(self.dir, "o/r#1", new)[0], "NONE")
 
     def test_reviewed_cli_exit_code(self):
         self.put_reply(self.rb, "GO")
