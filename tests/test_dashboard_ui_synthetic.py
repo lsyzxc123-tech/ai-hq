@@ -76,7 +76,7 @@ class SyntheticUi(unittest.TestCase):
                 (here / "data" / f"{n}.json").write_text(json.dumps(v, ensure_ascii=False), encoding="utf-8")
             shutil.copy(HQ / "dashboard" / "page.html", here / "page.html")
             shutil.copy(HQ / "dashboard" / "site_template.html", here / "site_template.html")
-            with mock.patch.object(publish, "HERE", here), mock.patch.dict(os.environ, {"HQ_DASHBOARD_PASSWORD": "p" * 16}):
+            with mock.patch.object(publish, "HERE", here), mock.patch.object(publish, "approval_queue_model", lambda: None), mock.patch.dict(os.environ, {"HQ_DASHBOARD_PASSWORD": "p" * 16}):
                 publish.main()
             html = Path(td) / "site" / "index.html"
             script = Path(td) / "ui.js"

@@ -597,7 +597,7 @@ class Cli(Base):
         g = self.gate()
         g.reserve("a", "pta", "opus", 0.1)
         before = os.path.getmtime(self.path)
-        p = subprocess.run([sys.executable, "-m", "hq_cost.costgate", "report", self.path], capture_output=True, text=True, cwd=ROOT)
+        p = subprocess.run([sys.executable, "-m", "hq_cost.costgate", "report", self.path, "--period", "2026-12"], capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('"held_micro": 100000', p.stdout)
         self.assertTrue(math.isfinite(before))
