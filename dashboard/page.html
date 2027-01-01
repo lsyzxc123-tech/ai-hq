@@ -544,7 +544,7 @@ font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
 .hq{--ds-bg:#050a14;--ds-surface:#0b1628;--ds-surface-2:#10213a;--ds-line:#1c3350;--ds-line-2:#2a4a70;
 --ds-fg:#e6eefc;--ds-fg-2:#b6c4dc;--ds-fg-3:#8497b6;--ds-accent:#4fd6e8;--ds-accent-strong:#1f8fb0;--ds-accent-soft:rgba(79,214,232,.14);
 --ds-ok:#4fe0a0;--ds-warn:#e8b04f;--ds-bad:#f06a6a;--cds-chart-grid:#12233b;
-background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),var(--ds-bg)}
+background:var(--ds-bg)}
 .hq-head{position:relative;display:grid;width:100%;grid-template-columns:minmax(0,1fr);justify-items:center;text-align:center;gap:4px;padding:14px 0 4px}
 .hq-head .hq-ext{position:absolute;right:0;top:0}
 @container (max-width:640px){.hq-head{padding-top:48px}.hq-head .hq-ext{right:auto;left:50%;transform:translateX(-50%);white-space:nowrap}}
@@ -553,17 +553,18 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 .hq-core{width:96px;height:96px;position:relative;margin:4px 0}
 .hq-core i{position:absolute;inset:0;border-radius:50%;border:1px dashed #2b5a80;animation:hqsp 24s linear infinite}
 .hq-core i+i{inset:12px;border:1px solid #3b86a8;border-top-color:var(--ds-accent);animation-direction:reverse;animation-duration:16px}
-.hq-core b{position:absolute;inset:32px;border-radius:50%;background:radial-gradient(circle,#fff 0,var(--ds-accent) 30%,#2a6aa8 60%,transparent 72%);animation:hqpu 4s ease-in-out infinite}
+.hq-core b{position:absolute;inset:38px;border-radius:50%;background:var(--ds-accent)}
 @keyframes hqsp{to{transform:rotate(360deg)}}@keyframes hqpu{50%{transform:scale(1.12);opacity:.8}}
 @media(prefers-reduced-motion:reduce){.hq-core i,.hq-core b{animation:none}}
-.hq-card,.hq-unit{position:relative;background:linear-gradient(180deg,var(--ds-surface),#08111f);border-radius:14px}
-.hq-card:before,.hq-card:after{content:"";position:absolute;width:12px;height:12px;border:2px solid #2d6a8a;pointer-events:none}
-.hq-card:before{left:5px;top:5px;border-right:0;border-bottom:0}.hq-card:after{right:5px;bottom:5px;border-left:0;border-top:0}
+.hq-card,.hq-unit{position:relative;background:var(--ds-surface);border-radius:14px}
 .hq h2{letter-spacing:.04em}
-.hq-pill{border-radius:999px;min-height:36px}.hq-pill.on{background:transparent;color:var(--ds-accent);border-color:var(--ds-accent);box-shadow:0 0 12px rgba(79,214,232,.2)}
+.hq-pill{border-radius:999px;min-height:36px}.hq-pill.on{background:transparent;color:var(--ds-accent);border-color:var(--ds-accent)}
+/* 색깔 동그라미 이모지(🔴🟠🔵🟣⚪❔)는 기기마다 모양이 달라 같은 크기 점으로 그린다. 글자는 그대로 두고 화면에서만 점 (12-30 unslop 수용) */
+.kd{display:inline-block;width:9px;height:9px;border-radius:50%;font-size:0;line-height:0;vertical-align:middle;margin:0 .4em 0 0;background:var(--ds-fg-3)}
+.kd-r{background:var(--ds-bad)}.kd-o{background:var(--ds-warn)}.kd-b{background:var(--ds-accent)}.kd-p{background:var(--ds-syn,#b39dff)}.kd-w{background:var(--ds-fg-3)}.kd-u{background:transparent;box-sizing:border-box;border:2px solid var(--ds-fg-3)}
 .hq-btn{background:#0d2a3e;color:var(--ds-accent);border-color:var(--ds-accent)}
 .hq-aiq{display:grid;gap:12px}.hq-aiq .q{display:grid;gap:6px}.hq-aiq .r{display:flex;justify-content:space-between;gap:8px;font-size:13px}.hq-aiq .r em{font-style:normal;color:var(--ds-fg-3);font-size:12px}
-.hq-aiq .b{height:8px;border-radius:99px;background:#12233b;overflow:hidden}.hq-aiq .b span{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#2a8fb0,var(--ds-accent))}
+.hq-aiq .b{height:8px;border-radius:99px;background:#12233b;overflow:hidden}.hq-aiq .b span{display:block;height:100%;border-radius:99px;background:var(--ds-accent)}
 .hq-aiq .q.old{opacity:.45}.hq-aiq .q.old .b span{background:var(--ds-fg-3)}
 .hq-aiq .b.unk{background:repeating-linear-gradient(135deg,#142640 0 6px,#0f1d33 6px 12px)}
 /* 2차: 표형 숫자·터치 타깃·상태 막대 선명도 (화면만) */
@@ -615,7 +616,7 @@ background:radial-gradient(900px 420px at 50% -80px,#10264a 0,transparent 70%),v
 .ds-quick{display:flex;gap:8px}.ds-quick input{flex:1;min-width:0;min-height:44px;font:inherit;font-size:16px;padding:0 12px;border-radius:10px;border:1px solid var(--ds-line-2);background:var(--ds-bg);color:var(--ds-fg)}
 /* 천축 구조 도식: 폰은 세로로 쌓고 넓으면 같은 줄에 나란히 */
 .hq-arch{display:grid;gap:8px;margin-bottom:var(--ds-gap)}
-.ar-box{border:1px solid var(--ds-line-2);border-radius:12px;padding:10px 12px;background:linear-gradient(180deg,var(--ds-surface-2),var(--ds-surface));display:grid;gap:4px}
+.ar-box{border:1px solid var(--ds-line-2);border-radius:12px;padding:10px 12px;background:var(--ds-surface-2);display:grid;gap:4px}
 .ar-box.syn,.ar-box.part{border-style:dashed}.ar-box.plan{opacity:.8}
 .ar-h{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between}
 .ar-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
@@ -2901,4 +2902,37 @@ hq('chatEntry', (el) => {
 });
 
 }
+</script>
+
+<script>
+/* 색깔 동그라미 이모지를 같은 크기 점(span.kd)으로 바꿈. 글자(textContent)는 그대로 두어 자료·시험 값이 안 바뀐다. */
+(function () {
+  const MAP = { '🔴': 'r', '🟠': 'o', '🔵': 'b', '🟣': 'p', '⚪': 'w', '❔': 'u' };
+  const ANY = /[🔴🟠🔵🟣⚪❔]/u, SPLIT = /([🔴🟠🔵🟣⚪❔]\uFE0F?)/u;
+  function dotify(root) {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => {
+      const p = n.parentNode;
+      return p && p.closest && !p.closest('.kd,script,style,textarea,input') && ANY.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    } });
+    const list = [];
+    while (w.nextNode()) list.push(w.currentNode);
+    for (const n of list) {
+      const frag = document.createDocumentFragment();
+      for (const part of n.nodeValue.split(SPLIT)) {
+        if (!part) continue;
+        const k = MAP[part.replace('\uFE0F', '')];
+        if (k) { const s = document.createElement('span'); s.className = 'kd kd-' + k; s.setAttribute('aria-hidden', 'true'); s.textContent = part; frag.append(s); }
+        else frag.append(document.createTextNode(part));
+      }
+      n.replaceWith(frag);
+    }
+  }
+  let queued = false;
+  const obs = new MutationObserver(() => {
+    if (queued) return; queued = true;
+    requestAnimationFrame(() => { queued = false; obs.disconnect(); try { dotify(document.body); } finally { obs.observe(document.body, { childList: true, subtree: true, characterData: true }); } });
+  });
+  function start() { dotify(document.body); obs.observe(document.body, { childList: true, subtree: true, characterData: true }); }
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
 </script>
