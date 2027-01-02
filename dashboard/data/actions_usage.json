@@ -1,62 +1,86 @@
 [
  {
-  "month": "2026-12",
-  "used": 2029,
+  "month": "2027-01",
+  "used": 0,
   "included": 2000,
   "warn_at": 1600,
-  "pct": 101,
-  "state": "초과",
-  "left": 0,
-  "projected": null,
-  "resets": "2027-01-01 09:00",
+  "pct": 0,
+  "state": "정상",
+  "left": 2000,
+  "projected": 0,
+  "resets": "2027-02-01 09:00",
   "by_repo": [
-   {
-    "repo": "price-tag-atlas",
-    "minutes": 1939,
-    "minutes_since": 0,
-    "runs": 144,
-    "measured_kst": "2026-12-03 09:15",
-    "stale": false
-   },
-   {
-    "repo": "ai-securities",
-    "minutes": 77,
-    "minutes_since": 0,
-    "runs": 55,
-    "measured_kst": "2026-12-03 09:15",
-    "stale": false
-   },
-   {
-    "repo": "earnings-ai",
-    "minutes": 8,
-    "minutes_since": 0,
-    "runs": 2,
-    "measured_kst": "2026-12-03 09:15",
-    "stale": false
-   },
-   {
-    "repo": "swing-lab",
-    "minutes": 4,
-    "minutes_since": 0,
-    "runs": 1,
-    "measured_kst": "2026-12-03 09:15",
-    "stale": false
-   },
-   {
-    "repo": "chart-ai",
-    "minutes": 1,
-    "minutes_since": 0,
-    "runs": 1,
-    "measured_kst": "2026-12-03 09:15",
-    "stale": false
-   },
    {
     "repo": "ai-hq-inbox",
     "minutes": 0,
     "minutes_since": 0,
     "runs": 0,
-    "measured_kst": "2026-12-03 09:15",
-    "stale": false
+    "measured_kst": "2027-01-02 21:14",
+    "stale": false,
+    "daily": {}
+   },
+   {
+    "repo": "ai-securities",
+    "minutes": 0,
+    "minutes_since": 0,
+    "runs": 0,
+    "measured_kst": "2027-01-02 21:14",
+    "stale": false,
+    "daily": {}
+   },
+   {
+    "repo": "chart-ai",
+    "minutes": 0,
+    "minutes_since": 0,
+    "runs": 0,
+    "measured_kst": "2027-01-02 21:14",
+    "stale": false,
+    "daily": {}
+   },
+   {
+    "repo": "earnings-ai",
+    "minutes": 0,
+    "minutes_since": 0,
+    "runs": 0,
+    "measured_kst": "2027-01-02 21:14",
+    "stale": false,
+    "daily": {}
+   },
+   {
+    "repo": "swing-lab",
+    "minutes": 0,
+    "minutes_since": 0,
+    "runs": 0,
+    "measured_kst": "2027-01-02 21:14",
+    "stale": false,
+    "daily": {}
+   },
+   {
+    "repo": "momentum-bot",
+    "minutes": 0,
+    "minutes_since": 0,
+    "runs": 0,
+    "measured_kst": "2027-01-02 21:14",
+    "stale": false,
+    "daily": {}
+   },
+   {
+    "repo": "price-tag-atlas",
+    "minutes": 0,
+    "minutes_since": 0,
+    "runs": 0,
+    "measured_kst": "2027-01-02 21:14",
+    "stale": false,
+    "daily": {}
+   },
+   {
+    "repo": "ai-venture-studio",
+    "minutes": 0,
+    "minutes_since": 0,
+    "runs": 0,
+    "measured_kst": "2027-01-02 21:14",
+    "stale": false,
+    "daily": {}
    }
   ],
   "public_skipped": [
@@ -67,16 +91,18 @@
    "chart-ai-engine",
    "earnings-ai-engine",
    "swing-lab-engine",
-   "momentum-bot",
    "oci-auto-retry",
    "price-tag-atlas-pipeline",
-   "price-tag-atlas-site",
-   "bid-brief"
+   "price-tag-atlas-site"
   ],
-  "unreadable": [],
+  "unreadable": [
+   "bid-brief",
+   "digital-living-notes"
+  ],
   "moved_public_on": "2026-12-03",
   "used_since": 0,
   "stale": false,
-  "measured_kst": "2026-12-03 09:15"
+  "measured_kst": "2027-01-02 21:14",
+  "daily": []
  }
 ]
